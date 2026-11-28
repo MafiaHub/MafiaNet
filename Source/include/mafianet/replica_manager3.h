@@ -66,7 +66,7 @@ class RAK_DLL_EXPORT RM3SerializeExecutor
 public:
 	virtual ~RM3SerializeExecutor() {}
 
-	/// Call fn(context, index) once for every index in [0, count), on any threads, several at once, and return only when every call has returned and its effects are visible to the calling thread (as joining or waiting on a condition variable makes them).
+	/// Call fn(context, index) once for every index in [0, count), on any threads, several at once, and return only when every call has returned and its effects are visible to the calling thread (as joining or waiting on a condition variable makes them). If ParallelFor() itself throws, it must also do so only after every call it started has returned.
 	virtual void ParallelFor(unsigned int count, void (*fn)(void *context, unsigned int index), void *context) = 0;
 };
 
@@ -290,6 +290,8 @@ public:
 	/// Within one connection, its broadcasts are then sent ahead of its other replicas, and SerializeParameters::bitsWrittenSoFar starts again from 0 for those others. Connections that choose their own list (Connection_RM3::QuerySerializationList()) are served whole on the calling thread,
 	/// except those of the built-in replication service (ReplicationManager), which are served whole on the executor while every replica of the world broadcasts identically: each one's list, ranking, budget and state, in the same order as on one thread. Their replicas are then serialized (Replica3::Serialize()) by the first worker to reach them, once per pass, several replicas at once, and their QuerySerialization() and OnSerializeTransmission() run there too; the same rules apply to all of them.
 	/// That service also runs each connection's construction pass (AutoConstructByQuery(): its visible set, QueryConstruction(), QueryDestruction(), SerializeConstruction() and SerializeConstructionExisting()) on the executor, and the interest grid rebuilds the visible sets on it first, calling its audience predicate there. The bytes each connection is sent, their order and the statistics are those one thread would produce.
+	/// Nothing runs on the executor in a world with fewer than two connections. A built-in connection's state pass stays on the calling thread when ReplicationManager::SetSerializationList() is set, when the connection has no schedule (no state budget, update interval or distance bands), or while a replica of the world does not broadcast identically; its construction pass stays there while a removal it queued is still waiting to be sent. Callbacks of a pass that stays on the calling thread run there, as without an executor.
+	/// An exception a callback throws on the executor is rethrown from Update(), the first in connection order, once every worker has returned; what the other connections did that pass stands, and the next Update() runs normally. Like any ParallelFor(), the executor must have returned from every call before it returns or throws.
 	/// \param[in] executor Not owned. 0, the default, serves every connection on the calling thread.
 	void SetSerializeExecutor(RM3SerializeExecutor *executor);
 

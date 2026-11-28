@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -24,6 +25,16 @@ public:
 			++parallelRuns;
 		std::atomic<unsigned int> next{0};
 		std::vector<std::thread> threads;
+		// Joined however this returns, so a failed thread start cannot leave a joinable thread behind.
+		struct Joiner
+		{
+			std::vector<std::thread> &threads;
+			~Joiner()
+			{
+				for (std::thread &thread : threads)
+					thread.join();
+			}
+		} joiner{threads};
 		for (int t = 0; t < 4; t++)
 		{
 			threads.emplace_back([&]
@@ -31,8 +42,6 @@ public:
 				for (unsigned int i = next++; i < count; i = next++)
 					fn(context, i); });
 		}
-		for (std::thread &thread : threads)
-			thread.join();
 	}
 	unsigned parallelRuns = 0;
 };
@@ -70,6 +79,15 @@ struct Mark
 struct Tracer : SnapshotReplica<Mark>
 {
 	Log *log = nullptr;
+	// The object whose Serialize() throws, once, for the exception tests.
+	inline static std::atomic<uint32_t> failing{UINT32_MAX};
+	RM3SerializationResult Serialize(SerializeParameters *parameters) override
+	{
+		uint32_t expected = state.index;
+		if (failing.compare_exchange_strong(expected, UINT32_MAX))
+			throw std::runtime_error("serialize");
+		return SnapshotReplica<Mark>::Serialize(parameters);
+	}
 	bool DeserializeConstruction(BitStream *in, Connection_RM3 *source) override
 	{
 		const bool read = SnapshotReplica<Mark>::DeserializeConstruction(in, source);
@@ -349,4 +367,162 @@ TEST(ReplicationParallel, ExecutorMatchesOneThreadWithComparedState)
 TEST(ReplicationParallel, ExecutorMatchesOneThreadWithExplicitDirtyMarks)
 {
 	ExpectSameOutcome(true);
+}
+
+namespace
+{
+// Runs every call like ThreadExecutor, then, once armed, throws: an executor reporting an error of its own after its
+// workers are done.
+class FailingExecutor final : public RM3SerializeExecutor
+{
+public:
+	void ParallelFor(unsigned int count, void (*fn)(void *context, unsigned int index), void *context) override
+	{
+		threads.ParallelFor(count, fn, context);
+		if (armed)
+		{
+			armed = false;
+			throw std::runtime_error("executor");
+		}
+	}
+	ThreadExecutor threads;
+	bool armed = false;
+};
+
+// A server with four scheduled clients and two objects referenced without a scope (every client sees them; the grid
+// has no observer to rebuild, so the first ParallelFor of a Tick is the construction pass).
+struct SmallServer
+{
+	SimulatedNetwork net{5};
+	RakPeer *server = net.AddPeer(8, 8);
+	ReplicationManager &host = server->GetReplication();
+	struct Client
+	{
+		RakPeer *peer = nullptr;
+		Log log;
+	};
+	std::vector<std::unique_ptr<Client>> clients;
+	std::vector<std::unique_ptr<Tracer>> objects;
+	bool Start(bool explicitDirty, RM3SerializeExecutor &executor)
+	{
+		if (!Register(host, ReplicationRole::Server, explicitDirty, nullptr))
+			return false;
+		host.SetTickMode(ReplicationTickMode::Manual);
+		host.SetSerializeInterval(0);
+		host.SetSerializeExecutor(&executor);
+		for (unsigned i = 0; i < 4; ++i)
+		{
+			clients.push_back(std::make_unique<Client>());
+			clients.back()->peer = net.AddPeer(1);
+			if (!Register(clients.back()->peer->GetReplication(), ReplicationRole::Client, explicitDirty, &clients.back()->log) || !net.Connect(clients.back()->peer, server))
+				return false;
+		}
+		for (auto &client : clients)
+		{
+			const PeerGuid guid = ToPeerGuid(client->peer->GetMyGUID());
+			if (!net.RunUntil([&]
+			                  { return host.GetPeerStatus(guid) == ReplicationPeerStatus::Active; }, 3000) ||
+			    !host.SetObserverStateBudget(guid, 1100))
+				return false;
+		}
+		return true;
+	}
+	void Add()
+	{
+		objects.push_back(std::make_unique<Tracer>());
+		objects.back()->state.index = static_cast<uint32_t>(objects.size() - 1);
+		EXPECT_TRUE(host.Reference(objects.back().get()));
+	}
+	// Whether every client applied this entry since the logs were last cleared.
+	bool EveryClientLogged(const std::string &entry) const
+	{
+		for (const auto &client : clients)
+		{
+			if (std::find(client->log.begin(), client->log.end(), entry) == client->log.end())
+				return false;
+		}
+		return true;
+	}
+	bool AnyClientLoggedStateOf(uint32_t index) const
+	{
+		const std::string prefix = std::to_string(index) + "=";
+		for (const auto &client : clients)
+		{
+			for (const auto &entry : client->log)
+			{
+				if (entry.compare(0, prefix.size(), prefix) == 0)
+					return true;
+			}
+		}
+		return false;
+	}
+	void ClearLogs()
+	{
+		for (auto &client : clients)
+			client->log.clear();
+	}
+	~SmallServer()
+	{
+		host.SetSerializeExecutor(nullptr);
+		for (auto &object : objects)
+			host.Dereference(object.get());
+	}
+};
+} // namespace
+
+// A Serialize() that throws on a worker ends that Tick with its exception: no client is sent that object's state that
+// pass, by the worker that hit it or any other, even when a second Serialize() would have succeeded. The next Tick runs normally and sends it.
+TEST(ReplicationParallel, AThrowingSerializeEndsItsTickAndTheNextTickRuns)
+{
+	ThreadExecutor executor;
+	SmallServer s;
+	ASSERT_TRUE(s.Start(false, executor));
+	s.Add();
+	s.Add();
+	for (int i = 0; i < 3; ++i)
+	{
+		s.host.Tick();
+		s.net.Step(50);
+	}
+	ASSERT_TRUE(s.EveryClientLogged("+0"));
+	ASSERT_TRUE(s.EveryClientLogged("+1"));
+	s.ClearLogs();
+	++s.objects[0]->state.value;
+	++s.objects[1]->state.value;
+	// Only the first call throws: the other workers must not serialize it again for their connections.
+	Tracer::failing = 1;
+	EXPECT_THROW(s.host.Tick(), std::runtime_error);
+	EXPECT_EQ(Tracer::failing.load(), UINT32_MAX);
+	s.net.Step(100);
+	EXPECT_FALSE(s.AnyClientLoggedStateOf(1));
+	s.ClearLogs();
+	s.host.Tick();
+	s.net.Step(100);
+	EXPECT_TRUE(s.EveryClientLogged("1=1"));
+}
+
+// An executor that throws once its workers are done still has the construction pass settled: what the connections
+// recorded (the objects' observers) is applied, so explicit dirty marks reach every client afterwards.
+TEST(ReplicationParallel, AnExecutorErrorStillSettlesTheConstructionPass)
+{
+	FailingExecutor executor;
+	SmallServer s;
+	ASSERT_TRUE(s.Start(true, executor));
+	s.Add();
+	s.Add();
+	executor.armed = true;
+	EXPECT_THROW(s.host.Tick(), std::runtime_error);
+	s.net.Step(100);
+	ASSERT_TRUE(s.EveryClientLogged("+0"));
+	ASSERT_TRUE(s.EveryClientLogged("+1"));
+	s.ClearLogs();
+	for (auto &object : s.objects)
+	{
+		++object->state.value;
+		EXPECT_TRUE(s.host.MarkDirty(*object));
+	}
+	s.host.Tick();
+	s.net.Step(100);
+	EXPECT_TRUE(s.EveryClientLogged("0=1"));
+	EXPECT_TRUE(s.EveryClientLogged("1=1"));
 }

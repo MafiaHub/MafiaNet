@@ -311,20 +311,19 @@ class PoolExecutor final : public RM3SerializeExecutor
 public:
 	explicit PoolExecutor(unsigned threads)
 	{
-		for (unsigned i = 1; i < threads; ++i)
-			workers.emplace_back([this]
-			                     { Work(); });
-	}
-	~PoolExecutor() override
-	{
+		try
 		{
-			std::lock_guard<std::mutex> lock(mutex);
-			stopping = true;
+			for (unsigned i = 1; i < threads; ++i)
+				workers.emplace_back([this]
+				                     { Work(); });
 		}
-		wake.notify_all();
-		for (auto &worker : workers)
-			worker.join();
+		catch (...)
+		{
+			Stop();
+			throw;
+		}
 	}
+	~PoolExecutor() override { Stop(); }
 	PoolExecutor(const PoolExecutor &) = delete;
 	PoolExecutor &operator=(const PoolExecutor &) = delete;
 	void ParallelFor(unsigned int count, void (*fn)(void *context, unsigned int index), void *context) override
@@ -350,6 +349,18 @@ public:
 	}
 
 private:
+	// Stops and joins the workers started so far.
+	void Stop()
+	{
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			stopping = true;
+		}
+		wake.notify_all();
+		for (auto &worker : workers)
+			worker.join();
+		workers.clear();
+	}
 	struct Job
 	{
 		void (*fn)(void *, unsigned int) = nullptr;

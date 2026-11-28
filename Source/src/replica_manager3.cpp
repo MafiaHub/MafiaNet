@@ -115,6 +115,23 @@ void DropConnectionLock(RM3ConnectionLock *lock)
 		delete lock;
 }
 
+// Runs a cleanup when the scope ends, normally or by an exception.
+template <class Cleanup>
+class OnExit
+{
+public:
+	explicit OnExit(Cleanup cleanup)
+	    : cleanup(cleanup)
+	{
+	}
+	~OnExit() { cleanup(); }
+	OnExit(const OnExit &) = delete;
+	OnExit &operator=(const OnExit &) = delete;
+
+private:
+	Cleanup cleanup;
+};
+
 // Lets go of a lock ReplicaManager3::LockConnection() or LockConnectionByGUID() took, if it took one.
 class ConnectionLockHolder
 {
@@ -1189,6 +1206,16 @@ void ReplicaManager3::Update(void)
 	if (inUpdate)
 		return;
 	inUpdate = true;
+	// An exception from a game callback (rethrown from a worker, or thrown here) ends this Update() but not the
+	// next one.
+	const auto updateDone = [this]
+	{
+		inUpdate = false;
+		inSerializePass = false;
+		shareBroadcastBodies = false;
+		lazyBroadcasts = false;
+	};
+	OnExit<decltype(updateDone)> updateGuard(updateDone);
 
 	for (index3 = 0; index3 < worldsList.size(); index3++)
 	{
@@ -1241,7 +1268,6 @@ void ReplicaManager3::Update(void)
 
 		lastAutoSerializeOccurance = time;
 	}
-	inUpdate = false;
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1567,10 +1593,17 @@ void ReplicaManager3::ConstructConnectionsParallel(RM3World *world, WorldId worl
 	// 2. The others, each on the executor, between the hooks that prepare and settle what they share.
 	BeginParallelConstruction(parallelConstructions, *serializeExecutor);
 	std::vector<std::exception_ptr> errors(parallelConstructions.size());
-	ParallelConstructContext context{&parallelConstructions, this, worldId, &errors};
-	serializeExecutor->ParallelFor((unsigned int) parallelConstructions.size(), &ReplicaManager3::ConstructInParallel, &context);
-	EndParallelConstruction(parallelConstructions);
-	parallelConstructions.clear();
+	{
+		// Settled however the executor returns: what the workers did is applied, in connection order.
+		const auto settle = [this]
+		{
+			EndParallelConstruction(parallelConstructions);
+			parallelConstructions.clear();
+		};
+		OnExit<decltype(settle)> settleGuard(settle);
+		ParallelConstructContext context{&parallelConstructions, this, worldId, &errors};
+		serializeExecutor->ParallelFor((unsigned int) parallelConstructions.size(), &ReplicaManager3::ConstructInParallel, &context);
+	}
 	RethrowFirst(errors);
 }
 
@@ -1663,6 +1696,33 @@ void ReplicaManager3::SerializeConnectionsParallel(RM3World *world, WorldId worl
 		}
 	}
 
+	// A callback of step 1 may have referenced a replica that does not broadcast identically: the connections set
+	// aside are then served here, on this thread, as step 1 serves the others.
+	if (ownListsInParallel && !AllBroadcastIdentically(world->userReplicaList))
+	{
+		for (unsigned int index = 0; index < world->connectionList.size(); index++)
+		{
+			Connection_RM3 *connection = world->connectionList[index];
+			if (connection->parallelListPass != serializePass)
+				continue;
+			ConnectionLockHolder connectionLock(LockConnection(connection));
+			connection->parallelListPass = 0;
+			connection->ownSerializationListPass = 0;
+			replicasToSerialize.clear();
+			if (connection->QuerySerializationList(replicasToSerialize))
+			{
+				connection->ownSerializationListPass = serializePass;
+				sp.bitsWrittenSoFar = 0;
+				ServeOwnSerializeList(connection, connection->constructedReplicaList, replicasToSerialize, sp, GetRakPeerInterface(), worldId, this, time);
+			}
+			if (membershipGeneration != generation)
+			{
+				generation = membershipGeneration;
+				index = (unsigned int) -1;
+			}
+		}
+	}
+
 	// 1b. The connections set aside, each served whole on the executor, after every callback of step 1. Their
 	// broadcasts are prepared by the first worker to reach them, so a replica no connection reaches (all of them
 	// over budget, say) is not serialized this pass, as on one thread.
@@ -1678,10 +1738,16 @@ void ReplicaManager3::SerializeConnectionsParallel(RM3World *world, WorldId worl
 			ownLists.resize(parallelConnections.size());
 		std::vector<std::exception_ptr> errors(parallelConnections.size());
 		ParallelSerializeContext context{&parallelConnections, GetRakPeerInterface(), worldId, this, time, serializePass, &errors};
-		lazyBroadcasts = true;
-		serializeExecutor->ParallelFor((unsigned int) parallelConnections.size(), &ReplicaManager3::ServeOwnListInParallel, &context);
-		lazyBroadcasts = false;
-		parallelConnections.clear();
+		{
+			const auto served = [this]
+			{
+				lazyBroadcasts = false;
+				parallelConnections.clear();
+			};
+			OnExit<decltype(served)> servedGuard(served);
+			lazyBroadcasts = true;
+			serializeExecutor->ParallelFor((unsigned int) parallelConnections.size(), &ReplicaManager3::ServeOwnListInParallel, &context);
+		}
 		RethrowFirst(errors);
 	}
 
@@ -1835,7 +1901,20 @@ void ReplicaManager3::PrepareBroadcastOnce(Replica3 &replica, MafiaNet::Time tim
 	if (replica.readyPass.load(std::memory_order_relaxed) == serializePass)
 		return;
 	if (replica.preparedPass != serializePass)
-		PrepareBroadcast(&replica, time);
+	{
+		try
+		{
+			PrepareBroadcast(&replica, time);
+		}
+		catch (...)
+		{
+			// Its Serialize() threw: published as nothing to send, so no other worker serializes or sends it this
+			// pass, and the exception ends the pass once the workers are done.
+			replica.prepared = Replica3::PB_NOTHING_TO_SEND;
+			replica.readyPass.store(serializePass, std::memory_order_release);
+			throw;
+		}
+	}
 	// Workers encode the bodies per connection; the shared cache is only ever filled on the thread running Update().
 	if (replica.prepared == Replica3::PB_SEND && replica.firstBroadcastBody == UINT32_MAX)
 		replica.firstBroadcastBody = UINT32_MAX - 1;

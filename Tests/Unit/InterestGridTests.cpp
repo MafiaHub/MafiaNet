@@ -2035,6 +2035,16 @@ public:
 	{
 		std::atomic<unsigned int> next{0};
 		std::vector<std::thread> threads;
+		// Joined however this returns, so a failed thread start cannot leave a joinable thread behind.
+		struct Joiner
+		{
+			std::vector<std::thread> &threads;
+			~Joiner()
+			{
+				for (std::thread &thread : threads)
+					thread.join();
+			}
+		} joiner{threads};
 		for (int t = 0; t < 4; t++)
 		{
 			threads.emplace_back([&]
@@ -2042,8 +2052,6 @@ public:
 				for (unsigned int i = next++; i < count; i = next++)
 					fn(context, i); });
 		}
-		for (std::thread &thread : threads)
-			thread.join();
 	}
 };
 } // namespace
@@ -2222,8 +2230,7 @@ TEST(InterestGrid, RefreshObserversOnAnExecutorMatchesGetVisible)
 }
 
 // What an audience predicate throws inside a concurrent rebuild comes out of RefreshObservers, the first in guid order,
-// once every rebuild is done; the observer it was rebuilding keeps its previous set and is rebuilt at its next call. A
-// predicate that changes the grid there throws std::logic_error, as inside GetVisible.
+// once every rebuild is done; the observer it was rebuilding keeps its previous set and is rebuilt at its next call.
 TEST(InterestGrid, RefreshObserversRethrowsWhatAnAudienceThrows)
 {
 	GridThreadExecutor executor;
@@ -2247,14 +2254,32 @@ TEST(InterestGrid, RefreshObserversRethrowsWhatAnAudienceThrows)
 	EXPECT_THROW(InterestGridTestAccess::RefreshObservers(grid, guids, executor), std::runtime_error);
 	EXPECT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{3}), std::vector<NetworkID>{7});
 	EXPECT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{4}), (std::vector<NetworkID>{7, 8}));
+	grid.SetAudience({});
+	InterestGridTestAccess::RefreshObservers(grid, guids, executor);
+	EXPECT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{3}), (std::vector<NetworkID>{7, 8}));
+}
+
+// An audience predicate that changes the grid from an executor thread throws std::logic_error, as inside GetVisible,
+// and the change does not happen.
+TEST(InterestGrid, RefreshObserversRejectsMutationInsideAudience)
+{
+	GridThreadExecutor executor;
+	InterestGrid grid;
+	ASSERT_TRUE(grid.Configure({{0, 0}, {400, 400}, 25}));
+	std::vector<PeerGuid> guids;
+	for (unsigned i = 0; i < 8; ++i)
+	{
+		guids.push_back(PeerGuid{i + 1});
+		ASSERT_TRUE(grid.SetObserverRadius(guids.back(), {200, 200}, 50, 60));
+	}
+	ASSERT_TRUE(grid.Track(7, {{210, 200}}));
 	grid.SetAudience([&grid](PeerGuid, NetworkID id)
 	                 {
 		grid.Remove(id);
 		return true; });
 	EXPECT_THROW(InterestGridTestAccess::RefreshObservers(grid, guids, executor), std::logic_error);
 	EXPECT_TRUE(grid.Contains(7));
-	EXPECT_TRUE(grid.Contains(8));
 	grid.SetAudience({});
 	InterestGridTestAccess::RefreshObservers(grid, guids, executor);
-	EXPECT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{3}), (std::vector<NetworkID>{7, 8}));
+	EXPECT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{3}), std::vector<NetworkID>{7});
 }
