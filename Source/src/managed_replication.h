@@ -182,6 +182,11 @@ private:
 		~TickScope() { manager.FinishTick(); }
 	};
 	std::set<PeerGuid> closing;
+	// While the server's connections construct on the executor (Begin/EndParallelConstruction): what they change
+	// outside themselves waits, and they read their visible sets without refreshing them.
+	bool parallelConstruction = false;
+	void BeginParallelConstruction(const std::vector<Connection_RM3 *> &connections, RM3SerializeExecutor &executor) override;
+	void EndParallelConstruction(const std::vector<Connection_RM3 *> &connections) override;
 	bool resetRequested = false;
 	bool ticking = false;
 	uint64_t generation = 0;

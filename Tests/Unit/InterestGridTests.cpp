@@ -1,13 +1,16 @@
 // Copyright (c) 2026, MafiaHub. MIT license.
 #include <gtest/gtest.h>
 #include "mafianet/interest_grid.h"
+#include "mafianet/replica_manager3.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <thread>
 using namespace MafiaNet;
 
 TEST(InterestGrid, RadiusHysteresisAndExplicitCellsUseIndependentObservers)
@@ -170,6 +173,12 @@ struct InterestGridTestAccess
 {
 	static void Require(InterestGrid &grid, NetworkID id, PeerGuid guid) { grid.Require(id, guid); }
 	static void Listen(InterestGrid &grid, std::function<void(NetworkID, bool)> listener) { grid.SetTrackingListener(std::move(listener)); }
+	static void RefreshObservers(InterestGrid &grid, const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor) { grid.RefreshObservers(guids, executor); }
+	static std::vector<NetworkID> VisibleOf(const InterestGrid &grid, PeerGuid guid)
+	{
+		const auto *visible = grid.VisibleOf(guid);
+		return visible ? *visible : std::vector<NetworkID>{};
+	}
 	static std::set<PeerGuid> Near(const InterestGrid &grid, SpatialPoint center, float range)
 	{
 		std::vector<std::pair<PeerGuid, SpatialPoint>> out;
@@ -2014,4 +2023,238 @@ TEST(InterestGrid, DeferredMovesMatchAFreshEvaluationAfterEachRebuild)
 		EXPECT_GT(grid.GetStatistics().observersDeferred, 0u);
 		EXPECT_GT(compared, 2000u);
 	}
+}
+
+namespace
+{
+// Spreads the iterations over real threads, the way an application's pool would.
+class GridThreadExecutor final : public RM3SerializeExecutor
+{
+public:
+	void ParallelFor(unsigned int count, void (*fn)(void *context, unsigned int index), void *context) override
+	{
+		std::atomic<unsigned int> next{0};
+		std::vector<std::thread> threads;
+		for (int t = 0; t < 4; t++)
+		{
+			threads.emplace_back([&]
+			                     {
+				for (unsigned int i = next++; i < count; i = next++)
+					fn(context, i); });
+		}
+		for (std::thread &thread : threads)
+			thread.join();
+	}
+};
+} // namespace
+
+// RefreshObservers on an executor then VisibleOf leaves every observer, and the statistics, exactly as one GetVisible
+// each in the same order does: the same visible sets in the same order, the same distance bands, the same rebuilds and
+// deferrals. Every candidate path is used (ranged objects, entity-range categories, always-visible and required
+// objects, look-ahead foci, category and visible limits, dependencies, an audience, staggered refresh).
+TEST(InterestGrid, RefreshObserversOnAnExecutorMatchesGetVisible)
+{
+	GridThreadExecutor executor;
+	for (uint32_t seed : {3u, 99u, 2024u})
+	{
+		InterestGrid serial, parallel;
+		uint32_t state = seed;
+		auto next = [&]
+		{
+			state = 1664525u * state + 1013904223u;
+			return state >> 8;
+		};
+		auto point = [&]
+		{ return SpatialPoint{static_cast<float>(next() % 4001) / 10.0f, static_cast<float>(next() % 4001) / 10.0f}; };
+		auto nudge = [&](SpatialPoint p)
+		{
+			p.x = std::clamp(p.x + static_cast<float>(static_cast<int>(next() % 41) - 20) / 10.0f, 0.0f, 400.0f);
+			p.y = std::clamp(p.y + static_cast<float>(static_cast<int>(next() % 41) - 20) / 10.0f, 0.0f, 400.0f);
+			return p;
+		};
+		auto both = [&](auto &&action)
+		{
+			const bool a = action(serial), b = action(parallel);
+			EXPECT_EQ(a, b);
+			return a;
+		};
+		both([](InterestGrid &g)
+		     { return g.Configure({{0, 0}, {400, 400}, 25}); });
+		both([](InterestGrid &g)
+		     { g.SetObserverRefresh(3, 0.5f); return g.SetDistanceIntervals({{0.5f, 2}, {0.8f, 3}}); });
+		both([](InterestGrid &g)
+		     { return g.SetCategoryLimit(2, 1) && g.SetCategoryUsesEntityRange(3, true); });
+		both([](InterestGrid &g)
+		     { g.SetAudience([](PeerGuid guid, NetworkID id)
+		                     { return (static_cast<uint64_t>(guid) * 31 + id) % 9 != 0; });
+		       return true; });
+		constexpr unsigned kObservers = 16, kObjects = 80;
+		std::map<NetworkID, SpatialScope> objects;
+		std::map<PeerGuid, SpatialPoint> radius;
+		std::vector<PeerGuid> guids;
+		for (unsigned i = 0; i < kObservers; ++i)
+		{
+			const PeerGuid guid{i + 1};
+			guids.push_back(guid);
+			if (i % 5 == 4)
+			{
+				const std::vector<GridCell> cells{{static_cast<int>(next() % 16), static_cast<int>(next() % 16)}};
+				both([&](InterestGrid &g)
+				     { return g.SetObserverCells(guid, cells); });
+				continue;
+			}
+			radius[guid] = point();
+			both([&](InterestGrid &g)
+			     { return g.SetObserverRadius(guid, radius[guid], 70, 85); });
+			if (i % 2 == 0)
+			{
+				const SpatialPoint velocity{static_cast<float>(static_cast<int>(next() % 41) - 20), static_cast<float>(static_cast<int>(next() % 41) - 20)};
+				both([&](InterestGrid &g)
+				     { return g.SetObserverVelocity(guid, velocity); });
+			}
+			if (i % 3 == 0)
+			{
+				both([&](InterestGrid &g)
+				     { g.SetObserverLimits(guid, 7, 0); return true; });
+			}
+		}
+		// An observer the grid does not know is skipped, as GetVisible skips it.
+		guids.insert(guids.begin() + 3, PeerGuid{999});
+		both([](InterestGrid &g)
+		     { g.SetLookaheadSeconds(0.5f); return true; });
+		for (NetworkID id = 1; id <= kObjects; ++id)
+		{
+			SpatialScope scope{point()};
+			scope.category = static_cast<uint16_t>(id % 4);
+			scope.priority = static_cast<int>(id % 2);
+			scope.range = id % 11 == 0 ? 80.0f : 0.0f;
+			objects[id] = scope;
+			both([&](InterestGrid &g)
+			     { return g.Track(id, scope); });
+		}
+		both([&](InterestGrid &g)
+		     { return g.SetAlwaysVisible(kObjects, true); });
+		std::vector<NetworkID> visible;
+		unsigned compared = 0;
+		for (unsigned step = 0; step < 900; ++step)
+		{
+			const NetworkID id = 1 + next() % kObjects;
+			const PeerGuid guid{1 + next() % kObservers};
+			const unsigned roll = next() % 100;
+			if (roll < 50 && objects.count(id))
+			{
+				auto &scope = objects[id];
+				scope.position = next() % 8 ? nudge(scope.position) : point();
+				both([&](InterestGrid &g)
+				     { return g.SetPosition(id, scope.position); });
+			}
+			else if (roll < 58)
+			{
+				const NetworkID parent = next() % 4 ? 1 + next() % kObjects : UNASSIGNED_NETWORK_ID;
+				both([&](InterestGrid &g)
+				     { return g.SetDependency(id, parent); });
+			}
+			else if (roll < 80 && radius.count(guid))
+			{
+				radius[guid] = next() % 5 ? nudge(radius[guid]) : point();
+				both([&](InterestGrid &g)
+				     { return g.SetObserverPosition(guid, radius[guid]); });
+			}
+			else if (roll < 85)
+			{
+				const PeerGuid holder = next() % 2 ? guid : UNASSIGNED_PEER_GUID;
+				both([&](InterestGrid &g)
+				     { InterestGridTestAccess::Require(g, id, holder); return true; });
+			}
+			else if (roll < 92)
+			{
+				if (objects.erase(id))
+				{
+					both([&](InterestGrid &g)
+					     { g.Remove(id); return true; });
+				}
+				else
+				{
+					SpatialScope scope{point()};
+					scope.category = static_cast<uint16_t>(id % 4);
+					objects[id] = scope;
+					both([&](InterestGrid &g)
+					     { return g.Track(id, scope); });
+				}
+			}
+			else if (radius.count(guid))
+			{
+				const SpatialPoint velocity{static_cast<float>(static_cast<int>(next() % 41) - 20), static_cast<float>(static_cast<int>(next() % 41) - 20)};
+				both([&](InterestGrid &g)
+				     { return g.SetObserverVelocity(guid, velocity); });
+			}
+			// Every observer is read on most steps, as a server tick reads them, and a few on others.
+			if (step % 4 == 3)
+				continue;
+			std::vector<PeerGuid> read = guids;
+			if (step % 4 == 2)
+				read.resize(1 + next() % read.size());
+			for (const auto observer : read)
+				serial.GetVisible(observer, visible);
+			InterestGridTestAccess::RefreshObservers(parallel, read, executor);
+			for (const auto observer : read)
+			{
+				const auto expected = InterestGridTestAccess::VisibleOf(serial, observer);
+				ASSERT_EQ(InterestGridTestAccess::VisibleOf(parallel, observer), expected) << "seed " << seed << " step " << step << " observer " << static_cast<uint64_t>(observer);
+				for (const auto object : expected)
+					ASSERT_EQ(parallel.GetUpdateInterval(observer, object), serial.GetUpdateInterval(observer, object));
+				++compared;
+			}
+		}
+		const auto a = serial.GetStatistics(), b = parallel.GetStatistics();
+		EXPECT_EQ(a.observersRebuilt, b.observersRebuilt);
+		EXPECT_EQ(a.observersDeferred, b.observersDeferred);
+		EXPECT_EQ(a.cellsVisited, b.cellsVisited);
+		EXPECT_EQ(a.candidatesInspected, b.candidatesInspected);
+		EXPECT_EQ(a.alwaysVisiblePulls, b.alwaysVisiblePulls);
+		EXPECT_EQ(a.categoryCapped, b.categoryCapped);
+		EXPECT_EQ(a.dependencyPulls, b.dependencyPulls);
+		EXPECT_GT(a.observersDeferred, 0u);
+		EXPECT_GT(a.categoryCapped, 0u);
+		EXPECT_GT(a.dependencyPulls, 0u);
+		EXPECT_GT(compared, 5000u);
+	}
+}
+
+// What an audience predicate throws inside a concurrent rebuild comes out of RefreshObservers, the first in guid order,
+// once every rebuild is done; the observer it was rebuilding keeps its previous set and is rebuilt at its next call. A
+// predicate that changes the grid there throws std::logic_error, as inside GetVisible.
+TEST(InterestGrid, RefreshObserversRethrowsWhatAnAudienceThrows)
+{
+	GridThreadExecutor executor;
+	InterestGrid grid;
+	ASSERT_TRUE(grid.Configure({{0, 0}, {400, 400}, 25}));
+	std::vector<PeerGuid> guids;
+	for (unsigned i = 0; i < 8; ++i)
+	{
+		guids.push_back(PeerGuid{i + 1});
+		ASSERT_TRUE(grid.SetObserverRadius(guids.back(), {200, 200}, 50, 60));
+	}
+	ASSERT_TRUE(grid.Track(7, {{210, 200}}));
+	InterestGridTestAccess::RefreshObservers(grid, guids, executor);
+	ASSERT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{3}), std::vector<NetworkID>{7});
+	ASSERT_TRUE(grid.Track(8, {{220, 200}}));
+	grid.SetAudience([](PeerGuid guid, NetworkID id)
+	                 {
+		if (static_cast<uint64_t>(guid) == 3 && id == 8)
+			throw std::runtime_error("audience");
+		return true; });
+	EXPECT_THROW(InterestGridTestAccess::RefreshObservers(grid, guids, executor), std::runtime_error);
+	EXPECT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{3}), std::vector<NetworkID>{7});
+	EXPECT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{4}), (std::vector<NetworkID>{7, 8}));
+	grid.SetAudience([&grid](PeerGuid, NetworkID id)
+	                 {
+		grid.Remove(id);
+		return true; });
+	EXPECT_THROW(InterestGridTestAccess::RefreshObservers(grid, guids, executor), std::logic_error);
+	EXPECT_TRUE(grid.Contains(7));
+	EXPECT_TRUE(grid.Contains(8));
+	grid.SetAudience({});
+	InterestGridTestAccess::RefreshObservers(grid, guids, executor);
+	EXPECT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{3}), (std::vector<NetworkID>{7, 8}));
 }

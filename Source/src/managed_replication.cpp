@@ -63,6 +63,67 @@ public:
 	std::map<NetworkID, unsigned> intervals;
 	// Keep recipient-specific change baselines once this observer has used scheduling.
 	void EnableSchedule() { independentStateCache = true; }
+	// A server connection constructs on the executor unless a removal is still waiting to be sent: its construction
+	// pass would then stop before its visible set is read, which BeginParallelConstruction cannot know beforehand.
+	bool ConstructsInParallel() override { return runtime.owner.GetRole() != ReplicationRole::Client && pendingRemovals.empty(); }
+	// Served whole on the executor when it keeps its own baselines, as a scheduled observer does, and the game does
+	// not supply the list: its callback runs on the thread running Update(), and without baselines of its own a
+	// connection would update the replica's shared ones.
+	bool SerializesOwnListInParallel() override
+	{
+		if (runtime.serializationList || runtime.owner.GetRole() == ReplicationRole::Client)
+			return false;
+		if (!independentStateCache && !runtime.interest.GetDistanceIntervals().empty())
+			EnableSchedule();
+		return independentStateCache;
+	}
+	// The batch Tick() would flush after Update(), flushed on the worker instead: nothing else sends on this
+	// connection in between.
+	void OnParallelSerializationDone() override { FlushBatch(); }
+	// What a construction pass changes outside this connection (the replica's observers, the delegation's declines):
+	// applied at once, or, while the connections construct on the executor, recorded and applied in connection order
+	// once it has returned (EndParallelConstruction).
+	enum class SharedChange
+	{
+		Observe,
+		Unobserve,
+		LeftScope
+	};
+	struct PendingChange
+	{
+		SharedChange what;
+		const Replica3 *replica;
+		NetworkID id;
+	};
+	std::vector<PendingChange> pendingChanges;
+	void Change(SharedChange what, const Replica3 *replica, NetworkID id)
+	{
+		if (runtime.parallelConstruction)
+			pendingChanges.push_back({what, replica, id});
+		else
+			Apply(what, replica, id);
+	}
+	void Apply(SharedChange what, const Replica3 *replica, NetworkID id)
+	{
+		switch (what)
+		{
+		case SharedChange::Observe:
+			runtime.Observe(*replica, *this);
+			break;
+		case SharedChange::Unobserve:
+			runtime.Unobserve(*replica, *this);
+			break;
+		case SharedChange::LeftScope:
+			runtime.delegation.LeftScope(id, ToPeerGuid(guid));
+			break;
+		}
+	}
+	void ApplyPendingChanges()
+	{
+		for (const auto &change : pendingChanges)
+			Apply(change.what, change.replica, change.id);
+		pendingChanges.clear();
+	}
 	bool QuerySerializationList(std::vector<Replica3 *> &out) override
 	{
 		// The grid's distance bands are applied through the schedule, as SetUpdateInterval is.
@@ -144,7 +205,14 @@ public:
 		batchLimit = std::min(runtime.owner.BatchPayloadLimit(systemAddress.systemIndex), MaxBatchBytes);
 		const auto observer = ToPeerGuid(guid);
 		std::vector<NetworkID> desired;
-		runtime.interest.GetVisible(observer, desired);
+		if (runtime.parallelConstruction)
+		{
+			// BeginParallelConstruction has refreshed every observer of the pass, as GetVisible would.
+			if (const auto *visible = runtime.interest.VisibleOf(observer))
+				desired = *visible;
+		}
+		else
+			runtime.interest.GetVisible(observer, desired);
 		for (const auto &[id, object] : runtime.untracked)
 			if (runtime.interest.Eligible(observer, id))
 				desired.push_back(id);
@@ -160,9 +228,9 @@ public:
 		for (auto *object : leave)
 		{
 			Forget(object->GetNetworkID());
-			runtime.Unobserve(*object, *this);
+			Change(SharedChange::Unobserve, object, object->GetNetworkID());
 			// Out of its visible set: a decline it made is forgotten.
-			runtime.delegation.LeftScope(object->GetNetworkID(), observer);
+			Change(SharedChange::LeftScope, object, object->GetNetworkID());
 		}
 		FlushRefusedStates();
 		FlushUnconfirmed();
@@ -211,7 +279,7 @@ public:
 			if (runtime.explicitScheduling && runtime.types.at(static_cast<ReplicaTypeId>(object->registeredType)).detection == ChangeDetection::Compare)
 				polled.insert(id);
 			// Update() constructs every entry on this connection as soon as this returns.
-			runtime.Observe(*object, *this);
+			Change(SharedChange::Observe, object, id);
 		}
 	}
 
@@ -221,9 +289,9 @@ public:
 		if (auto *replica = runtime.owner.FindReplica(id))
 		{
 			OnDereference(replica, &runtime);
-			runtime.Unobserve(*replica, *this);
+			Change(SharedChange::Unobserve, replica, id);
 		}
-		runtime.delegation.LeftScope(id, ToPeerGuid(guid));
+		Change(SharedChange::LeftScope, nullptr, id);
 		Forget(id);
 		--stats.constructed;
 		++stats.deferred;
@@ -738,6 +806,24 @@ bool ManagedReplication::Mark(Replica3 &object)
 		c->dirty.insert(id);
 	}
 	return true;
+}
+void ManagedReplication::BeginParallelConstruction(const std::vector<Connection_RM3 *> &connections, RM3SerializeExecutor &executor)
+{
+	// Each connection reads its visible set once in QueryReplicaList(): those GetVisible calls, rebuilds spread over the executor.
+	std::vector<PeerGuid> guids;
+	guids.reserve(connections.size());
+	for (auto *connection : connections)
+		guids.push_back(ToPeerGuid(connection->GetRakNetGUID()));
+	interest.RefreshObservers(guids, executor);
+	interest.SetConcurrent(true);
+	parallelConstruction = true;
+}
+void ManagedReplication::EndParallelConstruction(const std::vector<Connection_RM3 *> &connections)
+{
+	parallelConstruction = false;
+	interest.SetConcurrent(false);
+	for (auto *connection : connections)
+		static_cast<Connection *>(connection)->ApplyPendingChanges();
 }
 void ManagedReplication::Observe(const Replica3 &replica, Connection &connection)
 {

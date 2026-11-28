@@ -27,7 +27,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <deque>
+#include <exception>
 
 using namespace MafiaNet;
 
@@ -1193,6 +1195,11 @@ void ReplicaManager3::Update(void)
 		world = worldsList[index3];
 		worldId = world->worldId;
 
+		if (serializeExecutor != 0 && world->connectionList.size() > 1)
+		{
+			ConstructConnectionsParallel(world, worldId);
+			continue;
+		}
 		for (index = 0; index < world->connectionList.size(); index++)
 		{
 			ConnectionLockHolder connectionLock(LockConnection(world->connectionList[index]));
@@ -1499,8 +1506,88 @@ struct ParallelSerializeContext
 	ReplicaManager3 *replicaManager;
 	MafiaNet::Time time;
 	uint32_t pass;
+	// One slot per connection, for what its share threw: rethrown, the first in list order, once the executor returned.
+	std::vector<std::exception_ptr> *errors;
 };
+
+struct ParallelConstructContext
+{
+	std::vector<Connection_RM3 *> *connections;
+	ReplicaManager3 *replicaManager;
+	WorldId worldId;
+	std::vector<std::exception_ptr> *errors;
+};
+
+void RethrowFirst(const std::vector<std::exception_ptr> &errors)
+{
+	for (const auto &error : errors)
+		if (error)
+			std::rethrow_exception(error);
+}
+
+// Whether every replica of the world serializes once for all its connections (Replica3::BroadcastsIdentically()):
+// only then may connections that choose their own list be served on the executor.
+bool AllBroadcastIdentically(const std::vector<Replica3 *> &replicas)
+{
+	for (const Replica3 *replica : replicas)
+		if (!replica->broadcastsIdentically)
+			return false;
+	return true;
+}
 } // namespace
+
+void ReplicaManager3::ConstructConnectionsParallel(RM3World *world, WorldId worldId)
+{
+	if (++constructPass == 0)
+		constructPass = 1;
+	// 1. Connections that cannot construct on the executor do so now, on this thread, as without one; the others
+	// are set aside. Game callbacks run here and may drop connections, so the set is taken from the live list after.
+	for (unsigned int index = 0; index < world->connectionList.size(); index++)
+	{
+		Connection_RM3 *connection = world->connectionList[index];
+		ConnectionLockHolder connectionLock(LockConnection(connection));
+		if (connection->isValidated == false)
+			continue;
+		if (connection->ConstructsInParallel())
+		{
+			connection->parallelConstructPass = constructPass;
+			continue;
+		}
+		connection->AutoConstructByQuery(this, worldId);
+	}
+	parallelConstructions.clear();
+	for (unsigned int index = 0; index < world->connectionList.size(); index++)
+	{
+		if (world->connectionList[index]->parallelConstructPass == constructPass)
+			parallelConstructions.push_back(world->connectionList[index]);
+	}
+	if (parallelConstructions.empty())
+		return;
+
+	// 2. The others, each on the executor, between the hooks that prepare and settle what they share.
+	BeginParallelConstruction(parallelConstructions, *serializeExecutor);
+	std::vector<std::exception_ptr> errors(parallelConstructions.size());
+	ParallelConstructContext context{&parallelConstructions, this, worldId, &errors};
+	serializeExecutor->ParallelFor((unsigned int) parallelConstructions.size(), &ReplicaManager3::ConstructInParallel, &context);
+	EndParallelConstruction(parallelConstructions);
+	parallelConstructions.clear();
+	RethrowFirst(errors);
+}
+
+void ReplicaManager3::ConstructInParallel(void *context, unsigned int index)
+{
+	const ParallelConstructContext &pass = *static_cast<ParallelConstructContext *>(context);
+	Connection_RM3 *connection = (*pass.connections)[index];
+	ConnectionLockHolder connectionLock(pass.replicaManager->LockConnection(connection));
+	try
+	{
+		connection->AutoConstructByQuery(pass.replicaManager, pass.worldId);
+	}
+	catch (...)
+	{
+		(*pass.errors)[index] = std::current_exception();
+	}
+}
 
 void ReplicaManager3::SerializeConnections(RM3World *world, WorldId worldId, MafiaNet::Time time)
 {
@@ -1541,9 +1628,11 @@ void ReplicaManager3::SerializeConnectionsParallel(RM3World *world, WorldId worl
 	for (int i = 0; i < RM3_NUM_OUTPUT_BITSTREAM_CHANNELS; i++)
 		sp.pro[i] = defaultSendParameters;
 
-	// 1. Connections that choose their own list are served now, on this thread, as without an executor.
+	// 1. Connections that choose their own list are served now, on this thread, as without an executor, except
+	// those that can be served whole on the executor, which are set aside for step 1b.
 	// Game callbacks run throughout steps 1 to 3 and may drop connections, so nothing here holds one
 	// across them: every loop reads the live list by index.
+	const bool ownListsInParallel = AllBroadcastIdentically(world->userReplicaList);
 	std::vector<Replica3 *> replicasToSerialize;
 	uint32_t generation = membershipGeneration;
 	for (unsigned int index = 0; index < world->connectionList.size(); index++)
@@ -1555,6 +1644,12 @@ void ReplicaManager3::SerializeConnectionsParallel(RM3World *world, WorldId worl
 		connection->listQueriedPass = serializePass;
 		replicasToSerialize.clear();
 		connection->ownSerializationListPass = 0;
+		if (ownListsInParallel && connection->SerializesOwnListInParallel())
+		{
+			connection->ownSerializationListPass = serializePass;
+			connection->parallelListPass = serializePass;
+			continue;
+		}
 		if (connection->QuerySerializationList(replicasToSerialize))
 		{
 			connection->ownSerializationListPass = serializePass;
@@ -1566,6 +1661,28 @@ void ReplicaManager3::SerializeConnectionsParallel(RM3World *world, WorldId worl
 			generation = membershipGeneration;
 			index = (unsigned int) -1;
 		}
+	}
+
+	// 1b. The connections set aside, each served whole on the executor, after every callback of step 1. Their
+	// broadcasts are prepared by the first worker to reach them, so a replica no connection reaches (all of them
+	// over budget, say) is not serialized this pass, as on one thread.
+	parallelConnections.clear();
+	for (unsigned int index = 0; index < world->connectionList.size(); index++)
+	{
+		if (world->connectionList[index]->parallelListPass == serializePass)
+			parallelConnections.push_back(world->connectionList[index]);
+	}
+	if (!parallelConnections.empty())
+	{
+		if (ownLists.size() < parallelConnections.size())
+			ownLists.resize(parallelConnections.size());
+		std::vector<std::exception_ptr> errors(parallelConnections.size());
+		ParallelSerializeContext context{&parallelConnections, GetRakPeerInterface(), worldId, this, time, serializePass, &errors};
+		lazyBroadcasts = true;
+		serializeExecutor->ParallelFor((unsigned int) parallelConnections.size(), &ReplicaManager3::ServeOwnListInParallel, &context);
+		lazyBroadcasts = false;
+		parallelConnections.clear();
+		RethrowFirst(errors);
 	}
 
 	// 2. A broadcast is serialized only once some connection holding it asks for it this pass, as on one
@@ -1635,6 +1752,7 @@ void ReplicaManager3::SerializeConnectionsParallel(RM3World *world, WorldId worl
 	context.replicaManager = this;
 	context.time = time;
 	context.pass = serializePass;
+	context.errors = nullptr;
 	serializeExecutor->ParallelFor((unsigned int) parallelConnections.size(), &ReplicaManager3::ServePreparedBroadcasts, &context);
 	parallelConnections.clear();
 
@@ -1678,6 +1796,50 @@ void ReplicaManager3::ServePreparedBroadcasts(void *context, unsigned int index)
 	connection->restSummaryPass = pass.pass;
 	connection->restSummaryWorld = pass.worldId;
 	connection->restSummaryRevision = connection->serializationListRevision;
+}
+
+void ReplicaManager3::ServeOwnListInParallel(void *context, unsigned int index)
+{
+	const ParallelSerializeContext &pass = *static_cast<ParallelSerializeContext *>(context);
+	Connection_RM3 *connection = (*pass.connections)[index];
+	ReplicaManager3 *manager = pass.replicaManager;
+	ConnectionLockHolder connectionLock(manager->LockConnection(connection));
+	std::vector<Replica3 *> &replicas = manager->ownLists[index];
+	replicas.clear();
+	SerializeParameters sp;
+	sp.curTime = pass.time;
+	sp.messageTimestamp = 0;
+	sp.bitsWrittenSoFar = 0;
+	for (int i = 0; i < RM3_NUM_OUTPUT_BITSTREAM_CHANNELS; i++)
+		sp.pro[i] = manager->defaultSendParameters;
+	try
+	{
+		if (connection->QuerySerializationList(replicas))
+			ServeOwnSerializeList(connection, connection->constructedReplicaList, replicas, sp, pass.rakPeer, pass.worldId, manager, pass.time);
+		else
+			ServeSerializeList(connection, connection->queryToSerializeReplicaList, sp, pass.rakPeer, pass.worldId, manager, pass.time, pass.pass, ServeShare::All);
+		connection->OnParallelSerializationDone();
+	}
+	catch (...)
+	{
+		(*pass.errors)[index] = std::current_exception();
+	}
+}
+
+void ReplicaManager3::PrepareBroadcastOnce(Replica3 &replica, MafiaNet::Time time)
+{
+	if (replica.readyPass.load(std::memory_order_acquire) == serializePass)
+		return;
+	const auto address = reinterpret_cast<std::uintptr_t>(&replica);
+	std::lock_guard<std::mutex> prepareLock(broadcastLocks[((address >> 4) ^ (address >> 12)) % broadcastLocks.size()]);
+	if (replica.readyPass.load(std::memory_order_relaxed) == serializePass)
+		return;
+	if (replica.preparedPass != serializePass)
+		PrepareBroadcast(&replica, time);
+	// Workers encode the bodies per connection; the shared cache is only ever filled on the thread running Update().
+	if (replica.prepared == Replica3::PB_SEND && replica.firstBroadcastBody == UINT32_MAX)
+		replica.firstBroadcastBody = UINT32_MAX - 1;
+	replica.readyPass.store(serializePass, std::memory_order_release);
 }
 
 bool Replica3::CheckStateSize(const SerializeParameters &parameters)
@@ -1984,7 +2146,9 @@ SendSerializeIfChangedResult Connection_RM3::SendSerializeIfChanged(LastSerializ
 	// to it first, and every connection after is handed what that produced -- or nothing at all.
 	if (replica->broadcastsIdentically && replicaManager->inSerializePass)
 	{
-		if (replica->preparedPass != replicaManager->serializePass)
+		if (replicaManager->lazyBroadcasts)
+			replicaManager->PrepareBroadcastOnce(*replica, curTime);
+		else if (replica->preparedPass != replicaManager->serializePass)
 		{
 			replicaManager->PrepareBroadcast(replica, curTime);
 			if (gone())

@@ -287,7 +287,9 @@ public:
 	/// \brief Serve connections on several threads during the serialize pass.
 	/// \details Each connection's share of the pass is independent once every replica that broadcasts identically (Replica3::BroadcastsIdentically()) has been serialized, which Update() does first, on the calling thread. The connections are then handed to \a executor, and only the replicas that broadcast identically are served there: everything else is served afterwards on the calling thread, as without an executor.
 	/// While the executor runs, Connection_RM3::SendSerializeIfChanged() and Connection_RM3::SendSerialize() (overrides included), and Replica3::QuerySerialization() and Replica3::OnSerializeTransmission() of those replicas, are called from its threads, several at once for different connections. None of them may call into this ReplicaManager3 (Reference(), Dereference(), PushConnection(), PopConnection(), BroadcastDestruction(), Update() ...) or touch another connection. The bitstreams, indicesToSend and sendParameters handed to SendSerialize() are shared by every connection receiving that replica: read them without changing them (take the bytes with GetData(); Read() from a stream or Write(&stream) moves its read offset). RakPeerInterface::Send() is thread-safe.
-	/// Within one connection, its broadcasts are then sent ahead of its other replicas, and SerializeParameters::bitsWrittenSoFar starts again from 0 for those others. Connections that choose their own list (Connection_RM3::QuerySerializationList()) are served whole on the calling thread.
+	/// Within one connection, its broadcasts are then sent ahead of its other replicas, and SerializeParameters::bitsWrittenSoFar starts again from 0 for those others. Connections that choose their own list (Connection_RM3::QuerySerializationList()) are served whole on the calling thread,
+	/// except those of the built-in replication service (ReplicationManager), which are served whole on the executor while every replica of the world broadcasts identically: each one's list, ranking, budget and state, in the same order as on one thread. Their replicas are then serialized (Replica3::Serialize()) by the first worker to reach them, once per pass, several replicas at once, and their QuerySerialization() and OnSerializeTransmission() run there too; the same rules apply to all of them.
+	/// That service also runs each connection's construction pass (AutoConstructByQuery(): its visible set, QueryConstruction(), QueryDestruction(), SerializeConstruction() and SerializeConstructionExisting()) on the executor, and the interest grid rebuilds the visible sets on it first, calling its audience predicate there. The bytes each connection is sent, their order and the statistics are those one thread would produce.
 	/// \param[in] executor Not owned. 0, the default, serves every connection on the calling thread.
 	void SetSerializeExecutor(RM3SerializeExecutor *executor);
 
@@ -441,6 +443,14 @@ protected:
 
 	bool HoldsConnectionLock() const;
 	virtual void OnFinalDereference(Replica3 &) {}
+	/// \internal Around the construction pass of the connections whose Connection_RM3::ConstructsInParallel() is true, which runs on the executor: called before it on the thread
+	/// running Update(), with those connections in list order, and after it, once the executor has returned.
+	virtual void BeginParallelConstruction(const std::vector<Connection_RM3 *> &connections, RM3SerializeExecutor &executor)
+	{
+		(void) connections;
+		(void) executor;
+	}
+	virtual void EndParallelConstruction(const std::vector<Connection_RM3 *> &connections) { (void) connections; }
 
 
 	MafiaNet::Connection_RM3 *PopConnection(unsigned int index, WorldId worldId);
@@ -505,6 +515,20 @@ private:
 	void CacheBroadcastBodies(Replica3 &replica);
 	// One connection's prepared broadcasts, from serializeExecutor's threads.
 	static void ServePreparedBroadcasts(void *context, unsigned int index);
+	// The construction pass with the connections that ConstructsInParallel() run across serializeExecutor.
+	void ConstructConnectionsParallel(RM3World *world, WorldId worldId);
+	static void ConstructInParallel(void *context, unsigned int index);
+	// One connection's own list (Connection_RM3::SerializesOwnListInParallel()), whole, from serializeExecutor's threads.
+	static void ServeOwnListInParallel(void *context, unsigned int index);
+	// While workers serve own lists, each broadcast is prepared by the first one to reach it (PrepareBroadcastOnce),
+	// under one of broadcastLocks, and encoded per connection: nothing appends to the shared bodies meanwhile.
+	bool lazyBroadcasts = false;
+	void PrepareBroadcastOnce(Replica3 &replica, MafiaNet::Time time);
+	std::array<std::mutex, 64> broadcastLocks;
+	std::vector<Connection_RM3 *> parallelConstructions;
+	std::vector<std::vector<Replica3 *>> ownLists;
+	// Counts Update() calls that construct with an executor, so a connection can tell it was set aside for this one.
+	uint32_t constructPass = 0;
 
 	RM3SerializeExecutor *serializeExecutor;
 	uint32_t membershipGeneration;
@@ -751,6 +775,10 @@ public:
 	// it was served, so a pass picking up again after a game callback changed the lists does neither twice.
 	uint32_t listQueriedPass;
 	uint32_t servedPass;
+	// Internal - the construction pass (ReplicaManager3::constructPass) and serialize pass in which this connection
+	// was set aside for the executor.
+	uint32_t parallelConstructPass = 0;
+	uint32_t parallelListPass = 0;
 
 	/// \internal Whether \a lsr is still one of this connection's records. Compares pointers only, so it is safe
 	/// to ask about a record a game callback may have freed.
@@ -765,6 +793,14 @@ protected:
 	uint64_t clientToken = 0, serverToken = 0, outgoingSnapshotContext = 0;
 	virtual void ConstructionFailed(NetworkID) {}
 	virtual void RecordScopeMessage(unsigned int, bool, bool) {}
+	/// \internal With an executor (ReplicaManager3::SetSerializeExecutor()), whether AutoConstructByQuery() for this connection may run on its threads, several connections at
+	/// once. Asked on the thread running Update(), with the connection locked. The connection's construction pass must then touch nothing shared but what it only reads.
+	virtual bool ConstructsInParallel() { return false; }
+	/// \internal With an executor, whether this connection's whole share of the serialize pass (QuerySerializationList(), then the replicas it lists) may run on its threads,
+	/// several connections at once. Asked on the thread running Update(); QuerySerializationList() must then return true and call nothing that is not safe there.
+	virtual bool SerializesOwnListInParallel() { return false; }
+	/// \internal Called on the executor's thread after a share that SerializesOwnListInParallel() handed it.
+	virtual void OnParallelSerializationDone() {}
 	virtual void TransmitState(Replica3 &object, BitStream &out, PRO pro, RakPeerInterface &peer);
 	uint64_t nextVisit = 0, nextState = 0;
 	std::map<NetworkID, uint64_t> outgoingVisits;
@@ -1348,6 +1384,8 @@ public:
 	// The pass in which an executor's workers serve this replica, set only before they start.
 	uint32_t parallelPass;
 	uint32_t neededPass;
+	// The pass whose broadcast PrepareBroadcastOnce() has finished for workers: everything above is then published.
+	std::atomic<uint32_t> readyPass{0};
 	PreparedBroadcast prepared;
 	/// \internal Index into the current world pass's shared channel bodies.
 	uint32_t firstBroadcastBody = UINT32_MAX;

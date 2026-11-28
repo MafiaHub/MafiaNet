@@ -10,6 +10,7 @@
 
 namespace MafiaNet
 {
+class RM3SerializeExecutor;
 struct SpatialPoint
 {
 	float x = 0, y = 0;
@@ -110,7 +111,8 @@ public:
 	bool SetDependency(NetworkID child, NetworkID parent);
 	/// The parent of a child, or UNASSIGNED_NETWORK_ID.
 	NetworkID GetDependency(NetworkID child) const;
-	/// A read-only predicate. Mutating or reevaluating this grid inside it throws std::logic_error.
+	/// A read-only predicate. Mutating or reevaluating this grid inside it throws std::logic_error. With ReplicationManager::SetSerializeExecutor(), the server's Tick() calls it
+	/// from the executor's threads, several at once for different observers: it must then be safe to call concurrently and read only state nothing changes during the Tick.
 	void SetAudience(std::function<bool(PeerGuid, NetworkID)> eligible);
 	void InvalidateObserver(PeerGuid guid);
 	void RemoveObserver(PeerGuid guid);
@@ -132,6 +134,13 @@ private:
 	void SetTrackingListener(std::function<void(NetworkID, bool)> listener);
 	/// The observer's intervals above 1 from its last rebuild, or null for an unknown observer; valid until the grid next changes.
 	const std::unordered_map<NetworkID, unsigned> *UpdateIntervalsOf(PeerGuid guid) const;
+	/// Does, for each of guids (distinct) in order, what GetVisible() does before it copies the visible set out (the call counted, the observer rebuilt if it is due), with the
+	/// rebuilds spread over executor's threads. Each observer ends exactly as one GetVisible() each would leave it, and so do the statistics.
+	void RefreshObservers(const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor);
+	/// The observer's visible set as of its last rebuild (GetVisible() without the refresh), or null for an unknown observer; valid until the grid next changes.
+	const std::vector<NetworkID> *VisibleOf(PeerGuid guid) const;
+	/// While set, the grid is only read, from several threads at once (const members and VisibleOf): the audience predicate is then guarded per thread.
+	void SetConcurrent(bool concurrent);
 	class Impl;
 	std::unique_ptr<Impl> impl;
 };

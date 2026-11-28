@@ -6,6 +6,19 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* ``SetSerializeExecutor()`` now spreads the built-in replication service's server ``Tick()`` over the executor.
+  The interest grid rebuilds the visible sets there. Each connection's construction pass and its whole state pass
+  (ranking, distance bands, state budget, batching and sending) then run on the executor's threads, several
+  connections at once. Before, every connection with a schedule was served on the calling thread. Each replica that
+  broadcasts identically is serialized once per pass, by the first worker to reach it. What connections share (a
+  replica's observers, delegation declines) is applied on the calling thread in connection order. Every client gets
+  the same messages in the same order, and the grid and replication statistics match those of one thread. Audience
+  predicates, ``QueryConstruction()``, ``QueryDestruction()``, ``SerializeConstruction()``, ``Serialize()``,
+  ``QuerySerialization()`` and ``OnSerializeTransmission()`` then run on executor threads, several at once: they must
+  only read game state and must not call into the manager or the grid. State passes stay on the calling thread with
+  ``SetSerializationList()``, for connections without a schedule, and while any referenced replica does not
+  broadcast identically. Without an executor nothing changes. In the 1,500-player crowd benchmark (production
+  settings, explicit dirty marks) a server tick takes 8.7 ms on one thread, 2.9 ms with four and 2.5 ms with eight.
 * ``InterestGrid::SetDistanceIntervals()`` scales how often visible objects are considered for state with their
   distance, in bands of the observer's enter radius (``{{0.5f, 2}, {0.8f, 3}}``: from half the radius every 2nd pass,
   from 0.8 every 3rd). Required and always-visible objects stay at 1 and dependency children follow their parent.
