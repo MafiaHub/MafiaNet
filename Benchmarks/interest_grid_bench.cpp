@@ -4,8 +4,12 @@
 #include "mafianet/snapshot_replica.h"
 #include "SimulatedNetwork.h"
 #include <benchmark/benchmark.h>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 using namespace MafiaNet;
@@ -294,7 +298,114 @@ struct CrowdTickOptions
 	bool bands = false;
 	// SetObserverStateBudget(observer, budget) on every observer when above 0, which turns the scheduler on.
 	uint32_t budget = 0;
+	// ChangeDetection::Explicit with replaceable snapshots on both ends, and MarkDirty() on every changed replica.
+	bool explicitDirty = false;
+	// Threads of the SetSerializeExecutor() pool, the calling thread included; 0 sets no executor.
+	unsigned threads = 0;
 };
+
+// A persistent pool for SetSerializeExecutor(): threads - 1 workers plus the calling thread take indices from a shared
+// counter, as an application's job system would. One thread runs every index inline.
+class PoolExecutor final : public RM3SerializeExecutor
+{
+public:
+	explicit PoolExecutor(unsigned threads)
+	{
+		try
+		{
+			for (unsigned i = 1; i < threads; ++i)
+				workers.emplace_back([this]
+				                     { Work(); });
+		}
+		catch (...)
+		{
+			Stop();
+			throw;
+		}
+	}
+	~PoolExecutor() override { Stop(); }
+	PoolExecutor(const PoolExecutor &) = delete;
+	PoolExecutor &operator=(const PoolExecutor &) = delete;
+	void ParallelFor(unsigned int count, void (*fn)(void *context, unsigned int index), void *context) override
+	{
+		if (workers.empty() || count < 2)
+		{
+			for (unsigned int i = 0; i < count; ++i)
+				fn(context, i);
+			return;
+		}
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			job = {fn, context, count};
+			next = 0;
+			busy = static_cast<unsigned>(workers.size());
+			++generation;
+		}
+		wake.notify_all();
+		Run();
+		std::unique_lock<std::mutex> lock(mutex);
+		done.wait(lock, [this]
+		          { return busy == 0; });
+	}
+
+private:
+	// Stops and joins the workers started so far.
+	void Stop()
+	{
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			stopping = true;
+		}
+		wake.notify_all();
+		for (auto &worker : workers)
+			worker.join();
+		workers.clear();
+	}
+	struct Job
+	{
+		void (*fn)(void *, unsigned int) = nullptr;
+		void *context = nullptr;
+		unsigned int count = 0;
+	};
+	void Run()
+	{
+		for (unsigned int i = next++; i < job.count; i = next++)
+			job.fn(job.context, i);
+	}
+	void Work()
+	{
+		uint64_t seen = 0;
+		for (;;)
+		{
+			{
+				std::unique_lock<std::mutex> lock(mutex);
+				wake.wait(lock, [&]
+				          { return stopping || generation != seen; });
+				if (stopping)
+					return;
+				seen = generation;
+			}
+			Run();
+			std::lock_guard<std::mutex> lock(mutex);
+			if (--busy == 0)
+				done.notify_one();
+		}
+	}
+	std::vector<std::thread> workers;
+	std::mutex mutex;
+	std::condition_variable wake, done;
+	Job job;
+	std::atomic<unsigned int> next{0};
+	unsigned busy = 0;
+	uint64_t generation = 0;
+	bool stopping = false;
+};
+
+bool RegisterCrowd(ReplicationManager &replication, ReplicationRole role, bool explicitDirty)
+{
+	return replication.SetRole(role) && replication.RegisterReplica<CrowdReplica>(kCrowdType, 1) &&
+	       (!explicitDirty || replication.SetSnapshotPolicy(kCrowdType, ChangeDetection::Explicit, SnapshotDelivery::Replaceable));
+}
 
 // The crowd behind a server Tick on the simulated network, one Active client per player, each observing at its
 // avatar. Ticks are 33 ms of virtual time apart; the network steps between ticks, untimed.
@@ -305,7 +416,7 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 	SimulatedNetwork net;
 	RakPeer *server = net.AddPeer(players, players);
 	auto &host = server->GetReplication();
-	if (!host.SetRole(ReplicationRole::Server) || !host.RegisterReplica<CrowdReplica>(kCrowdType, 1))
+	if (!RegisterCrowd(host, ReplicationRole::Server, options.explicitDirty))
 	{
 		state.SkipWithError("server setup failed");
 		return;
@@ -318,7 +429,7 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 		for (unsigned i = first; i < first + kBatch && i < players; ++i)
 		{
 			RakPeer *client = net.AddPeer(1);
-			if (!client->GetReplication().SetRole(ReplicationRole::Client) || !client->GetReplication().RegisterReplica<CrowdReplica>(kCrowdType, 1) || net.StartConnect(client, server) != CONNECTION_ATTEMPT_STARTED)
+			if (!RegisterCrowd(client->GetReplication(), ReplicationRole::Client, options.explicitDirty) || net.StartConnect(client, server) != CONNECTION_ATTEMPT_STARTED)
 			{
 				state.SkipWithError("client setup failed");
 				return;
@@ -375,13 +486,19 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 			}
 		}
 	}
+	std::unique_ptr<PoolExecutor> executor;
+	if (options.threads)
+	{
+		executor = std::make_unique<PoolExecutor>(options.threads);
+		host.SetSerializeExecutor(executor.get());
+	}
 	net.Step(3000);
 	host.SetTickMode(ReplicationTickMode::Manual);
 	const auto gridBefore = grid.GetStatistics();
 	const auto hostBefore = host.GetStatistics();
 	const auto receivedBefore = crowdStatesReceived;
 	uint64_t notDue = 0, budgetDeferred = 0;
-	std::chrono::steady_clock::duration moving{};
+	std::chrono::steady_clock::duration moving{}, ticking{};
 	for (auto _ : state)
 	{
 		crowd.Step();
@@ -395,9 +512,15 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 		if (options.changing)
 		{
 			for (auto &replica : replicas)
+			{
 				++replica->state.value;
+				if (options.explicitDirty)
+					host.MarkDirty(*replica);
+			}
 		}
+		const auto tickStart = std::chrono::steady_clock::now();
 		host.Tick();
+		ticking += std::chrono::steady_clock::now() - tickStart;
 		state.PauseTiming();
 		const auto pass = host.GetStatistics();
 		notDue += pass.notDueState;
@@ -415,8 +538,10 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 	state.counters["notDue/tick"] = static_cast<double>(notDue) / ticks;
 	state.counters["deferredState/tick"] = static_cast<double>(budgetDeferred) / ticks;
 	state.counters["movesUs/tick"] = std::chrono::duration<double, std::micro>(moving).count() / ticks;
+	state.counters["tickUs/tick"] = std::chrono::duration<double, std::micro>(ticking).count() / ticks;
 	for (auto &replica : replicas)
 		host.Dereference(replica.get());
+	host.SetSerializeExecutor(nullptr);
 }
 
 // 800 players on the 4,000 x 4,000 world, state unchanged. The arg picks how replicas enter the grid: 0
@@ -447,4 +572,23 @@ void InterestGridCrowdServerTickChanging(benchmark::State &state)
 	RunCrowdServerTick(state, options);
 }
 BENCHMARK(InterestGridCrowdServerTickChanging)->ArgNames({"players", "dense", "mode"})->ArgsProduct({{800, 1500}, {0}, {0, 1, 2, 3, 4}})->ArgsProduct({{300}, {1}, {0, 1, 2, 3, 4}})->Unit(benchmark::kMicrosecond)->Iterations(200);
+
+// The production configuration (state budget 1,100, SetObserverRefresh(4, 0.5), bands {{0.5, 2}, {0.8, 3}}, every
+// replica changing) served through a SetSerializeExecutor() pool of 1, 2, 4 or 8 threads. players 800 or 1,500 on the
+// 4,000 x 4,000 world (dense 0), or 300 on the 400 x 400 square (dense 1); explicit 1 uses ChangeDetection::Explicit
+// and MarkDirty() on every replica each tick, as a game that knows what changed does.
+void InterestGridCrowdServerTickParallel(benchmark::State &state)
+{
+	CrowdTickOptions options;
+	options.players = static_cast<unsigned>(state.range(0));
+	options.world = state.range(1) ? 400.0f : kCrowdWorld;
+	options.changing = true;
+	options.budget = 1100;
+	options.refresh = true;
+	options.bands = true;
+	options.explicitDirty = state.range(2) != 0;
+	options.threads = static_cast<unsigned>(state.range(3));
+	RunCrowdServerTick(state, options);
+}
+BENCHMARK(InterestGridCrowdServerTickParallel)->ArgNames({"players", "dense", "explicit", "threads"})->ArgsProduct({{800, 1500}, {0}, {0, 1}, {1, 2, 4, 8}})->ArgsProduct({{300}, {1}, {0, 1}, {1, 2, 4, 8}})->Unit(benchmark::kMicrosecond)->Iterations(200)->UseRealTime();
 }

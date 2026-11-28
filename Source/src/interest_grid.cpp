@@ -1,16 +1,25 @@
 // Copyright (c) 2026, MafiaHub. MIT license.
 #include "mafianet/interest_grid.h"
 #include "mafianet/point_grid_sectorizer.h"
+#include "mafianet/replica_manager3.h"
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <map>
 #include <set>
 #include <tuple>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace MafiaNet
 {
+namespace
+{
+// The grid whose audience predicate this thread is running while the grid is read concurrently (see
+// InterestGrid::SetConcurrent): those calls cannot share the grid's own flag.
+thread_local const void *concurrentAudience = nullptr;
+} // namespace
 class InterestGrid::Impl
 {
 public:
@@ -74,10 +83,16 @@ public:
 	struct CategoryLimit
 	{
 		unsigned limit = 0;
-		// Objects of the category counted by the rebuild in progress.
-		unsigned used = 0;
+		// Where a rebuild counts the category's objects: its index into Scratch::categoryUsed.
+		unsigned slot = 0;
 	};
 	std::map<uint16_t, CategoryLimit> categoryLimits;
+	void NumberCategoryLimits()
+	{
+		unsigned slot = 0;
+		for (auto &entry : categoryLimits)
+			entry.second.slot = slot++;
+	}
 	float lookaheadSeconds = 0;
 	ObserverRefresh refresh;
 	std::vector<DistanceInterval> bands;
@@ -111,17 +126,33 @@ public:
 		bool Counted() const { return key >= kCounted / 2; }
 		bool operator<(const Ranked &other) const { return std::tie(key, distance, id) < std::tie(other.key, other.distance, other.id); }
 	};
-	// Scratch buffers reused by every rebuild (a rebuild cannot nest: the audience predicate must not reevaluate the grid).
-	std::vector<Ranked> ranked;
-	std::vector<void *> hits;
-	// The membership a rebuild is building, published into the observer only once it is complete.
-	std::set<NetworkID> stagedVisible;
-	std::vector<NetworkID> stagedOrdered;
-	std::unordered_map<NetworkID, unsigned> stagedIntervals;
+	// Buffers reused by every rebuild (a rebuild cannot nest: the audience predicate must not reevaluate the grid).
+	// The calling thread's rebuilds use serial; RefreshObservers gives each chunk of observers it rebuilds on an
+	// executor its own.
+	struct Scratch
+	{
+		std::vector<Ranked> ranked;
+		std::vector<void *> hits;
+		// The membership a rebuild is building, published into the observer only once it is complete.
+		std::set<NetworkID> stagedVisible;
+		std::vector<NetworkID> stagedOrdered;
+		std::unordered_map<NetworkID, unsigned> stagedIntervals;
+		// Objects of each limited category counted so far, by CategoryLimit::slot.
+		std::vector<unsigned> categoryUsed;
+		// The records a concurrent rebuild has considered: Record::considered is shared by every observer.
+		std::unordered_set<const Record *> considered;
+		// What the chunk's rebuilds add to the grid's statistics, and the first exception one of them threw.
+		InterestStatistics stats;
+		std::exception_ptr error;
+	};
+	Scratch serial;
+	std::vector<std::unique_ptr<Scratch>> chunks;
+	// While set, the grid is read from several threads at once (see InterestGrid::SetConcurrent): nothing changes it.
+	bool concurrent = false;
 	mutable bool queryingAudience = false;
 	void CheckWritable() const
 	{
-		if (queryingAudience)
+		if (queryingAudience || concurrentAudience == this)
 			throw std::logic_error("InterestGrid audience predicates must not modify or reevaluate the grid");
 	}
 	bool AudienceAllows(PeerGuid guid, NetworkID id) const
@@ -129,6 +160,16 @@ public:
 		if (!audience)
 			return true;
 		CheckWritable();
+		if (concurrent)
+		{
+			struct ConcurrentScope
+			{
+				const void *previous;
+				~ConcurrentScope() { concurrentAudience = previous; }
+			} scope{concurrentAudience};
+			concurrentAudience = this;
+			return audience(guid, id);
+		}
 		queryingAudience = true;
 		struct Scope
 		{
@@ -502,22 +543,96 @@ public:
 	// GetVisible's rebuild decision: a dirty observer is rebuilt; a stale one only on its slot, once every
 	// maxStaleEvaluations calls, so it is never more than maxStaleEvaluations - 1 calls behind its own moves. The slot
 	// follows the call count, not the last rebuild, so observers rebuilt together by some change keep their spread.
-	void Refresh(PeerGuid guid, Observer &observer)
+	// Counts the call and returns whether it rebuilds the observer.
+	bool Due(PeerGuid guid, Observer &observer)
 	{
 		++observer.calls;
 		if (!observer.dirty)
 		{
 			if (!observer.stale)
 			{
-				return;
+				return false;
 			}
 			if (refresh.maxStaleEvaluations > 1 && (observer.calls + RefreshOffset(guid)) % refresh.maxStaleEvaluations != 0)
 			{
 				++stats.observersDeferred;
-				return;
+				return false;
 			}
 		}
-		Evaluate(guid, observer);
+		return true;
+	}
+	void Refresh(PeerGuid guid, Observer &observer)
+	{
+		if (Due(guid, observer))
+			Evaluate(guid, observer, serial, stats);
+	}
+	// Does for each of guids what GetVisible does before it copies the visible set out, with the rebuilds spread over
+	// executor: the same calls counted, the same observers rebuilt, from the same state, as one GetVisible each in
+	// that order would. guids are distinct. An exception a rebuild threw is rethrown, the first in guids order (chunks
+	// are consecutive runs of it), once every chunk is done.
+	void RefreshObservers(const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor)
+	{
+		std::vector<std::pair<PeerGuid, Observer *>> due;
+		for (const auto guid : guids)
+		{
+			auto it = observers.find(guid);
+			if (it != observers.end() && Due(guid, it->second))
+				due.emplace_back(guid, &it->second);
+		}
+		if (due.size() < 2)
+		{
+			for (const auto &[guid, observer] : due)
+				Evaluate(guid, *observer, serial, stats);
+			return;
+		}
+		// Enough chunks for an executor to balance; each keeps its scratch between calls.
+		constexpr size_t kMaxChunks = 64;
+		const size_t count = (std::min)(due.size(), kMaxChunks);
+		while (chunks.size() < count)
+			chunks.push_back(std::make_unique<Scratch>());
+		struct Pass
+		{
+			Impl &grid;
+			std::vector<std::pair<PeerGuid, Observer *>> &due;
+			size_t count;
+		} pass{*this, due, count};
+		concurrent = true;
+		executor.ParallelFor(static_cast<unsigned int>(count), [](void *context, unsigned int index)
+		                     {
+			auto &p = *static_cast<Pass *>(context);
+			auto &scratch = *p.grid.chunks[index];
+			scratch.stats = {};
+			scratch.error = nullptr;
+			const size_t first = p.due.size() * index / p.count, last = p.due.size() * (index + 1) / p.count;
+			for (size_t i = first; i < last; ++i)
+			{
+				try
+				{
+					p.grid.Evaluate(p.due[i].first, *p.due[i].second, scratch, scratch.stats);
+				}
+				catch (...)
+				{
+					if (!scratch.error)
+						scratch.error = std::current_exception();
+				}
+			} }, &pass);
+		concurrent = false;
+		std::exception_ptr error;
+		for (size_t i = 0; i < count; ++i)
+		{
+			auto &scratch = *chunks[i];
+			stats.observersRebuilt += scratch.stats.observersRebuilt;
+			stats.cellsVisited += scratch.stats.cellsVisited;
+			stats.candidatesInspected += scratch.stats.candidatesInspected;
+			stats.alwaysVisiblePulls += scratch.stats.alwaysVisiblePulls;
+			stats.categoryCapped += scratch.stats.categoryCapped;
+			stats.dependencyPulls += scratch.stats.dependencyPulls;
+			if (scratch.error && !error)
+				error = scratch.error;
+			scratch.error = nullptr;
+		}
+		if (error)
+			std::rethrow_exception(error);
 	}
 	// Subscribes an observer to exactly next and dirties it; forgets any radius rectangles.
 	void Subscribe(PeerGuid guid, Observer &observer, std::set<int> next)
@@ -548,19 +663,31 @@ public:
 	// Gathers a rebuild's candidates into ranked. kPlain is the path without ranged objects, entity-range categories, always-visible objects or a look-ahead
 	// focus: every candidate is reached once (a required record is skipped in the cells), so no stamp, one focus and the observer radius alone.
 	template <bool kPlain>
-	void Collect(PeerGuid guid, Observer &observer, const Foci &foci, [[maybe_unused]] uint64_t stamp)
+	void Collect(PeerGuid guid, Observer &observer, const Foci &foci, [[maybe_unused]] uint64_t stamp, Scratch &scratch, InterestStatistics &counters)
 	{
+		auto &ranked = scratch.ranked;
+		auto &hits = scratch.hits;
 		auto consider = [&](Record &record, bool uncounted)
 		{
 			if constexpr (!kPlain)
 			{
-				if (record.considered == stamp)
+				if (concurrent)
 				{
-					return;
+					if (!scratch.considered.insert(&record).second)
+					{
+						return;
+					}
 				}
-				record.considered = stamp;
+				else
+				{
+					if (record.considered == stamp)
+					{
+						return;
+					}
+					record.considered = stamp;
+				}
 			}
-			++stats.candidatesInspected;
+			++counters.candidatesInspected;
 			if (!Eligible(guid, observer, record))
 				return;
 			double d = 0;
@@ -587,12 +714,12 @@ public:
 			consider(objects.at(id), true);
 		for (auto id : alwaysVisible)
 		{
-			++stats.alwaysVisiblePulls;
+			++counters.alwaysVisiblePulls;
 			consider(objects.at(id), true);
 		}
 		for (int cell : observer.cells)
 		{
-			++stats.cellsVisited;
+			++counters.cellsVisited;
 			const float x = static_cast<float>(cell % width), y = static_cast<float>(cell / width);
 			index.GetEntries(hits, x, y, x, y);
 			for (auto *entry : hits)
@@ -614,7 +741,7 @@ public:
 				const double span = (static_cast<double>(high.first) - low.first + 1) * (static_cast<double>(high.second) - low.second + 1);
 				auto scanCell = [&](const std::set<Record *> &cell)
 				{
-					++stats.cellsVisited;
+					++counters.cellsVisited;
 					for (auto *record : cell)
 					{
 						if (record->required != guid)
@@ -649,33 +776,38 @@ public:
 			}
 		}
 	}
-	void Evaluate(PeerGuid guid, Observer &observer)
+	// Rebuilds one observer with scratch's buffers, counting into counters. Reads the grid and writes only the observer
+	// (and, on the calling thread, the records' considered stamps), so different observers can be rebuilt at once.
+	void Evaluate(PeerGuid guid, Observer &observer, Scratch &scratch, InterestStatistics &counters)
 	{
-		++stats.observersRebuilt;
+		++counters.observersRebuilt;
 		// Entries are ranked uncounted first (required by an authority holder, always visible), then spatial candidates.
 		// Uncounted entries bypass the distance test, the category limits and the observer limit.
+		auto &ranked = scratch.ranked;
+		auto &stagedVisible = scratch.stagedVisible;
+		auto &stagedOrdered = scratch.stagedOrdered;
+		auto &stagedIntervals = scratch.stagedIntervals;
+		auto &categoryUsed = scratch.categoryUsed;
 		ranked.clear();
-		const uint64_t stamp = ++rebuildStamp;
+		const uint64_t stamp = concurrent ? 0 : ++rebuildStamp;
 		const Foci foci = FociOf(observer);
 		// Any new candidate source or Reach input must also disable the plain path here.
 		const bool plain = rangedCells.empty() && entityRangeCategories.empty() && alwaysVisible.empty() && foci.count == 1;
 		if (plain)
 		{
-			Collect<true>(guid, observer, foci, stamp);
+			Collect<true>(guid, observer, foci, stamp, scratch, counters);
 		}
 		else
 		{
-			Collect<false>(guid, observer, foci, stamp);
+			scratch.considered.clear();
+			Collect<false>(guid, observer, foci, stamp, scratch, counters);
 		}
 		std::sort(ranked.begin(), ranked.end());
 		stagedVisible.clear();
 		stagedOrdered.clear();
 		stagedIntervals.clear();
 		const bool banded = observer.radius && !bands.empty();
-		for (auto &entry : categoryLimits)
-		{
-			entry.second.used = 0;
-		}
+		categoryUsed.assign(categoryLimits.size(), 0);
 		unsigned counted = 0;
 		for (const auto &item : ranked)
 		{
@@ -688,12 +820,13 @@ public:
 					auto limit = categoryLimits.find(item.record->scope.category);
 					if (limit != categoryLimits.end())
 					{
-						if (limit->second.used >= limit->second.limit)
+						auto &used = categoryUsed[limit->second.slot];
+						if (used >= limit->second.limit)
 						{
-							++stats.categoryCapped;
+							++counters.categoryCapped;
 							continue;
 						}
-						++limit->second.used;
+						++used;
 					}
 				}
 				++counted;
@@ -711,7 +844,7 @@ public:
 		bool capped = observer.limit && counted >= observer.limit;
 		for (const auto &entry : categoryLimits)
 		{
-			capped = capped || entry.second.used >= entry.second.limit;
+			capped = capped || categoryUsed[entry.second.slot] >= entry.second.limit;
 		}
 		// Dependency children of every visible object follow it, uncounted, while eligible.
 		if (!children.empty())
@@ -748,7 +881,7 @@ public:
 					{
 						continue;
 					}
-					++stats.dependencyPulls;
+					++counters.dependencyPulls;
 					stagedVisible.insert(child);
 					stagedOrdered.push_back(child);
 					if (ticks > 1)
@@ -1115,6 +1248,7 @@ bool InterestGrid::SetCategoryLimit(uint16_t category, unsigned maxCount)
 		impl->categoryLimits[category].limit = maxCount;
 	else
 		impl->categoryLimits.erase(category);
+	impl->NumberCategoryLimits();
 	impl->DirtyAll();
 	return true;
 }
@@ -1234,6 +1368,20 @@ void InterestGrid::GetVisible(PeerGuid guid, std::vector<NetworkID> &out)
 InterestStatistics InterestGrid::GetStatistics() const
 {
 	return impl->stats;
+}
+void InterestGrid::RefreshObservers(const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor)
+{
+	impl->CheckWritable();
+	impl->RefreshObservers(guids, executor);
+}
+const std::vector<NetworkID> *InterestGrid::VisibleOf(PeerGuid guid) const
+{
+	const auto it = impl->observers.find(guid);
+	return it == impl->observers.end() ? nullptr : &it->second.ordered;
+}
+void InterestGrid::SetConcurrent(bool concurrent)
+{
+	impl->concurrent = concurrent;
 }
 bool InterestGrid::Eligible(PeerGuid guid, NetworkID id) const
 {

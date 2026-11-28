@@ -414,6 +414,23 @@ world mutations from state callbacks. Grid audience predicates are read-only.
 An attempt to mutate or reevaluate the same grid from its predicate throws
 ``std::logic_error``.
 
+``SetSerializeExecutor(executor)`` spreads a server's ``Tick()`` over the
+application's worker pool. The grid rebuilds the visible sets there, calling
+the audience predicate, then each connection runs its construction pass
+(``QueryConstruction()``, ``QueryDestruction()``, ``SerializeConstruction()``)
+and its state pass (ranking, distance bands, state budget, batching and
+sending) on the executor's threads, several connections at once. Each
+replica's ``Serialize()`` runs once per pass, on the first worker to reach it,
+and several replicas are serialized at once. These callbacks must only read
+game state, which nothing changes during ``Tick()``, and must not call into the
+``ReplicationManager`` or its grid. What the connections share is settled on
+the calling thread in connection order, so each client receives the same
+messages, in the same order, as with one thread. A connection's state pass
+stays on the calling thread when ``SetSerializationList()`` is set, when the
+connection has no schedule (no state budget, update interval or distance
+bands), or while a referenced replica does not broadcast identically
+(``SnapshotReplica`` does).
+
 Observer update rates
 ---------------------
 

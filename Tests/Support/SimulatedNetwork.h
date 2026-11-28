@@ -163,6 +163,9 @@ public:
 	// Start a connection attempt from `from` to `to` without stepping: the
 	// raw RakPeer::Connect result, for scenarios that drive the handshake.
 	ConnectionAttemptResult StartConnect(RakPeer *from, const RakPeer *to);
+	// Replaces a peer's GUID, which RakPeer draws at random, before it connects to anyone: two runs of one
+	// scenario then key everything by the same GUIDs.
+	static void SetGuid(RakPeer *peer, uint64_t guid) { peer->myGuid.g = guid; }
 
 	// Deliver raw bytes to a peer as if `from` had sent them, bypassing link
 	// rules: for fuzzing what an unconnected remote can send.
