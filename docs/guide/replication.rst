@@ -426,7 +426,9 @@ local to the observer and replica; the connection drops its settings at
 disconnect. Grid visibility and construction limits still apply.
 
 The scheduler ranks due objects by how many of their update periods they
-have waited. It charges whole state envelopes before batching. The last
+have waited. Its work on a pass follows the objects due on it, not every
+visible one: an object waits for the pass it next becomes due, so a longer
+interval also costs less CPU. It charges whole state envelopes before batching. The last
 indivisible object can exceed the allowance and its excess is deducted from
 subsequent passes. Construction, removal, grants, requested owner corrections
 and repair traffic progress independently. ``GetStatistics(observer).deferredState``

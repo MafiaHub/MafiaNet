@@ -181,3 +181,22 @@ TEST_F(ReplicationDistanceIntervals, ANewlyVisibleObjectIsConstructedAndServedOn
 	EXPECT_GE(passes, 2u);
 	EXPECT_LE(passes, 3u);
 }
+
+TEST_F(ReplicationDistanceIntervals, BandAndIntervalChangesTakeEffectAtOnce)
+{
+	ASSERT_TRUE(host.GetInterestGrid().SetDistanceIntervals({{0.5f, 2}, {0.8f, 3}}));
+	auto &moving = AddAt(90);
+	auto &fixed = AddAt(60);
+	EXPECT_EQ(SendsOver(12), (std::vector<unsigned>{4, 6}));
+	// Moved into the nearest band: every pass from the next rebuild.
+	ASSERT_TRUE(host.GetInterestGrid().SetPosition(moving.GetNetworkID(), {530, 500}));
+	EXPECT_EQ(SendsOver(12), (std::vector<unsigned>{12, 6}));
+	// An explicit interval set mid-run, then cleared back to the band.
+	ASSERT_TRUE(host.SetUpdateInterval(observer, fixed, 4));
+	EXPECT_EQ(SendsOver(12), (std::vector<unsigned>{12, 3}));
+	ASSERT_TRUE(host.SetUpdateInterval(observer, fixed, 1));
+	EXPECT_EQ(SendsOver(12), (std::vector<unsigned>{12, 6}));
+	// Back to the farthest band.
+	ASSERT_TRUE(host.GetInterestGrid().SetPosition(moving.GetNetworkID(), {590, 500}));
+	EXPECT_EQ(SendsOver(12), (std::vector<unsigned>{4, 6}));
+}

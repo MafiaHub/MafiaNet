@@ -132,6 +132,8 @@ private:
 	void SetTrackingListener(std::function<void(NetworkID, bool)> listener);
 	/// The observer's intervals above 1 from its last rebuild, or null for an unknown observer; valid until the grid next changes.
 	const std::unordered_map<NetworkID, unsigned> *UpdateIntervalsOf(PeerGuid guid) const;
+	/// The same, with a stamp that changes whenever that table may have changed (0 for a table that was always empty).
+	const std::unordered_map<NetworkID, unsigned> *UpdateIntervalsOf(PeerGuid guid, uint64_t &stamp) const;
 	class Impl;
 	std::unique_ptr<Impl> impl;
 };

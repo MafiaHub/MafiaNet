@@ -63,6 +63,8 @@ public:
 		int evaluatedCount = 0;
 		// The distance-band intervals above 1 of the visible set, from the same rebuild.
 		std::unordered_map<NetworkID, unsigned> intervals;
+		// Changes (from intervalsClock) whenever intervals may have changed, so a reader can skip an unchanged table.
+		uint64_t intervalsStamp = 0;
 		// The last rebuild reached the visible limit or a category limit, so its selection depended on distance order.
 		bool capped = false;
 	};
@@ -79,6 +81,8 @@ public:
 	};
 	std::map<uint16_t, CategoryLimit> categoryLimits;
 	float lookaheadSeconds = 0;
+	// The source of Observer::intervalsStamp, kept across Configure.
+	uint64_t intervalsClock = 0;
 	ObserverRefresh refresh;
 	std::vector<DistanceInterval> bands;
 	static constexpr double kMinLookaheadDist = 5;
@@ -761,6 +765,10 @@ public:
 		// Publish only now: an audience predicate that threw above leaves the previous membership (and dirty) intact.
 		observer.visible.swap(stagedVisible);
 		observer.ordered.swap(stagedOrdered);
+		if (!observer.intervals.empty() || !stagedIntervals.empty())
+		{
+			observer.intervalsStamp = ++intervalsClock;
+		}
 		observer.intervals.swap(stagedIntervals);
 		observer.capped = capped;
 		observer.dirty = false;
@@ -788,6 +796,7 @@ bool InterestGrid::Configure(InterestGridConfig config)
 	next.lookaheadSeconds = impl->lookaheadSeconds;
 	next.refresh = impl->refresh;
 	next.bands = impl->bands;
+	next.intervalsClock = impl->intervalsClock;
 	if (!next.index.Init(1, 1, 0, 0, static_cast<float>(w), static_cast<float>(h)))
 		return false;
 	for (const auto &[id, record] : impl->objects)
@@ -815,6 +824,7 @@ bool InterestGrid::Configure(InterestGridConfig config)
 		copy.budget = observer.budget;
 		copy.visible = observer.visible;
 		copy.intervals = observer.intervals;
+		copy.intervalsStamp = ++next.intervalsClock;
 	}
 	for (const auto &[id, record] : impl->objects)
 		if (record.required != UNASSIGNED_PEER_GUID)
@@ -922,7 +932,10 @@ void InterestGrid::Remove(NetworkID id)
 		if (observer.visible.erase(id))
 		{
 			observer.dirty = true;
-			observer.intervals.erase(id);
+			if (observer.intervals.erase(id))
+			{
+				observer.intervalsStamp = ++impl->intervalsClock;
+			}
 		}
 	}
 	Require(id, UNASSIGNED_PEER_GUID);
@@ -1104,6 +1117,12 @@ unsigned InterestGrid::GetUpdateInterval(PeerGuid observer, NetworkID id) const
 const std::unordered_map<NetworkID, unsigned> *InterestGrid::UpdateIntervalsOf(PeerGuid guid) const
 {
 	const auto it = impl->observers.find(guid);
+	return it == impl->observers.end() ? nullptr : &it->second.intervals;
+}
+const std::unordered_map<NetworkID, unsigned> *InterestGrid::UpdateIntervalsOf(PeerGuid guid, uint64_t &stamp) const
+{
+	const auto it = impl->observers.find(guid);
+	stamp = it == impl->observers.end() ? 0 : it->second.intervalsStamp;
 	return it == impl->observers.end() ? nullptr : &it->second.intervals;
 }
 bool InterestGrid::SetCategoryLimit(uint16_t category, unsigned maxCount)

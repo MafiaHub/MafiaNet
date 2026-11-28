@@ -294,6 +294,9 @@ struct CrowdTickOptions
 	bool bands = false;
 	// SetObserverStateBudget(observer, budget) on every observer when above 0, which turns the scheduler on.
 	uint32_t budget = 0;
+	// ChangeDetection::Explicit with MarkDirty on every change, as a game that reports its own changes does, instead
+	// of comparing serialized state.
+	bool marks = false;
 };
 
 // The crowd behind a server Tick on the simulated network, one Active client per player, each observing at its
@@ -305,7 +308,9 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 	SimulatedNetwork net;
 	RakPeer *server = net.AddPeer(players, players);
 	auto &host = server->GetReplication();
-	if (!host.SetRole(ReplicationRole::Server) || !host.RegisterReplica<CrowdReplica>(kCrowdType, 1))
+	auto policy = [&](ReplicationManager &replication)
+	{ return !options.marks || replication.SetSnapshotPolicy(kCrowdType, ChangeDetection::Explicit, SnapshotDelivery::Reliable); };
+	if (!host.SetRole(ReplicationRole::Server) || !host.RegisterReplica<CrowdReplica>(kCrowdType, 1) || !policy(host))
 	{
 		state.SkipWithError("server setup failed");
 		return;
@@ -318,7 +323,7 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 		for (unsigned i = first; i < first + kBatch && i < players; ++i)
 		{
 			RakPeer *client = net.AddPeer(1);
-			if (!client->GetReplication().SetRole(ReplicationRole::Client) || !client->GetReplication().RegisterReplica<CrowdReplica>(kCrowdType, 1) || net.StartConnect(client, server) != CONNECTION_ATTEMPT_STARTED)
+			if (!client->GetReplication().SetRole(ReplicationRole::Client) || !client->GetReplication().RegisterReplica<CrowdReplica>(kCrowdType, 1) || !policy(client->GetReplication()) || net.StartConnect(client, server) != CONNECTION_ATTEMPT_STARTED)
 			{
 				state.SkipWithError("client setup failed");
 				return;
@@ -395,7 +400,11 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 		if (options.changing)
 		{
 			for (auto &replica : replicas)
+			{
 				++replica->state.value;
+				if (options.marks)
+					host.MarkDirty(*replica);
+			}
 		}
 		host.Tick();
 		state.PauseTiming();
@@ -447,4 +456,20 @@ void InterestGridCrowdServerTickChanging(benchmark::State &state)
 	RunCrowdServerTick(state, options);
 }
 BENCHMARK(InterestGridCrowdServerTickChanging)->ArgNames({"players", "dense", "mode"})->ArgsProduct({{800, 1500}, {0}, {0, 1, 2, 3, 4}})->ArgsProduct({{300}, {1}, {0, 1, 2, 3, 4}})->Unit(benchmark::kMicrosecond)->Iterations(200);
+
+// The same with ChangeDetection::Explicit and MarkDirty on every change (the explicit scheduling path), modes as above.
+void InterestGridCrowdServerTickMarked(benchmark::State &state)
+{
+	CrowdTickOptions options;
+	options.players = static_cast<unsigned>(state.range(0));
+	options.world = state.range(1) ? 400.0f : kCrowdWorld;
+	options.changing = true;
+	options.marks = true;
+	const auto mode = state.range(2);
+	options.budget = mode ? 1100 : 0;
+	options.refresh = mode == 2 || mode == 4;
+	options.bands = mode == 3 || mode == 4;
+	RunCrowdServerTick(state, options);
+}
+BENCHMARK(InterestGridCrowdServerTickMarked)->ArgNames({"players", "dense", "mode"})->ArgsProduct({{800, 1500}, {0}, {1, 4}})->ArgsProduct({{300}, {1}, {1, 4}})->Unit(benchmark::kMicrosecond)->Iterations(200);
 }

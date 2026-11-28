@@ -6,6 +6,11 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* The observer scheduler (``SetUpdateInterval()``, ``SetObserverStateBudget()`` and the interest grid's distance bands)
+  works in proportion to the replicas due on a pass instead of every visible or dirty one. A served replica waits in a
+  bucket for the pass it next becomes due, a new one is due at once, and only the due ones are ranked and sorted; a
+  period from the grid is rechecked only when the grid changed the observer's table. What is sent, and in which
+  order, is unchanged; a replica a band or an interval holds back no longer costs work on the passes it skips.
 * ``InterestGrid::SetDistanceIntervals()`` scales how often visible objects are considered for state with their
   distance, in bands of the observer's enter radius (``{{0.5f, 2}, {0.8f, 3}}``: from half the radius every 2nd pass,
   from 0.8 every 3rd). Required and always-visible objects stay at 1 and dependency children follow their parent.

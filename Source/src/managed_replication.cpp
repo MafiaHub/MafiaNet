@@ -2,6 +2,7 @@
 #include "managed_replication.h"
 #include "steady_time.h"
 #include "serialization_order.h"
+#include "serialization_schedule.h"
 #include "replication_receive_scope.h"
 #include "mafianet/message_identifiers.h"
 #include "mafianet/network_id_manager.h"
@@ -13,6 +14,7 @@
 #include <bitset>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
 #include <sodium.h>
 
 namespace MafiaNet
@@ -60,9 +62,51 @@ public:
 	}
 	ConstructionMode QueryConstructionMode() const override { return QUERY_CONNECTION_FOR_REPLICA_LIST; }
 	uint32_t byteBudget = 0;
-	std::map<NetworkID, unsigned> intervals;
+	std::unordered_map<NetworkID, unsigned> intervals;
 	// Keep recipient-specific change baselines once this observer has used scheduling.
 	void EnableSchedule() { independentStateCache = true; }
+	// The grid's distance-band table for this observer (null without bands), and its stamp.
+	const std::unordered_map<NetworkID, unsigned> *BandTable(uint64_t &stamp) const
+	{
+		stamp = 0;
+		return runtime.interest.GetDistanceIntervals().empty() ? nullptr : runtime.interest.UpdateIntervalsOf(ToPeerGuid(guid), stamp);
+	}
+	// An explicit SetUpdateInterval wins over the grid's distance band.
+	unsigned PeriodOf(NetworkID id, const std::unordered_map<NetworkID, unsigned> *banded) const
+	{
+		const auto interval = intervals.find(id);
+		if (interval != intervals.end())
+			return interval->second;
+		if (banded)
+		{
+			const auto band = banded->find(id);
+			if (band != banded->end())
+				return band->second;
+		}
+		return 1;
+	}
+	// An explicit interval changed: the schedule takes it at once.
+	void IntervalChanged(NetworkID id)
+	{
+		uint64_t stamp;
+		schedule.SetPeriod(id, PeriodOf(id, BandTable(stamp)));
+	}
+	// Candidate hooks: what the full list would hold, kept in the schedule as it changes. Before the first scheduled
+	// pass builds the candidates, they are ignored.
+	void JoinCandidate(Replica3 &object, uint8_t group, uint64_t key)
+	{
+		if (!candidatesBuilt)
+			return;
+		const auto id = object.GetNetworkID();
+		schedule.Join(id, &object, group, key, [&]
+		              { uint64_t stamp; return PeriodOf(id, BandTable(stamp)); });
+	}
+	void MarkDirty(Replica3 &object)
+	{
+		const auto id = object.GetNetworkID();
+		if (dirty.insert(id).second && independentStateCache)
+			JoinCandidate(object, 1, id);
+	}
 	bool QuerySerializationList(std::vector<Replica3 *> &out) override
 	{
 		// The grid's distance bands are applied through the schedule, as SetUpdateInterval is.
@@ -71,55 +115,53 @@ public:
 		if (!refusedStates.empty())
 			return true;
 		const bool supplied = runtime.serializationList && runtime.serializationList(ToPeerGuid(guid), out);
-		if (!supplied)
-		{
-			if (runtime.explicitScheduling)
-			{
-				for (auto id : polled)
-					if (auto *object = runtime.owner.FindReplica(id))
-						out.push_back(object);
-				for (auto id : dirty)
-					if (auto *object = runtime.owner.FindReplica(id))
-						out.push_back(object);
-				if (!independentStateCache)
-					dirty.clear();
-			}
-			else if (independentStateCache)
-				GetConstructedReplicas(out);
-			else
-				return false;
-		}
 		if (!independentStateCache)
+		{
+			if (supplied)
+				return true;
+			if (!runtime.explicitScheduling)
+				return false;
+			FillExplicitList(out);
+			dirty.clear();
 			return true;
-		++pass;
+		}
+		schedule.BeginPass();
 		// Carry the last indivisible object's overdraft forward. Idle passes do
 		// not bank credit and newly eligible objects get an immediate first turn.
 		debt = byteBudget && debt > byteBudget ? debt - byteBudget : 0;
 		stats.deferredState = 0;
 		stats.notDueState = 0;
-		for (auto *object : out)
-			serviceAge.try_emplace(object->GetNetworkID(), ServiceAge{pass, false});
-		// The grid's distance-band intervals for this observer, looked up once per pass; null without bands.
-		const auto *banded = runtime.interest.GetDistanceIntervals().empty() ? nullptr : runtime.interest.UpdateIntervalsOf(ToPeerGuid(guid));
-		OrderByDescendingRank(out, rankScratch, [&](Replica3 *object) -> uint64_t
-		                      {
-			const auto id = object->GetNetworkID();
-			const auto &age = serviceAge.at(id);
-			// An explicit SetUpdateInterval wins over the grid's distance band.
-			const auto interval = intervals.find(id);
-			unsigned period = 1;
-			if (interval != intervals.end())
-				period = interval->second;
-			else if (banded)
-			{
-				const auto band = banded->find(id);
-				if (band != banded->end())
-					period = band->second;
-			}
-			const uint64_t rank = (pass - age.since) / period + (age.served ? 0u : 1u);
-			if (!rank)
-				++stats.notDueState;
-			return rank; });
+		// The band table is read once per pass; periods are recomputed only when the grid changed it.
+		uint64_t stamp;
+		const auto *banded = BandTable(stamp);
+		if (banded != bandTable || stamp != bandStamp)
+		{
+			bandTable = banded;
+			bandStamp = stamp;
+			schedule.RefreshPeriods([&](NetworkID id)
+			                        { return PeriodOf(id, banded); });
+		}
+		if (supplied)
+		{
+			// The game's own list: ranked whole, as it is new on every pass.
+			OrderByDescendingRank(out, rankScratch, [&](Replica3 *object) -> uint64_t
+			                      {
+				const auto id = object->GetNetworkID();
+				const uint64_t rank = schedule.RankListed(id, [&]
+				                                          { return PeriodOf(id, banded); });
+				if (!rank)
+					++stats.notDueState;
+				return rank; });
+			return true;
+		}
+		SyncCandidates();
+		schedule.Due(dueScratch);
+		for (const auto &entry : dueScratch)
+			out.push_back(entry.replica);
+		stats.notDueState = schedule.Candidates() - dueScratch.size();
+#if defined(_DEBUG)
+		CheckAgainstFullList(out, banded);
+#endif
 		return true;
 	}
 	SendSerializeIfChangedResult SendSerializeIfChanged(LastSerializationResult *record, SerializeParameters *params, RakPeerInterface *peer, unsigned char world, ReplicaManager3 *manager, Time now) override
@@ -132,8 +174,12 @@ public:
 				return SSICR_DID_NOT_SEND_DATA;
 			}
 			const auto id = record->replica->GetNetworkID();
-			serviceAge[id] = {pass, true};
-			dirty.erase(id);
+			uint64_t stamp;
+			schedule.Served(id, [&]
+			                { return PeriodOf(id, BandTable(stamp)); });
+			// A served dirty entry is no longer dirty, so no longer a candidate of the explicit list.
+			if (dirty.erase(id) && runtime.explicitScheduling)
+				schedule.Leave(id);
 		}
 		return Connection_RM3::SendSerializeIfChanged(record, params, peer, world, manager, now);
 	}
@@ -209,7 +255,16 @@ public:
 			const auto id = object->GetNetworkID();
 			pending.erase(id);
 			if (runtime.explicitScheduling && runtime.types.at(static_cast<ReplicaTypeId>(object->registeredType)).detection == ChangeDetection::Compare)
+			{
 				polled.insert(id);
+				if (independentStateCache)
+					JoinCandidate(*object, 0, id);
+			}
+			else if (!runtime.explicitScheduling && independentStateCache)
+			{
+				// Constructed below, so a candidate of the constructed list from the next serialization.
+				JoinCandidate(*object, 0, object->referenceIndex);
+			}
 			// Update() constructs every entry on this connection as soon as this returns.
 			runtime.Observe(*object, *this);
 		}
@@ -387,7 +442,7 @@ public:
 	}
 	void Forget(NetworkID id)
 	{
-		serviceAge.erase(id);
+		schedule.Forget(id);
 		if (!refusedStates.empty())
 			refusedStates.erase(std::remove_if(refusedStates.begin(), refusedStates.end(), [id](const PendingState &state)
 			                                   { return state.id == id; }),
@@ -588,15 +643,71 @@ public:
 	}
 
 private:
-	struct ServiceAge
+	// The full candidate list of the old rule: the explicit list (polled, then dirty, each by id) or the constructed
+	// list (by reference index).
+	void FillExplicitList(std::vector<Replica3 *> &out) const
 	{
-		uint64_t since;
-		bool served;
-	};
-	std::map<NetworkID, ServiceAge> serviceAge;
+		for (auto id : polled)
+			if (auto *object = runtime.owner.FindReplica(id))
+				out.push_back(object);
+		for (auto id : dirty)
+			if (auto *object = runtime.owner.FindReplica(id))
+				out.push_back(object);
+	}
+	// Rebuilds the schedule's candidates from the full list on the first scheduled pass, and for the constructed list
+	// whenever its size disagrees (a replica constructed or dropped without passing the hooks).
+	void SyncCandidates()
+	{
+		if (candidatesBuilt && (runtime.explicitScheduling || schedule.Candidates() == constructedReplicaList.size()))
+			return;
+		candidatesBuilt = true;
+		schedule.LeaveAll();
+		if (runtime.explicitScheduling)
+		{
+			for (auto id : polled)
+				if (auto *object = runtime.owner.FindReplica(id))
+					JoinCandidate(*object, 0, id);
+			for (auto id : dirty)
+				if (auto *object = runtime.owner.FindReplica(id))
+					JoinCandidate(*object, 1, id);
+		}
+		else
+		{
+			for (auto *record : constructedReplicaList)
+				JoinCandidate(*record->replica, 0, record->replica->referenceIndex);
+		}
+	}
+#if defined(_DEBUG)
+	// Debug builds rank the full list as the old rule did and require the schedule's pass to match it exactly.
+	void CheckAgainstFullList(const std::vector<Replica3 *> &due, const std::unordered_map<NetworkID, unsigned> *banded)
+	{
+		std::vector<Replica3 *> full;
+		if (runtime.explicitScheduling)
+			FillExplicitList(full);
+		else
+			GetConstructedReplicas(full);
+		uint64_t notDue = 0;
+		std::vector<std::pair<uint64_t, Replica3 *>> scratch;
+		OrderByDescendingRank(full, scratch, [&](Replica3 *object) -> uint64_t
+		                      {
+			const auto id = object->GetNetworkID();
+			RakAssert(!schedule.Has(id) || schedule.PeriodOf(id) == PeriodOf(id, banded));
+			const uint64_t rank = schedule.RankOf(id);
+			if (!rank)
+				++notDue;
+			return rank; });
+		RakAssert(full == due);
+		RakAssert(notDue == stats.notDueState);
+	}
+#endif
+	SerializationSchedule schedule;
+	std::vector<SerializationSchedule::Ranked> dueScratch;
+	const std::unordered_map<NetworkID, unsigned> *bandTable = nullptr;
+	uint64_t bandStamp = 0;
+	bool candidatesBuilt = false;
 	std::vector<std::pair<uint64_t, Replica3 *>> rankScratch;
 	uint64_t incomingSnapshotContext = 0;
-	uint64_t pass = 0, debt = 0;
+	uint64_t debt = 0;
 	BitStream first, batch;
 	NetworkID firstId = UNASSIGNED_NETWORK_ID;
 	Kind batchKind = Kind::State;
@@ -706,6 +817,7 @@ bool ManagedReplication::ConfigureObserver(PeerGuid observer, Replica3 *object, 
 			connection->intervals.erase(id);
 		else
 			connection->intervals[id] = value;
+		connection->IntervalChanged(id);
 	}
 	else
 		connection->byteBudget = value;
@@ -735,7 +847,7 @@ bool ManagedReplication::Mark(Replica3 &object)
 	for (auto *c : it->second)
 	{
 		RakAssert(c->HasReplicaConstructed(&object));
-		c->dirty.insert(id);
+		c->MarkDirty(object);
 	}
 	return true;
 }
