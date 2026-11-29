@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 using namespace MafiaNet;
@@ -557,7 +558,12 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 	const auto gridBefore = grid.GetStatistics();
 	const auto hostBefore = host.GetStatistics();
 	const auto receivedBefore = crowdStatesReceived;
-	uint64_t notDue = 0, budgetDeferred = 0, accepted = 0;
+	uint64_t notDue = 0, budgetDeferred = 0, accepted = 0, rejected = 0;
+	// With owner reports, each player observes where the server last accepted its avatar.
+	std::vector<SpatialPoint> observed(crowd.positions.begin(), crowd.positions.begin() + players);
+	std::unordered_map<NetworkID, unsigned> avatarOf;
+	for (unsigned i = 0; i < players; ++i)
+		avatarOf.emplace(ids[i], i);
 	std::chrono::steady_clock::duration moving{}, ticking{}, receiving{};
 	// Each Tick()'s duration, for the percentiles: with a send interval the ticks differ by which connections they serve.
 	// With owner reports, each frame's too: receive pass, moves and Tick(), the serial work of a server tick.
@@ -583,7 +589,10 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 		{
 			// The avatars where their owners reported them, the vehicles where the server drives them.
 			for (const auto &[id, position] : crowdAcceptedMoves)
+			{
 				grid.SetPosition(id, position);
+				observed[avatarOf.at(id)] = position;
+			}
 			for (unsigned i = players; i < crowd.positions.size(); ++i)
 				grid.SetPosition(ids[i], crowd.positions[i]);
 		}
@@ -594,7 +603,7 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 		}
 		moving += std::chrono::steady_clock::now() - movesStart;
 		for (unsigned i = 0; i < players; ++i)
-			grid.SetObserverPosition(guids[i], crowd.positions[i]);
+			grid.SetObserverPosition(guids[i], options.ownerReports ? observed[i] : crowd.positions[i]);
 		if (options.changing)
 		{
 			for (auto &replica : replicas)
@@ -620,8 +629,11 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 			// Each client moves its avatar and reports it, to arrive before the next frame's receive pass.
 			crowd.Step();
 			for (unsigned i = 0; i < players; ++i)
-				if (auto *copy = clients[i]->GetReplication().FindReplica(ids[i]))
-					clients[i]->GetReplication().SendOwnerUpdate(*copy, CrowdMove{crowd.positions[i]});
+			{
+				auto *copy = clients[i]->GetReplication().FindReplica(ids[i]);
+				if (!copy || !clients[i]->GetReplication().SendOwnerUpdate(*copy, CrowdMove{crowd.positions[i]}))
+					++rejected;
+			}
 		}
 		net.Step(33);
 		state.ResumeTiming();
@@ -651,6 +663,8 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 	{
 		state.counters["receiveUs/tick"] = std::chrono::duration<double, std::micro>(receiving).count() / ticks;
 		state.counters["accepted/tick"] = static_cast<double>(accepted) / ticks;
+		// Reports the clients could not send (expected 0): those avatars and observers stay where last accepted.
+		state.counters["unsent/tick"] = static_cast<double>(rejected) / ticks;
 		state.counters["frameP50Us"] = percentile(frameTimes, 0.5);
 		state.counters["frameP99Us"] = percentile(frameTimes, 0.99);
 		net.SetReceiveEnabled(server, true);

@@ -152,6 +152,19 @@ public:
 		Connection_RM3::SendConstruction(newObjects, deletedObjects, sendParameters, rakPeer, worldId, replicaManager3);
 	}
 
+	// What a subclass may do with the protected list: take a record out of it directly.
+	void EraseConstructedDirectly(Replica3 *replica)
+	{
+		for (auto it = constructedReplicaList.begin(); it != constructedReplicaList.end(); ++it)
+		{
+			if ((*it)->replica == replica)
+			{
+				constructedReplicaList.erase(it);
+				return;
+			}
+		}
+	}
+
 	std::vector<Replica3 *> wanted;
 	bool ownSerializationList = false;
 	std::vector<Replica3 *> serializationList;
@@ -537,6 +550,24 @@ TEST_F(ReplicaManager3ListMode, ConstructedLookupFollowsTheConstructedList)
 		Tick();
 		ExpectConstructedLookupsAgree(manager, connections, replicas);
 	}
+}
+
+// A subclass that edits the protected list itself is still answered from the list.
+TEST_F(ReplicaManager3ListMode, ConstructedLookupFollowsAListASubclassEdits)
+{
+	ListConnection *connection = AddConnection(100);
+	ListReplica *kept = AddReplica();
+	ListReplica *dropped = AddReplica();
+	connection->wanted = {kept, dropped};
+	Tick();
+	ASSERT_TRUE(connection->HasReplicaConstructed(dropped));
+	connection->EraseConstructedDirectly(dropped);
+	EXPECT_FALSE(connection->HasReplicaConstructed(dropped));
+	EXPECT_TRUE(connection->HasReplicaConstructed(kept));
+	connection->wanted = {kept};
+	Tick();
+	EXPECT_FALSE(connection->HasReplicaConstructed(dropped));
+	EXPECT_TRUE(connection->HasReplicaConstructed(kept));
 }
 
 namespace

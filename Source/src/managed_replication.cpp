@@ -479,12 +479,12 @@ public:
 	uint64_t repairInsertions = 0;
 	std::pair<size_t, size_t> RepairsOf(NetworkID id) const
 	{
-		const auto first = std::lower_bound(repairs.begin(), repairs.end(), id, [](const Repair &repair, NetworkID key)
+		const auto begin = std::lower_bound(repairs.begin(), repairs.end(), id, [](const Repair &repair, NetworkID key)
 		                                    { return repair.id < key; });
-		auto last = first;
-		while (last != repairs.end() && last->id == id)
-			++last;
-		return {static_cast<size_t>(first - repairs.begin()), static_cast<size_t>(last - repairs.begin())};
+		auto end = begin;
+		while (end != repairs.end() && end->id == id)
+			++end;
+		return {static_cast<size_t>(begin - repairs.begin()), static_cast<size_t>(end - repairs.begin())};
 	}
 	// Erases repairs[index] (and the sequence entry of its sequence) and returns the index of the next one.
 	size_t EraseRepair(size_t index)
@@ -568,8 +568,8 @@ public:
 			                    refusedStates.end());
 		dirty.erase(id);
 		polled.erase(id);
-		const auto [first, last] = RepairsOf(id);
-		for (size_t index = last; index > first; --index)
+		const auto [begin, end] = RepairsOf(id);
+		for (size_t index = end; index > begin; --index)
 			EraseRepair(index - 1);
 		pending.erase(id);
 	}
@@ -1298,6 +1298,7 @@ void ManagedReplication::Disconnected(PeerGuid guid)
 		{
 			held.push_back(grant->first);
 			delegation.GrantChanged(grant->first, UNASSIGNED_PEER_GUID);
+			grantChecks.erase(grant->first);
 			grant = grants.erase(grant);
 		}
 		else
@@ -1352,6 +1353,7 @@ void ManagedReplication::OnFinalDereference(Replica3 &replica)
 	EraseOrdinary(id);
 	delegation.Forget(id);
 	grants.erase(id);
+	grantChecks.erase(id);
 	staticObjects.erase(id);
 	interest.Remove(id);
 }
@@ -1623,6 +1625,8 @@ bool ManagedReplication::Assign(Replica3 &object, PeerGuid guid, bool force)
 		grants.erase(current);
 		if (updatingGrants && !grantsCreatedInPass.count(id))
 			grantsErasedInPass.insert(id);
+		// Kept only for a grant that replaces it below.
+		grantChecks.erase(id);
 	}
 	else if (guid == UNASSIGNED_PEER_GUID)
 		return false;

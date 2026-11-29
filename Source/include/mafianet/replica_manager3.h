@@ -907,6 +907,8 @@ protected:
 	// Either we sent this object to them, or they sent this object to us
 	// A given Replica can be either in queryToConstructReplicaList or constructedReplicaList but not both at the same time
 	// Sorted by Replica3LSRComp (the replica's referenceIndex): the order replicas were first referenced
+	// Edited through the On*() operations below, which keep the index HasReplicaConstructed() reads in step. A list
+	// whose length a subclass changed directly is searched instead, until the two agree again.
 	std::vector<LastSerializationResult *> constructedReplicaList;
 
 	// Objects that we have, but this system does not, and we will query each tick to see if it should be sent to them

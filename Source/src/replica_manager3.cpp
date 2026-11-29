@@ -2174,6 +2174,14 @@ void Connection_RM3::GetConstructedReplicas(std::vector<Replica3 *> &objectsThey
 bool Connection_RM3::HasReplicaConstructed(MafiaNet::Replica3 *replica)
 {
 	std::lock_guard<std::mutex> constructedLock(lock->constructed);
+	// The index follows every edit the library makes. A subclass that edits the protected list itself changes its
+	// length without the index: the list is then searched, as before the index.
+	if (lock->constructedReplicas.size() != constructedReplicaList.size())
+	{
+		bool objectExists;
+		FindConstructed(constructedReplicaList, replica, &objectExists);
+		return objectExists;
+	}
 	return lock->constructedReplicas.count(replica) != 0;
 }
 
