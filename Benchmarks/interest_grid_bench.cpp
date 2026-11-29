@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 using namespace MafiaNet;
@@ -274,6 +275,19 @@ struct CrowdState
 };
 // State records applied by the clients, counting what the server actually sent.
 uint64_t crowdStatesReceived = 0;
+// An owner report: where the client moved its avatar.
+struct CrowdMove
+{
+	SpatialPoint position;
+	void Write(BitStream &out) const
+	{
+		out.Write(position.x);
+		out.Write(position.y);
+	}
+	bool Read(BitStream &in) { return in.Read(position.x) && in.Read(position.y); }
+};
+// What the server's accept callback took, applied after the receive pass as a game's tick does.
+std::vector<std::pair<NetworkID, SpatialPoint>> crowdAcceptedMoves;
 struct CrowdReplica : SnapshotReplica<CrowdState>
 {
 	void Deserialize(DeserializeParameters *parameters) override
@@ -281,6 +295,11 @@ struct CrowdReplica : SnapshotReplica<CrowdState>
 		if (parameters->bitstreamWrittenTo[0])
 			++crowdStatesReceived;
 		SnapshotReplica<CrowdState>::Deserialize(parameters);
+	}
+	bool AcceptMove(PeerGuid, const CrowdMove &move)
+	{
+		crowdAcceptedMoves.emplace_back(GetNetworkID(), move.position);
+		return true;
 	}
 };
 constexpr ReplicaTypeId kCrowdType{78};
@@ -305,6 +324,9 @@ struct CrowdTickOptions
 	unsigned threads = 0;
 	// SetSendInterval(): each connection served on one Tick() in this many.
 	unsigned sendInterval = 1;
+	// Every player holds authority over its avatar and reports its move each tick: the server receives the reports
+	// (the accept callback records them), then moves the avatars and their observers from what it accepted.
+	bool ownerReports = false;
 };
 
 // A persistent pool for SetSerializeExecutor(): threads - 1 workers plus the calling thread take indices from a shared
@@ -404,10 +426,11 @@ private:
 	bool stopping = false;
 };
 
-bool RegisterCrowd(ReplicationManager &replication, ReplicationRole role, bool explicitDirty)
+bool RegisterCrowd(ReplicationManager &replication, ReplicationRole role, bool explicitDirty, bool ownerReports = false)
 {
 	return replication.SetRole(role) && replication.RegisterReplica<CrowdReplica>(kCrowdType, 1) &&
-	       (!explicitDirty || replication.SetSnapshotPolicy(kCrowdType, ChangeDetection::Explicit, SnapshotDelivery::Replaceable));
+	       (!explicitDirty || replication.SetSnapshotPolicy(kCrowdType, ChangeDetection::Explicit, SnapshotDelivery::Replaceable)) &&
+	       (!ownerReports || replication.RegisterOwnerUpdate<CrowdReplica, CrowdMove>(1, &CrowdReplica::AcceptMove));
 }
 
 // The crowd behind a server Tick on the simulated network, one Active client per player, each observing at its
@@ -419,7 +442,7 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 	SimulatedNetwork net;
 	RakPeer *server = net.AddPeer(players, players);
 	auto &host = server->GetReplication();
-	if (!RegisterCrowd(host, ReplicationRole::Server, options.explicitDirty))
+	if (!RegisterCrowd(host, ReplicationRole::Server, options.explicitDirty, options.ownerReports))
 	{
 		state.SkipWithError("server setup failed");
 		return;
@@ -432,7 +455,7 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 		for (unsigned i = first; i < first + kBatch && i < players; ++i)
 		{
 			RakPeer *client = net.AddPeer(1);
-			if (!RegisterCrowd(client->GetReplication(), ReplicationRole::Client, options.explicitDirty) || net.StartConnect(client, server) != CONNECTION_ATTEMPT_STARTED)
+			if (!RegisterCrowd(client->GetReplication(), ReplicationRole::Client, options.explicitDirty, options.ownerReports) || net.StartConnect(client, server) != CONNECTION_ATTEMPT_STARTED)
 			{
 				state.SkipWithError("client setup failed");
 				return;
@@ -498,24 +521,89 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 	host.SetSendInterval(options.sendInterval);
 	net.Step(3000);
 	host.SetTickMode(ReplicationTickMode::Manual);
+	if (options.ownerReports)
+	{
+		// A rate limit as a game sets one (FrameworkV2's flood cap), above the tick rate so nothing is dropped.
+		if (!host.SetOwnerUpdateRateLimit(kCrowdType, 120))
+		{
+			state.SkipWithError("rate limit rejected");
+			return;
+		}
+		for (unsigned i = 0; i < players; ++i)
+		{
+			if (!host.SetAuthority(*replicas[i], guids[i]))
+			{
+				state.SkipWithError("authority rejected");
+				return;
+			}
+		}
+		const bool granted = net.RunUntil([&]
+		                                  {
+			host.Tick();
+			for (unsigned i = 0; i < players; ++i)
+			{
+				auto *copy = clients[i]->GetReplication().FindReplica(ids[i]);
+				if (!copy || !clients[i]->GetReplication().HasLocalAuthority(*copy))
+					return false;
+			}
+			return true; }, 10000, 33);
+		if (!granted)
+		{
+			state.SkipWithError("authority not granted");
+			return;
+		}
+		// The server's receive pass is timed: the simulated network delivers to it, but only the loop below reads it.
+		net.SetReceiveEnabled(server, false);
+	}
 	const auto gridBefore = grid.GetStatistics();
 	const auto hostBefore = host.GetStatistics();
 	const auto receivedBefore = crowdStatesReceived;
-	uint64_t notDue = 0, budgetDeferred = 0;
-	std::chrono::steady_clock::duration moving{}, ticking{};
+	uint64_t notDue = 0, budgetDeferred = 0, accepted = 0, rejected = 0;
+	// With owner reports, each player observes where the server last accepted its avatar.
+	std::vector<SpatialPoint> observed(crowd.positions.begin(), crowd.positions.begin() + players);
+	std::unordered_map<NetworkID, unsigned> avatarOf;
+	for (unsigned i = 0; i < players; ++i)
+		avatarOf.emplace(ids[i], i);
+	std::chrono::steady_clock::duration moving{}, ticking{}, receiving{};
 	// Each Tick()'s duration, for the percentiles: with a send interval the ticks differ by which connections they serve.
-	std::vector<double> tickTimes;
+	// With owner reports, each frame's too: receive pass, moves and Tick(), the serial work of a server tick.
+	std::vector<double> tickTimes, frameTimes;
 	tickTimes.reserve(static_cast<size_t>(state.max_iterations));
+	frameTimes.reserve(static_cast<size_t>(state.max_iterations));
 	for (auto _ : state)
 	{
-		crowd.Step();
+		const auto frameStart = std::chrono::steady_clock::now();
+		if (options.ownerReports)
+		{
+			crowdAcceptedMoves.clear();
+			for (Packet *packet = server->Receive(); packet; packet = server->Receive())
+				server->DeallocatePacket(packet);
+			receiving += std::chrono::steady_clock::now() - frameStart;
+			accepted += crowdAcceptedMoves.size();
+		}
+		else
+			crowd.Step();
 		// The object-move path (SetPosition, which dirties or marks stale the observers a move can affect), timed apart.
 		const auto movesStart = std::chrono::steady_clock::now();
-		for (unsigned i = 0; i < crowd.positions.size(); ++i)
-			grid.SetPosition(ids[i], crowd.positions[i]);
+		if (options.ownerReports)
+		{
+			// The avatars where their owners reported them, the vehicles where the server drives them.
+			for (const auto &[id, position] : crowdAcceptedMoves)
+			{
+				grid.SetPosition(id, position);
+				observed[avatarOf.at(id)] = position;
+			}
+			for (unsigned i = players; i < crowd.positions.size(); ++i)
+				grid.SetPosition(ids[i], crowd.positions[i]);
+		}
+		else
+		{
+			for (unsigned i = 0; i < crowd.positions.size(); ++i)
+				grid.SetPosition(ids[i], crowd.positions[i]);
+		}
 		moving += std::chrono::steady_clock::now() - movesStart;
 		for (unsigned i = 0; i < players; ++i)
-			grid.SetObserverPosition(guids[i], crowd.positions[i]);
+			grid.SetObserverPosition(guids[i], options.ownerReports ? observed[i] : crowd.positions[i]);
 		if (options.changing)
 		{
 			for (auto &replica : replicas)
@@ -527,13 +615,26 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 		}
 		const auto tickStart = std::chrono::steady_clock::now();
 		host.Tick();
-		const auto tickTime = std::chrono::steady_clock::now() - tickStart;
+		const auto tickEnd = std::chrono::steady_clock::now();
+		const auto tickTime = tickEnd - tickStart;
 		ticking += tickTime;
 		tickTimes.push_back(std::chrono::duration<double, std::micro>(tickTime).count());
+		frameTimes.push_back(std::chrono::duration<double, std::micro>(tickEnd - frameStart).count());
 		state.PauseTiming();
 		const auto pass = host.GetStatistics();
 		notDue += pass.notDueState;
 		budgetDeferred += pass.deferredState;
+		if (options.ownerReports)
+		{
+			// Each client moves its avatar and reports it, to arrive before the next frame's receive pass.
+			crowd.Step();
+			for (unsigned i = 0; i < players; ++i)
+			{
+				auto *copy = clients[i]->GetReplication().FindReplica(ids[i]);
+				if (!copy || !clients[i]->GetReplication().SendOwnerUpdate(*copy, CrowdMove{crowd.positions[i]}))
+					++rejected;
+			}
+		}
 		net.Step(33);
 		state.ResumeTiming();
 	}
@@ -548,13 +649,25 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 	state.counters["deferredState/tick"] = static_cast<double>(budgetDeferred) / ticks;
 	state.counters["movesUs/tick"] = std::chrono::duration<double, std::micro>(moving).count() / ticks;
 	state.counters["tickUs/tick"] = std::chrono::duration<double, std::micro>(ticking).count() / ticks;
+	const auto percentile = [](std::vector<double> &times, double fraction)
+	{
+		std::sort(times.begin(), times.end());
+		return times[std::min(times.size() - 1, static_cast<size_t>(fraction * static_cast<double>(times.size())))];
+	};
 	if (!tickTimes.empty())
 	{
-		std::sort(tickTimes.begin(), tickTimes.end());
-		const auto percentile = [&](double fraction)
-		{ return tickTimes[std::min(tickTimes.size() - 1, static_cast<size_t>(fraction * static_cast<double>(tickTimes.size())))]; };
-		state.counters["tickP50Us"] = percentile(0.5);
-		state.counters["tickP99Us"] = percentile(0.99);
+		state.counters["tickP50Us"] = percentile(tickTimes, 0.5);
+		state.counters["tickP99Us"] = percentile(tickTimes, 0.99);
+	}
+	if (options.ownerReports && !frameTimes.empty())
+	{
+		state.counters["receiveUs/tick"] = std::chrono::duration<double, std::micro>(receiving).count() / ticks;
+		state.counters["accepted/tick"] = static_cast<double>(accepted) / ticks;
+		// Reports the clients could not send (expected 0): those avatars and observers stay where last accepted.
+		state.counters["unsent/tick"] = static_cast<double>(rejected) / ticks;
+		state.counters["frameP50Us"] = percentile(frameTimes, 0.5);
+		state.counters["frameP99Us"] = percentile(frameTimes, 0.99);
+		net.SetReceiveEnabled(server, true);
 	}
 	for (auto &replica : replicas)
 		host.Dereference(replica.get());
@@ -610,4 +723,25 @@ void InterestGridCrowdServerTickParallel(benchmark::State &state)
 	RunCrowdServerTick(state, options);
 }
 BENCHMARK(InterestGridCrowdServerTickParallel)->ArgNames({"players", "dense", "explicit", "threads", "interval"})->ArgsProduct({{800, 1500}, {0}, {0, 1}, {1, 2, 4, 8}, {1, 2}})->ArgsProduct({{300}, {1}, {0, 1}, {1, 2, 4, 8}, {1, 2}})->Unit(benchmark::kMicrosecond)->Iterations(200)->UseRealTime();
+
+// InterestGridCrowdServerTickParallel's production configuration with send interval 2, where every player also holds
+// authority over its avatar and reports its move every tick, as a game server with client-driven movement does: the
+// server's receive pass (owner reports through the accept callback), the moves it applies (SetPosition on what it
+// accepted, SetObserverPosition) and Tick() make the frame, whose p50 and p99 are frameP50Us and frameP99Us.
+void InterestGridCrowdServerTickOwners(benchmark::State &state)
+{
+	CrowdTickOptions options;
+	options.players = static_cast<unsigned>(state.range(0));
+	options.world = state.range(1) ? 400.0f : kCrowdWorld;
+	options.changing = true;
+	options.budget = 1100;
+	options.refresh = true;
+	options.bands = true;
+	options.explicitDirty = state.range(2) != 0;
+	options.threads = static_cast<unsigned>(state.range(3));
+	options.sendInterval = 2;
+	options.ownerReports = true;
+	RunCrowdServerTick(state, options);
+}
+BENCHMARK(InterestGridCrowdServerTickOwners)->ArgNames({"players", "dense", "explicit", "threads"})->ArgsProduct({{800, 1500}, {0}, {0, 1}, {1, 4}})->ArgsProduct({{300}, {1}, {0, 1}, {1, 4}})->Unit(benchmark::kMicrosecond)->Iterations(200)->UseRealTime();
 }
