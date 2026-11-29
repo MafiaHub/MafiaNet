@@ -477,6 +477,46 @@ on the last pass, whether held back by a band or by ``SetUpdateInterval``.
 Receivers that interpolate these objects need an interpolation delay of at
 least the largest band's ticks (see ``GetRenderTick`` below).
 
+A server can also serve each connection on only one ``Tick()`` in every few:
+
+.. code-block:: cpp
+
+   // A 30 Hz simulation that sends at 15 Hz: half the connections each Tick().
+   replication.SetSendInterval(2);
+
+Each connection then runs its send pass, the construction pass (visible set,
+enters and leaves, construction budget, queued retries and snapshot repairs)
+and the state pass (ranking, bands, budget, serialization and sending), once
+every ``SetSendInterval`` ticks, and each ``Tick()`` serves a different share
+of about ``connections / interval`` of them, so the per-connection cost of
+every tick drops, not only its average. Receiving (state, owner reports,
+acknowledgements), handshakes, clock samples, authority grants and owner
+corrections, the delegation and ``Destroy()`` still run every tick for every
+connection. A new connection takes the phase that serves the fewest
+connections, the next tick's on a tie, so it is first served within the
+interval; a leave moves nobody, and later joins even the phases out again.
+While the interval stays the same, a connection is served exactly once every
+interval ticks. With an interval above 1, every server connection keeps its own
+change baselines (the scheduler above), so each change reaches every observer
+on its next pass, latest value first. With ``SetSerializeExecutor()`` only the
+connections served this tick go to the executor and the grid rebuilds only
+their visible sets; each still receives what one thread would send it.
+
+Everything counted in passes counts the connection's own send passes:
+``SetUpdateInterval``, distance bands and ``SetObserverRefresh`` (a band of 2
+with a send interval of 2 is every 4th tick). ``SetObserverStateBudget`` and
+the grid's construction budget are per send pass: multiply them by the
+interval to keep the same bytes and constructions per second, which nothing
+does for you. Receivers that interpolate need a delay of at least the send
+interval times the largest band's ticks. ``deferredState`` and ``notDueState``
+are 0 for a connection on a tick that did not serve it. One, the default,
+serves every connection every tick; zero is one. A change takes effect at the
+next ``Tick()``, which spreads the connections over the new phases; around
+the change a connection can be served on two ticks in a row, or wait up to one
+interval longer once. The state pass counts serialization passes: with a
+``SetSerializeInterval`` that skips ticks, each connection is still served once
+every interval of those passes.
+
 Interpolation and driver prediction
 -----------------------------------
 
@@ -554,7 +594,7 @@ Peer setup                       ``GetReplication()`` and ``SetRole()``
 Object factory and pooling       ``RegisterReplica<T>(id, version, create, release)``
 Recipient visibility             ``GetInterestGrid()`` and the replica's construction hooks
 Custom serialization             ``Replica3`` callbacks and per-channel send parameters
-Application tick / worker pool   ``SetTickMode()``, ``SetTickCallbacks()``, ``SetSerializeExecutor()``
+Application tick / worker pool   ``SetTickMode()``, ``SetTickCallbacks()``, ``SetSerializeExecutor()``, ``SetSendInterval()``
 Application change queue         ``MarkDirty()`` or ``SetSerializationList()``
 Connection notification          ``SetConnectionCallback()``
 Symmetric peer creation          ``ReplicationRole::Peer`` on both ends

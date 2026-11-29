@@ -63,6 +63,12 @@ public:
 	std::map<NetworkID, unsigned> intervals;
 	// Keep recipient-specific change baselines once this observer has used scheduling.
 	void EnableSchedule() { independentStateCache = true; }
+	// Distance bands and a send interval above 1 (connections served on different passes) need the schedule's own
+	// baselines on a server, as SetUpdateInterval does.
+	bool NeedsSchedule() const
+	{
+		return runtime.owner.GetRole() != ReplicationRole::Client && (!runtime.interest.GetDistanceIntervals().empty() || runtime.GetSendInterval() > 1);
+	}
 	// A server connection constructs on the executor unless a removal is still waiting to be sent: its construction
 	// pass would then stop before its visible set is read, which BeginParallelConstruction cannot know beforehand.
 	bool ConstructsInParallel() override { return runtime.owner.GetRole() != ReplicationRole::Client && pendingRemovals.empty(); }
@@ -73,13 +79,19 @@ public:
 	{
 		if (runtime.serializationList || runtime.owner.GetRole() == ReplicationRole::Client)
 			return false;
-		if (!independentStateCache && !runtime.interest.GetDistanceIntervals().empty())
+		if (!independentStateCache && NeedsSchedule())
 			EnableSchedule();
 		return independentStateCache;
 	}
 	// The batch Tick() would flush after Update(), flushed on the worker instead: nothing else sends on this
 	// connection in between.
 	void OnParallelSerializationDone() override { FlushBatch(); }
+	// A pass the send interval does not serve this connection holds nothing back for it.
+	void OnSendPassSkipped() override
+	{
+		stats.deferredState = 0;
+		stats.notDueState = 0;
+	}
 	// What a construction pass changes outside this connection (the replica's observers, the delegation's declines):
 	// applied at once, or, while the connections construct on the executor, recorded and applied in connection order
 	// once it has returned (EndParallelConstruction).
@@ -126,8 +138,8 @@ public:
 	}
 	bool QuerySerializationList(std::vector<Replica3 *> &out) override
 	{
-		// The grid's distance bands are applied through the schedule, as SetUpdateInterval is.
-		if (!independentStateCache && runtime.owner.GetRole() != ReplicationRole::Client && !runtime.interest.GetDistanceIntervals().empty())
+		// The grid's distance bands and the send interval are applied through the schedule, as SetUpdateInterval is.
+		if (!independentStateCache && NeedsSchedule())
 			EnableSchedule();
 		if (!refusedStates.empty())
 			return true;

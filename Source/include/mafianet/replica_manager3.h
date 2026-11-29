@@ -454,6 +454,15 @@ protected:
 	}
 	virtual void EndParallelConstruction(const std::vector<Connection_RM3 *> &connections) { (void) connections; }
 
+	/// \internal Serve each connection's construction pass and its share of the serialize pass on one Update() in every \a passes, about connectionCount / passes connections per
+	/// Update(). Each connection keeps a phase in [0, passes): a new one takes the phase that serves the fewest connections, the soonest of those on a tie, so its first construction
+	/// pass comes within \a passes Update() calls; leaving connections free their phase without moving the others. Construction passes count Update() calls and serialize passes count
+	/// the serialize passes SetAutoSerializeInterval() lets through, each in its own count. 0 is 1, the default: every connection on every pass. Takes effect at the next Update(),
+	/// which then spreads the connections over the phases again. Only correct for connections that keep their own change baselines (Connection_RM3::independentStateCache): a
+	/// connection served on another pass would otherwise miss a change a replica broadcast to the others.
+	void SetSendInterval(unsigned int passes);
+	unsigned int GetSendInterval(void) const { return requestedSendInterval; }
+
 
 	MafiaNet::Connection_RM3 *PopConnection(unsigned int index, WorldId worldId);
 	unsigned int ReferenceInternal(MafiaNet::Replica3 *replica3, WorldId worldId);
@@ -531,6 +540,15 @@ private:
 	std::vector<std::vector<Replica3 *>> ownLists;
 	// Counts Update() calls that construct with an executor, so a connection can tell it was set aside for this one.
 	uint32_t constructPass = 0;
+	// SetSendInterval(): the interval in effect and the one asked for, applied at the start of the next Update().
+	unsigned int sendInterval = 1, requestedSendInterval = 1;
+	// Update() calls and serialize passes so far; a connection is served when its phase is the count modulo sendInterval.
+	uint64_t constructRound = 0, serializeRound = 0;
+	bool ServedThisRound(const Connection_RM3 &connection, uint64_t round) const;
+	// Gives every connection of every world a phase, in list order, starting with the one the next Update() serves.
+	void ApplySendInterval();
+	// The phase for a connection joining \a world: the least loaded, the soonest served of those.
+	unsigned int ChooseSendPhase(const RM3World &world) const;
 
 	RM3SerializeExecutor *serializeExecutor;
 	uint32_t membershipGeneration;
@@ -781,6 +799,8 @@ public:
 	// was set aside for the executor.
 	uint32_t parallelConstructPass = 0;
 	uint32_t parallelListPass = 0;
+	// Internal - which Update() of every send interval serves this connection (ReplicaManager3::SetSendInterval()), in [0, interval).
+	unsigned int sendPhase = 0;
 
 	/// \internal Whether \a lsr is still one of this connection's records. Compares pointers only, so it is safe
 	/// to ask about a record a game callback may have freed.
@@ -803,6 +823,8 @@ protected:
 	virtual bool SerializesOwnListInParallel() { return false; }
 	/// \internal Called on the executor's thread after a share that SerializesOwnListInParallel() handed it.
 	virtual void OnParallelSerializationDone() {}
+	/// \internal Called on the thread running Update() for a serialize pass that the send interval (ReplicaManager3::SetSendInterval()) does not serve this connection.
+	virtual void OnSendPassSkipped() {}
 	virtual void TransmitState(Replica3 &object, BitStream &out, PRO pro, RakPeerInterface &peer);
 	uint64_t nextVisit = 0, nextState = 0;
 	std::map<NetworkID, uint64_t> outgoingVisits;

@@ -54,6 +54,8 @@ public:
 	std::function<void()> beforeTick, afterTick;
 	std::function<void(PeerGuid, bool)> connectionChanged;
 	bool Tick(Time requested = 0);
+	using ReplicaManager3::GetSendInterval;
+	using ReplicaManager3::SetSendInterval;
 	std::optional<double> RenderTick(PeerGuid source, unsigned delay) const;
 	bool ConfigureObserver(PeerGuid observer, Replica3 *object, unsigned value);
 	struct Report

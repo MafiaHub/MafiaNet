@@ -6,6 +6,18 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* ``ReplicationManager::SetSendInterval(passes)`` serves each server connection's send pass (visible set,
+  constructions and removals, state serialization and sending) once every ``passes`` ticks, a different share of the
+  connections each tick, so every tick does about ``1 / passes`` of the per-connection work instead of a full pass
+  every other tick. A new connection takes the least loaded phase (the next tick's on a tie) and is first served
+  within the interval; leaves move nobody. Receiving, handshakes, clock samples, grants, owner corrections, the
+  delegation and ``Destroy()`` still run every tick. With an interval above 1 every server connection keeps its own
+  change baselines, so each change still reaches every observer, latest value first. ``SetUpdateInterval``, distance
+  bands and ``SetObserverRefresh`` count in the connection's own send passes, and state and construction budgets apply
+  per send pass (scale them by the interval to keep the rate). ``deferredState`` and ``notDueState`` are 0 for a
+  connection on a tick that did not serve it. With an executor only the connections served that tick go to it. The
+  default, 1, keeps today's behaviour. In the 1,500-player crowd benchmark (production settings, four executor
+  threads) an interval of 2 takes the tick p50 from 2.7 to 1.6 ms and the p99 from 5.3 to 2.8 ms.
 * ``SetSerializeExecutor()`` now spreads the built-in replication service's server ``Tick()`` over the executor.
   The interest grid rebuilds the visible sets there. Each connection's construction pass and its whole state pass
   (ranking, distance bands, state budget, batching and sending) then run on the executor's threads, several
