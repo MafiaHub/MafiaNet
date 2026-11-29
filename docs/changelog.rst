@@ -8,7 +8,7 @@ Unreleased
 
 * A peer's network thread sends the datagrams of all its connections through one send batch per update cycle: ACKs,
   NAKs and data, each to its own destination, each connection's in the order the reliability layer produced them. On
-  Linux that is one ``sendmmsg`` per 64 datagrams, where every ACK datagram used to be its own ``sendto`` and every
+  Linux that is one ``sendmmsg`` per up to 64 datagrams (also flushed at the end of each cycle and on a socket change), where every ACK datagram used to be its own ``sendto`` and every
   connection's data its own ``sendmmsg``; other platforms flush the same batch through the portable ``Send()`` loop.
   Encryption, loss simulation and metering still happen per datagram, and nothing changes on the wire. The ban check
   on every received datagram no longer formats the sender's address: it is skipped while the ban list is empty, and a

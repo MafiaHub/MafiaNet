@@ -254,8 +254,9 @@ per call.
 A peer's update cycle sends the datagrams of every connection through one batch:
 ACKs, NAKs and data, each datagram to its own destination, a connection's datagrams
 in the order the reliability layer produced them. A server with many connections
-that each send a few messages per tick therefore makes one ``sendmmsg`` per 64
-datagrams, where it used to make a ``sendto`` per ACK datagram and a ``sendmmsg``
+that each send a few messages per tick therefore makes one ``sendmmsg`` per up to 64
+datagrams (the batch is also flushed at the end of each cycle and when the socket
+changes), where it used to make a ``sendto`` per ACK datagram and a ``sendmmsg``
 per connection. Other platforms queue the same batch and flush it through the
 portable ``Send()`` loop.
 
