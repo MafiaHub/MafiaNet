@@ -81,9 +81,14 @@ struct ReplicaEvent
 struct Packet;
 struct ReplicationStatistics
 {
+	/// Replicas the connection's visible set wanted, had constructed, and held back by the construction budget, as of its last construction pass (see constructionPasses).
 	uint64_t desired = 0, constructed = 0, deferred = 0;
+	/// Server: construction passes run for the connection so far. Every Tick() runs one for every connection unless SetSendInterval skips it (or a removal it queued is still
+	/// waiting to be sent), so 0 means desired, constructed and deferred describe nothing yet: a connection added on a Tick that does not serve it shows 0 for all three.
+	uint64_t constructionPasses = 0;
 	uint64_t deferredState = 0;
-	/// Visible replicas not yet due on the last serialization pass, held back by SetUpdateInterval or the interest grid's distance bands.
+	/// Visible replicas not yet due on the last serialization pass, held back by SetUpdateInterval or the interest grid's distance bands. Like deferredState, 0 for a connection
+	/// that SetSendInterval did not serve on that pass.
 	uint64_t notDueState = 0;
 	uint64_t enters = 0, leaves = 0, destroys = 0;
 	uint64_t lifecycleBytes = 0, stateBytes = 0, clockBytes = 0;
@@ -216,6 +221,25 @@ public:
 	bool SetObserverVirtualWorld(PeerGuid guid, uint32_t dimension);
 	void SetSerializeInterval(Time interval);
 	void SetSerializeExecutor(RM3SerializeExecutor *executor);
+	/// Serves each connection's send pass once every \a passes Tick() calls instead of every Tick(), a different share of the connections each Tick(), so a Tick() does about
+	/// 1 / \a passes of the per-connection work (as Unity Netcode for Entities' NetTickInterval). A connection's send pass is its construction pass (visible set, enters and leaves,
+	/// construction budget, constructions and removals, queued retries and snapshot repairs) and its state pass (list, ranking, distance bands, state budget, serialization,
+	/// sending). Everything else still runs every Tick() for every connection: receiving (state, owner reports, acknowledgements), handshakes, clock samples, authority grants and
+	/// owner corrections, delegation, and Destroy(), which sends its removal at once. Each connection keeps a phase: a new one takes the phase serving the fewest connections
+	/// (the next Tick() on a tie), so it is first served within \a passes Tick() calls, and a leave never moves the others, which may leave the phases uneven until later joins fill
+	/// them. The state pass counts serialization passes (SetSerializeInterval), so with an interval that skips Tick() calls each connection is still served once every \a passes of
+	/// them. With an interval above 1 every server connection keeps its own change baselines (as with SetUpdateInterval or distance bands), so a change reaches each observer on its
+	/// next pass, latest value first. Everything counted in passes counts that connection's own send passes: SetUpdateInterval, InterestGrid::SetDistanceIntervals bands and
+	/// InterestGrid::SetObserverRefresh (a band of 2 with an interval of 2 is every 4 Tick() calls), and SetObserverStateBudget and the construction budget of
+	/// InterestGrid::SetObserverLimits are per send pass: scale them by \a passes to keep the bytes and constructions per second (nothing is scaled for you). Statistics stay per
+	/// connection: desired, constructed and deferred are from its last construction pass (constructionPasses counts them, 0 before its first); deferredState and notDueState
+	/// are from its share of the last serialization pass, and 0 when that pass did not serve it (a Tick() without a serialization pass, see SetSerializeInterval, leaves
+	/// them as they were); the others are unchanged. With
+	/// SetSerializeExecutor(), only the connections served this Tick() go to the executor. 0 is 1, the default: every connection on every Tick(), as before, since MafiaNet does not
+	/// know the game's tick rate. Callable at any time; a change takes effect at the next Tick(), which spreads the connections over the new phases again (around a change, a
+	/// connection can be served on two consecutive Tick() calls, or wait up to one interval longer once).
+	void SetSendInterval(unsigned passes);
+	unsigned GetSendInterval() const;
 	void SetSerializationList(std::function<bool(PeerGuid, std::vector<Replica3 *> &)> query);
 	void SetTickCallbacks(std::function<void()> before, std::function<void()> after);
 	void SetReplicaCallback(std::function<void(const ReplicaEvent &)> callback);

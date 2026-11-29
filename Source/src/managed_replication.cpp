@@ -63,6 +63,12 @@ public:
 	std::map<NetworkID, unsigned> intervals;
 	// Keep recipient-specific change baselines once this observer has used scheduling.
 	void EnableSchedule() { independentStateCache = true; }
+	// Distance bands and a send interval above 1 (connections served on different passes) need the schedule's own
+	// baselines on a server, as SetUpdateInterval does.
+	bool NeedsSchedule() const
+	{
+		return runtime.owner.GetRole() != ReplicationRole::Client && (!runtime.interest.GetDistanceIntervals().empty() || runtime.GetSendInterval() > 1);
+	}
 	// A server connection constructs on the executor unless a removal is still waiting to be sent: its construction
 	// pass would then stop before its visible set is read, which BeginParallelConstruction cannot know beforehand.
 	bool ConstructsInParallel() override { return runtime.owner.GetRole() != ReplicationRole::Client && pendingRemovals.empty(); }
@@ -73,13 +79,19 @@ public:
 	{
 		if (runtime.serializationList || runtime.owner.GetRole() == ReplicationRole::Client)
 			return false;
-		if (!independentStateCache && !runtime.interest.GetDistanceIntervals().empty())
+		if (!independentStateCache && NeedsSchedule())
 			EnableSchedule();
 		return independentStateCache;
 	}
 	// The batch Tick() would flush after Update(), flushed on the worker instead: nothing else sends on this
 	// connection in between.
 	void OnParallelSerializationDone() override { FlushBatch(); }
+	// A pass the send interval does not serve this connection holds nothing back for it.
+	void OnSendPassSkipped() override
+	{
+		stats.deferredState = 0;
+		stats.notDueState = 0;
+	}
 	// What a construction pass changes outside this connection (the replica's observers, the delegation's declines):
 	// applied at once, or, while the connections construct on the executor, recorded and applied in connection order
 	// once it has returned (EndParallelConstruction).
@@ -126,8 +138,8 @@ public:
 	}
 	bool QuerySerializationList(std::vector<Replica3 *> &out) override
 	{
-		// The grid's distance bands are applied through the schedule, as SetUpdateInterval is.
-		if (!independentStateCache && runtime.owner.GetRole() != ReplicationRole::Client && !runtime.interest.GetDistanceIntervals().empty())
+		// The grid's distance bands and the send interval are applied through the schedule, as SetUpdateInterval is.
+		if (!independentStateCache && NeedsSchedule())
 			EnableSchedule();
 		if (!refusedStates.empty())
 			return true;
@@ -218,6 +230,7 @@ public:
 				desired.push_back(id);
 
 		stats.desired = desired.size();
+		++stats.constructionPasses;
 		std::set<NetworkID> wanted(desired.begin(), desired.end());
 		std::vector<Replica3 *> constructed;
 		GetConstructedReplicas(constructed);
@@ -748,6 +761,7 @@ ReplicationStatistics ManagedReplication::Statistics(PeerGuid guid)
 		sum.desired += s.desired;
 		sum.constructed += s.constructed;
 		sum.deferred += s.deferred;
+		sum.constructionPasses += s.constructionPasses;
 		sum.deferredState += s.deferredState;
 		sum.notDueState += s.notDueState;
 		sum.enters += s.enters;
@@ -817,6 +831,16 @@ void ManagedReplication::BeginParallelConstruction(const std::vector<Connection_
 	interest.RefreshObservers(guids, executor);
 	interest.SetConcurrent(true);
 	parallelConstruction = true;
+}
+void ManagedReplication::OnSendIntervalApplied(unsigned passes)
+{
+	// Every server connection keeps its own baselines from the first Tick that serves only some of them, and keeps
+	// them: one skipped on that Tick must not compare with the shared baseline its served peers advanced, even once
+	// the interval is back to 1.
+	if (passes <= 1 || owner.GetRole() == ReplicationRole::Client)
+		return;
+	for (unsigned i = 0; i < GetConnectionCount(); ++i)
+		static_cast<Connection *>(GetConnectionAtIndex(i))->EnableSchedule();
 }
 void ManagedReplication::EndParallelConstruction(const std::vector<Connection_RM3 *> &connections)
 {

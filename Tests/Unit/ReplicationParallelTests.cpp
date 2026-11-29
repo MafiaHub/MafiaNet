@@ -118,7 +118,7 @@ bool Register(ReplicationManager &replication, ReplicationRole role, bool explic
 
 std::string Describe(const ReplicationStatistics &s)
 {
-	return "desired " + std::to_string(s.desired) + " constructed " + std::to_string(s.constructed) + " deferred " + std::to_string(s.deferred) +
+	return "desired " + std::to_string(s.desired) + " constructed " + std::to_string(s.constructed) + " deferred " + std::to_string(s.deferred) + " constructionPasses " + std::to_string(s.constructionPasses) +
 	       " deferredState " + std::to_string(s.deferredState) + " notDue " + std::to_string(s.notDueState) + " enters " + std::to_string(s.enters) +
 	       " leaves " + std::to_string(s.leaves) + " destroys " + std::to_string(s.destroys) + " lifecycleBytes " + std::to_string(s.lifecycleBytes) +
 	       " stateBytes " + std::to_string(s.stateBytes);
@@ -139,8 +139,8 @@ struct Outcome
 // and being destroyed and created, under the production settings (staggered refresh, distance bands, state
 // budgets) plus construction budgets, visible and category limits, dependencies, objects referenced without a
 // scope and an audience predicate. The same seed gives the same scenario, and GUIDs are fixed, so two runs differ
-// only by how the server spreads its work.
-Outcome Run(bool explicitDirty, RM3SerializeExecutor *executor)
+// only by how the server spreads its work. A sendInterval above 0 is passed to SetSendInterval().
+Outcome Run(bool explicitDirty, RM3SerializeExecutor *executor, unsigned sendInterval = 0)
 {
 	Outcome outcome;
 	std::vector<std::unique_ptr<Tracer>> objects;
@@ -155,6 +155,8 @@ Outcome Run(bool explicitDirty, RM3SerializeExecutor *executor)
 	host.SetTickMode(ReplicationTickMode::Manual);
 	host.SetSerializeInterval(0);
 	host.SetSerializeExecutor(executor);
+	if (sendInterval)
+		host.SetSendInterval(sendInterval);
 	auto &grid = host.GetInterestGrid();
 	EXPECT_TRUE(grid.Configure({{0, 0}, {400, 400}, 25}));
 	grid.SetObserverRefresh(4, 0.5f);
@@ -328,11 +330,11 @@ Outcome Run(bool explicitDirty, RM3SerializeExecutor *executor)
 	return outcome;
 }
 
-void ExpectSameOutcome(bool explicitDirty)
+void ExpectSameOutcome(bool explicitDirty, unsigned sendInterval = 0)
 {
-	const Outcome serial = Run(explicitDirty, nullptr);
+	const Outcome serial = Run(explicitDirty, nullptr, sendInterval);
 	ThreadExecutor executor;
-	const Outcome parallel = Run(explicitDirty, &executor);
+	const Outcome parallel = Run(explicitDirty, &executor, sendInterval);
 	EXPECT_GT(executor.parallelRuns, 0u);
 	ASSERT_EQ(serial.passes.size(), parallel.passes.size());
 	for (size_t i = 0; i < serial.passes.size(); ++i)
@@ -367,6 +369,38 @@ TEST(ReplicationParallel, ExecutorMatchesOneThreadWithComparedState)
 TEST(ReplicationParallel, ExecutorMatchesOneThreadWithExplicitDirtyMarks)
 {
 	ExpectSameOutcome(true);
+}
+
+// With a send interval, only the connections served that Tick go to the executor, and each still gets what one thread
+// gives it.
+TEST(ReplicationParallel, ExecutorMatchesOneThreadWithSendIntervalTwo)
+{
+	ExpectSameOutcome(false, 2);
+}
+
+TEST(ReplicationParallel, ExecutorMatchesOneThreadWithSendIntervalTwoAndExplicitDirtyMarks)
+{
+	ExpectSameOutcome(true, 2);
+}
+
+// SetSendInterval(1) is the default: the same scenario sends every client the same, pass by pass.
+TEST(ReplicationParallel, SendIntervalOneChangesNothing)
+{
+	const Outcome unset = ::Run(false, nullptr);
+	const Outcome one = ::Run(false, nullptr, 1);
+	ASSERT_EQ(unset.passes.size(), one.passes.size());
+	for (size_t i = 0; i < unset.passes.size(); ++i)
+		ASSERT_EQ(unset.passes[i], one.passes[i]);
+	EXPECT_EQ(unset.grid.observersRebuilt, one.grid.observersRebuilt);
+}
+
+// With an interval of 2 the same scenario serves about half the visible sets per pass.
+TEST(ReplicationParallel, SendIntervalTwoHalvesTheRebuilds)
+{
+	const Outcome every = ::Run(false, nullptr);
+	const Outcome half = ::Run(false, nullptr, 2);
+	EXPECT_LT(half.grid.observersRebuilt, every.grid.observersRebuilt * 3 / 4);
+	EXPECT_GT(half.states, 500u);
 }
 
 namespace

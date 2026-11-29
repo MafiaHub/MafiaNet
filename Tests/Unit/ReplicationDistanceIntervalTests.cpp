@@ -181,3 +181,14 @@ TEST_F(ReplicationDistanceIntervals, ANewlyVisibleObjectIsConstructedAndServedOn
 	EXPECT_GE(passes, 2u);
 	EXPECT_LE(passes, 3u);
 }
+
+// Bands count in the observer's own send passes: with a send interval of 2, a band of 2 is every 4 Ticks.
+TEST_F(ReplicationDistanceIntervals, BandsCountInSendPasses)
+{
+	host.SetSendInterval(2);
+	ASSERT_TRUE(host.GetInterestGrid().SetDistanceIntervals({{0.5f, 2}, {0.8f, 3}}));
+	AddAt(30);
+	AddAt(60);
+	AddAt(90);
+	EXPECT_EQ(SendsOver(12), (std::vector<unsigned>{6, 3, 2}));
+}

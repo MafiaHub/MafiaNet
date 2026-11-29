@@ -423,6 +423,7 @@ bool ReplicaManager3::PushConnection(MafiaNet::Connection_RM3 *newConnection, Wo
 		// Before it is in the list, where the receive thread finds it.
 		ConnectionLockHolder connectionLock(LockConnection(newConnection));
 		++connectionLock.lock->worlds;
+		newConnection->sendPhase = ChooseSendPhase(*world);
 		{
 			ListLock listLock(m_WorldListMutex);
 			world->connectionList.push_back(newConnection);
@@ -863,6 +864,49 @@ void ReplicaManager3::SetSerializeExecutor(RM3SerializeExecutor *executor)
 	serializeExecutor = executor;
 }
 
+void ReplicaManager3::SetSendInterval(unsigned int passes)
+{
+	std::lock_guard<std::recursive_mutex> worldLock(worldMutex);
+	requestedSendInterval = passes ? passes : 1;
+}
+
+bool ReplicaManager3::ServedThisRound(const Connection_RM3 &connection, uint64_t round) const
+{
+	return sendInterval <= 1 || round % sendInterval == connection.sendPhase;
+}
+
+void ReplicaManager3::ApplySendInterval()
+{
+	sendInterval = requestedSendInterval;
+	for (RM3World *world : worldsList)
+	{
+		for (unsigned int index = 0; index < world->connectionList.size(); index++)
+			world->connectionList[index]->sendPhase = (unsigned int) ((constructRound + 1 + index) % sendInterval);
+	}
+	OnSendIntervalApplied(sendInterval);
+}
+
+unsigned int ReplicaManager3::ChooseSendPhase(const RM3World &world) const
+{
+	if (sendInterval <= 1)
+		return 0;
+	std::vector<unsigned int> load(sendInterval, 0);
+	for (const Connection_RM3 *connection : world.connectionList)
+	{
+		if (connection->sendPhase < sendInterval)
+			++load[connection->sendPhase];
+	}
+	// From the phase the next Update() serves onwards, so a tie goes to the connection's earliest first pass.
+	unsigned int best = (unsigned int) ((constructRound + 1) % sendInterval);
+	for (unsigned int step = 1; step < sendInterval; step++)
+	{
+		const unsigned int phase = (unsigned int) ((constructRound + 1 + step) % sendInterval);
+		if (load[phase] < load[best])
+			best = phase;
+	}
+	return best;
+}
+
 bool ReplicaManager3::HoldsConnection(const Connection_RM3 *connection, WorldId worldId) const
 {
 	ListLock listLock(m_WorldListMutex);
@@ -1217,6 +1261,9 @@ void ReplicaManager3::Update(void)
 	};
 	OnExit<decltype(updateDone)> updateGuard(updateDone);
 
+	if (requestedSendInterval != sendInterval)
+		ApplySendInterval();
+	++constructRound;
 	for (index3 = 0; index3 < worldsList.size(); index3++)
 	{
 		world = worldsList[index3];
@@ -1230,7 +1277,7 @@ void ReplicaManager3::Update(void)
 		for (index = 0; index < world->connectionList.size(); index++)
 		{
 			ConnectionLockHolder connectionLock(LockConnection(world->connectionList[index]));
-			if (world->connectionList[index]->isValidated == false)
+			if (world->connectionList[index]->isValidated == false || !ServedThisRound(*world->connectionList[index], constructRound))
 				continue;
 			world->connectionList[index]->AutoConstructByQuery(this, worldId);
 		}
@@ -1238,6 +1285,7 @@ void ReplicaManager3::Update(void)
 
 	if (time - lastAutoSerializeOccurance >= autoSerializeInterval)
 	{
+		++serializeRound;
 		for (index3 = 0; index3 < worldsList.size(); index3++)
 		{
 			world = worldsList[index3];
@@ -1572,7 +1620,7 @@ void ReplicaManager3::ConstructConnectionsParallel(RM3World *world, WorldId worl
 	{
 		Connection_RM3 *connection = world->connectionList[index];
 		ConnectionLockHolder connectionLock(LockConnection(connection));
-		if (connection->isValidated == false)
+		if (connection->isValidated == false || !ServedThisRound(*connection, constructRound))
 			continue;
 		if (connection->ConstructsInParallel())
 		{
@@ -1639,6 +1687,11 @@ void ReplicaManager3::SerializeConnections(RM3World *world, WorldId worldId, Maf
 			continue;
 		ConnectionLockHolder connectionLock(LockConnection(connection));
 		connection->servedPass = serializePass;
+		if (!ServedThisRound(*connection, serializeRound))
+		{
+			connection->OnSendPassSkipped();
+			continue;
+		}
 		sp.bitsWrittenSoFar = 0;
 		replicasToSerialize.clear();
 		if (connection->QuerySerializationList(replicasToSerialize))
@@ -1677,6 +1730,14 @@ void ReplicaManager3::SerializeConnectionsParallel(RM3World *world, WorldId worl
 		connection->listQueriedPass = serializePass;
 		replicasToSerialize.clear();
 		connection->ownSerializationListPass = 0;
+		if (!ServedThisRound(*connection, serializeRound))
+		{
+			// Not served this pass (SetSendInterval()): counted as served whole, which every later step passes over.
+			connection->ownSerializationListPass = serializePass;
+			connection->servedPass = serializePass;
+			connection->OnSendPassSkipped();
+			continue;
+		}
 		if (ownListsInParallel && connection->SerializesOwnListInParallel())
 		{
 			connection->ownSerializationListPass = serializePass;

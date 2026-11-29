@@ -4,6 +4,7 @@
 #include "mafianet/snapshot_replica.h"
 #include "SimulatedNetwork.h"
 #include <benchmark/benchmark.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -302,6 +303,8 @@ struct CrowdTickOptions
 	bool explicitDirty = false;
 	// Threads of the SetSerializeExecutor() pool, the calling thread included; 0 sets no executor.
 	unsigned threads = 0;
+	// SetSendInterval(): each connection served on one Tick() in this many.
+	unsigned sendInterval = 1;
 };
 
 // A persistent pool for SetSerializeExecutor(): threads - 1 workers plus the calling thread take indices from a shared
@@ -492,6 +495,7 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 		executor = std::make_unique<PoolExecutor>(options.threads);
 		host.SetSerializeExecutor(executor.get());
 	}
+	host.SetSendInterval(options.sendInterval);
 	net.Step(3000);
 	host.SetTickMode(ReplicationTickMode::Manual);
 	const auto gridBefore = grid.GetStatistics();
@@ -499,6 +503,9 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 	const auto receivedBefore = crowdStatesReceived;
 	uint64_t notDue = 0, budgetDeferred = 0;
 	std::chrono::steady_clock::duration moving{}, ticking{};
+	// Each Tick()'s duration, for the percentiles: with a send interval the ticks differ by which connections they serve.
+	std::vector<double> tickTimes;
+	tickTimes.reserve(static_cast<size_t>(state.max_iterations));
 	for (auto _ : state)
 	{
 		crowd.Step();
@@ -520,7 +527,9 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 		}
 		const auto tickStart = std::chrono::steady_clock::now();
 		host.Tick();
-		ticking += std::chrono::steady_clock::now() - tickStart;
+		const auto tickTime = std::chrono::steady_clock::now() - tickStart;
+		ticking += tickTime;
+		tickTimes.push_back(std::chrono::duration<double, std::micro>(tickTime).count());
 		state.PauseTiming();
 		const auto pass = host.GetStatistics();
 		notDue += pass.notDueState;
@@ -539,6 +548,14 @@ void RunCrowdServerTick(benchmark::State &state, const CrowdTickOptions &options
 	state.counters["deferredState/tick"] = static_cast<double>(budgetDeferred) / ticks;
 	state.counters["movesUs/tick"] = std::chrono::duration<double, std::micro>(moving).count() / ticks;
 	state.counters["tickUs/tick"] = std::chrono::duration<double, std::micro>(ticking).count() / ticks;
+	if (!tickTimes.empty())
+	{
+		std::sort(tickTimes.begin(), tickTimes.end());
+		const auto percentile = [&](double fraction)
+		{ return tickTimes[std::min(tickTimes.size() - 1, static_cast<size_t>(fraction * static_cast<double>(tickTimes.size())))]; };
+		state.counters["tickP50Us"] = percentile(0.5);
+		state.counters["tickP99Us"] = percentile(0.99);
+	}
 	for (auto &replica : replicas)
 		host.Dereference(replica.get());
 	host.SetSerializeExecutor(nullptr);
@@ -576,7 +593,8 @@ BENCHMARK(InterestGridCrowdServerTickChanging)->ArgNames({"players", "dense", "m
 // The production configuration (state budget 1,100, SetObserverRefresh(4, 0.5), bands {{0.5, 2}, {0.8, 3}}, every
 // replica changing) served through a SetSerializeExecutor() pool of 1, 2, 4 or 8 threads. players 800 or 1,500 on the
 // 4,000 x 4,000 world (dense 0), or 300 on the 400 x 400 square (dense 1); explicit 1 uses ChangeDetection::Explicit
-// and MarkDirty() on every replica each tick, as a game that knows what changed does.
+// and MarkDirty() on every replica each tick, as a game that knows what changed does. interval is SetSendInterval():
+// 2 serves each connection on every other tick, half of them each tick (budget, refresh and bands unscaled).
 void InterestGridCrowdServerTickParallel(benchmark::State &state)
 {
 	CrowdTickOptions options;
@@ -588,7 +606,8 @@ void InterestGridCrowdServerTickParallel(benchmark::State &state)
 	options.bands = true;
 	options.explicitDirty = state.range(2) != 0;
 	options.threads = static_cast<unsigned>(state.range(3));
+	options.sendInterval = static_cast<unsigned>(state.range(4));
 	RunCrowdServerTick(state, options);
 }
-BENCHMARK(InterestGridCrowdServerTickParallel)->ArgNames({"players", "dense", "explicit", "threads"})->ArgsProduct({{800, 1500}, {0}, {0, 1}, {1, 2, 4, 8}})->ArgsProduct({{300}, {1}, {0, 1}, {1, 2, 4, 8}})->Unit(benchmark::kMicrosecond)->Iterations(200)->UseRealTime();
+BENCHMARK(InterestGridCrowdServerTickParallel)->ArgNames({"players", "dense", "explicit", "threads", "interval"})->ArgsProduct({{800, 1500}, {0}, {0, 1}, {1, 2, 4, 8}, {1, 2}})->ArgsProduct({{300}, {1}, {0, 1}, {1, 2, 4, 8}, {1, 2}})->Unit(benchmark::kMicrosecond)->Iterations(200)->UseRealTime();
 }

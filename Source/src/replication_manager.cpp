@@ -250,6 +250,14 @@ void ReplicationManager::SetSerializeExecutor(RM3SerializeExecutor *executor)
 {
 	Managed().SetSerializeExecutor(executor);
 }
+void ReplicationManager::SetSendInterval(unsigned passes)
+{
+	Managed().SetSendInterval(passes);
+}
+unsigned ReplicationManager::GetSendInterval() const
+{
+	return managed ? managed->GetSendInterval() : 1;
+}
 void ReplicationManager::SetSerializationList(std::function<bool(PeerGuid, std::vector<Replica3 *> &)> query)
 {
 	Managed().serializationList = std::move(query);

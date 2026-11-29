@@ -54,6 +54,8 @@ public:
 	std::function<void()> beforeTick, afterTick;
 	std::function<void(PeerGuid, bool)> connectionChanged;
 	bool Tick(Time requested = 0);
+	using ReplicaManager3::GetSendInterval;
+	using ReplicaManager3::SetSendInterval;
 	std::optional<double> RenderTick(PeerGuid source, unsigned delay) const;
 	bool ConfigureObserver(PeerGuid observer, Replica3 *object, unsigned value);
 	struct Report
@@ -187,6 +189,7 @@ private:
 	bool parallelConstruction = false;
 	void BeginParallelConstruction(const std::vector<Connection_RM3 *> &connections, RM3SerializeExecutor &executor) override;
 	void EndParallelConstruction(const std::vector<Connection_RM3 *> &connections) override;
+	void OnSendIntervalApplied(unsigned passes) override;
 	bool resetRequested = false;
 	bool ticking = false;
 	uint64_t generation = 0;
