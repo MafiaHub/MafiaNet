@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <unordered_set>
 
 using namespace MafiaNet;
 
@@ -99,6 +100,9 @@ struct MafiaNet::RM3ConnectionLock
 	// Around every edit of the connection's constructedReplicaList, which also needs the world or to be the
 	// thread serving the connection, and around every read of it made without either. The last lock of all.
 	std::mutex constructed;
+	// The replicas of constructedReplicaList, edited with it under constructed, so HasReplicaConstructed() is a hash
+	// lookup instead of a search through the records.
+	std::unordered_set<const Replica3 *> constructedReplicas;
 	ConnectionRecords records;
 };
 
@@ -1208,6 +1212,7 @@ void Connection_RM3::AutoConstructByQuery(ReplicaManager3 *replicaManager3, Worl
 				{
 					std::lock_guard<std::mutex> constructedLock(lock->constructed);
 					constructedReplicaList.erase(constructedReplicaList.begin() + idx1);
+					lock->constructedReplicas.erase(lsr->replica);
 				}
 
 				unsigned int j;
@@ -2140,7 +2145,8 @@ Connection_RM3::Connection_RM3(const SystemAddress &_systemAddress, RakNetGUID _
 
 Connection_RM3::~Connection_RM3()
 {
-	// Derived connections can supply heap records through the protected lists.
+	// Derived connections can supply heap records through the protected query lists; constructedReplicaList is
+	// private and holds only records from this connection's store, but heap records are still freed for safety.
 	// Records the library supplies are owned by this connection's store.
 	for (auto *record : constructedReplicaList)
 		if (record->allocationNumber == 0)
@@ -2168,10 +2174,8 @@ void Connection_RM3::GetConstructedReplicas(std::vector<Replica3 *> &objectsThey
 
 bool Connection_RM3::HasReplicaConstructed(MafiaNet::Replica3 *replica)
 {
-	bool objectExists;
 	std::lock_guard<std::mutex> constructedLock(lock->constructed);
-	FindConstructed(constructedReplicaList, replica, &objectExists);
-	return objectExists;
+	return lock->constructedReplicas.count(replica) != 0;
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2520,6 +2524,7 @@ void Connection_RM3::OnDereference(Replica3 *replica3, ReplicaManager3 *replicaM
 		{
 			std::lock_guard<std::mutex> constructedLock(lock->constructed);
 			constructedReplicaList.erase(constructedReplicaList.begin() + idx);
+			lock->constructedReplicas.erase(replica3);
 		}
 	}
 
@@ -2597,7 +2602,8 @@ void Connection_RM3::OnConstructToThisConnection(unsigned int queryToConstructId
 	//assert(constructedReplicaList.GetIndexOf(lsr->replica)==(unsigned int)-1);
 	{
 		std::lock_guard<std::mutex> constructedLock(lock->constructed);
-		InsertConstructed(constructedReplicaList, lsr->replica, lsr);
+		if (InsertConstructed(constructedReplicaList, lsr->replica, lsr) != (unsigned int) -1)
+			lock->constructedReplicas.insert(lsr->replica);
 	}
 	//assert(queryToDestructReplicaList.GetIndexOf(lsr->replica)==(unsigned int)-1);
 	queryToDestructReplicaList.push_back(lsr);
@@ -2618,7 +2624,8 @@ void Connection_RM3::OnConstructToThisConnection(Replica3 *replica, ReplicaManag
 	LastSerializationResult *lsr = lock->records.Acquire(replica);
 	{
 		std::lock_guard<std::mutex> constructedLock(lock->constructed);
-		InsertConstructed(constructedReplicaList, replica, lsr);
+		if (InsertConstructed(constructedReplicaList, replica, lsr) != (unsigned int) -1)
+			lock->constructedReplicas.insert(replica);
 	}
 	queryToSerializeReplicaList.push_back(lsr);
 	++serializationListRevision;
@@ -2658,7 +2665,8 @@ void Connection_RM3::OnReplicaAlreadyExists(unsigned int queryToConstructIdx, Re
 	//assert(constructedReplicaList.GetIndexOf(lsr->replica)==(unsigned int)-1);
 	{
 		std::lock_guard<std::mutex> constructedLock(lock->constructed);
-		InsertConstructed(constructedReplicaList, lsr->replica, lsr);
+		if (InsertConstructed(constructedReplicaList, lsr->replica, lsr) != (unsigned int) -1)
+			lock->constructedReplicas.insert(lsr->replica);
 	}
 	//assert(queryToDestructReplicaList.GetIndexOf(lsr->replica)==(unsigned int)-1);
 	queryToDestructReplicaList.push_back(lsr);
@@ -2698,6 +2706,7 @@ void Connection_RM3::OnSendDestructionFromQuery(unsigned int queryToDestructIdx,
 			{
 				std::lock_guard<std::mutex> constructedLock(lock->constructed);
 				constructedReplicaList.erase(constructedReplicaList.begin() + j);
+				lock->constructedReplicas.erase(lsr->replica);
 			}
 			break;
 		}

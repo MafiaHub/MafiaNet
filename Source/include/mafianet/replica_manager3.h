@@ -903,12 +903,6 @@ protected:
 	void ValidateLists(ReplicaManager3 *replicaManager) const;
 	void SendSerializeHeader(MafiaNet::Replica3 *replica, MafiaNet::Time timestamp, MafiaNet::BitStream *bs, bool primaryOnly);
 
-	// The list of objects that our local system and this remote system both have
-	// Either we sent this object to them, or they sent this object to us
-	// A given Replica can be either in queryToConstructReplicaList or constructedReplicaList but not both at the same time
-	// Sorted by Replica3LSRComp (the replica's referenceIndex): the order replicas were first referenced
-	std::vector<LastSerializationResult *> constructedReplicaList;
-
 	// Objects that we have, but this system does not, and we will query each tick to see if it should be sent to them
 	// If we do send it to them, the replica is moved to constructedReplicaList
 	// A given Replica can be either in queryToConstructReplicaList or constructedReplicaList but not both at the same time
@@ -942,6 +936,14 @@ private:
 
 	// See ReplicaManager3::Update(). Its own allocation: a holder may still have it when the connection is freed.
 	RM3ConnectionLock *lock;
+
+	// The list of objects that our local system and this remote system both have
+	// Either we sent this object to them, or they sent this object to us
+	// A given Replica can be either in queryToConstructReplicaList or constructedReplicaList but not both at the same time
+	// Sorted by Replica3LSRComp (the replica's referenceIndex): the order replicas were first referenced
+	// Private: only the On*() operations above change it, and they keep the index HasReplicaConstructed() reads in
+	// step with it. Read it through GetConstructedReplicas() and HasReplicaConstructed().
+	std::vector<LastSerializationResult *> constructedReplicaList;
 
 	// Never read: the mode is always obtained from QueryConstructionMode(). Kept so the
 	// layout of this user-subclassed class does not change.

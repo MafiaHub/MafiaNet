@@ -151,8 +151,11 @@ the order of the visible list and the distance-band intervals below can be
 that old too. A capped observer still rebuilds at the next call when a move
 can change which objects win the cap (a held object moved, or one came within
 its enter radius). This is what makes refresh pay off for a player observing
-at its own moving avatar among moving neighbours: a tick of moves costs each
-observer one flag, and its rebuild waits for its slot.
+at its own moving avatar among moving neighbours: such an observer is not even
+visited by a move, which only stamps the cells it left and entered; at its next
+call the observer reads the stamps of its own cells, and its rebuild waits for
+its slot. A move costs the same however many observers watch its cells, except
+for the capped and explicit-cell observers among them.
 
 .. code-block:: cpp
 
@@ -210,8 +213,14 @@ Call ``SetAuthority(vehicle, nextDriver)`` for a handoff,
 Each grant has its own generation and sequence. A delayed report from an
 earlier driver, including an earlier grant to the same player, is discarded.
 A grant can extend the streaming radius. Losing world, dimension or audience
-eligibility revokes it. Disconnecting releases the grant and keeps the server
+eligibility revokes it at the next tick, and so does the holder losing the
+object. Disconnecting releases the grant and keeps the server
 object alive. The application chooses whether to destroy a departing avatar.
+A tick only visits the grants with something to do (not yet published, a
+correction requested, the holder's copy gone) and checks the others'
+eligibility only after the grid changed what it depends on; with an audience
+predicate, which can change its answer without telling the grid, every tick
+checks every grant's eligibility.
 
 Bound how often a driver can report with
 ``SetOwnerUpdateRateLimit(vehicleType, 60, 90)`` on the server. Each grant gets

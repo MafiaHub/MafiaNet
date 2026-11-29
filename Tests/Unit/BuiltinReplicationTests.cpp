@@ -978,6 +978,63 @@ TEST(BuiltinReplication, MarkedStateReachesExactlyTheObserversThatHaveTheObject)
 	EXPECT_GT(stateBytes(2), before[2]);
 }
 
+// Marks made between two ticks send the state once; a mark made after a tick, even before the next change goes out,
+// marks again: a tick consumes the marks, and Mark() of an already marked replica only skips work while none did.
+TEST(BuiltinReplication, MarksBetweenTicksSendOnceAndAMarkAfterATickSendsAgain)
+{
+	SimulatedNetwork net(92);
+	auto *server = net.AddPeer(1, 1);
+	auto *client = net.AddPeer(1);
+	auto &host = server->GetReplication();
+	ASSERT_TRUE(host.SetRole(ReplicationRole::Server));
+	ASSERT_TRUE(client->GetReplication().SetRole(ReplicationRole::Client));
+	for (auto *peer : {server, client})
+	{
+		ASSERT_TRUE(peer->GetReplication().RegisterReplica<Door>(doorType, 1));
+		ASSERT_TRUE(peer->GetReplication().SetSnapshotPolicy(doorType, ChangeDetection::Explicit, SnapshotDelivery::Reliable));
+	}
+	host.SetTickMode(ReplicationTickMode::Manual);
+	host.SetSerializeInterval(0);
+	Door door;
+	ASSERT_TRUE(host.Reference(&door));
+	ASSERT_TRUE(net.Connect(client, server));
+	auto copy = [&]
+	{ return static_cast<Door *>(client->GetReplication().FindReplica(door.GetNetworkID())); };
+	ASSERT_TRUE(net.RunUntil([&]
+	                         { host.Tick();
+	                           return copy() != nullptr; }, 5000, 16));
+	const auto stateBytes = [&]
+	{ return host.GetStatistics().stateBytes; };
+	auto tick = [&]
+	{
+		const auto before = stateBytes();
+		host.Tick();
+		net.Step(30);
+		return stateBytes() - before;
+	};
+	tick();
+	door.state.open = true;
+	ASSERT_TRUE(host.MarkDirty(door));
+	ASSERT_TRUE(host.MarkDirty(door));
+	ASSERT_TRUE(host.MarkDirty(door));
+	const auto thrice = tick();
+	EXPECT_GT(thrice, 0u);
+	EXPECT_TRUE(copy()->state.open);
+	EXPECT_EQ(tick(), 0u);
+	door.state.open = false;
+	ASSERT_TRUE(host.MarkDirty(door));
+	EXPECT_EQ(tick(), thrice);
+	EXPECT_FALSE(copy()->state.open);
+	// Marked before and after a tick: both ticks send.
+	door.state.open = true;
+	ASSERT_TRUE(host.MarkDirty(door));
+	EXPECT_EQ(tick(), thrice);
+	door.state.open = false;
+	ASSERT_TRUE(host.MarkDirty(door));
+	EXPECT_EQ(tick(), thrice);
+	EXPECT_FALSE(copy()->state.open);
+}
+
 TEST(BuiltinReplication, AFailedConstructionIsNotMarkedUntilItsRetrySucceeds)
 {
 	SimulatedNetwork net(92);

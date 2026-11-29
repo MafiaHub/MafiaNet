@@ -174,6 +174,7 @@ struct InterestGridTestAccess
 	static void Require(InterestGrid &grid, NetworkID id, PeerGuid guid) { grid.Require(id, guid); }
 	static void Listen(InterestGrid &grid, std::function<void(NetworkID, bool)> listener) { grid.SetTrackingListener(std::move(listener)); }
 	static void RefreshObservers(InterestGrid &grid, const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor) { grid.RefreshObservers(guids, executor); }
+	static void VisitEveryMove(InterestGrid &grid) { grid.VisitEveryMove(); }
 	static std::vector<NetworkID> VisibleOf(const InterestGrid &grid, PeerGuid guid)
 	{
 		const auto *visible = grid.VisibleOf(guid);
@@ -2282,4 +2283,156 @@ TEST(InterestGrid, RefreshObserversRejectsMutationInsideAudience)
 	grid.SetAudience({});
 	InterestGridTestAccess::RefreshObservers(grid, guids, executor);
 	EXPECT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{3}), std::vector<NetworkID>{7});
+}
+
+// Under a refresh policy an object move only stamps its cells for the uncapped radius observers, which read the stamps
+// when called, instead of visiting each subscriber. Against a grid that visits every subscriber of every move (as
+// before the stamps), the same calls give the same visible sets in the same order, the same rebuilds and deferrals:
+// observers capped and uncapped (a visible limit, a category limit), radius and explicit-cell, switching between the
+// two, and the refresh policy changed on the way, with GetVisible and RefreshObservers on an executor.
+TEST(InterestGrid, StampedMovesMatchAVisitPerMove)
+{
+	GridThreadExecutor executor;
+	for (uint32_t seed : {5u, 17u, 404u})
+	{
+		InterestGrid stamped, visited;
+		InterestGridTestAccess::VisitEveryMove(visited);
+		uint32_t state = seed;
+		auto next = [&]
+		{
+			state = 1664525u * state + 1013904223u;
+			return state >> 8;
+		};
+		auto point = [&]
+		{ return SpatialPoint{static_cast<float>(next() % 4001) / 10.0f, static_cast<float>(next() % 4001) / 10.0f}; };
+		auto nudge = [&](SpatialPoint p)
+		{
+			p.x = std::clamp(p.x + static_cast<float>(int(next() % 81) - 40) / 10.0f, 0.0f, 400.0f);
+			p.y = std::clamp(p.y + static_cast<float>(int(next() % 81) - 40) / 10.0f, 0.0f, 400.0f);
+			return p;
+		};
+		auto both = [&](auto &&action)
+		{
+			const bool a = action(stamped), b = action(visited);
+			EXPECT_EQ(a, b);
+			return a;
+		};
+		both([](InterestGrid &g)
+		     { return g.Configure({{0, 0}, {400, 400}, 25}) && g.SetCategoryLimit(3, 2); });
+		both([](InterestGrid &g)
+		     { g.SetObserverRefresh(4, 0.5f); return true; });
+		constexpr unsigned kObservers = 16, kObjects = 80;
+		std::map<NetworkID, SpatialPoint> objects;
+		std::map<PeerGuid, SpatialPoint> radius;
+		for (unsigned i = 0; i < kObservers; ++i)
+		{
+			const PeerGuid guid{i + 1};
+			radius[guid] = point();
+			both([&](InterestGrid &g)
+			     { return g.SetObserverRadius(guid, radius[guid], 40, 50); });
+			// Every third observer is capped by a visible limit wherever the crowd is dense enough.
+			if (i % 3 == 0)
+				both([&](InterestGrid &g)
+				     { g.SetObserverLimits(guid, 3, 0); return true; });
+		}
+		for (NetworkID id = 1; id <= kObjects; ++id)
+		{
+			objects[id] = point();
+			SpatialScope scope{objects[id]};
+			scope.category = static_cast<uint16_t>(id % 5 == 0 ? 3 : 0);
+			both([&](InterestGrid &g)
+			     { return g.Track(id, scope); });
+		}
+		std::vector<NetworkID> a, b;
+		std::vector<PeerGuid> guids;
+		for (unsigned step = 0; step < 1500; ++step)
+		{
+			// The policy changes now and then, between deferring settings and to none.
+			if (step % 61 == 60)
+			{
+				static constexpr ObserverRefresh kPolicies[] = {{4, 0.5f}, {3, 0.3f}, {5, 0.5f}, {1, 0}, {2, 0.2f}};
+				const auto policy = kPolicies[next() % 5];
+				both([&](InterestGrid &g)
+				     { g.SetObserverRefresh(policy.maxStaleEvaluations, policy.moveFraction); return true; });
+			}
+			// Most steps move nothing, so whether a call rebuilds depends on exactly which moves an observer took.
+			const unsigned burst = next() % 20;
+			unsigned moves = 0;
+			if (burst >= 19)
+				moves = 10;
+			else if (burst >= 15)
+				moves = 1;
+			for (unsigned m = 0; m < moves; ++m)
+			{
+				const NetworkID id = 1 + next() % kObjects;
+				objects[id] = next() % 10 ? nudge(objects[id]) : point();
+				both([&](InterestGrid &g)
+				     { return g.SetPosition(id, objects[id]); });
+			}
+			const PeerGuid guid{1 + next() % kObservers};
+			const unsigned roll = next() % 100;
+			if (roll < 40 && radius.count(guid))
+			{
+				radius[guid] = next() % 6 ? nudge(radius[guid]) : point();
+				both([&](InterestGrid &g)
+				     { return g.SetObserverPosition(guid, radius[guid]); });
+			}
+			else if (roll < 44)
+			{
+				// Explicit cells, then back to a radius later.
+				if (radius.erase(guid))
+				{
+					const std::vector<GridCell> cells{{static_cast<int>(next() % 16), static_cast<int>(next() % 16)}, {static_cast<int>(next() % 16), static_cast<int>(next() % 16)}};
+					both([&](InterestGrid &g)
+					     { return g.SetObserverCells(guid, cells); });
+				}
+				else
+				{
+					radius[guid] = point();
+					both([&](InterestGrid &g)
+					     { return g.SetObserverRadius(guid, radius[guid], 40, 50); });
+				}
+			}
+			else if (roll < 48)
+			{
+				const unsigned limit = next() % 3 == 0 ? 0u : 2u + next() % 4;
+				both([&](InterestGrid &g)
+				     { g.SetObserverLimits(guid, limit, 0); return true; });
+			}
+			else if (roll < 50)
+			{
+				const NetworkID id = 1 + next() % kObjects;
+				const PeerGuid holder = next() % 2 ? guid : UNASSIGNED_PEER_GUID;
+				both([&](InterestGrid &g)
+				     { InterestGridTestAccess::Require(g, id, holder); return true; });
+			}
+			if (step % 3 == 0)
+			{
+				guids.clear();
+				for (unsigned i = 0; i < kObservers; ++i)
+					if (next() % 2)
+						guids.push_back(PeerGuid{i + 1});
+				both([&](InterestGrid &g)
+				     { InterestGridTestAccess::RefreshObservers(g, guids, executor); return true; });
+				for (const auto observer : guids)
+					ASSERT_EQ(InterestGridTestAccess::VisibleOf(stamped, observer), InterestGridTestAccess::VisibleOf(visited, observer)) << "seed " << seed << " step " << step;
+			}
+			else
+			{
+				for (unsigned i = 0; i < kObservers; ++i)
+				{
+					const PeerGuid observer{i + 1};
+					stamped.GetVisible(observer, a);
+					visited.GetVisible(observer, b);
+					ASSERT_EQ(a, b) << "seed " << seed << " step " << step << " observer " << i;
+				}
+			}
+			const auto sa = stamped.GetStatistics(), sb = visited.GetStatistics();
+			ASSERT_EQ(sa.observersRebuilt, sb.observersRebuilt) << "seed " << seed << " step " << step;
+			ASSERT_EQ(sa.observersDeferred, sb.observersDeferred) << "seed " << seed << " step " << step;
+			ASSERT_EQ(sa.categoryCapped, sb.categoryCapped) << "seed " << seed << " step " << step;
+		}
+		EXPECT_GT(stamped.GetStatistics().observersDeferred, 500u);
+		EXPECT_GT(stamped.GetStatistics().categoryCapped, 0u);
+	}
 }

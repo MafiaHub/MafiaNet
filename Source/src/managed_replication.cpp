@@ -18,6 +18,33 @@
 namespace MafiaNet
 {
 using namespace ReplicationWire;
+namespace
+{
+// A set of ids in a sorted vector: the same order as a std::set, without a node allocated per insert. Meant for the
+// few dozen ids one connection holds; inserting and erasing move the ids after the position.
+class FlatIdSet
+{
+public:
+	void insert(NetworkID id)
+	{
+		const auto at = std::lower_bound(ids.begin(), ids.end(), id);
+		if (at == ids.end() || *at != id)
+			ids.insert(at, id);
+	}
+	void erase(NetworkID id)
+	{
+		const auto at = std::lower_bound(ids.begin(), ids.end(), id);
+		if (at != ids.end() && *at == id)
+			ids.erase(at);
+	}
+	void clear() { ids.clear(); }
+	std::vector<NetworkID>::const_iterator begin() const { return ids.begin(); }
+	std::vector<NetworkID>::const_iterator end() const { return ids.end(); }
+
+private:
+	std::vector<NetworkID> ids;
+};
+} // namespace
 class ManagedReplication::Connection final : public Connection_RM3
 {
 public:
@@ -123,7 +150,7 @@ public:
 			runtime.Observe(*replica, *this);
 			break;
 		case SharedChange::Unobserve:
-			runtime.Unobserve(*replica, *this);
+			runtime.Unobserve(*replica, *this, id);
 			break;
 		case SharedChange::LeftScope:
 			runtime.delegation.LeftScope(id, ToPeerGuid(guid));
@@ -319,7 +346,9 @@ public:
 		else
 			++stats.leaves;
 	}
-	std::set<NetworkID> dirty, polled;
+	// Explicitly marked replicas waiting for their state pass (Mark() inserts for every observer, so no allocation).
+	FlatIdSet dirty;
+	std::set<NetworkID> polled;
 	using ChannelMask = std::bitset<RM3_NUM_OUTPUT_BITSTREAM_CHANNELS>;
 	// Both indexing and filtering use the same extended snapshot framing. The
 	// visitor sees only validated payload ranges; the common primary-only form skips this walk.
@@ -425,45 +454,109 @@ public:
 			delay = static_cast<TimeMS>(std::clamp(smoothed + std::max(16.0, 4 * variation), 32.0, static_cast<double>(MaxDelay)));
 		}
 	} timing;
-	using Repairs = std::multimap<NetworkID, Unconfirmed>;
-	Repairs unconfirmed;
-	std::map<uint64_t, Repairs::iterator> repairBySequence;
-	Repairs::iterator EraseRepair(Repairs::iterator it)
+	// The unconfirmed snapshot records, walked by FlushUnconfirmed() by id and then oldest first, and looked up by
+	// sequence when an acknowledgement confirms one. Records live in reused slots (their byte buffers kept), indexed by
+	// two sorted vectors, so tracking and confirming allocate nothing once a connection has warmed up.
+	struct RepairSlot
 	{
-		repairBySequence.erase(it->second.record.sequence);
-		return unconfirmed.erase(it);
+		Unconfirmed item;
+		NetworkID id = UNASSIGNED_NETWORK_ID;
+		uint64_t insertion = 0;
+	};
+	struct Repair
+	{
+		NetworkID id;
+		uint64_t insertion;
+		uint32_t slot;
+		bool operator<(const Repair &other) const { return std::tie(id, insertion) < std::tie(other.id, other.insertion); }
+	};
+	std::vector<RepairSlot> repairSlots;
+	std::vector<uint32_t> freeRepairSlots;
+	// By (id, insertion), so a new record of an id goes after that id's older ones.
+	std::vector<Repair> repairs;
+	// By sequence, one record per sequence: a later record with a sequence already present is not found by it.
+	std::vector<std::pair<uint64_t, uint32_t>> repairBySequence;
+	uint64_t repairInsertions = 0;
+	std::pair<size_t, size_t> RepairsOf(NetworkID id) const
+	{
+		const auto begin = std::lower_bound(repairs.begin(), repairs.end(), id, [](const Repair &repair, NetworkID key)
+		                                    { return repair.id < key; });
+		auto end = begin;
+		while (end != repairs.end() && end->id == id)
+			++end;
+		return {static_cast<size_t>(begin - repairs.begin()), static_cast<size_t>(end - repairs.begin())};
+	}
+	// Erases repairs[index] (and the sequence entry of its sequence) and returns the index of the next one.
+	size_t EraseRepair(size_t index)
+	{
+		const auto slot = repairs[index].slot;
+		const auto sequence = repairSlots[slot].item.record.sequence;
+		const auto bySequence = std::lower_bound(repairBySequence.begin(), repairBySequence.end(), std::make_pair(sequence, uint32_t{0}));
+		if (bySequence != repairBySequence.end() && bySequence->first == sequence)
+			repairBySequence.erase(bySequence);
+		freeRepairSlots.push_back(slot);
+		repairs.erase(repairs.begin() + static_cast<std::ptrdiff_t>(index));
+		return index;
 	}
 	void Confirm(uint64_t seq)
 	{
 		timing.Confirm(seq);
-		auto it = repairBySequence.find(seq);
-		if (it != repairBySequence.end())
-			EraseRepair(it->second);
+		const auto bySequence = std::lower_bound(repairBySequence.begin(), repairBySequence.end(), std::make_pair(seq, uint32_t{0}));
+		if (bySequence == repairBySequence.end() || bySequence->first != seq)
+			return;
+		const auto &slot = repairSlots[bySequence->second];
+		const auto at = std::lower_bound(repairs.begin(), repairs.end(), Repair{slot.id, slot.insertion, 0});
+		EraseRepair(static_cast<size_t>(at - repairs.begin()));
 	}
 	void TrackSnapshot(NetworkID id, const BitStream &out, const StateRecordInfo &record)
 	{
 		// Pending masks for one object are disjoint. Even with lost ACKs, each
 		// channel retains at most one record, including across regrouped sends.
 		auto channels = record.channels;
-		auto [it, end] = unconfirmed.equal_range(id);
-		while (it != end)
+		auto [index, end] = RepairsOf(id);
+		while (index != end)
 		{
-			auto &previous = it->second;
+			auto &previous = repairSlots[repairs[index].slot].item;
 			if (previous.record.sequence < record.sequence)
 				previous.pending &= ~channels;
 			else
 				channels &= ~previous.pending;
 			if (previous.pending.none())
-				it = EraseRepair(it);
+			{
+				index = EraseRepair(index);
+				--end;
+			}
 			else
-				++it;
+				++index;
 		}
 		if (channels.any())
 		{
 			const auto now = GetTimeMS();
 			timing.Track(record.sequence, now);
-			auto added = unconfirmed.emplace_hint(end, id, Unconfirmed{record, channels, now, timing.delay, out.GetNumberOfBitsUsed(), {out.GetData(), out.GetData() + out.GetNumberOfBytesUsed()}});
-			repairBySequence.emplace(record.sequence, added);
+			uint32_t slot;
+			if (freeRepairSlots.empty())
+			{
+				slot = static_cast<uint32_t>(repairSlots.size());
+				repairSlots.emplace_back();
+			}
+			else
+			{
+				slot = freeRepairSlots.back();
+				freeRepairSlots.pop_back();
+			}
+			auto &added = repairSlots[slot];
+			added.item.record = record;
+			added.item.pending = channels;
+			added.item.sent = now;
+			added.item.repairDelay = timing.delay;
+			added.item.bits = out.GetNumberOfBitsUsed();
+			added.item.bytes.assign(out.GetData(), out.GetData() + out.GetNumberOfBytesUsed());
+			added.id = id;
+			added.insertion = ++repairInsertions;
+			repairs.insert(repairs.begin() + static_cast<std::ptrdiff_t>(end), Repair{id, added.insertion, slot});
+			const auto bySequence = std::lower_bound(repairBySequence.begin(), repairBySequence.end(), std::make_pair(record.sequence, uint32_t{0}));
+			if (bySequence == repairBySequence.end() || bySequence->first != record.sequence)
+				repairBySequence.insert(bySequence, {record.sequence, slot});
 		}
 	}
 	void Forget(NetworkID id)
@@ -475,9 +568,9 @@ public:
 			                    refusedStates.end());
 		dirty.erase(id);
 		polled.erase(id);
-		auto [it, end] = unconfirmed.equal_range(id);
-		while (it != end)
-			it = EraseRepair(it);
+		const auto [begin, end] = RepairsOf(id);
+		for (size_t index = end; index > begin; --index)
+			EraseRepair(index - 1);
 		pending.erase(id);
 	}
 	void TransmitState(Replica3 &object, BitStream &out, PRO pro, RakPeerInterface &peer) override
@@ -609,12 +702,12 @@ public:
 	void FlushUnconfirmed()
 	{
 		const auto now = GetTimeMS();
-		for (auto it = unconfirmed.begin(); it != unconfirmed.end();)
+		for (size_t index = 0; index < repairs.size();)
 		{
-			auto &item = it->second;
+			auto &item = repairSlots[repairs[index].slot].item;
 			if (now - item.sent < item.repairDelay)
 			{
-				++it;
+				++index;
 				continue;
 			}
 			BitStream retry(item.bytes.data(), static_cast<unsigned>(item.bytes.size()), false);
@@ -623,7 +716,7 @@ public:
 			const bool partial = item.pending != item.record.channels;
 			if (partial && !WritePendingChannels(filtered, retry, item))
 			{
-				it = EraseRepair(it);
+				index = EraseRepair(index);
 				continue;
 			}
 			auto &packet = partial ? filtered : retry;
@@ -632,10 +725,10 @@ public:
 				stats.stateBytes += packet.GetNumberOfBytesUsed();
 				if (timing.sequence == item.record.sequence)
 					timing.repaired = true;
-				it = EraseRepair(it);
+				index = EraseRepair(index);
 			}
 			else
-				++it;
+				++index;
 		}
 	}
 	void Acknowledge(const SnapshotAcks &acks)
@@ -812,9 +905,10 @@ bool ManagedReplication::Mark(Replica3 &object)
 	if (owner.FindReplica(id) != &object || object.creatingSystemGUID != GetRakPeerInterface()->GetMyGUID() || types.at(static_cast<ReplicaTypeId>(object.registeredType)).detection != ChangeDetection::Explicit)
 		return false;
 	const auto it = observers.find(&object);
-	if (it == observers.end())
+	if (it == observers.end() || it->second.marked == markGeneration)
 		return true;
-	for (auto *c : it->second)
+	it->second.marked = markGeneration;
+	for (auto *c : it->second.connections)
 	{
 		RakAssert(c->HasReplicaConstructed(&object));
 		c->dirty.insert(id);
@@ -851,16 +945,25 @@ void ManagedReplication::EndParallelConstruction(const std::vector<Connection_RM
 }
 void ManagedReplication::Observe(const Replica3 &replica, Connection &connection)
 {
-	auto &list = observers[&replica];
+	++markGeneration;
+	auto &list = observers[&replica].connections;
 	RakAssert(std::find(list.begin(), list.end(), &connection) == list.end());
 	list.push_back(&connection);
 }
-void ManagedReplication::Unobserve(const Replica3 &replica, Connection &connection)
+void ManagedReplication::Unobserve(const Replica3 &replica, Connection &connection, NetworkID id)
 {
+	// A holder losing its replica loses the grant at the next UpdateGrants().
+	if (!grants.empty())
+	{
+		const auto grant = grants.find(id);
+		if (grant != grants.end() && grant->second.holder == ToPeerGuid(connection.GetRakNetGUID()))
+			grantChecks.insert(id);
+	}
+	++markGeneration;
 	const auto it = observers.find(&replica);
 	if (it == observers.end())
 		return;
-	auto &list = it->second;
+	auto &list = it->second.connections;
 	const auto at = std::find(list.begin(), list.end(), &connection);
 	if (at == list.end())
 		return;
@@ -1131,6 +1234,8 @@ bool ManagedReplication::Tick(Time requested)
 		return false;
 	PublishClock();
 	UpdateGrants(false);
+	// The passes consume the dirty sets: a Mark() made after them marks again.
+	++markGeneration;
 	Update();
 	if (resetRequested)
 		return false;
@@ -1193,6 +1298,7 @@ void ManagedReplication::Disconnected(PeerGuid guid)
 		{
 			held.push_back(grant->first);
 			delegation.GrantChanged(grant->first, UNASSIGNED_PEER_GUID);
+			grantChecks.erase(grant->first);
 			grant = grants.erase(grant);
 		}
 		else
@@ -1216,7 +1322,7 @@ void ManagedReplication::Disconnected(PeerGuid guid)
 		std::vector<Replica3 *> constructed;
 		connection->GetConstructedReplicas(constructed);
 		for (auto *replica : constructed)
-			Unobserve(*replica, *connection);
+			Unobserve(*replica, *connection, replica->GetNetworkID());
 		delete connection;
 	}
 	if (owner.GetRole() == ReplicationRole::Server)
@@ -1230,6 +1336,7 @@ void ManagedReplication::OnFinalDereference(Replica3 &replica)
 	const auto id = replica.GetNetworkID();
 	// Dereference() has already taken it off every connection's constructed list.
 	observers.erase(&replica);
+	++markGeneration;
 	for (unsigned i = 0; i < GetConnectionCount(); ++i)
 	{
 		auto guid = GetConnectionAtIndex(i)->GetRakNetGUID();
@@ -1246,6 +1353,7 @@ void ManagedReplication::OnFinalDereference(Replica3 &replica)
 	EraseOrdinary(id);
 	delegation.Forget(id);
 	grants.erase(id);
+	grantChecks.erase(id);
 	staticObjects.erase(id);
 	interest.Remove(id);
 }
@@ -1285,6 +1393,8 @@ void ManagedReplication::Reset()
 	while (!sessions.empty())
 		Disconnected(sessions.begin()->first);
 	grants.clear();
+	grantChecks.clear();
+	grantEligibility = UINT64_MAX;
 	staticObjects.clear();
 	ordinary.clear();
 	untracked.clear();
@@ -1513,12 +1623,22 @@ bool ManagedReplication::Assign(Replica3 &object, PeerGuid guid, bool force)
 				pendingRevocations.push_back(revoke);
 		}
 		grants.erase(current);
+		if (updatingGrants && !grantsCreatedInPass.count(id))
+			grantsErasedInPass.insert(id);
+		// Kept only for a grant that replaces it below.
+		grantChecks.erase(id);
 	}
 	else if (guid == UNASSIGNED_PEER_GUID)
 		return false;
 	interest.Require(id, guid);
 	if (guid != UNASSIGNED_PEER_GUID)
+	{
 		grants.emplace(id, Grant{guid, ++nextEpoch, 0, publishedEpoch});
+		grantChecks.insert(id);
+		// A grant that existed when the pass began was recorded as erased above.
+		if (updatingGrants && !grantsErasedInPass.count(id))
+			grantsCreatedInPass.insert(id);
+	}
 	delegation.GrantChanged(id, guid);
 	return true;
 }
@@ -1581,53 +1701,122 @@ bool ManagedReplication::Submit(Replica3 &object, std::type_index type, const Bi
 
 void ManagedReplication::UpdateGrants(bool publish)
 {
-	if (owner.GetRole() != ReplicationRole::Server)
+	if (owner.GetRole() != ReplicationRole::Server || grants.empty())
 		return;
-	std::vector<NetworkID> ids;
-	for (const auto &entry : grants)
-		ids.push_back(entry.first);
-	for (auto id : ids)
+	// The same grants, in the same order and with the same outcome, as a pass over every grant: the ones skipped are
+	// published and constructed for their holder with nothing to send, which only their holder's eligibility can
+	// change. Without an audience predicate the grid tells when that may have happened; with one, any call can answer
+	// differently, so every grant's eligibility is checked.
+	const auto revision = interest.EligibilityRevision();
+	bool everyGrant = interest.HasAudience() || revision != grantEligibility;
+	grantEligibility = revision;
+	updatingGrants = true;
+	struct PassScope
 	{
-		auto it = grants.find(id);
-		if (it == grants.end())
-			continue;
-		const auto grant = it->second;
-		auto *object = owner.FindReplica(id);
-		auto *connection = static_cast<Connection *>(GetConnectionByGUID(ToGuid(grant.holder)));
-		if (!object || !connection)
-			continue;
-		if (!interest.Eligible(grant.holder, id) || (grant.publishedEpoch && !connection->HasReplicaConstructed(object)))
+		ManagedReplication &manager;
+		~PassScope()
 		{
-			Assign(*object, UNASSIGNED_PEER_GUID);
-			continue;
+			manager.updatingGrants = false;
+			manager.grantsCreatedInPass.clear();
+			manager.grantsErasedInPass.clear();
 		}
-		const bool feedback = grant.Ready();
-		if (!publish || (feedback && grant.requestedFeedback == grant.publishedFeedback && !grant.stateChanged) || !connection->HasReplicaConstructed(object))
-			continue;
-		BitStream snapshot, out;
-		object->SerializeConstruction(&snapshot, connection);
+	} scope{*this};
+	// Iterators are only advanced past grants left alone; after a visit, which can change both containers, the walk
+	// resumes after the id it visited.
+	auto grant = grants.begin();
+	auto check = grantChecks.begin();
+	for (;;)
+	{
+		NetworkID id;
+		if (everyGrant)
+		{
+			if (grant == grants.end())
+				break;
+			id = grant->first;
+			if (grantsCreatedInPass.count(id) || (!grantChecks.count(id) && interest.Eligible(grant->second.holder, id)))
+			{
+				++grant;
+				continue;
+			}
+		}
+		else
+		{
+			if (check == grantChecks.end())
+				break;
+			id = *check;
+			if (grantsCreatedInPass.count(id))
+			{
+				++check;
+				continue;
+			}
+		}
+		UpdateGrant(id, publish);
+		// A callback changed what eligibility depends on: the rest of the pass checks every grant, as it would have.
+		if (!everyGrant && interest.EligibilityRevision() != revision)
+			everyGrant = true;
+		grant = grants.upper_bound(id);
+		check = grantChecks.upper_bound(id);
+	}
+	// A change during the pass is seen by the next one.
+	if (interest.EligibilityRevision() != revision)
+		grantEligibility = UINT64_MAX;
+}
+
+void ManagedReplication::UpdateGrant(NetworkID id, bool publish)
+{
+	auto it = grants.find(id);
+	if (it == grants.end())
+	{
+		grantChecks.erase(id);
+		return;
+	}
+	const auto grant = it->second;
+	auto *object = owner.FindReplica(id);
+	auto *connection = static_cast<Connection *>(GetConnectionByGUID(ToGuid(grant.holder)));
+	if (!object || !connection)
+		return;
+	if (!interest.Eligible(grant.holder, id) || (grant.publishedEpoch && !connection->HasReplicaConstructed(object)))
+	{
+		Assign(*object, UNASSIGNED_PEER_GUID);
+		return;
+	}
+	// Published (so constructed, checked above) with nothing to send: until a change puts it back, a pass skips it.
+	const auto settle = [&]
+	{
+		auto current = grants.find(id);
+		if (current == grants.end() || (current->second.Ready() && !current->second.requestedFeedback && !current->second.stateChanged))
+			grantChecks.erase(id);
+	};
+	const bool feedback = grant.Ready();
+	if (!publish || (feedback && grant.requestedFeedback == grant.publishedFeedback && !grant.stateChanged) || !connection->HasReplicaConstructed(object))
+	{
+		settle();
+		return;
+	}
+	BitStream snapshot, out;
+	object->SerializeConstruction(&snapshot, connection);
+	it = grants.find(id);
+	if (it == grants.end() || it->second.epoch != grant.epoch)
+		return;
+	WriteHeader(out, feedback ? Kind::OwnerCorrection : Kind::Grant, sessions.at(grant.holder));
+	out.Write(id);
+	out.Write(grant.epoch);
+	if (feedback)
+		out.Write(grant.requestedFeedback);
+	out.Write(connection->Watermark());
+	if (!WriteBlock(out, snapshot))
+		return;
+	if (Send(grant.holder, out))
+	{
 		it = grants.find(id);
 		if (it == grants.end() || it->second.epoch != grant.epoch)
-			continue;
-		WriteHeader(out, feedback ? Kind::OwnerCorrection : Kind::Grant, sessions.at(grant.holder));
-		out.Write(id);
-		out.Write(grant.epoch);
+			return;
 		if (feedback)
-			out.Write(grant.requestedFeedback);
-		out.Write(connection->Watermark());
-		if (!WriteBlock(out, snapshot))
-			continue;
-		if (Send(grant.holder, out))
-		{
-			it = grants.find(id);
-			if (it == grants.end() || it->second.epoch != grant.epoch)
-				continue;
-			if (feedback)
-				connection->stats.stateBytes += out.GetNumberOfBytesUsed();
-			it->second.publishedEpoch = grant.epoch;
-			it->second.publishedFeedback = grant.requestedFeedback;
-			it->second.stateChanged = false;
-		}
+			connection->stats.stateBytes += out.GetNumberOfBytesUsed();
+		it->second.publishedEpoch = grant.epoch;
+		it->second.publishedFeedback = grant.requestedFeedback;
+		it->second.stateChanged = false;
+		settle();
 	}
 }
 
@@ -1661,7 +1850,12 @@ void ManagedReplication::OwnerPacket(Connection &connection, Kind kind, BitStrea
 		}
 		it->second.sequence = seq;
 		if ((feedback || it->second.requestedFeedback) && types.at(static_cast<ReplicaTypeId>(object->registeredType)).snapshot)
+		{
+			// A grant with feedback requested stays among the ones UpdateGrants() visits.
+			if (!it->second.requestedFeedback)
+				grantChecks.insert(id);
 			it->second.requestedFeedback = seq;
+		}
 		if (report.accept(*object, sender, payload) && owner.FindReplica(id) == object)
 			Mark(*object);
 		return;

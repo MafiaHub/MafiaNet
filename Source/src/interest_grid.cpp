@@ -2,6 +2,7 @@
 #include "mafianet/interest_grid.h"
 #include "mafianet/point_grid_sectorizer.h"
 #include "mafianet/replica_manager3.h"
+#include "mafianet/vector_util.h"
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -74,6 +75,10 @@ public:
 		std::unordered_map<NetworkID, unsigned> intervals;
 		// The last rebuild reached the visible limit or a category limit, so its selection depended on distance order.
 		bool capped = false;
+		// Filed as deferring every object move (see Defers()): its cells' subscriber lists do not count it, and a move
+		// in them only stamps the cell, which Due() reads back for it. movesSeen is the last stamp it has accounted for.
+		bool deferring = false;
+		uint64_t movesSeen = 0;
 	};
 	InterestGridConfig config{};
 	int width = 0, height = 0;
@@ -105,13 +110,28 @@ public:
 	std::map<std::pair<int64_t, int64_t>, std::set<Record *>> rangedCells;
 	std::multiset<float> rangedLengths;
 	float rangedCellSize = 0;
-	std::map<int, std::set<PeerGuid>> subscriptions;
+	struct Subscribers
+	{
+		// The observers themselves (map nodes, which stay put until RemoveObserver() unsubscribes them first).
+		std::vector<Observer *> observers;
+		// How many of them do not defer every object move: while none, a move has nobody to visit here.
+		unsigned eager = 0;
+	};
+	std::map<int, Subscribers> subscriptions;
+	// The stamp (moveStamp at the time) of the last object move into or out of each cell, row-major.
+	std::vector<uint64_t> cellMoves;
+	uint64_t moveStamp = 0;
+	// Off only in unit tests (VisitEveryMove), which compare the stamps with a visit per move per subscriber.
+	bool stampMoves = true;
 	// ManagedReplication's notice that an object entered (true) or left (false) the grid.
 	std::function<void(NetworkID, bool)> tracking;
 	// Radius observers and their positions by the row-major cell of their position, so delegation finds the clients
 	// near a replica by walking ordered key ranges, one per row, without a scan.
 	std::map<int, std::map<PeerGuid, SpatialPoint>> observersAt;
 	std::function<bool(PeerGuid, NetworkID)> audience;
+	// Advances on every change Eligible() can see other than the audience predicate's own answers: tracking, an
+	// object's world or dimension, an observer's world, dimension or removal, the predicate being set.
+	uint64_t eligibilityRevision = 0;
 	InterestStatistics stats;
 	uint64_t rebuildStamp = 0;
 	// A rebuild's candidates, sorted uncounted first, then by descending priority, distance and id.
@@ -383,19 +403,24 @@ public:
 	void DirtyMove(NetworkID id, int from, int to, SpatialPoint position)
 	{
 		// With a refresh policy, an uncapped radius observer takes any move it is visited for at its next slot: no lookup
-		// and no distance, so a crowd of observers holding each other costs a flag per visit.
+		// and no distance. It is not even visited: the move stamps its cells, and Due() marks it stale from the stamps.
 		const bool deferring = refresh.maxStaleEvaluations > 1;
+		const uint64_t stamp = ++moveStamp;
 		auto visit = [&](int cell, bool reaching)
 		{
+			if (static_cast<size_t>(cell) < cellMoves.size())
+			{
+				cellMoves[static_cast<size_t>(cell)] = stamp;
+			}
 			auto it = subscriptions.find(cell);
-			if (it == subscriptions.end())
+			if (it == subscriptions.end() || it->second.eager == 0)
 			{
 				return;
 			}
-			for (auto guid : it->second)
+			for (auto *subscriber : it->second.observers)
 			{
-				auto &observer = observers.at(guid);
-				if (observer.dirty)
+				auto &observer = *subscriber;
+				if (observer.dirty || observer.deferring)
 				{
 					continue;
 				}
@@ -424,6 +449,80 @@ public:
 			visit(from, false);
 		}
 	}
+	// An observer that takes every object move near it at its next refresh slot (an uncapped radius observer under a
+	// refresh policy) is told of the moves by their cells' stamps instead of a visit per move.
+	bool Defers(const Observer &observer) const
+	{
+		return stampMoves && observer.radius && refresh.maxStaleEvaluations > 1 && !observer.capped;
+	}
+	// Whether an object moved into or out of one of the deferring observer's cells since it last accounted for moves.
+	bool MovedNear(const Observer &observer) const
+	{
+		if (cellMoves.empty())
+		{
+			return false;
+		}
+		if (observer.spans.count == 0)
+		{
+			for (int cell : observer.cells)
+			{
+				if (static_cast<size_t>(cell) < cellMoves.size() && cellMoves[static_cast<size_t>(cell)] > observer.movesSeen)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+		for (int i = 0; i < observer.spans.count; ++i)
+		{
+			const CellSpan &span = observer.spans.spans[i];
+			for (int y = span.low; y <= span.high; ++y)
+			{
+				const uint64_t *row = cellMoves.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
+				for (int x = span.left; x <= span.right; ++x)
+				{
+					if (row[x] > observer.movesSeen)
+					{
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+	// What the moves since the observer last accounted for them would have done to it: marked it stale unless dirty.
+	void TakeMoves(Observer &observer)
+	{
+		if (observer.deferring && !observer.dirty && !observer.stale && MovedNear(observer))
+		{
+			observer.stale = true;
+		}
+		observer.movesSeen = moveStamp;
+	}
+	// Files the observer as deferring or not, after anything Defers() reads may have changed.
+	void Refile(Observer &observer)
+	{
+		const bool next = Defers(observer);
+		if (next == observer.deferring)
+		{
+			return;
+		}
+		// Moves so far were either visited or stamped while it was filed the old way: account for them that way.
+		TakeMoves(observer);
+		observer.deferring = next;
+		for (int cell : observer.cells)
+		{
+			auto &subscribers = subscriptions.at(cell);
+			if (next)
+			{
+				--subscribers.eager;
+			}
+			else
+			{
+				++subscribers.eager;
+			}
+		}
+	}
 	void Unlink(NetworkID child)
 	{
 		auto found = parents.find(child);
@@ -449,8 +548,8 @@ public:
 	{
 		auto it = subscriptions.find(cell);
 		if (it != subscriptions.end())
-			for (auto guid : it->second)
-				observers.at(guid).dirty = true;
+			for (auto *observer : it->second.observers)
+				observer->dirty = true;
 	}
 	void Unfile(PeerGuid guid, Observer &observer)
 	{
@@ -501,12 +600,12 @@ public:
 	// the rectangles changed, so a move that keeps them costs no set walk and no allocation. A deferrable update (the
 	// observer's own move, radii unchanged) that keeps the rectangles and stays within the refresh fraction only
 	// marks a clean observer stale.
-	void SubscribeRadius(PeerGuid guid, Observer &observer, bool deferrable)
+	void SubscribeRadius(Observer &observer, bool deferrable)
 	{
 		const CellSpans next = SpansOf(observer);
 		if (observer.spans.count == 0 || !(next == observer.spans))
 		{
-			Subscribe(guid, observer, CellsOf(next));
+			Subscribe(observer, CellsOf(next));
 			observer.spans = next;
 			return;
 		}
@@ -549,6 +648,10 @@ public:
 		++observer.calls;
 		if (!observer.dirty)
 		{
+			if (!observer.stale && observer.deferring && MovedNear(observer))
+			{
+				observer.stale = true;
+			}
 			if (!observer.stale)
 			{
 				return false;
@@ -564,7 +667,10 @@ public:
 	void Refresh(PeerGuid guid, Observer &observer)
 	{
 		if (Due(guid, observer))
+		{
 			Evaluate(guid, observer, serial, stats);
+			Refile(observer);
+		}
 	}
 	// Does for each of guids what GetVisible does before it copies the visible set out, with the rebuilds spread over
 	// executor: the same calls counted, the same observers rebuilt, from the same state, as one GetVisible each in
@@ -582,7 +688,10 @@ public:
 		if (due.size() < 2)
 		{
 			for (const auto &[guid, observer] : due)
+			{
 				Evaluate(guid, *observer, serial, stats);
+				Refile(*observer);
+			}
 			return;
 		}
 		// Enough chunks for an executor to balance; each keeps its scratch between calls.
@@ -617,6 +726,9 @@ public:
 				}
 			} }, &pass);
 		concurrent = false;
+		// A rebuild can change whether the observer is capped, so how it is filed; one that threw changed nothing.
+		for (const auto &entry : due)
+			Refile(*entry.second);
 		std::exception_ptr error;
 		for (size_t i = 0; i < count; ++i)
 		{
@@ -635,7 +747,7 @@ public:
 			std::rethrow_exception(error);
 	}
 	// Subscribes an observer to exactly next and dirties it; forgets any radius rectangles.
-	void Subscribe(PeerGuid guid, Observer &observer, std::set<int> next)
+	void Subscribe(Observer &observer, std::set<int> next)
 	{
 		observer.spans.count = 0;
 		observer.dirty = true;
@@ -647,13 +759,21 @@ public:
 			if (!next.count(cell))
 			{
 				auto it = subscriptions.find(cell);
-				it->second.erase(guid);
-				if (it->second.empty())
+				auto &list = it->second.observers;
+				SwapRemove(list, static_cast<size_t>(std::find(list.begin(), list.end(), &observer) - list.begin()));
+				if (!observer.deferring)
+					--it->second.eager;
+				if (list.empty())
 					subscriptions.erase(it);
 			}
 		for (int cell : next)
 			if (!observer.cells.count(cell))
-				subscriptions[cell].insert(guid);
+			{
+				auto &subscribers = subscriptions[cell];
+				subscribers.observers.push_back(&observer);
+				if (!observer.deferring)
+					++subscribers.eager;
+			}
 		observer.cells = std::move(next);
 	}
 	bool Eligible(PeerGuid guid, const Observer &observer, const Record &record) const
@@ -898,6 +1018,8 @@ public:
 		observer.capped = capped;
 		observer.dirty = false;
 		observer.stale = false;
+		// Read, never written, while rebuilds run at once: no move happens during them.
+		observer.movesSeen = moveStamp;
 		std::copy(foci.points, foci.points + foci.count, observer.evaluated);
 		observer.evaluatedCount = foci.count;
 	}
@@ -918,6 +1040,8 @@ bool InterestGrid::Configure(InterestGridConfig config)
 	next.config = config;
 	next.width = static_cast<int>(w);
 	next.height = static_cast<int>(h);
+	next.cellMoves.assign(static_cast<size_t>(next.width) * static_cast<size_t>(next.height), 0);
+	next.stampMoves = impl->stampMoves;
 	next.lookaheadSeconds = impl->lookaheadSeconds;
 	next.refresh = impl->refresh;
 	next.bands = impl->bands;
@@ -960,6 +1084,7 @@ bool InterestGrid::Configure(InterestGridConfig config)
 	next.stats = impl->stats;
 	next.audience = std::move(impl->audience);
 	next.tracking = std::move(impl->tracking);
+	next.eligibilityRevision = impl->eligibilityRevision + 1;
 	impl.swap(replacement.impl);
 	return true;
 }
@@ -973,6 +1098,7 @@ bool InterestGrid::Track(NetworkID id, SpatialScope scope)
 	if (!inserted.second)
 		return false;
 	impl->index.AddEntry(&inserted.first->second, static_cast<float>(cell % impl->width), static_cast<float>(cell / impl->width));
+	++impl->eligibilityRevision;
 	impl->Dirty(cell);
 	impl->FileRanged(inserted.first->second);
 	if (scope.range > 0)
@@ -996,6 +1122,8 @@ bool InterestGrid::SetScope(NetworkID id, SpatialScope scope)
 	const auto &old = r.scope;
 	// Only world and dimension decide whether a linked child is eligible; the audience predicate is the caller's to invalidate.
 	const bool eligibilityChanged = old.world != scope.world || old.dimension != scope.dimension;
+	if (eligibilityChanged)
+		++impl->eligibilityRevision;
 	const bool moveOnly = !eligibilityChanged && old.priority == scope.priority && old.category == scope.category && old.range == 0 && scope.range == 0;
 	if (moveOnly)
 	{
@@ -1077,6 +1205,7 @@ void InterestGrid::Remove(NetworkID id)
 	impl->UnfileRanged(it->second);
 	impl->index.RemoveEntry(&it->second);
 	impl->objects.erase(it);
+	++impl->eligibilityRevision;
 	if (impl->tracking)
 	{
 		impl->tracking(id, false);
@@ -1099,7 +1228,8 @@ bool InterestGrid::SetObserverRadius(PeerGuid guid, SpatialPoint p, float enter,
 	o.enter = enter;
 	o.leave = leave;
 	impl->File(guid, o);
-	impl->SubscribeRadius(guid, o, deferrable);
+	impl->SubscribeRadius(o, deferrable);
+	impl->Refile(o);
 	return true;
 }
 bool InterestGrid::SetObserverPosition(PeerGuid guid, SpatialPoint p)
@@ -1120,7 +1250,7 @@ bool InterestGrid::SetObserverVelocity(PeerGuid guid, SpatialPoint velocity)
 	// SetLookaheadSeconds resubscribes every radius observer with its stored velocity when it turns look-ahead on.
 	if (impl->lookaheadSeconds > 0)
 	{
-		impl->SubscribeRadius(guid, it->second, true);
+		impl->SubscribeRadius(it->second, true);
 	}
 	return true;
 }
@@ -1133,11 +1263,11 @@ void InterestGrid::SetLookaheadSeconds(float seconds)
 		return;
 	}
 	impl->lookaheadSeconds = next;
-	for (auto &[guid, observer] : impl->observers)
+	for (auto &entry : impl->observers)
 	{
-		if (observer.radius)
+		if (entry.second.radius)
 		{
-			impl->SubscribeRadius(guid, observer, false);
+			impl->SubscribeRadius(entry.second, false);
 		}
 	}
 }
@@ -1156,7 +1286,8 @@ bool InterestGrid::SetObserverCells(PeerGuid guid, const std::vector<GridCell> &
 	auto &o = impl->observers[guid];
 	o.radius = false;
 	impl->Unfile(guid, o);
-	impl->Subscribe(guid, o, std::move(next));
+	impl->Subscribe(o, std::move(next));
+	impl->Refile(o);
 	return true;
 }
 void InterestGrid::SetObserverDimension(PeerGuid guid, VirtualWorldId dimension)
@@ -1165,6 +1296,7 @@ void InterestGrid::SetObserverDimension(PeerGuid guid, VirtualWorldId dimension)
 	auto &observer = impl->observers[guid];
 	observer.dimension = dimension;
 	observer.dirty = true;
+	++impl->eligibilityRevision;
 }
 void InterestGrid::SetObserverWorld(PeerGuid guid, uint8_t world, VirtualWorldId dimension)
 {
@@ -1173,6 +1305,7 @@ void InterestGrid::SetObserverWorld(PeerGuid guid, uint8_t world, VirtualWorldId
 	o.world = world;
 	o.dimension = dimension;
 	o.dirty = true;
+	++impl->eligibilityRevision;
 }
 void InterestGrid::SetObserverLimits(PeerGuid guid, unsigned limit, unsigned budget)
 {
@@ -1185,6 +1318,9 @@ void InterestGrid::SetObserverLimits(PeerGuid guid, unsigned limit, unsigned bud
 void InterestGrid::SetObserverRefresh(unsigned maxStaleEvaluations, float moveFraction)
 {
 	impl->CheckWritable();
+	// The moves so far count under the old setting.
+	for (auto &entry : impl->observers)
+		impl->TakeMoves(entry.second);
 	impl->refresh.maxStaleEvaluations = (std::max)(maxStaleEvaluations, 1u);
 	impl->refresh.moveFraction = moveFraction > 0 ? (std::min)(moveFraction, 1.0f) : 0.0f;
 	// A stale observer is rebuilt at its next call, so the new setting applies from a fresh rebuild.
@@ -1194,6 +1330,7 @@ void InterestGrid::SetObserverRefresh(unsigned maxStaleEvaluations, float moveFr
 		{
 			entry.second.dirty = true;
 		}
+		impl->Refile(entry.second);
 	}
 }
 ObserverRefresh InterestGrid::GetObserverRefresh() const
@@ -1309,6 +1446,7 @@ void InterestGrid::SetAudience(std::function<bool(PeerGuid, NetworkID)> audience
 {
 	impl->CheckWritable();
 	impl->audience = std::move(audience);
+	++impl->eligibilityRevision;
 	impl->DirtyAll();
 }
 void InterestGrid::InvalidateObserver(PeerGuid guid)
@@ -1327,8 +1465,9 @@ void InterestGrid::RemoveObserver(PeerGuid guid)
 	for (auto id : it->second.required)
 		impl->objects.at(id).required = UNASSIGNED_PEER_GUID;
 	impl->Unfile(guid, it->second);
-	impl->Subscribe(guid, it->second, {});
+	impl->Subscribe(it->second, {});
 	impl->observers.erase(it);
+	++impl->eligibilityRevision;
 }
 void InterestGrid::Clear()
 {
@@ -1354,6 +1493,7 @@ void InterestGrid::Clear()
 	impl->rangedCellSize = 0;
 	impl->categoryLimits.clear();
 	impl->stats = {};
+	++impl->eligibilityRevision;
 }
 void InterestGrid::GetVisible(PeerGuid guid, std::vector<NetworkID> &out)
 {
@@ -1382,6 +1522,20 @@ const std::vector<NetworkID> *InterestGrid::VisibleOf(PeerGuid guid) const
 void InterestGrid::SetConcurrent(bool concurrent)
 {
 	impl->concurrent = concurrent;
+}
+void InterestGrid::VisitEveryMove()
+{
+	impl->stampMoves = false;
+	for (auto &entry : impl->observers)
+		impl->Refile(entry.second);
+}
+uint64_t InterestGrid::EligibilityRevision() const
+{
+	return impl->eligibilityRevision;
+}
+bool InterestGrid::HasAudience() const
+{
+	return static_cast<bool>(impl->audience);
 }
 bool InterestGrid::Eligible(PeerGuid guid, NetworkID id) const
 {
