@@ -16,9 +16,12 @@
 #include "mafianet/peer_interface.h"
 #include "mafianet/replica_manager3.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <memory>
 #include <new>
+#include <set>
 #include <vector>
 
 // Sanitizers bring their own operator new and delete, and the leak this file looks for is reported by
@@ -448,4 +451,163 @@ TEST_F(ReplicaManager3ListMode, DeletingReplicaDropsItsNonzeroWorldMembership)
 	EXPECT_EQ(manager.GetReplicaCount(255), 0u);
 	// Remove the world before fixture shutdown even if the membership was stale.
 	manager.RemoveWorld(255);
+}
+
+namespace
+{
+// Whether each connection holds each replica, asked three ways: HasReplicaConstructed() (an index beside the
+// constructed list), GetConstructedReplicas() (the list itself) and GetConnectionsThatHaveReplicaConstructed().
+template <class Connection, class Replica>
+void ExpectConstructedLookupsAgree(ReplicaManager3 &manager, const std::vector<Connection *> &connections, const std::vector<Replica *> &replicas)
+{
+	for (auto *connection : connections)
+	{
+		std::vector<Replica3 *> constructed;
+		connection->GetConstructedReplicas(constructed);
+		for (auto *replica : replicas)
+		{
+			const bool listed = std::find(constructed.begin(), constructed.end(), replica) != constructed.end();
+			EXPECT_EQ(connection->HasReplicaConstructed(replica), listed);
+		}
+	}
+	for (auto *replica : replicas)
+	{
+		std::vector<Connection_RM3 *> holders;
+		manager.GetConnectionsThatHaveReplicaConstructed(replica, holders);
+		std::vector<Connection_RM3 *> expected;
+		for (auto *connection : connections)
+		{
+			if (connection->HasReplicaConstructed(replica))
+				expected.push_back(connection);
+		}
+		std::sort(holders.begin(), holders.end());
+		std::sort(expected.begin(), expected.end());
+		EXPECT_EQ(holders, expected);
+	}
+}
+
+uint32_t NextRandom(uint32_t &seed)
+{
+	seed = seed * 1664525u + 1013904223u;
+	return seed >> 8;
+}
+} // namespace
+
+// The lookup follows the list through streaming in and out, a replica dereferenced and referenced again (the same
+// object, a new reference index) and connections popped and pushed, checked after every change.
+TEST_F(ReplicaManager3ListMode, ConstructedLookupFollowsTheConstructedList)
+{
+	std::vector<ListConnection *> connections;
+	uint64_t nextGuid = 100;
+	for (int i = 0; i < 4; ++i)
+		connections.push_back(AddConnection(nextGuid++));
+	for (int i = 0; i < 12; ++i)
+		AddReplica();
+	uint32_t seed = 12345;
+	for (int round = 0; round < 300; ++round)
+	{
+		for (auto *connection : connections)
+		{
+			connection->wanted.clear();
+			for (auto *replica : replicas)
+			{
+				if (NextRandom(seed) % 2)
+					connection->wanted.push_back(replica);
+			}
+		}
+		const auto action = NextRandom(seed) % 8;
+		if (action == 0)
+		{
+			ListReplica *replica = replicas[NextRandom(seed) % replicas.size()];
+			manager.Dereference(replica);
+			for (auto *connection : connections)
+				EXPECT_FALSE(connection->HasReplicaConstructed(replica));
+			ExpectConstructedLookupsAgree(manager, connections, replicas);
+			manager.Reference(replica);
+		}
+		else if (action == 1)
+		{
+			const size_t index = NextRandom(seed) % connections.size();
+			Connection_RM3 *popped = manager.PopConnection(connections[index]->GetRakNetGUID());
+			ASSERT_EQ(popped, connections[index]);
+			manager.DeallocConnection(popped);
+			connections.erase(connections.begin() + static_cast<std::ptrdiff_t>(index));
+			connections.push_back(AddConnection(nextGuid++));
+		}
+		Tick();
+		ExpectConstructedLookupsAgree(manager, connections, replicas);
+	}
+}
+
+namespace
+{
+// A replica each connection's own queries construct, take as already there, or destroy: the paths of the
+// query-driven construction modes.
+class QueryReplica : public ListReplica
+{
+public:
+	RM3ConstructionState QueryConstruction(Connection_RM3 *connection, ReplicaManager3 *)
+	{
+		if (!wanted.count(connection))
+			return RM3CS_NO_ACTION;
+		return existing.count(connection) ? RM3CS_ALREADY_EXISTS_REMOTELY : RM3CS_SEND_CONSTRUCTION;
+	}
+	RM3DestructionState QueryDestruction(Connection_RM3 *connection, ReplicaManager3 *) { return wanted.count(connection) ? RM3DS_NO_ACTION : RM3DS_SEND_DESTRUCTION; }
+	std::set<Connection_RM3 *> wanted, existing;
+};
+
+class QueryConnection : public Connection_RM3
+{
+public:
+	explicit QueryConnection(RakNetGUID guid)
+	    : Connection_RM3(UNASSIGNED_SYSTEM_ADDRESS, guid)
+	{
+		isValidated = true;
+	}
+	ConstructionMode QueryConstructionMode() const { return QUERY_REPLICA_FOR_CONSTRUCTION_AND_DESTRUCTION; }
+};
+} // namespace
+
+// The same agreement when each replica decides per connection: sent constructions, replicas that already exist
+// remotely, and destructions from the query.
+TEST_F(ReplicaManager3ListMode, ConstructedLookupFollowsQueriedConstructionAndDestruction)
+{
+	std::vector<QueryConnection *> connections;
+	for (uint64_t guid = 200; guid < 204; ++guid)
+	{
+		connections.push_back(new QueryConnection(RakNetGUID(guid)));
+		ASSERT_TRUE(manager.PushConnection(connections.back()));
+	}
+	std::vector<std::unique_ptr<QueryReplica>> owned;
+	std::vector<QueryReplica *> queried;
+	for (int i = 0; i < 10; ++i)
+	{
+		owned.push_back(std::make_unique<QueryReplica>());
+		queried.push_back(owned.back().get());
+		manager.Reference(queried.back());
+	}
+	uint32_t seed = 777;
+	for (int round = 0; round < 300; ++round)
+	{
+		for (auto *replica : queried)
+		{
+			replica->wanted.clear();
+			replica->existing.clear();
+			for (auto *connection : connections)
+			{
+				const auto pick = NextRandom(seed) % 4;
+				if (pick != 0)
+					replica->wanted.insert(connection);
+				if (pick == 1)
+					replica->existing.insert(connection);
+			}
+		}
+		Tick();
+		ExpectConstructedLookupsAgree(manager, connections, queried);
+	}
+	for (auto *replica : queried)
+		manager.Dereference(replica);
+	ExpectConstructedLookupsAgree(manager, connections, queried);
+	for (auto *connection : connections)
+		manager.DeallocConnection(manager.PopConnection(connection->GetRakNetGUID()));
 }

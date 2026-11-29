@@ -6,6 +6,18 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* The serial part of a server tick with owner reports is cheaper, with the same bytes and order on the wire and the
+  same grants, revocations, corrections and statistics. ``Connection_RM3::HasReplicaConstructed()`` is a hash lookup
+  instead of a binary search over the records (same lock). The grant pass visits only the grants with something to
+  do (not yet published, a correction requested, the holder's copy gone), and checks the others' eligibility only
+  when the interest grid changed what it depends on, or on every tick when an audience predicate is set. Under
+  ``SetObserverRefresh``, an object move no longer visits each uncapped radius observer of its cells: it stamps the
+  cells, and the observer reads its cells' stamps when called (capped and explicit-cell observers are still visited).
+  Snapshot repair records and explicit dirty sets no longer allocate a node per entry, a second ``MarkDirty()`` of a
+  replica before the next tick returns at once, and owner reports copy their payload a byte at a time. In the
+  1,500-player crowd benchmark with every player reporting its move each tick (production settings, send interval 2,
+  four executor threads), the serial frame (receive, moves, ``Tick()``) goes from 7.1 to 3.5 ms p50 and from 10.3 to
+  5.7 ms p99 with compared state, and from 8.9 to 4.6 ms p50 and 12.5 to 7.0 ms p99 with explicit dirty marks.
 * ``ReplicationManager::SetSendInterval(passes)`` serves each server connection's send pass (visible set,
   constructions and removals, state serialization and sending) once every ``passes`` ticks, a different share of the
   connections each tick, so every tick does about ``1 / passes`` of the per-connection work instead of a full pass

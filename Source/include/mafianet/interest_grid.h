@@ -125,6 +125,11 @@ private:
 	friend class DelegationService;
 	friend struct InterestGridTestAccess; // lets unit tests call Require without a ReplicationManager
 	bool Eligible(PeerGuid guid, NetworkID id) const;
+	/// Advances whenever what Eligible() answers may change, except through the audience predicate (see HasAudience()).
+	uint64_t EligibilityRevision() const;
+	bool HasAudience() const;
+	/// Unit tests: visit every subscriber of a moved object's cells, as before the cells were stamped, to compare.
+	void VisitEveryMove();
 	void Require(NetworkID id, PeerGuid guid);
 	unsigned GetBudget(PeerGuid guid) const;
 	bool ScopeOf(NetworkID id, SpatialScope &out) const;

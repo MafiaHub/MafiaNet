@@ -5,6 +5,7 @@
 #include <array>
 #include <limits>
 #include <type_traits>
+#include <vector>
 
 namespace MafiaNet::ReplicationWire
 {
@@ -240,6 +241,26 @@ inline bool WriteBlock(BitStream &out, const BitStream &data)
 inline bool ReadBlock(BitStream &in, BitStream &data)
 {
 	BitSize_t bits;
-	return in.Read(bits) && bits <= MaxPayloadBits && bits <= in.GetNumberOfUnreadBits() && (!bits || in.Read(data, bits));
+	if (!in.Read(bits) || bits > MaxPayloadBits || bits > in.GetNumberOfUnreadBits())
+		return false;
+	if (!bits)
+		return true;
+	// A byte at a time whatever the read offset (BitStream::Read(BitStream &, bits) copies an unaligned block bit by
+	// bit), with the bits past the block cleared, as that copy leaves them.
+	const auto bytes = BITS_TO_BYTES(bits);
+	unsigned char local[256];
+	std::vector<unsigned char> large;
+	unsigned char *buffer = local;
+	if (bytes > sizeof(local))
+	{
+		large.resize(bytes);
+		buffer = large.data();
+	}
+	if (!in.ReadBits(buffer, bits, false))
+		return false;
+	if (const unsigned tail = bits & 7)
+		buffer[bytes - 1] &= static_cast<unsigned char>(0xffu << (8 - tail));
+	data.WriteBits(buffer, bits, false);
+	return true;
 }
 }

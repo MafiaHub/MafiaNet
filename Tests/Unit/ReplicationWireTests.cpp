@@ -2,6 +2,8 @@
 #include <gtest/gtest.h>
 #include "../../Source/src/replication_wire.h"
 
+#include <cstring>
+
 using namespace MafiaNet;
 
 TEST(ReplicationWire, ReadsACompleteHeaderAndRejectsEachTruncatedPrefix)
@@ -232,4 +234,47 @@ TEST(ReplicationWire, DeclineRoundTripsAndRejectsEveryTruncationAndBadFlag)
 	BitStream unassigned;
 	Decline{UNASSIGNED_NETWORK_ID, true}.Write(unassigned);
 	EXPECT_FALSE(read.Read(unassigned));
+}
+
+// A block read at any bit offset holds exactly what BitStream's own block copy gives: the same bits, the same bytes
+// (the bits past the block cleared), the same read offset after it, and a truncated block still fails.
+TEST(ReplicationWire, BlockReadsMatchABitCopyAtEveryOffset)
+{
+	uint32_t seed = 99;
+	for (unsigned offset = 0; offset < 16; ++offset)
+	{
+		for (unsigned length : {1u, 3u, 7u, 8u, 9u, 15u, 16u, 31u, 64u, 65u, 255u, 2047u, 2048u, 2049u, 4000u})
+		{
+			BitStream packet;
+			for (unsigned i = 0; i < offset; ++i)
+				packet.Write(i % 3 == 0);
+			BitStream block;
+			for (unsigned i = 0; i < length; ++i)
+			{
+				seed = seed * 1664525u + 1013904223u;
+				block.Write(((seed >> 13) & 1u) != 0);
+			}
+			ASSERT_TRUE(ReplicationWire::WriteBlock(packet, block));
+			// Bits after the block, which neither copy may carry along.
+			packet.Write(uint32_t{0xffffffffu});
+			BitStream expected, actual;
+			BitStream a(packet.GetData(), packet.GetNumberOfBytesUsed(), false), b(packet.GetData(), packet.GetNumberOfBytesUsed(), false);
+			a.SetWriteOffset(packet.GetNumberOfBitsUsed());
+			b.SetWriteOffset(packet.GetNumberOfBitsUsed());
+			a.SetReadOffset(offset);
+			b.SetReadOffset(offset);
+			BitSize_t bits = 0;
+			ASSERT_TRUE(a.Read(bits));
+			ASSERT_TRUE(a.Read(expected, bits));
+			ASSERT_TRUE(ReplicationWire::ReadBlock(b, actual));
+			ASSERT_EQ(actual.GetNumberOfBitsUsed(), expected.GetNumberOfBitsUsed()) << offset << " " << length;
+			ASSERT_EQ(actual.GetNumberOfBitsUsed(), length);
+			ASSERT_EQ(0, std::memcmp(actual.GetData(), expected.GetData(), expected.GetNumberOfBytesUsed())) << offset << " " << length;
+			ASSERT_EQ(b.GetReadOffset(), a.GetReadOffset());
+			BitStream truncated(packet.GetData(), packet.GetNumberOfBytesUsed(), false), ignored;
+			truncated.SetWriteOffset(offset + static_cast<BitSize_t>(sizeof(BitSize_t) * 8) + length - 1);
+			truncated.SetReadOffset(offset);
+			EXPECT_FALSE(ReplicationWire::ReadBlock(truncated, ignored));
+		}
+	}
 }

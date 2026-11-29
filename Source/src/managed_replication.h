@@ -90,9 +90,19 @@ private:
 	// every connection. It mirrors their constructed lists and, like Mark(), is only used under the world:
 	// Update() records what each connection gains and loses (QueryReplicaList(), ConstructionFailed()), a final
 	// dereference drops the replica and Disconnected() the connection. Keys are only compared, never followed.
-	std::unordered_map<const Replica3 *, std::vector<Connection *>> observers;
+	struct Observers
+	{
+		std::vector<Connection *> connections;
+		// The markGeneration of the replica's last Mark(): marked again in the same generation, every one of its
+		// observers already has it dirty.
+		uint64_t marked = 0;
+	};
+	std::unordered_map<const Replica3 *, Observers> observers;
+	// Advances on everything that can take a replica out of an observer's dirty set or change its observers: a Tick()
+	// (its passes consume the sets), Observe(), Unobserve() and a final dereference.
+	uint64_t markGeneration = 1;
 	void Observe(const Replica3 &replica, Connection &connection);
-	void Unobserve(const Replica3 &replica, Connection &connection);
+	void Unobserve(const Replica3 &replica, Connection &connection, NetworkID id);
 	void Notify(ReplicaEventKind kind, NetworkID id, PeerGuid source, OwnerInputStamp input = {});
 	std::deque<ReplicaEvent> events;
 	bool dispatching = false;
@@ -175,6 +185,18 @@ private:
 	std::map<NetworkID, Grant> grants;
 	uint64_t nextEpoch = 0;
 	void UpdateGrants(bool publish);
+	void UpdateGrant(NetworkID id, bool publish);
+	// The grants UpdateGrants() visits besides those its eligibility check catches: every grant not yet published or
+	// with feedback requested (a correction can be due on any pass), and a published one whose holder lost its
+	// construction (Unobserve). Any other grant is published, constructed for its holder and has nothing to send, so
+	// a pass leaves it alone unless its holder became ineligible. Ids of grants gone since are dropped when visited.
+	std::set<NetworkID> grantChecks;
+	// The grid's EligibilityRevision() at the last pass; another value makes the next pass check every grant.
+	uint64_t grantEligibility = UINT64_MAX;
+	// While UpdateGrants() runs: the grants created during it, which a pass over every grant would not have reached,
+	// and the ones it erased that existed when it began, which it would have (a callback can re-create one).
+	bool updatingGrants = false;
+	std::set<NetworkID> grantsCreatedInPass, grantsErasedInPass;
 	void OwnerPacket(Connection &connection, Kind kind, BitStream &in);
 	void DeclinePacket(Connection &connection, BitStream &in);
 	void FinishTick();
