@@ -6,6 +6,16 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* A peer's network thread sends the datagrams of all its connections through one send batch per update cycle: ACKs,
+  NAKs and data, each to its own destination, each connection's in the order the reliability layer produced them. On
+  Linux that is one ``sendmmsg`` per 64 datagrams, where every ACK datagram used to be its own ``sendto`` and every
+  connection's data its own ``sendmmsg``; other platforms flush the same batch through the portable ``Send()`` loop.
+  Encryption, loss simulation and metering still happen per datagram, and nothing changes on the wire. The ban check
+  on every received datagram no longer formats the sender's address: it is skipped while the ban list is empty, and a
+  connected system found not banned is not checked again until the next ``AddToBanList``. A banned address is refused
+  as before, including a connected one, wildcard entries, expiry and removal. In the new ``RakPeer_NetworkThreadCpu``
+  benchmark (400 loopback connections, 30 small reliable messages per second each way, Linux) the server's network
+  threads make 384 send system calls per second instead of 20,667, and use 32% of a core instead of 39%.
 * ``ReplicationManager::SetSendInterval(passes)`` serves each server connection's send pass (visible set,
   constructions and removals, state serialization and sending) once every ``passes`` ticks, a different share of the
   connections each tick, so every tick does about ``1 / passes`` of the per-connection work instead of a full pass

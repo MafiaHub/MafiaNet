@@ -48,6 +48,7 @@
 #include <random>
 #include <vector>
 #include "mafianet/message_identifiers.h"
+#include "mafianet/mmsg_batch.h"
 #include "mafianet/mtu_black_hole.h"
 #include "mafianet/vector_util.h"
 #include "mafianet/huffman_encoding_tree.h"
@@ -2170,6 +2171,7 @@ void RakPeer::AddToBanList(const char *IP, MafiaNet::TimeMS milliseconds)
 				banList[index]->timeout = 0; // Infinite
 			else
 				banList[index]->timeout = time + milliseconds;
+			banListGeneration.fetch_add(1, std::memory_order_acq_rel);
 			banListMutex.Unlock();
 			return;
 		}
@@ -2186,6 +2188,8 @@ void RakPeer::AddToBanList(const char *IP, MafiaNet::TimeMS milliseconds)
 	strcpy_s(banStruct->IP, 16, IP);
 	banListMutex.Lock();
 	banList.push_back(banStruct);
+	banListEntries.store(banList.size(), std::memory_order_release);
+	banListGeneration.fetch_add(1, std::memory_order_acq_rel);
 	banListMutex.Unlock();
 }
 
@@ -2216,6 +2220,7 @@ void RakPeer::RemoveFromBanList(const char *IP)
 		{
 			temp = banList[index];
 			SwapRemove(banList, index);
+			banListEntries.store(banList.size(), std::memory_order_release);
 			break;
 		}
 	}
@@ -2246,6 +2251,7 @@ void RakPeer::ClearBanList(void)
 	}
 
 	banList.clear();
+	banListEntries.store(0, std::memory_order_release);
 
 	banListMutex.Unlock();
 }
@@ -2296,7 +2302,7 @@ bool RakPeer::IsBanned(const char *IP)
 
 	banListIndex = 0;
 
-	if (banList.size() == 0)
+	if (banListEntries.load(std::memory_order_acquire) == 0)
 		return false; // Skip the mutex if possible
 
 	time = MafiaNet::GetTimeMS();
@@ -2310,6 +2316,7 @@ bool RakPeer::IsBanned(const char *IP)
 			// Delete expired ban
 			temp = banList[banListIndex];
 			SwapRemove(banList, banListIndex);
+			banListEntries.store(banList.size(), std::memory_order_release);
 			std::free(temp->IP);
 			delete temp;
 		}
@@ -2363,6 +2370,30 @@ bool RakPeer::IsBanned(const char *IP)
 	banListMutex.Unlock();
 
 	// No match found.
+	return false;
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::IsBannedOnNetworkThread(const SystemAddress &address, RemoteSystemStruct *remoteSystem)
+{
+	if (banListEntries.load(std::memory_order_acquire) == 0)
+		return false;
+	// Read before the scan below: a ban added during the scan bumps the generation past this one, so the
+	// result cached for it is not trusted for the next datagram.
+	const uint64_t generation = banListGeneration.load(std::memory_order_acquire);
+	if (remoteSystem != nullptr && remoteSystem->notBannedAtBanListGeneration == generation && remoteSystem->notBannedAddress == address)
+		return false;
+	char str[64];
+	address.ToString(false, str, sizeof(str));
+	if (IsBanned(str))
+		return true;
+	// Only "not banned" is cached: a ban that applies is checked again on every datagram, so that its
+	// expiry and RemoveFromBanList take effect exactly as before.
+	if (remoteSystem != nullptr)
+	{
+		remoteSystem->notBannedAtBanListGeneration = generation;
+		remoteSystem->notBannedAddress = address;
+	}
 	return false;
 }
 
@@ -5434,7 +5465,7 @@ void RakPeer::GenerateGUID(void)
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 namespace MafiaNet
 {
-bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, bool *isOfflineMessage, MafiaNet::TimeUS timeRead)
+bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, bool *isOfflineMessage, MafiaNet::TimeUS timeRead, RakPeer::RemoteSystemStruct *connectedSystem)
 {
 	(void) timeRead;
 	RakPeer::RemoteSystemStruct *remoteSystem;
@@ -5442,9 +5473,7 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 	unsigned i;
 
 
-	char str1[64];
-	systemAddress.ToString(false, str1, static_cast<size_t>(64));
-	if (rakPeer->IsBanned(str1))
+	if (rakPeer->IsBannedOnNetworkThread(systemAddress, connectedSystem))
 	{
 		for (i = 0; i < rakPeer->pluginListNTS.size(); i++)
 			rakPeer->pluginListNTS[i]->OnDirectSocketReceive(data, length * 8, systemAddress);
@@ -6359,17 +6388,16 @@ void ProcessNetworkPacket(SystemAddress systemAddress, const char *data, const i
 void ProcessNetworkPacket(SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, MafiaNet::TimeUS timeRead, BitStream &updateBitStream)
 {
 	RakAssert(systemAddress.GetPort());
+	// See if this datagram came from a connected system. Looked up once, before the offline handling, which
+	// uses it to skip formatting the address for the ban check. The offline handling changes the remote
+	// system list only for offline messages, which never reach the connected path below.
+	RakPeer::RemoteSystemStruct *remoteSystem = rakPeer->GetRemoteSystemFromSystemAddress(systemAddress, true, true);
 	bool isOfflineMessage;
-	if (ProcessOfflineNetworkPacket(systemAddress, data, length, rakPeer, rakNetSocket, &isOfflineMessage, timeRead))
+	if (ProcessOfflineNetworkPacket(systemAddress, data, length, rakPeer, rakNetSocket, &isOfflineMessage, timeRead, remoteSystem))
 	{
 		return;
 	}
 
-	//	MafiaNet::Packet *packet;
-	RakPeer::RemoteSystemStruct *remoteSystem;
-
-	// See if this datagram came from a connected system
-	remoteSystem = rakPeer->GetRemoteSystemFromSystemAddress(systemAddress, true, true);
 	if (remoteSystem)
 	{
 		// Handle regular incoming data
@@ -6467,7 +6495,7 @@ bool RakPeer::RunRecvFromOnce( RakNetSocket *s )
 }
 */
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-void RakPeer::EndConnection(RemoteSystemStruct *remoteSystem, MafiaNet::TimeUS timeNS, BitStream &updateBitStream)
+void RakPeer::EndConnection(RemoteSystemStruct *remoteSystem, MafiaNet::TimeUS timeNS, BitStream &updateBitStream, RNS2SendBatch *sendBatch)
 {
 	SystemAddress systemAddress = remoteSystem->systemAddress;
 	// Before the close notification logic: a held session request is not a reported connection, but
@@ -6541,7 +6569,7 @@ void RakPeer::EndConnection(RemoteSystemStruct *remoteSystem, MafiaNet::TimeUS t
 #endif
 	// we are about to close the connection to the remote system, we'd still make sure to send any outstanding ACKs, so for the remote system not unnecessarily waiting for these until its timeout
 	// (and trying to resend them unnecessarily)
-	remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream);
+	remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream, sendBatch);
 
 	CloseConnectionInternal2(systemAddress, false, true, 0, MafiaNet::Priority::Low, *(remoteSystem->rakNetSocket));
 }
@@ -6911,6 +6939,14 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 		inboundRateLimitMutex.Unlock();
 	}
 
+	// Every datagram the reliability layers send below -- ACKs, NAKs and data of every connection -- goes out
+	// through this one batch: one sendmmsg per MMSG_BATCH_MAX datagrams on Linux instead of a sendto per ACK
+	// datagram and a sendmmsg per connection. Each datagram keeps its destination, and a connection's own
+	// datagrams keep their order. Flushed when full, when the socket changes, and after the loop. Every
+	// reliability-layer update in the loop must be handed this batch: a second batch on this thread would
+	// share its buffers.
+	RNS2SendBatch cycleSendBatch;
+
 	// remoteSystemList in network thread
 	for (activeSystemListIndex = 0; activeSystemListIndex < activeSystemListSize; ++activeSystemListIndex)
 	//for ( remoteSystemIndex = 0; remoteSystemIndex < remoteSystemListSize; ++remoteSystemIndex )
@@ -6953,9 +6989,9 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 
 		if (endThreads)
 			// for the final call, make sure we send out any outstanding ACKs
-			remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream); // systemAddress only used for the internet simulator test
+			remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream, &cycleSendBatch); // systemAddress only used for the internet simulator test
 		else
-			remoteSystem->reliabilityLayer.Update(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream); // systemAddress only used for the internet simulator test
+			remoteSystem->reliabilityLayer.Update(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream, &cycleSendBatch); // systemAddress only used for the internet simulator test
 
 		// The reliability layer steps the negotiated MTU down when it
 		// detects an in-session path-MTU black hole; keep the value
@@ -6978,7 +7014,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 		         remoteSystem->connectMode == RemoteSystemStruct::UNVERIFIED_SENDER) &&
 		        timeMS > remoteSystem->connectionTime && timeMS - remoteSystem->connectionTime > 10000)))
 		{
-			EndConnection(remoteSystem, timeNS, updateBitStream);
+			EndConnection(remoteSystem, timeNS, updateBitStream, &cycleSendBatch);
 			continue;
 		}
 
@@ -7008,7 +7044,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 				ProduceSessionAbandoned(remoteSystem);
 			}
 
-			remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream);
+			remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream, &cycleSendBatch);
 			CloseConnectionInternal2(systemAddress, false, true, 0, MafiaNet::Priority::Low, *(remoteSystem->rakNetSocket));
 			continue;
 		}
@@ -7510,6 +7546,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 			}
 		}
 	}
+	cycleSendBatch.Flush();
 
 	return true;
 }
