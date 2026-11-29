@@ -785,6 +785,10 @@ public:
 		                                                                          //		int connectionSocketIndex; // index into connectionSockets to send back on.
 		RakNetGUID guid;
 		std::atomic<int> MTUSize;
+		// Network thread only: notBannedAddress was found not banned at ban-list generation
+		// notBannedAtBanListGeneration (0: never checked). See IsBannedOnNetworkThread.
+		uint64_t notBannedAtBanListGeneration = 0;
+		SystemAddress notBannedAddress;
 		// Reference counted socket to send back on
 		RakNetSocket2 *rakNetSocket;
 		SystemIndex remoteSystemIndex;
@@ -919,7 +923,7 @@ protected:
 	//friend RAK_THREAD_DECLARATION(RecvFromLoop);
 	friend RAK_THREAD_DECLARATION(UDTConnect);
 
-	friend bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, bool *isOfflineMessage, MafiaNet::TimeUS timeRead);
+	friend bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, bool *isOfflineMessage, MafiaNet::TimeUS timeRead, RemoteSystemStruct *connectedSystem);
 	friend void ProcessNetworkPacket(const SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, MafiaNet::TimeUS timeRead, BitStream &updateBitStream);
 	friend void ProcessNetworkPacket(const SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, MafiaNet::TimeUS timeRead, BitStream &updateBitStream);
 
@@ -1031,7 +1035,7 @@ protected:
 	bool ReclaimClosingSlot(void);
 	/// End a connection now: report it to the application if it was reported or is our pending Connect(),
 	/// flush outstanding acks and free the slot. Network thread only.
-	void EndConnection(RemoteSystemStruct *remoteSystem, MafiaNet::TimeUS timeNS, BitStream &updateBitStream);
+	void EndConnection(RemoteSystemStruct *remoteSystem, MafiaNet::TimeUS timeNS, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 	void PublishConnectedSystems();
 	PlayerId RetirePlayer(const RemoteSystemStruct &system);
 
@@ -1133,6 +1137,15 @@ protected:
 	};
 
 	std::vector<BanStruct *> banList;
+	// banList.size(), readable without banListMutex. Written under it after every change to banList.
+	std::atomic<size_t> banListEntries{0};
+	// Bumped under banListMutex by every AddToBanList, the only change that can ban an address that was not
+	// banned before. A "not banned" result stays valid for as long as the generation it was computed at.
+	std::atomic<uint64_t> banListGeneration{1};
+	// Whether a datagram from \a address is refused by the ban list: IsBanned() on the address's string form,
+	// without formatting it when the list is empty or \a remoteSystem (the connected system at \a address,
+	// or null) was already found not banned at the current generation. Network thread only.
+	bool IsBannedOnNetworkThread(const SystemAddress &address, RemoteSystemStruct *remoteSystem);
 	// Threadsafe, and not thread safe
 	std::vector<PluginInterface2 *> pluginListTS, pluginListNTS;
 	// Every attached plugin again, for OnReceiveNetworkThread. The mutex lets AttachPlugin and

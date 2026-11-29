@@ -214,9 +214,13 @@ void DispatchRecvBatch(RNS2EventHandler *handler,
 unsigned CompactRecvSlots(RNS2RecvStruct **slots, unsigned allocated, unsigned consumed);
 
 /// Accumulates already-prepared datagrams (post-encryption, post packet-loss
-/// simulation) destined for a single peer and flushes them via
-/// RakNetSocket2::SendBatch -- one sendmmsg per burst on Linux, a plain Send()
-/// loop everywhere else.
+/// simulation) and flushes them via RakNetSocket2::SendBatch -- one sendmmsg per
+/// burst on Linux, a plain Send() loop everywhere else.
+///
+/// Each datagram carries its own destination, so one batch can hold the
+/// datagrams of many connections: RakPeer's update cycle sends the ACKs and data
+/// of every connected system through one. A batch holds one socket at a time;
+/// adding a datagram for another socket flushes what is queued first.
 ///
 /// Bytes are copied in because the caller's serialization buffer is reused for
 /// the next datagram. It is meant to be loop-local: construct it before a send
@@ -225,6 +229,11 @@ unsigned CompactRecvSlots(RNS2RecvStruct **slots, unsigned allocated, unsigned c
 class RNS2SendBatch
 {
 public:
+	/// A batch whose datagrams name their socket and destination in Add().
+	RNS2SendBatch()
+	    : RNS2SendBatch(nullptr, UNASSIGNED_SYSTEM_ADDRESS) {}
+
+	/// A batch for one peer: Add(data, length) sends to \a dest through \a socket.
 	RNS2SendBatch(RakNetSocket2 *socket, const SystemAddress &dest)
 	    : socket(socket), dest(dest), count(0)
 	{
@@ -253,6 +262,17 @@ public:
 	/// a release-build backstop, not the normal path.
 	void Add(const char *data, int length)
 	{
+		Add(socket, dest, data, length);
+	}
+
+	/// Append one datagram for \a to through \a through. Datagrams already queued
+	/// for another socket are flushed first, so the batch keeps the order in
+	/// which datagrams were added.
+	void Add(RakNetSocket2 *through, const SystemAddress &to, const char *data, int length)
+	{
+		RakAssert(through != nullptr && "a datagram needs a socket");
+		if (through == nullptr)
+			return;
 		RakAssert(length >= 0 && length <= MAXIMUM_MTU_SIZE);
 		if (length < 0 || length > MAXIMUM_MTU_SIZE)
 		{
@@ -263,10 +283,12 @@ public:
 			MMSG_BATCH_DEBUG_PRINTF("RNS2SendBatch dropped an oversized datagram (%d bytes).\n", length);
 			return;
 		}
-		if (count == MMSG_BATCH_MAX)
+		if (count == MMSG_BATCH_MAX || (count > 0 && through != socket))
 			Flush();
+		socket = through;
 		memcpy(Slot(count), data, (size_t) length);
 		lengths[count] = length;
+		dests[count] = to;
 		++count;
 	}
 
@@ -279,7 +301,7 @@ public:
 		{
 			sends[i].data = Slot(i);
 			sends[i].length = lengths[i];
-			sends[i].systemAddress = dest;
+			sends[i].systemAddress = dests[i];
 			sends[i].ttl = 0;
 		}
 		// SendBatch returns a datagram count, or a negative error when nothing at
@@ -325,6 +347,7 @@ private:
 	SystemAddress dest;
 	unsigned count;
 	int lengths[MMSG_BATCH_MAX];
+	SystemAddress dests[MMSG_BATCH_MAX];
 };
 
 } // namespace MafiaNet

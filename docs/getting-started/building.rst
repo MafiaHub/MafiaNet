@@ -251,6 +251,15 @@ median of 3 runs):
 **~31x fewer system calls.** Up to ``MMSG_BATCH_MAX`` (64) datagrams are coalesced
 per call.
 
+A peer's update cycle sends the datagrams of every connection through one batch:
+ACKs, NAKs and data, each datagram to its own destination, a connection's datagrams
+in the order the reliability layer produced them. A server with many connections
+that each send a few messages per tick therefore makes one ``sendmmsg`` per up to 64
+datagrams (the batch is also flushed at the end of each cycle and when the socket
+changes), where it used to make a ``sendto`` per ACK datagram and a ``sendmmsg``
+per connection. Other platforms queue the same batch and flush it through the
+portable ``Send()`` loop.
+
 Counts vary by a percent or two between runs -- congestion control decides how many
 datagrams are ready on each tick -- so the ratio is the result, not the exact
 figures. Reproduce with:
@@ -263,8 +272,7 @@ figures. Reproduce with:
 
 The per-datagram column is the code every non-Linux platform runs. To reproduce it
 on Linux, flip the ``#if defined(__linux__)`` batching guards in
-``socket2.cpp``, ``socket2_berkley.cpp``, ``reliability_layer.cpp`` and
-``RakNetSocket2.h`` to ``#if 0``.
+``socket2.cpp``, ``socket2_berkley.cpp`` and ``socket2.h`` to ``#if 0``.
 
 CMake presets
 -------------
