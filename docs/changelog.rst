@@ -15,7 +15,9 @@ Unreleased
   change baselines, so each change still reaches every observer, latest value first. ``SetUpdateInterval``, distance
   bands and ``SetObserverRefresh`` count in the connection's own send passes, and state and construction budgets apply
   per send pass (scale them by the interval to keep the rate). ``deferredState`` and ``notDueState`` are 0 for a
-  connection on a tick that did not serve it. With an executor only the connections served that tick go to it. The
+  connection that a serialization pass did not serve. The new ``ReplicationStatistics::constructionPasses`` counts a
+  connection's construction passes, from which ``desired``, ``constructed`` and ``deferred`` come: 0 until its first,
+  so a caller can tell a connection not yet served from one with everything constructed. With an executor only the connections served that tick go to it. The
   default, 1, keeps today's behaviour. In the 1,500-player crowd benchmark (production settings, four executor
   threads) an interval of 2 takes the tick p50 from 2.7 to 1.6 ms and the p99 from 5.3 to 2.8 ms.
 * ``SetSerializeExecutor()`` now spreads the built-in replication service's server ``Tick()`` over the executor.

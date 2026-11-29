@@ -230,6 +230,7 @@ public:
 				desired.push_back(id);
 
 		stats.desired = desired.size();
+		++stats.constructionPasses;
 		std::set<NetworkID> wanted(desired.begin(), desired.end());
 		std::vector<Replica3 *> constructed;
 		GetConstructedReplicas(constructed);
@@ -760,6 +761,7 @@ ReplicationStatistics ManagedReplication::Statistics(PeerGuid guid)
 		sum.desired += s.desired;
 		sum.constructed += s.constructed;
 		sum.deferred += s.deferred;
+		sum.constructionPasses += s.constructionPasses;
 		sum.deferredState += s.deferredState;
 		sum.notDueState += s.notDueState;
 		sum.enters += s.enters;
@@ -829,6 +831,16 @@ void ManagedReplication::BeginParallelConstruction(const std::vector<Connection_
 	interest.RefreshObservers(guids, executor);
 	interest.SetConcurrent(true);
 	parallelConstruction = true;
+}
+void ManagedReplication::OnSendIntervalApplied(unsigned passes)
+{
+	// Every server connection keeps its own baselines from the first Tick that serves only some of them, and keeps
+	// them: one skipped on that Tick must not compare with the shared baseline its served peers advanced, even once
+	// the interval is back to 1.
+	if (passes <= 1 || owner.GetRole() == ReplicationRole::Client)
+		return;
+	for (unsigned i = 0; i < GetConnectionCount(); ++i)
+		static_cast<Connection *>(GetConnectionAtIndex(i))->EnableSchedule();
 }
 void ManagedReplication::EndParallelConstruction(const std::vector<Connection_RM3 *> &connections)
 {

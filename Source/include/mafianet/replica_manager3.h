@@ -462,6 +462,8 @@ protected:
 	/// connection served on another pass would otherwise miss a change a replica broadcast to the others.
 	void SetSendInterval(unsigned int passes);
 	unsigned int GetSendInterval(void) const { return requestedSendInterval; }
+	/// \internal Called at the start of the Update() that applies a new send interval, before any connection is served with it.
+	virtual void OnSendIntervalApplied(unsigned int passes) { (void) passes; }
 
 
 	MafiaNet::Connection_RM3 *PopConnection(unsigned int index, WorldId worldId);

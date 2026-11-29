@@ -883,6 +883,7 @@ void ReplicaManager3::ApplySendInterval()
 		for (unsigned int index = 0; index < world->connectionList.size(); index++)
 			world->connectionList[index]->sendPhase = (unsigned int) ((constructRound + 1 + index) % sendInterval);
 	}
+	OnSendIntervalApplied(sendInterval);
 }
 
 unsigned int ReplicaManager3::ChooseSendPhase(const RM3World &world) const

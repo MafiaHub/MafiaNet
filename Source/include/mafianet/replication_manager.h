@@ -81,7 +81,11 @@ struct ReplicaEvent
 struct Packet;
 struct ReplicationStatistics
 {
+	/// Replicas the connection's visible set wanted, had constructed, and held back by the construction budget, as of its last construction pass (see constructionPasses).
 	uint64_t desired = 0, constructed = 0, deferred = 0;
+	/// Server: construction passes run for the connection so far. Every Tick() runs one for every connection unless SetSendInterval skips it (or a removal it queued is still
+	/// waiting to be sent), so 0 means desired, constructed and deferred describe nothing yet: a connection added on a Tick that does not serve it shows 0 for all three.
+	uint64_t constructionPasses = 0;
 	uint64_t deferredState = 0;
 	/// Visible replicas not yet due on the last serialization pass, held back by SetUpdateInterval or the interest grid's distance bands. Like deferredState, 0 for a connection
 	/// that SetSendInterval did not serve on that pass.
@@ -228,7 +232,9 @@ public:
 	/// next pass, latest value first. Everything counted in passes counts that connection's own send passes: SetUpdateInterval, InterestGrid::SetDistanceIntervals bands and
 	/// InterestGrid::SetObserverRefresh (a band of 2 with an interval of 2 is every 4 Tick() calls), and SetObserverStateBudget and the construction budget of
 	/// InterestGrid::SetObserverLimits are per send pass: scale them by \a passes to keep the bytes and constructions per second (nothing is scaled for you). Statistics stay per
-	/// connection: deferredState and notDueState describe the connection's pass of the last Tick() and are 0 on a Tick() that did not serve it; the others are unchanged. With
+	/// connection: desired, constructed and deferred are from its last construction pass (constructionPasses counts them, 0 before its first); deferredState and notDueState
+	/// are from its share of the last serialization pass, and 0 when that pass did not serve it (a Tick() without a serialization pass, see SetSerializeInterval, leaves
+	/// them as they were); the others are unchanged. With
 	/// SetSerializeExecutor(), only the connections served this Tick() go to the executor. 0 is 1, the default: every connection on every Tick(), as before, since MafiaNet does not
 	/// know the game's tick rate. Callable at any time; a change takes effect at the next Tick(), which spreads the connections over the new phases again (around a change, a
 	/// connection can be served on two consecutive Tick() calls, or wait up to one interval longer once).

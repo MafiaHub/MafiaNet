@@ -328,3 +328,81 @@ TEST_F(ReplicationSendInterval, ASkippedPassReportsNothingHeldBack)
 	EXPECT_GE(servedWithNotDue, 2u);
 	EXPECT_EQ(skippedClean, 4u);
 }
+
+// A connection skipped on the last Tick with an interval of 2 still gets a change made on that Tick once the interval
+// is back to 1, although the value then stays the same: it compares with its own baseline, not the one the served
+// connection advanced.
+TEST_F(ReplicationSendInterval, AChangeSkippedBeforeReturningToIntervalOneStillArrives)
+{
+	for (int i = 0; i < 2; ++i)
+		Join();
+	Add();
+	for (int i = 0; i < 3; ++i)
+		Pass();
+	host.SetSendInterval(2);
+	const auto served = Pass();
+	ASSERT_EQ(Count(served), 1u);
+	host.SetSendInterval(1);
+	for (int i = 0; i < 2; ++i)
+	{
+		host.Tick();
+		net.Step(33);
+	}
+	net.Step(200);
+	for (size_t c = 0; c < clients.size(); ++c)
+	{
+		auto *remote = static_cast<Beacon *>(clients[c].peer->GetReplication().FindReplica(beacons[0]->GetNetworkID()));
+		ASSERT_NE(remote, nullptr);
+		EXPECT_EQ(remote->state.value, beacons[0]->state.value) << "client " << c << (served[c] ? " (served)" : " (skipped)");
+	}
+}
+
+// A connection added on a Tick that does not serve it has had no construction pass: constructionPasses is 0, so its
+// desired == constructed == 0 does not mean everything was constructed. Its first served Tick sets all of them.
+TEST_F(ReplicationSendInterval, AConnectionNotYetServedReportsNoConstructionPass)
+{
+	host.SetSendInterval(2);
+	const size_t first = Join();
+	Add();
+	Add();
+	for (int i = 0; i < 4; ++i)
+		Pass();
+	// Join right after a Tick that skipped the first client: the next Tick serves the first client's phase, and the
+	// new one takes the other, emptier phase.
+	while (Pass()[first])
+	{
+	}
+	const size_t late = Join();
+	const auto firstPasses = host.GetStatistics(clients[first].guid).constructionPasses;
+	host.Tick();
+	net.Step(33);
+	auto stats = host.GetStatistics(clients[late].guid);
+	EXPECT_EQ(stats.constructionPasses, 0u);
+	EXPECT_EQ(stats.desired, 0u);
+	EXPECT_EQ(stats.constructed, 0u);
+	// That Tick served the first client.
+	EXPECT_EQ(host.GetStatistics(clients[first].guid).constructionPasses, firstPasses + 1);
+	host.Tick();
+	net.Step(33);
+	stats = host.GetStatistics(clients[late].guid);
+	EXPECT_EQ(stats.constructionPasses, 1u);
+	EXPECT_EQ(stats.desired, 2u);
+	EXPECT_EQ(stats.constructed, 2u);
+	EXPECT_EQ(stats.deferred, 0u);
+}
+
+TEST_F(ReplicationSendInterval, IntervalOneRunsAConstructionPassForEveryConnectionEveryTick)
+{
+	for (int i = 0; i < 3; ++i)
+		Join();
+	Add();
+	for (uint64_t tick = 1; tick <= 4; ++tick)
+	{
+		Pass();
+		for (const auto &client : clients)
+		{
+			EXPECT_EQ(host.GetStatistics(client.guid).constructionPasses, tick);
+		}
+	}
+	EXPECT_EQ(host.GetStatistics().constructionPasses, 12u);
+}

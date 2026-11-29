@@ -508,8 +508,14 @@ with a send interval of 2 is every 4th tick). ``SetObserverStateBudget`` and
 the grid's construction budget are per send pass: multiply them by the
 interval to keep the same bytes and constructions per second, which nothing
 does for you. Receivers that interpolate need a delay of at least the send
-interval times the largest band's ticks. ``deferredState`` and ``notDueState``
-are 0 for a connection on a tick that did not serve it. One, the default,
+interval times the largest band's ticks. ``desired``, ``constructed`` and
+``deferred`` are from the connection's last construction pass, and
+``constructionPasses`` counts those passes: a connection added on a tick that
+does not serve it shows 0 for all of them, so check ``constructionPasses``
+before reading "everything constructed" into ``constructed == desired``.
+``deferredState`` and ``notDueState`` are from the connection's share of the
+last serialization pass, 0 when that pass did not serve it; a tick without a
+serialization pass (``SetSerializeInterval``) leaves them as they were. One, the default,
 serves every connection every tick; zero is one. A change takes effect at the
 next ``Tick()``, which spreads the connections over the new phases; around
 the change a connection can be served on two ticks in a row, or wait up to one

@@ -118,7 +118,7 @@ bool Register(ReplicationManager &replication, ReplicationRole role, bool explic
 
 std::string Describe(const ReplicationStatistics &s)
 {
-	return "desired " + std::to_string(s.desired) + " constructed " + std::to_string(s.constructed) + " deferred " + std::to_string(s.deferred) +
+	return "desired " + std::to_string(s.desired) + " constructed " + std::to_string(s.constructed) + " deferred " + std::to_string(s.deferred) + " constructionPasses " + std::to_string(s.constructionPasses) +
 	       " deferredState " + std::to_string(s.deferredState) + " notDue " + std::to_string(s.notDueState) + " enters " + std::to_string(s.enters) +
 	       " leaves " + std::to_string(s.leaves) + " destroys " + std::to_string(s.destroys) + " lifecycleBytes " + std::to_string(s.lifecycleBytes) +
 	       " stateBytes " + std::to_string(s.stateBytes);
