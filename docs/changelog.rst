@@ -6,6 +6,9 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* API change: ``Connection_RM3::constructedReplicaList``, protected since RakNet, is now private. Only the
+  connection's ``On*()`` operations change it, and they keep the index ``HasReplicaConstructed()`` reads in step. A
+  subclass reads what a connection holds through ``GetConstructedReplicas()`` and ``HasReplicaConstructed()``.
 * The serial part of a server tick with owner reports is cheaper, with the same bytes and order on the wire and the
   same grants, revocations, corrections and statistics. ``Connection_RM3::HasReplicaConstructed()`` is a hash lookup
   instead of a binary search over the records (same lock). The grant pass visits only the grants with something to

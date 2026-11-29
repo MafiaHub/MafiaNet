@@ -152,19 +152,6 @@ public:
 		Connection_RM3::SendConstruction(newObjects, deletedObjects, sendParameters, rakPeer, worldId, replicaManager3);
 	}
 
-	// What a subclass may do with the protected list: take a record out of it directly.
-	void EraseConstructedDirectly(Replica3 *replica)
-	{
-		for (auto it = constructedReplicaList.begin(); it != constructedReplicaList.end(); ++it)
-		{
-			if ((*it)->replica == replica)
-			{
-				constructedReplicaList.erase(it);
-				return;
-			}
-		}
-	}
-
 	std::vector<Replica3 *> wanted;
 	bool ownSerializationList = false;
 	std::vector<Replica3 *> serializationList;
@@ -552,22 +539,66 @@ TEST_F(ReplicaManager3ListMode, ConstructedLookupFollowsTheConstructedList)
 	}
 }
 
-// A subclass that edits the protected list itself is still answered from the list.
-TEST_F(ReplicaManager3ListMode, ConstructedLookupFollowsAListASubclassEdits)
+// The lookup through each operation that changes what a connection holds: construction, streaming out and back in,
+// destruction (the replica dereferenced everywhere) and a connection popped (disconnected).
+TEST_F(ReplicaManager3ListMode, ConstructedLookupFollowsEverySupportedChange)
 {
-	ListConnection *connection = AddConnection(100);
-	ListReplica *kept = AddReplica();
-	ListReplica *dropped = AddReplica();
-	connection->wanted = {kept, dropped};
+	ListConnection *first = AddConnection(100);
+	ListConnection *second = AddConnection(101);
+	ListReplica *door = AddReplica();
+	ListReplica *crate = AddReplica();
+	const auto holders = [&](Replica3 *replica)
+	{
+		std::vector<Connection_RM3 *> out;
+		manager.GetConnectionsThatHaveReplicaConstructed(replica, out);
+		std::sort(out.begin(), out.end());
+		return out;
+	};
+	const auto sorted = [](std::vector<Connection_RM3 *> connections)
+	{
+		std::sort(connections.begin(), connections.end());
+		return connections;
+	};
+
+	// Constructed on both.
+	first->wanted = {door, crate};
+	second->wanted = {door};
 	Tick();
-	ASSERT_TRUE(connection->HasReplicaConstructed(dropped));
-	connection->EraseConstructedDirectly(dropped);
-	EXPECT_FALSE(connection->HasReplicaConstructed(dropped));
-	EXPECT_TRUE(connection->HasReplicaConstructed(kept));
-	connection->wanted = {kept};
+	EXPECT_TRUE(first->HasReplicaConstructed(door));
+	EXPECT_TRUE(first->HasReplicaConstructed(crate));
+	EXPECT_TRUE(second->HasReplicaConstructed(door));
+	EXPECT_FALSE(second->HasReplicaConstructed(crate));
+	EXPECT_EQ(holders(door), sorted({first, second}));
+
+	// Streamed out of one, then back in.
+	first->wanted = {crate};
 	Tick();
-	EXPECT_FALSE(connection->HasReplicaConstructed(dropped));
-	EXPECT_TRUE(connection->HasReplicaConstructed(kept));
+	EXPECT_FALSE(first->HasReplicaConstructed(door));
+	EXPECT_TRUE(second->HasReplicaConstructed(door));
+	EXPECT_EQ(holders(door), sorted({second}));
+	first->wanted = {door, crate};
+	Tick();
+	EXPECT_TRUE(first->HasReplicaConstructed(door));
+	EXPECT_EQ(holders(door), sorted({first, second}));
+
+	// Destroyed: gone from every connection, the other replica untouched.
+	manager.Dereference(door);
+	EXPECT_FALSE(first->HasReplicaConstructed(door));
+	EXPECT_FALSE(second->HasReplicaConstructed(door));
+	EXPECT_TRUE(holders(door).empty());
+	EXPECT_TRUE(first->HasReplicaConstructed(crate));
+	first->wanted = {crate};
+	second->wanted = {crate};
+	Tick();
+	EXPECT_TRUE(second->HasReplicaConstructed(crate));
+
+	// Disconnected: the popped connection no longer holds anything as far as the manager can see.
+	Connection_RM3 *popped = manager.PopConnection(first->GetRakNetGUID());
+	ASSERT_EQ(popped, first);
+	EXPECT_EQ(holders(crate), sorted({second}));
+	manager.DeallocConnection(popped);
+	Tick();
+	EXPECT_TRUE(second->HasReplicaConstructed(crate));
 }
 
 namespace
