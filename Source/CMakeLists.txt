@@ -19,6 +19,7 @@ set(MAFIANET_SOURCES
     src/directory_delta_transfer.cpp
     src/huffman_encoding_tree.cpp
     src/dyn_dns.cpp
+    src/ecs.cpp
     src/file_list.cpp
     src/file_list_transfer.cpp
     src/file_operations.cpp
@@ -138,6 +139,7 @@ set(MAFIANET_HEADERS
     include/mafianet/huffman_encoding_tree_node.h
     include/mafianet/range_list.h
     include/mafianet/dyn_dns.h
+    include/mafianet/ecs.h
     include/mafianet/email_sender.h
     include/mafianet/empty_header.h
     include/mafianet/export.h
@@ -338,6 +340,9 @@ function(mafianet_configure_target target_name)
     )
 
     target_link_libraries(${target_name}
+        PUBLIC
+            # The replicated state is the game's flecs::world (mafianet/ecs.h).
+            flecs::flecs_static
         PRIVATE
             sodium
             Threads::Threads
@@ -467,7 +472,12 @@ install(TARGETS ${MAFIANET_INSTALL_TARGETS}
 # resolve opus_*/rnnoise_* symbols (neither dependency ships its own CMake config
 # package here). Opus also self-exports to its own OpusTargets set, which is
 # harmless: a target may belong to multiple export sets.
-install(TARGETS opus rnnoise
+set(MAFIANET_BUNDLED_DEPENDENCIES opus rnnoise)
+# A Flecs fetched by MafiaNet is bundled the same way; a parent-provided one is the parent's to install.
+if(MAFIANET_FLECS_FETCHED)
+    list(APPEND MAFIANET_BUNDLED_DEPENDENCIES flecs_static)
+endif()
+install(TARGETS ${MAFIANET_BUNDLED_DEPENDENCIES}
     EXPORT MafiaNetTargets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}

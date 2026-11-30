@@ -159,6 +159,9 @@ include(MafiaNetHelpers)
 # are always fetched, before the Source subdirectory that consumes them.
 include(FetchVoiceDependencies)
 
+# Replication is ECS-first (mafianet/ecs.h): Flecs is a public dependency of the core.
+include(FetchFlecs)
+
 # Platform-specific settings
 if(WIN32)
     add_compile_definitions(

@@ -191,6 +191,10 @@ enum DefaultMessageIDTypes
 	/// Built-in object replication. The envelope carries its record kind and session identity.
 	ID_REPLICATION,
 
+	/// ECS replication (mafianet/ecs.h): the envelope's second byte is the record kind
+	/// (hello, update, mutation, mutation ack, message).
+	ID_ECS_REPLICATION,
+
 	/// RakVoice plugin - Open a communication channel
 	ID_RAKVOICE_OPEN_CHANNEL_REQUEST,
 	/// RakVoice plugin - Communication channel accepted
