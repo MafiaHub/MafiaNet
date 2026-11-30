@@ -148,7 +148,7 @@ void Drop(flecs::world &world, State &state, PeerGuid guid)
 void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, BitStream &in)
 {
 	auto &server = *state.server;
-	uint32_t sequence;
+	uint32_t sequence = 0;
 	uint64_t count;
 	if (!in.Read(sequence) || !ReadVarUInt(in, count) || count > MaxListLength)
 	{
@@ -160,7 +160,7 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 	for (uint64_t i = 0; i < count; ++i)
 	{
 		uint64_t id, values;
-		uint32_t epoch;
+		uint32_t epoch = 0;
 		if (!ReadVarUInt(in, id) || !in.Read(epoch) || !ReadVarUInt(in, values) || values > state.rules.size())
 		{
 			++client.stats.rejected;
@@ -284,7 +284,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		}
 		for (uint64_t i = 0; i < count; ++i)
 		{
-			uint32_t index;
+			uint32_t index = 0;
 			if (!in.Read(index))
 			{
 				++client.stats.rejected;

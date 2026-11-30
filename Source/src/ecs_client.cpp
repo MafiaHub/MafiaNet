@@ -27,6 +27,18 @@ constexpr int32_t ResyncTicks = 8;
 // Received ticks needed before the timeline is trusted.
 constexpr uint32_t SyncSamples = 4;
 
+// A tick estimate as the 32-bit wrapping tick it stands for (any finite value, even one a
+// hostile server's ticks pushed far out of range; NaN and infinities give 0).
+uint32_t WrapTick(double tick)
+{
+	if (!std::isfinite(tick))
+		return 0;
+	double wrapped = std::fmod(std::floor(tick), 4294967296.0);
+	if (wrapped < 0)
+		wrapped += 4294967296.0;
+	return static_cast<uint32_t>(wrapped);
+}
+
 double NowMs()
 {
 	return static_cast<double>(GetTimeUS()) / 1000.0;
@@ -157,7 +169,7 @@ void UpdateTimeline(flecs::world &world, State &state)
 	if (ping < 0)
 		ping = 0;
 	const double target = std::ceil(timeline.serverTick + ping / client.tickMs + client.leadCorrection) + client.config.inputMarginTicks;
-	const uint32_t targetTick = target > 0 ? static_cast<uint32_t>(target) : 0;
+	const uint32_t targetTick = WrapTick(target);
 	const int32_t drift = static_cast<int32_t>(targetTick - timeline.simulationTick);
 	if (!client.simulationStarted)
 	{
@@ -279,7 +291,7 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, ReadContex
 	for (uint64_t i = 0; i < count; ++i)
 	{
 		uint64_t serverEntity;
-		uint32_t epoch;
+		uint32_t epoch = 0;
 		bool owned, correction;
 		if (!ReadVarUInt(in, serverEntity) || !in.Read(epoch) || !in.Read(owned) || !in.Read(correction))
 			return false;
@@ -330,7 +342,7 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 {
 	auto &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
-	uint32_t tick;
+	uint32_t tick = 0;
 	uint64_t despawns;
 	if (!in.Read(tick) || !ReadVarUInt(in, despawns) || despawns > MaxListLength)
 		return false;
@@ -436,7 +448,7 @@ void DrainBuffered(flecs::world &world, State &state)
 		}
 		BitStream in(it->bytes.data(), static_cast<unsigned int>(it->bytes.size()), false);
 		in.SetWriteOffset(it->bits);
-		uint32_t tick, required, index;
+		uint32_t tick = 0, required = 0, index = 0;
 		bool ok = in.Read(tick) && in.Read(required) && in.Read(index);
 		ok = ok && ApplyMutation(world, state, in, tick, index);
 		if (!ok)
@@ -474,7 +486,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 	case Kind::Mutation:
 	{
 		const BitSize_t start = in.GetReadOffset();
-		uint32_t tick, required, index;
+		uint32_t tick = 0, required = 0, index = 0;
 		if (!in.Read(tick) || !in.Read(required) || !in.Read(index))
 		{
 			++client.stats.rejected;
@@ -522,7 +534,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		}
 		for (uint64_t i = 0; i < count; ++i)
 		{
-			uint32_t sequence;
+			uint32_t sequence = 0;
 			if (!in.Read(sequence))
 			{
 				++client.stats.rejected;
@@ -543,7 +555,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 	}
 	case Kind::Tick:
 	{
-		uint32_t tick;
+		uint32_t tick = 0;
 		if (in.Read(tick))
 			SampleTick(world, client, tick);
 		return;
