@@ -1,0 +1,219 @@
+/*
+ *  Copyright (c) 2026, MafiaHub
+ *
+ *  This source code is licensed under the MIT-style license found in the
+ *  license.txt file in the root directory of this source tree.
+ *
+ *  ECS replication: interest management (Spatial, InterestObserver, scopes, dependencies,
+ *  visibility overrides) and the spawn budget.
+ */
+
+#include "EcsFixture.h"
+
+using namespace MafiaNet;
+using namespace MafiaNet::ecstest;
+
+namespace
+{
+struct Tag
+{
+	int value = 0;
+};
+
+class EcsInterest : public EcsNet
+{
+protected:
+	void Register(flecs::world &world) override { ASSERT_TRUE(ecs::Replicate<Tag>(world, "Tag")); }
+
+	void SetUp() override
+	{
+		ecs::ServerConfig config;
+		config.interest = {{0, 0}, {1000, 1000}, 50};
+		StartServer(config);
+	}
+
+	flecs::entity At(float x, float y, int value = 0)
+	{
+		return server.entity().add<ecs::Replicated>().set(Tag{value}).set(ecs::Spatial{{x, y}});
+	}
+
+	void Observe(size_t client, float x, float y, VirtualWorldId dimension = VIRTUAL_WORLD_DEFAULT)
+	{
+		ecs::InterestObserver observer;
+		observer.position = {x, y};
+		observer.enterRadius = 100;
+		observer.leaveRadius = 120;
+		observer.dimension = dimension;
+		ClientEntity(client).set(observer);
+	}
+};
+}
+
+TEST_F(EcsInterest, ObserverSeesOnlyEntitiesInRange)
+{
+	flecs::entity near = At(100, 100);
+	flecs::entity far = At(900, 900);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 110, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, near); }));
+	Frames(20);
+	EXPECT_FALSE(Spawned(client, far));
+}
+
+TEST_F(EcsInterest, MovingTheObserverStreamsEntitiesInAndOut)
+{
+	flecs::entity a = At(100, 100);
+	flecs::entity b = At(900, 900);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 100, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, a); }));
+	Observe(0, 900, 905);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, b) && !Spawned(client, a); }));
+}
+
+TEST_F(EcsInterest, MovingAnEntityStreamsItOutAndBackIn)
+{
+	flecs::entity entity = At(100, 100, 1);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 100, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, entity); }));
+	entity.set(ecs::Spatial{{600, 600}});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !Spawned(client, entity); }));
+	entity.set(Tag{2}).set(ecs::Spatial{{120, 100}});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, entity); }));
+	EXPECT_EQ(2, Mirror(client, entity).get<Tag>().value);
+}
+
+TEST_F(EcsInterest, WithoutAnObserverOnlyNonSpatialEntitiesArrive)
+{
+	flecs::entity spatial = At(100, 100);
+	flecs::entity global = server.entity().add<ecs::Replicated>().set(Tag{5});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, global); }));
+	Frames(20);
+	EXPECT_FALSE(Spawned(client, spatial));
+}
+
+TEST_F(EcsInterest, DimensionsSeparateObservers)
+{
+	flecs::entity inside = At(100, 100);
+	inside.set(ecs::InterestScope{7});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 100, 100);
+	Frames(30);
+	EXPECT_FALSE(Spawned(client, inside));
+	Observe(0, 100, 100, 7);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, inside); }));
+}
+
+TEST_F(EcsInterest, AlwaysRelevantIgnoresDistance)
+{
+	flecs::entity beacon = At(950, 950);
+	beacon.add<ecs::AlwaysRelevant>();
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 50, 50);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, beacon); }));
+}
+
+TEST_F(EcsInterest, RelevantWithFollowsTheParent)
+{
+	flecs::entity car = At(100, 100);
+	flecs::entity passenger = At(900, 900);
+	passenger.set(ecs::RelevantWith{car.id()});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 100, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, car) && Spawned(client, passenger); }));
+	passenger.remove<ecs::RelevantWith>();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !Spawned(client, passenger); }));
+}
+
+TEST_F(EcsInterest, OverridesBeatInterest)
+{
+	flecs::entity near = At(100, 100);
+	flecs::entity far = At(900, 900);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 100, 100);
+	auto &overrides = ClientEntity(0).ensure<ecs::ClientVisibility>();
+	overrides.Set(near.id(), false);
+	overrides.Set(far.id(), true);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, far); }));
+	Frames(20);
+	EXPECT_FALSE(Spawned(client, near));
+}
+
+TEST_F(EcsInterest, SpawnBudgetSpreadsSpawnsNearestFirst)
+{
+	std::vector<flecs::entity> crowd;
+	for (int i = 0; i < 10; ++i)
+		crowd.push_back(At(100.0f + static_cast<float>(i) * 5.0f, 100));
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	ClientEntity(0).set(ecs::ClientBudget{2, 0});
+	Observe(0, 100, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, crowd[0]); }));
+	EXPECT_TRUE(Spawned(client, crowd[1]));
+	EXPECT_FALSE(Spawned(client, crowd[9]));
+	ASSERT_TRUE(RunUntil([&]
+	                     {
+		for (auto &entity : crowd)
+			if (!Spawned(client, entity))
+				return false;
+		return true; }));
+	EXPECT_GT(ecs::GetStats(server, ClientEntity(0)).deferredSpawns, 0u);
+}
+
+TEST_F(EcsInterest, DistanceBandsSlowFarUpdates)
+{
+	flecs::entity near = At(100, 100);
+	flecs::entity far = At(180, 100);
+	ASSERT_TRUE(ecs::GetInterestGrid(server)->SetDistanceIntervals({{0.5f, 4}}));
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 100, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, near) && Spawned(client, far); }));
+	int nearUpdates = 0, farUpdates = 0;
+	client.observer<Tag>().event(flecs::OnSet).each([&](flecs::entity e, Tag &)
+	                                                {
+		if (e == Mirror(client, near))
+			++nearUpdates;
+		if (e == Mirror(client, far))
+			++farUpdates; });
+	for (int i = 1; i <= 80; ++i)
+	{
+		near.set(Tag{i});
+		far.set(Tag{i});
+		Frame();
+	}
+	EXPECT_GT(nearUpdates, 2 * farUpdates);
+	EXPECT_GT(farUpdates, 0);
+}

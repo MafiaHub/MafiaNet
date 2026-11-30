@@ -20,6 +20,8 @@ set(MAFIANET_SOURCES
     src/huffman_encoding_tree.cpp
     src/dyn_dns.cpp
     src/ecs.cpp
+    src/ecs_client.cpp
+    src/ecs_server.cpp
     src/file_list.cpp
     src/file_list_transfer.cpp
     src/file_operations.cpp

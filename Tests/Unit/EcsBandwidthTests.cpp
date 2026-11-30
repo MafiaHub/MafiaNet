@@ -1,0 +1,125 @@
+/*
+ *  Copyright (c) 2026, MafiaHub
+ *
+ *  This source code is licensed under the MIT-style license found in the
+ *  license.txt file in the root directory of this source tree.
+ *
+ *  ECS replication: per-client mutation byte budgets with accumulated priority.
+ */
+
+#include "EcsFixture.h"
+
+#include <map>
+
+using namespace MafiaNet;
+using namespace MafiaNet::ecstest;
+
+namespace
+{
+struct Sample
+{
+	uint32_t value = 0;
+	uint32_t padding[7] = {}; // 32 bytes on the wire
+};
+
+class EcsBandwidth : public EcsNet
+{
+protected:
+	void Register(flecs::world &world) override { ASSERT_TRUE(ecs::Replicate<Sample>(world, "Sample")); }
+
+	void SetUp() override
+	{
+		ecs::ServerConfig config;
+		config.mutationBytesPerPass = 400; // about ten entities a pass
+		StartServer(config);
+	}
+
+	std::vector<flecs::entity> Crowd(int count)
+	{
+		std::vector<flecs::entity> crowd;
+		for (int i = 0; i < count; ++i)
+			crowd.push_back(server.entity().add<ecs::Replicated>().set(Sample{}));
+		return crowd;
+	}
+
+	// Counts value changes per mirror on \a client.
+	std::map<flecs::entity_t, int> &CountUpdates(flecs::world &client)
+	{
+		counts = std::make_unique<std::map<flecs::entity_t, int>>();
+		auto *target = counts.get();
+		client.observer<Sample>().event(flecs::OnSet).each([target](flecs::entity e, Sample &)
+		                                                   { ++(*target)[e.id()]; });
+		return *counts;
+	}
+
+	std::unique_ptr<std::map<flecs::entity_t, int>> counts;
+};
+}
+
+TEST_F(EcsBandwidth, BudgetDefersButEveryEntityKeepsUpdating)
+{
+	auto crowd = Crowd(60);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     {
+		for (auto &e : crowd)
+			if (!Spawned(client, e))
+				return false;
+		return true; }));
+	auto &updates = CountUpdates(client);
+	for (uint32_t frame = 1; frame <= 120; ++frame)
+	{
+		for (auto &e : crowd)
+			e.set(Sample{frame});
+		Frame();
+	}
+	EXPECT_GT(ecs::GetStats(server, ClientEntity(0)).deferredMutations, 0u);
+	for (auto &e : crowd)
+		EXPECT_GE(updates[Mirror(client, e).id()], 10) << "an entity starved";
+	// The bytes per pass stay near the budget.
+	const auto stats = ecs::GetStats(server, ClientEntity(0));
+	EXPECT_LT(stats.mutationBytes / 120, 400u + 200u);
+}
+
+TEST_F(EcsBandwidth, HigherPriorityIsSentMoreOften)
+{
+	auto crowd = Crowd(40);
+	for (int i = 0; i < 5; ++i)
+		crowd[static_cast<size_t>(i)].set(ecs::ReplicationPriority{8.0f});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     {
+		for (auto &e : crowd)
+			if (!Spawned(client, e))
+				return false;
+		return true; }));
+	auto &updates = CountUpdates(client);
+	for (uint32_t frame = 1; frame <= 120; ++frame)
+	{
+		for (auto &e : crowd)
+			e.set(Sample{frame});
+		Frame();
+	}
+	int important = 0, ordinary = 0;
+	for (size_t i = 0; i < crowd.size(); ++i)
+		(i < 5 ? important : ordinary) += updates[Mirror(client, crowd[i]).id()];
+	const double perImportant = important / 5.0, perOrdinary = ordinary / 35.0;
+	EXPECT_GT(perImportant, 2.0 * perOrdinary);
+}
+
+TEST_F(EcsBandwidth, ConvergesOnceChangesStop)
+{
+	auto crowd = Crowd(60);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, crowd.back()); }));
+	for (uint32_t frame = 1; frame <= 30; ++frame)
+		for (auto &e : crowd)
+			e.set(Sample{frame});
+	ASSERT_TRUE(RunUntil([&]
+	                     {
+		for (auto &e : crowd)
+			if (!Spawned(client, e) || Mirror(client, e).get<Sample>().value != 30)
+				return false;
+		return true; }));
+}
