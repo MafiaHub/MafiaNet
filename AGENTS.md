@@ -64,7 +64,7 @@ Available generators (run `cmake --help` for full list):
 | `MAFIANET_BUILD_TESTS` | OFF | Build test suite |
 | `MAFIANET_BUILD_EXTRAS` | OFF | Build `MafiaNetExtras` (EmailSender, HTTPConnection*, Telnet/RakNet transports, ConsoleServer, command parsers, PacketConsoleLogger); forced ON by `MAFIANET_BUILD_SAMPLES` |
 | `MAFIANET_DISABLED_FEATURES` | (empty) | Semicolon list of plugins to compile out (`_RAKNET_SUPPORT_<Name>=0`); names validated against `MAFIANET_OPTIONAL_FEATURES` in `Source/CMakeLists.txt` |
-| `MAFIANET_MINIMAL` | OFF | Compile out every optional plugin (core transport, RPC and replication); built by the `linux-minimal` CI job |
+| `MAFIANET_MINIMAL` | OFF | Compile out every optional plugin (core transport, RPC and ECS replication); built by the `linux-minimal` CI job |
 | `MAFIANET_SANITIZER` | (empty) | `address+undefined` or `thread`; applied to every target. Prefer the `asan` / `tsan` presets |
 | `MAFIANET_USE_COMPILER_CACHE` | ON | Use sccache/ccache as compiler launcher when found on `PATH` |
 | `MAFIANET_WARNINGS_AS_ERRORS` | OFF | `-Werror` / `/WX` on MafiaNet's own targets (on in every CI job except the oldest-toolchain Docker one) |
@@ -224,6 +224,18 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
 - Extend functionality by attaching plugins to RakPeerInterface
 - Examples: `FileListTransfer`, `FullyConnectedMesh2`, `NatPunchthroughClient`
 
+**Replication is ECS-first** (`mafianet/ecs.h`, `Source/src/ecs.cpp`, guide `docs/guide/replication.rst`):
+- The game's `flecs::world` is the replicated state, modelled on bevy_replicon / lightyear: `ecs::Replicate<T>` rules,
+  the `ecs::Replicated` tag, connections as entities (`ConnectedClient` / `AuthorizedClient`), reliable ordered updates
+  plus unreliable acknowledged mutations on `ID_ECS_REPLICATION`. `ReplicaManager3`, `ReplicationManager`,
+  `SnapshotReplica` and `NetworkIDManager` were removed on purpose; do not reintroduce object/replica-class replication.
+- Flecs is a public dependency (`cmake/FetchFlecs.cmake`): `MafiaNetStatic` links `flecs::flecs_static`, the shared
+  `MafiaNet` links the shared `flecs::flecs`. Never link a second static Flecs into the shared library: a process must
+  have one Flecs runtime.
+- Change detection is Flecs `OnSet`: writes must go through `set<T>()` or be followed by `modified<T>()`.
+- Tests: `Tests/Unit/EcsReplicationTests.cpp` (server and client worlds on the simulated network; call
+  `SetReceiveEnabled(peer, false)` so the world, not the harness, drains the peer).
+
 **Data Structures**:
 - The library uses `std::` containers (`std::vector`, `std::deque`, `std::map`, `std::unordered_map`) and smart pointers; list-returning APIs fill a `std::vector<T>&` out-parameter. There is no `DataStructures` namespace, no `DS_*`/`ds_*` header and no `_FILE_AND_LINE_` macro; do not reintroduce them.
 - Remaining helpers in `MafiaNet::`: `vector_util.h` (`SwapRemove`), `instance_ptr.h` (`InstancePtr<T>` for `GetInstance`/`DestroyInstance` types), `locked_queue.h` (`LockedQueue<T>`), `object_pool.h` (`ObjectPool<T>`), `range_list.h` (`RangeList<T>`, ACK/NAK wire codec), `table.h` (`Table`)
@@ -239,7 +251,7 @@ Samples/                # 80+ examples demonstrating features
 cmake/                  # CMake modules including FetchDependencies.cmake
 ```
 
-Dependencies (jansson, miniupnpc, Opus, RNNoise) are automatically fetched via CMake FetchContent at configure time.
+Dependencies (Flecs, jansson, miniupnpc, Opus, RNNoise) are automatically fetched via CMake FetchContent at configure time (Flecs can come from the parent project instead).
 
 ### Basic Usage Pattern
 
@@ -282,7 +294,6 @@ MafiaNet::RakPeerInterface::DestroyInstance(peer);
 
 - `Samples/Ping/` - Basic UDP ping (beginner)
 - `Samples/ChatExample/` - Simple chat application
-- `Samples/ReplicaManager3/` - Object replication system
 - `Samples/NATCompleteServer/` - NAT traversal demonstration
 - `Tests/` - GoogleTest suites (`Unit/`, `Integration/`, shared helpers in `Support/`)
 

@@ -32,7 +32,6 @@ set(MAFIANET_SOURCES
     src/grid_sectorizer.cpp
     src/interest_grid.cpp
     src/delegation.cpp
-    src/delegation_service.cpp
     src/guid_util.cpp
     src/handshake_challenge.cpp
     src/incremental_read_interface.cpp
@@ -47,8 +46,6 @@ set(MAFIANET_SOURCES
     src/nat_type_detection_client.cpp
     src/nat_type_detection_common.cpp
     src/nat_type_detection_server.cpp
-    src/network_id_manager.cpp
-    src/network_id_object.cpp
     src/osx_adapter.cpp
     src/packet_file_logger.cpp
     src/packetized_tcp.cpp
@@ -75,9 +72,6 @@ set(MAFIANET_SOURCES
     src/ready_event.cpp
     src/relay_plugin.cpp
     src/reliability_layer.cpp
-    src/replica_manager3.cpp
-    src/replication_manager.cpp
-    src/managed_replication.cpp
     src/router2.cpp
     src/rpc.cpp
     src/send_to_thread.cpp
@@ -183,8 +177,6 @@ set(MAFIANET_HEADERS
     include/mafianet/nat_type_detection_client.h
     include/mafianet/nat_type_detection_common.h
     include/mafianet/nat_type_detection_server.h
-    include/mafianet/network_id_manager.h
-    include/mafianet/network_id_object.h
     include/mafianet/object_pool.h
     include/mafianet/osx_adapter.h
     include/mafianet/packet_console_logger.h
@@ -194,6 +186,7 @@ set(MAFIANET_HEADERS
     include/mafianet/packet_output_window_logger.h
     include/mafianet/packet_pool.h
     include/mafianet/packet_priority.h
+    include/mafianet/parallel_executor.h
     include/mafianet/instance_ptr.h
     include/mafianet/peer_handle.h
     include/mafianet/server.h
@@ -211,10 +204,6 @@ set(MAFIANET_HEADERS
     include/mafianet/ref_counted_obj.h
     include/mafianet/relay_plugin.h
     include/mafianet/reliability_layer.h
-    include/mafianet/replica_enums.h
-    include/mafianet/replica_manager3.h
-    include/mafianet/replication_manager.h
-    include/mafianet/snapshot_replica.h
     include/mafianet/router2.h
     include/mafianet/remote_procedure_call.h
     include/mafianet/send_to_thread.h
@@ -255,7 +244,6 @@ set(MAFIANET_HEADERS
     include/mafianet/variadic_sql_parser.h
     include/mafianet/version.h
     include/mafianet/virtual_world.h
-    include/mafianet/virtual_world_replica3.h
     include/mafianet/windows_includes.h
     include/mafianet/wsa_startup_singleton.h
 )
@@ -340,9 +328,6 @@ function(mafianet_configure_target target_name)
     )
 
     target_link_libraries(${target_name}
-        PUBLIC
-            # The replicated state is the game's flecs::world (mafianet/ecs.h).
-            flecs::flecs_static
         PRIVATE
             sodium
             Threads::Threads
@@ -387,6 +372,8 @@ if(MAFIANET_BUILD_STATIC)
     add_library(MafiaNet::MafiaNetStatic ALIAS MafiaNetStatic)
 
     mafianet_configure_target(MafiaNetStatic)
+    # The replicated state is the game's flecs::world (mafianet/ecs.h).
+    target_link_libraries(MafiaNetStatic PUBLIC ${MAFIANET_FLECS_STATIC_TARGET})
 
     target_compile_definitions(MafiaNetStatic
         PUBLIC
@@ -403,6 +390,8 @@ if(MAFIANET_BUILD_SHARED)
     add_library(MafiaNet::MafiaNet ALIAS MafiaNet)
 
     mafianet_configure_target(MafiaNet)
+    # One Flecs runtime for the game and the library: the shared libflecs.
+    target_link_libraries(MafiaNet PUBLIC ${MAFIANET_FLECS_SHARED_TARGET})
 
     target_compile_definitions(MafiaNet
         PRIVATE
@@ -475,7 +464,7 @@ install(TARGETS ${MAFIANET_INSTALL_TARGETS}
 set(MAFIANET_BUNDLED_DEPENDENCIES opus rnnoise)
 # A Flecs fetched by MafiaNet is bundled the same way; a parent-provided one is the parent's to install.
 if(MAFIANET_FLECS_FETCHED)
-    list(APPEND MAFIANET_BUNDLED_DEPENDENCIES flecs_static)
+    list(APPEND MAFIANET_BUNDLED_DEPENDENCIES ${MAFIANET_FLECS_FETCHED_TARGETS})
 endif()
 install(TARGETS ${MAFIANET_BUNDLED_DEPENDENCIES}
     EXPORT MafiaNetTargets

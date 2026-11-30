@@ -23,7 +23,6 @@
 #include <cstdlib>
 #include "mafianet/peer.h"
 #include "player_roster.h"
-#include "replication_receive_scope.h"
 #include "mafianet/connect_candidates.h"
 #include "mafianet/session_admission.h"
 #include "mafianet/types.h"
@@ -56,12 +55,10 @@
 #include "mafianet/plugin_interface2.h"
 #include "mafianet/string_compressor.h"
 #include "mafianet/string_table.h"
-#include "mafianet/network_id_object.h"
 #include "mafianet/types.h"
 #include "mafianet/sleep.h"
 #include "mafianet/assert.h"
 #include "mafianet/version.h"
-#include "mafianet/network_id_manager.h"
 #include "mafianet/get_time_of_day.h"
 #include "mafianet/signaled_event.h"
 #include "mafianet/super_fast_hash.h"
@@ -1014,9 +1011,6 @@ ConnectionAttemptResult RakPeer::ConnectWithSocket(const char *host, unsigned sh
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel, MafiaNet::Priority disconnectionNotificationPriority)
 {
-	if (ReplicationReceiveScope::DeferShutdown(*this, blockDuration, orderingChannel, disconnectionNotificationPriority))
-		return;
-
 	unsigned i, j;
 	bool anyActive;
 	MafiaNet::TimeMS startWaitingTime;
@@ -1069,7 +1063,6 @@ void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel
 	// Plugins tear down in OnRakPeerShutdown while the update thread may still be running; stop
 	// offering them messages there first, so no hook is mid-call or starts after this point.
 	SetNetworkThreadReceiveStopped(true);
-	replication.Shutdown();
 
 	for (i = 0; i < pluginListTS.size(); i++)
 	{
@@ -1556,9 +1549,6 @@ uint32_t RakPeer::SendList(const char **data, const int *lengths, const int numP
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 Packet *RakPeer::Receive(void)
 {
-	if (ReplicationReceiveScope::IsClosing(*this))
-		return nullptr;
-
 	if (!(IsActive()))
 		return 0;
 
@@ -1599,11 +1589,6 @@ Packet *RakPeer::Receive(void)
 	RunUpdateCycle(0, 0, updateBitStream);
 #endif
 	*/
-
-	const unsigned int tickGeneration = shutdownGeneration;
-	replication.ReceiveTick();
-	if (shutdownGeneration != tickGeneration)
-		return nullptr;
 
 	for (i = 0; i < pluginListTS.size(); i++)
 	{
@@ -1703,7 +1688,7 @@ Packet *RakPeer::Receive(void)
 
 		if (packet)
 		{
-			const bool consumed = replication.ProcessPacket(packet) || (shutdownGeneration == generation && rpc.ProcessPacket(packet));
+			const bool consumed = shutdownGeneration == generation && rpc.ProcessPacket(packet);
 			if (consumed || shutdownGeneration != generation)
 			{
 				DeallocatePacket(packet);
@@ -6996,7 +6981,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 		// The reliability layer steps the negotiated MTU down when it
 		// detects an in-session path-MTU black hole; keep the value
 		// GetMTUSize() reports in sync with what is actually on the wire.
-		// Publish changes for application-thread queries and replication batch sizing.
+		// Publish changes for application-thread queries.
 		const int reliabilityMtu = remoteSystem->reliabilityLayer.GetCurrentMtuBytes();
 		if (remoteSystem->MTUSize != reliabilityMtu)
 		{

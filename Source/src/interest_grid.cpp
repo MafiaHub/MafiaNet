@@ -1,7 +1,7 @@
 // Copyright (c) 2026, MafiaHub. MIT license.
 #include "mafianet/interest_grid.h"
 #include "mafianet/point_grid_sectorizer.h"
-#include "mafianet/replica_manager3.h"
+#include "mafianet/parallel_executor.h"
 #include "mafianet/vector_util.h"
 #include <algorithm>
 #include <cmath>
@@ -676,7 +676,7 @@ public:
 	// executor: the same calls counted, the same observers rebuilt, from the same state, as one GetVisible each in
 	// that order would. guids are distinct. An exception a rebuild threw is rethrown, the first in guids order (chunks
 	// are consecutive runs of it), once every chunk is done.
-	void RefreshObservers(const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor)
+	void RefreshObservers(const std::vector<PeerGuid> &guids, ParallelExecutor &executor)
 	{
 		std::vector<std::pair<PeerGuid, Observer *>> due;
 		for (const auto guid : guids)
@@ -1509,7 +1509,7 @@ InterestStatistics InterestGrid::GetStatistics() const
 {
 	return impl->stats;
 }
-void InterestGrid::RefreshObservers(const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor)
+void InterestGrid::RefreshObservers(const std::vector<PeerGuid> &guids, ParallelExecutor &executor)
 {
 	impl->CheckWritable();
 	impl->RefreshObservers(guids, executor);

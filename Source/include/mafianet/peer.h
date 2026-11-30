@@ -80,7 +80,6 @@ public:
 	///Constructor
 	RakPeer();
 	RPC &GetRPC();
-	ReplicationManager &GetReplication() { return replication; }
 	std::optional<PlayerId> AcceptPlayer(PeerGuid guid);
 	std::optional<PlayerId> GetPlayerId(PeerGuid guid) const;
 	std::optional<PeerGuid> GetPlayerGuid(PlayerId id) const;
@@ -916,7 +915,6 @@ public:
 	};
 
 protected:
-	friend class ReplicationManager;
 	friend class detail::ServerState;
 	friend class SimulatedNetwork; // inspects a manual peer between updates
 	friend RAK_THREAD_DECLARATION(UpdateNetworkLoop);
@@ -1387,7 +1385,6 @@ protected:
 
 private:
 	RPC rpc{*this};
-	ReplicationManager replication{*this};
 	// internal helpers
 	void CloseConnectionInternal2(const AddressOrGUID &systemIdentifier, bool sendDisconnectionNotification, bool performImmediate, unsigned char orderingChannel, MafiaNet::Priority disconnectionNotificationPriority, RakNetSocket2 &socket, const MafiaNet::BitStream *reasonData = nullptr);
 	// Free and null any stashed disconnect-reason payload for the given remote system (safe on null).

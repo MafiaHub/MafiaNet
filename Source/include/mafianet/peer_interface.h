@@ -23,7 +23,6 @@
 
 #include "mafianet/packet_priority.h"
 #include "mafianet/remote_procedure_call.h"
-#include "mafianet/replication_manager.h"
 #include "mafianet/types.h"
 #include "mafianet/session_crypto.h"
 #include "mafianet/session_admission.h"
@@ -42,7 +41,6 @@ class PluginInterface2;
 struct RakNetStatistics;
 struct RakNetBandwidth;
 class RouterInterface;
-class NetworkIDManager;
 
 enum class DatagramSendStatus
 {
@@ -69,9 +67,6 @@ public:
 
 	/// Built-in named calls and signals. Registrations last for the lifetime of this peer.
 	virtual RPC &GetRPC() = 0;
-
-	/// Built-in object replication, available before and after startup.
-	virtual ReplicationManager &GetReplication() = 0;
 
 	/// Accept an established incoming connection as a player. Repeated calls return its ID.
 	/// Returns nullopt for an unknown, outgoing or closing connection, or when IDs are exhausted.

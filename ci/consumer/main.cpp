@@ -1,20 +1,17 @@
 // Links against an installed MafiaNet and exercises it once: create a peer,
 // start it (which initialises libsodium), shut it down. Exit code 0 on success.
 #include "mafianet/remote_procedure_call.h"
-#include "mafianet/snapshot_replica.h"
+#include "mafianet/ecs.h"
 #include "mafianet/peer_interface.h"
 #include "mafianet/server.h"
 
 #include <cstdint>
 #include <cstdio>
 
-struct State
+struct Position
 {
-	bool active{};
-	void Write(MafiaNet::BitStream &out) const { out.Write(active); }
-	bool Read(MafiaNet::BitStream &in) { return in.Read(active); }
+	float x{}, y{};
 };
-struct Entity : MafiaNet::SnapshotReplica<State> {};
 
 int main()
 {
@@ -31,12 +28,15 @@ int main()
 	MafiaNet::SocketDescriptor descriptor;
 	const MafiaNet::StartupResult result = peer->Startup(1, &descriptor, 1);
 	const bool registered = peer->GetRPC().RegisterFunction("probe", [](MafiaNet::BitStream *, MafiaNet::Packet *, void *) {}, nullptr);
-	auto &service = peer->GetReplication();
-	Entity entity;
-	const bool replication = service.SetRole(MafiaNet::ReplicationRole::Server) &&
-	    service.RegisterReplica<Entity>(MafiaNet::ReplicaTypeId{1}, 1) &&
-	    service.GetInterestGrid().Configure({{0, 0}, {32, 32}, 8}) &&
-	    service.Reference(&entity, MafiaNet::SpatialScope{{1, 1}}) && service.Destroy(&entity);
+	bool replication = false;
+	{
+		flecs::world world;
+		replication = MafiaNet::ecs::Replicate<Position>(world, "Position") && MafiaNet::ecs::StartServer(world, *peer);
+		world.entity().add<MafiaNet::ecs::Replicated>().set(Position{1, 2});
+		world.progress();
+		replication = replication && world.get<MafiaNet::ecs::ReplicationTick>().value == 1;
+		MafiaNet::ecs::Stop(world);
+	}
 	peer->Shutdown(0);
 	MafiaNet::RakPeerInterface::DestroyInstance(peer);
 	if (result != MafiaNet::RAKNET_STARTED)

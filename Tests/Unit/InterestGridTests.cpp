@@ -1,7 +1,7 @@
 // Copyright (c) 2026, MafiaHub. MIT license.
 #include <gtest/gtest.h>
 #include "mafianet/interest_grid.h"
-#include "mafianet/replica_manager3.h"
+#include "mafianet/parallel_executor.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -173,7 +173,7 @@ struct InterestGridTestAccess
 {
 	static void Require(InterestGrid &grid, NetworkID id, PeerGuid guid) { grid.Require(id, guid); }
 	static void Listen(InterestGrid &grid, std::function<void(NetworkID, bool)> listener) { grid.SetTrackingListener(std::move(listener)); }
-	static void RefreshObservers(InterestGrid &grid, const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor) { grid.RefreshObservers(guids, executor); }
+	static void RefreshObservers(InterestGrid &grid, const std::vector<PeerGuid> &guids, ParallelExecutor &executor) { grid.RefreshObservers(guids, executor); }
 	static void VisitEveryMove(InterestGrid &grid) { grid.VisitEveryMove(); }
 	static std::vector<NetworkID> VisibleOf(const InterestGrid &grid, PeerGuid guid)
 	{
@@ -2029,7 +2029,7 @@ TEST(InterestGrid, DeferredMovesMatchAFreshEvaluationAfterEachRebuild)
 namespace
 {
 // Spreads the iterations over real threads, the way an application's pool would.
-class GridThreadExecutor final : public RM3SerializeExecutor
+class GridThreadExecutor final : public ParallelExecutor
 {
 public:
 	void ParallelFor(unsigned int count, void (*fn)(void *context, unsigned int index), void *context) override

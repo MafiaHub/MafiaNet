@@ -188,9 +188,6 @@ enum DefaultMessageIDTypes
 	/// RakNetTransport plugin - Transport provider message, used for remote console
 	ID_TRANSPORT_STRING,
 
-	/// Built-in object replication. The envelope carries its record kind and session identity.
-	ID_REPLICATION,
-
 	/// ECS replication (mafianet/ecs.h): the envelope's second byte is the record kind
 	/// (hello, update, mutation, mutation ack, message).
 	ID_ECS_REPLICATION,

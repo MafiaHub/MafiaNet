@@ -156,8 +156,8 @@ Inside a message handler, ``server.connection(sender)`` resolves the sending
 session while it is still current. A typed send returns its queued receipt, or
 zero if the handle expired, the type was unregistered, or queueing failed.
 
-Use ``server.transport().GetReplication()`` to configure replication and its
-admission policy independently. For an existing server with custom bind or
+Replication (:doc:`replication`) runs on a Flecs world over a raw peer and drains that
+peer itself, so it is not combined with ``Server::poll()`` on the same peer. For an existing server with custom bind or
 identity settings, move the ``Peer`` returned by ``Peer::server().start()`` into
 ``Server`` before receiving its first packet.
 

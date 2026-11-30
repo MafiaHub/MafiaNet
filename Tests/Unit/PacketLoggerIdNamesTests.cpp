@@ -172,7 +172,7 @@ TEST(PacketLoggerIdNames, SessionConfigIdsAreNamed)
 
 TEST(PacketLoggerIdNames, Protocol12WireIdsMatchLoggerNames)
 {
-	EXPECT_STREQ(PacketLogger::BaseIDTOString(39), "ID_REPLICATION");
+	EXPECT_STREQ(PacketLogger::BaseIDTOString(39), "ID_ECS_REPLICATION");
 	EXPECT_STREQ(PacketLogger::BaseIDTOString(44), "ID_RAKVOICE_RELAY_DATA");
 	EXPECT_STREQ(PacketLogger::BaseIDTOString(45), "ID_NAT_PUNCHTHROUGH_REQUEST");
 	EXPECT_STREQ(PacketLogger::BaseIDTOString(59), "ID_RPC_REMOTE_ERROR");
