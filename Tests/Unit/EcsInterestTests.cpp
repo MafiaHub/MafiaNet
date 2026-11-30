@@ -51,16 +51,16 @@ protected:
 
 TEST_F(EcsInterest, ObserverSeesOnlyEntitiesInRange)
 {
-	flecs::entity near = At(100, 100);
-	flecs::entity far = At(900, 900);
+	flecs::entity nearby = At(100, 100);
+	flecs::entity distant = At(900, 900);
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(client); }));
 	Observe(0, 110, 100);
 	ASSERT_TRUE(RunUntil([&]
-	                     { return Spawned(client, near); }));
+	                     { return Spawned(client, nearby); }));
 	Frames(20);
-	EXPECT_FALSE(Spawned(client, far));
+	EXPECT_FALSE(Spawned(client, distant));
 }
 
 TEST_F(EcsInterest, MovingTheObserverStreamsEntitiesInAndOut)
@@ -152,19 +152,19 @@ TEST_F(EcsInterest, RelevantWithFollowsTheParent)
 
 TEST_F(EcsInterest, OverridesBeatInterest)
 {
-	flecs::entity near = At(100, 100);
-	flecs::entity far = At(900, 900);
+	flecs::entity nearby = At(100, 100);
+	flecs::entity distant = At(900, 900);
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(client); }));
 	Observe(0, 100, 100);
 	auto &overrides = ClientEntity(0).ensure<ecs::ClientVisibility>();
-	overrides.Set(near.id(), false);
-	overrides.Set(far.id(), true);
+	overrides.Set(nearby.id(), false);
+	overrides.Set(distant.id(), true);
 	ASSERT_TRUE(RunUntil([&]
-	                     { return Spawned(client, far); }));
+	                     { return Spawned(client, distant); }));
 	Frames(20);
-	EXPECT_FALSE(Spawned(client, near));
+	EXPECT_FALSE(Spawned(client, nearby));
 }
 
 TEST_F(EcsInterest, SpawnBudgetSpreadsSpawnsNearestFirst)
@@ -192,26 +192,26 @@ TEST_F(EcsInterest, SpawnBudgetSpreadsSpawnsNearestFirst)
 
 TEST_F(EcsInterest, DistanceBandsSlowFarUpdates)
 {
-	flecs::entity near = At(100, 100);
-	flecs::entity far = At(180, 100);
+	flecs::entity nearby = At(100, 100);
+	flecs::entity distant = At(180, 100);
 	ASSERT_TRUE(ecs::GetInterestGrid(server)->SetDistanceIntervals({{0.5f, 4}}));
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(client); }));
 	Observe(0, 100, 100);
 	ASSERT_TRUE(RunUntil([&]
-	                     { return Spawned(client, near) && Spawned(client, far); }));
+	                     { return Spawned(client, nearby) && Spawned(client, distant); }));
 	int nearUpdates = 0, farUpdates = 0;
 	client.observer<Tag>().event(flecs::OnSet).each([&](flecs::entity e, Tag &)
 	                                                {
-		if (e == Mirror(client, near))
+		if (e == Mirror(client, nearby))
 			++nearUpdates;
-		if (e == Mirror(client, far))
+		if (e == Mirror(client, distant))
 			++farUpdates; });
 	for (int i = 1; i <= 80; ++i)
 	{
-		near.set(Tag{i});
-		far.set(Tag{i});
+		nearby.set(Tag{i});
+		distant.set(Tag{i});
 		Frame();
 	}
 	EXPECT_GT(nearUpdates, 2 * farUpdates);
