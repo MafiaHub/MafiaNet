@@ -32,14 +32,24 @@ double NowMs()
 	return static_cast<double>(GetTimeUS()) / 1000.0;
 }
 
-// Guards the writes replication itself makes, so the owner-write observers ignore them.
+// Marks the one component replication is writing, so the owner-write observer ignores that
+// write (and only that one: a game observer reacting to it may write owner components).
 struct Applying
 {
-	explicit Applying(ClientSide &c)
-	    : client(c), previous(c.applying) { client.applying = true; }
-	~Applying() { client.applying = previous; }
+	Applying(ClientSide &c, flecs::entity_t entity, flecs::id_t component)
+	    : client(c), previousEntity(c.applyingEntity), previousComponent(c.applyingComponent)
+	{
+		client.applyingEntity = entity;
+		client.applyingComponent = component;
+	}
+	~Applying()
+	{
+		client.applyingEntity = previousEntity;
+		client.applyingComponent = previousComponent;
+	}
 	ClientSide &client;
-	bool previous;
+	flecs::entity_t previousEntity;
+	flecs::id_t previousComponent;
 };
 
 void SetStatus(flecs::world &world, ClientSide &client, ClientStatus::State next)
@@ -52,12 +62,9 @@ void SetStatus(flecs::world &world, ClientSide &client, ClientStatus::State next
 
 void ResetSession(flecs::world &world, ClientSide &client)
 {
-	{
-		Applying guard(client);
-		for (auto &[serverEntity, remote] : client.remote)
-			if (ecs_is_alive(world.c_ptr(), remote.local))
-				ecs_delete(world.c_ptr(), remote.local);
-	}
+	for (auto &[serverEntity, remote] : client.remote)
+		if (ecs_is_alive(world.c_ptr(), remote.local))
+			ecs_delete(world.c_ptr(), remote.local);
 	client.remote.clear();
 	client.serverOf.clear();
 	client.controlled.clear();
@@ -206,7 +213,6 @@ bool ApplyValues(flecs::world &world, State &state, flecs::entity_t local, BitSt
 	const bool controlled = entity.has<Controlled>();
 	const bool predicted = entity.has<Predicted>();
 	BitStream payload;
-	Applying guard(client);
 	for (uint64_t i = 0; i < count; ++i)
 	{
 		uint64_t ruleIndex;
@@ -221,6 +227,7 @@ bool ApplyValues(flecs::world &world, State &state, flecs::entity_t local, BitSt
 		if (controlled && rule.options.writer == Writer::Owner && mode != ApplyMode::Correction && has)
 			continue;
 		bool ok;
+		Applying guard(client, local, rule.component);
 		if (predicted && rule.predicted && mode == ApplyMode::Mutation)
 		{
 			ok = rule.applyConfirmed(w, local, payload, context);
@@ -246,7 +253,6 @@ flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t serverEn
 	if (!remote.local || !ecs_is_alive(world.c_ptr(), remote.local))
 		remote.local = world.entity().id();
 	client.serverOf[remote.local] = serverEntity;
-	Applying guard(client);
 	flecs::entity(world, remote.local).set<Remote>({serverEntity});
 	return remote.local;
 }
@@ -259,10 +265,7 @@ void Despawn(flecs::world &world, ClientSide &client, uint64_t serverEntity)
 	client.serverOf.erase(found->second.local);
 	client.controlled.erase(serverEntity);
 	if (ecs_is_alive(world.c_ptr(), found->second.local))
-	{
-		Applying guard(client);
 		ecs_delete(world.c_ptr(), found->second.local);
-	}
 	client.remote.erase(found);
 	++client.stats.despawns;
 }
@@ -293,30 +296,30 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, ReadContex
 		// A new epoch drops whatever this client wrote under the previous one.
 		remote.ownerChange.assign(state.rules.size(), 0);
 		remote.ownerAcked = 0;
-		{
-			Applying guard(client);
-			if (owned && !remote.controlled)
-			{
-				entity.add<Controlled>();
-				if (client.config.predictControlled)
-					entity.add<Predicted>();
-			}
-			else if (!owned && remote.controlled)
-			{
-				entity.remove<Controlled>();
-				if (client.config.predictControlled)
-					entity.remove<Predicted>();
-			}
-		}
+		// The bookkeeping first: game observers of Controlled may write owner components at once.
+		const bool wasControlled = remote.controlled;
 		remote.controlled = owned;
 		if (owned)
 			client.controlled.insert(serverEntity);
 		else
 			client.controlled.erase(serverEntity);
+		const flecs::entity_t local = remote.local;
+		if (owned && !wasControlled)
+		{
+			entity.add<Controlled>();
+			if (client.config.predictControlled)
+				entity.add<Predicted>();
+		}
+		else if (!owned && wasControlled)
+		{
+			entity.remove<Controlled>();
+			if (client.config.predictControlled)
+				entity.remove<Predicted>();
+		}
 		if (correction)
 		{
 			uint64_t applied = 0;
-			if (!ApplyValues(world, state, remote.local, in, context, ApplyMode::Correction, applied))
+			if (!ApplyValues(world, state, local, in, context, ApplyMode::Correction, applied))
 				return false;
 		}
 	}
@@ -367,7 +370,6 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 			uint64_t ruleIndex;
 			if (!ReadVarUInt(in, ruleIndex) || ruleIndex >= state.rules.size())
 				return false;
-			Applying guard(client);
 			ecs_remove_id(w, local, state.rules[ruleIndex].component);
 			++client.stats.removals;
 		}
@@ -635,7 +637,6 @@ void Rollback(flecs::world &world, State &state)
 	const bool replay = client.rollbackStep && TickNewer(current, from) && current - from <= client.config.maxRollbackTicks;
 	const uint32_t restoreTick = replay ? from : timeline.latestServerTick;
 	{
-		Applying guard(client);
 		for (flecs::entity_t entity : entities)
 			for (const Rule &rule : state.rules)
 				if (rule.predicted && ecs_has_id(w, entity, rule.component))
@@ -802,7 +803,8 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			if (!locked || locked->role != Role::Client)
 				return;
 			auto &client = *locked->client;
-			if (client.applying)
+			const flecs::entity_t entity = it.entity(row).id();
+			if (client.applyingEntity == entity && client.applyingComponent == locked->rules[ruleIndex].component)
 				return;
 			auto server = client.serverOf.find(it.entity(row).id());
 			if (server == client.serverOf.end())

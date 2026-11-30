@@ -278,3 +278,18 @@ TEST_F(EcsAuthority, CapacityLimitsDelegation)
 	Frames(60);
 	EXPECT_FALSE(truck.has<ecs::Owner>());
 }
+
+// A game observer reacting to a replication write (here: gaining control) may write owner
+// components; only replication's own write is kept from going upstream.
+TEST_F(EcsAuthority, OwnerWritesMadeInReactionToReplicationAreSent)
+{
+	flecs::entity car = Car();
+	flecs::world &a = AddClient({}, [](flecs::world &world)
+	                            { world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
+		                                                                                            { it.entity(row).set(Steer{11}); }); });
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(a, car); }));
+	car.set(ecs::Owner{ClientEntity(0).id()});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return car.get<Steer>().value == 11; }));
+}

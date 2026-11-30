@@ -4,7 +4,8 @@ ECS replication
 MafiaNet replication is ECS-first. The game's ``flecs::world`` *is* the replicated state: there
 are no replica classes, no ``Serialize()`` overrides and no object registry. You declare which
 component types replicate, tag the entities that should, and write your game as Flecs systems.
-The design follows `bevy_replicon <https://github.com/simgine/bevy_replicon>`_ and
+The core follows `bevy_replicon <https://github.com/simgine/bevy_replicon>`_; interest,
+authority, inputs, prediction and interpolation follow
 `lightyear <https://github.com/cBournhonesque/lightyear>`_.
 
 Header: ``mafianet/ecs.h``. Flecs (v4.2) is a public dependency of MafiaNet; see
@@ -181,19 +182,150 @@ the same Flecs runtime:
   vcpkg's ``flecs`` package) before ``add_subdirectory(MafiaNet)`` is used as is; otherwise
   MafiaNet fetches Flecs v4.2.0 and bundles it in its install.
 
-Roadmap
--------
+Interest management
+-------------------
 
-The ECS stack replaces ``ReplicaManager3``, ``ReplicationManager``, ``SnapshotReplica`` and
-``NetworkIDManager``, which are removed. Following replicon and lightyear, the next pieces are:
+Enable it with a grid in ``ServerConfig::interest`` (bounds and cell size). Entities with
+``ecs::Spatial`` are then streamed through an ``InterestGrid`` against the ``ecs::InterestObserver``
+on each client entity; entities without ``Spatial`` follow the visibility policy as before.
 
-* Interest management: ``InterestGrid`` driven from a spatial component and observer components on
-  client entities (radius, virtual world/dimension, category limits, dependencies).
-* Authority: client-owned entities and owner-authored components replicated upstream, server
-  validation, and delegated simulation (``ElectSimulator``).
-* Inputs, a tick-synchronized timeline, client prediction with rollback, and snapshot
-  interpolation of remote entities, as opt-in rules on the same components.
-* Bandwidth: per-client budgets and priority accumulation.
-* Sessions as entities: ``ecs::Receive`` drains a raw ``RakPeerInterface``; it does not run beside
-  ``MafiaNet::Server`` / ``MafiaNet::Client``, which poll the same peer. Session admission
-  (requests, player numbers, kicks) moves onto client entities.
+.. code-block:: cpp
+
+   ecs::ServerConfig config;
+   config.interest = {{0, 0}, {4096, 4096}, 64};              // min, max, cell size
+   ecs::StartServer(world, *peer, config);
+
+   car.set(ecs::Spatial{{x, y}});                               // move it: set it again
+   car.set(ecs::InterestScope{dimension, category, range, priority});
+   beacon.add<ecs::AlwaysRelevant>();                          // any distance, same dimension
+   passenger.set(ecs::RelevantWith{car.id()});                // visible wherever the car is
+   clientEntity.set(ecs::InterestObserver{{x, y}, 150, 180});  // enter / leave radius
+
+* A client without ``InterestObserver`` sees no spatial entity. ``InterestObserver::dimension``
+  and ``InterestScope::dimension`` separate virtual worlds (``VIRTUAL_WORLD_GLOBAL`` sees all).
+* ``ClientVisibility`` overrides still win, and a client always sees what it owns.
+* ``ecs::GetInterestGrid(world)`` exposes the grid for category limits, distance bands
+  (``SetDistanceIntervals``: far entities get mutations less often), observer refresh and look-ahead.
+* ``ClientBudget::spawnsPerPass`` (or ``ServerConfig::spawnsPerPass``) spreads spawns over passes,
+  owned and nearest first. ``ServerConfig::executor`` rebuilds observers on your thread pool.
+
+Authority
+---------
+
+Following lightyear's ``ControlledBy``/``Controlled``, the server gives a client control of an
+entity with ``ecs::Owner{clientEntity}``; the owner's copy gets ``ecs::Controlled``. Every change of
+owner (and every correction) starts a new authority epoch.
+
+A rule's ``RuleOptions`` decide who writes and who receives it:
+
+.. code-block:: cpp
+
+   using ecs::RuleOptions, ecs::Audience, ecs::Writer;
+   ecs::Replicate<Steering>(world, "Steering", RuleOptions{Audience::All, Writer::Owner});
+   ecs::Replicate<Inventory>(world, "Inventory", RuleOptions{Audience::Owner, Writer::Server});
+
+   // Server: refuse what the owner may not write.
+   ecs::ValidateOwnerWrites<Steering>(world, [](flecs::entity car, const Steering &s, flecs::entity client)
+   { return std::abs(s.angle) <= 45; });
+
+   // Client: just write it, in any system.
+   car.set(Steering{12});
+
+* ``Writer::Owner`` components written by the owner (``set`` / ``modified``) are sent upstream
+  unreliably, acknowledged, and resent with the latest value until acknowledged. The server
+  accepts them only from the current owner with the current epoch, runs the validator, applies
+  them, and replicates them to everyone else; they are not echoed back to the owner.
+* ``Audience::Owner`` components reach only the owner; they are inserted and removed as the
+  owner changes.
+* ``ecs::CorrectOwner(world, entity)`` starts a new epoch and makes the owner adopt the server's
+  values of its owner-written components (a teleport, an anti-cheat correction).
+* When the owner disconnects, ``Owner`` is removed: the server has authority again.
+* ``ecs::Delegated{policy}`` on a spatial entity lets the server elect its owner among nearby
+  observers with ``ElectSimulator`` (acquire and release ranges, stickiness, weights), re-elected
+  every ``ServerConfig::delegationInterval`` passes; ``ecs::SimulationCapacity`` on a client entity
+  caps the weight it may simulate.
+
+Time and inputs
+---------------
+
+The client keeps an ``ecs::Timeline`` singleton, updated by every ``Receive()``:
+
+* ``serverTick``: the server tick as received now, from the measured tick duration (``tickMs``) and
+  every tick that arrives (the server sends a small heartbeat when nothing else carries the tick).
+* ``interpolationTick``: ``serverTick`` minus ``ClientConfig::interpolationDelayTicks`` and twice
+  the measured jitter; remote entities are presented there.
+* ``simulationTick``: the tick the client simulates this frame, ahead of the server by the round
+  trip plus ``ClientConfig::inputMarginTicks``. The server reports how early inputs actually
+  arrive and the client steers this tick to keep that margin (skipping or holding a tick, or
+  snapping on a large error).
+
+Inputs are lightyear's ``ActionState``: declare them on both peers, set them on the client every
+frame, read them on the server on the tick they were stamped for.
+
+.. code-block:: cpp
+
+   ecs::AddInput<Drive>(world, "Drive");
+
+   // Client, in a system: the input for Timeline::simulationTick.
+   ecs::SetInput(world, Drive{throttle, steer});
+
+   // Server, in a system: the input for the tick being simulated (ReplicationTick + 1).
+   if (auto *drive = clientEntity.try_get<ecs::ActionState<Drive>>())
+       Simulate(car, drive->value);     // drive->fresh is false when it was late and repeated
+
+Each input message repeats the last ``inputRedundancy`` inputs, so a lost datagram is covered by
+the next one; each tick of ``inputMarginTicks`` survives one more consecutive loss.
+
+Prediction and interpolation
+----------------------------
+
+Both are client-side, opt-in per component, on top of the same replicated components:
+
+.. code-block:: cpp
+
+   ecs::Interpolate<Position>(world, &LerpPosition);   // remote entities: Interpolated<Position>
+   ecs::Predict<Position>(world);                       // Predicted entities keep their own value
+
+   ecs::ClientConfig config;
+   config.predictControlled = true;                     // what we control is Predicted
+   ecs::SetRollbackStep(world, [](flecs::world &w, uint32_t tick)
+   {
+       // simulate one tick of the Predicted entities, with ecs::GetInput<Drive>(w)
+   });
+
+* **Interpolation.** Every received value of an interpolated component is kept in
+  ``ConfirmedHistory<T>``; each ``Receive()`` writes ``Interpolated<T>`` sampled at
+  ``Timeline::interpolationTick``. Render ``Interpolated<T>``; ``T`` holds the newest value.
+  Controlled and Predicted entities are not interpolated.
+* **Prediction.** On a ``Predicted`` entity, ``T`` is the client's own simulation: run your game
+  systems on it every frame at ``Timeline::simulationTick`` with ``GetInput``. Confirmed server
+  values go to ``ConfirmedHistory<T>`` instead of ``T``, and the value predicted for each tick is
+  kept in ``PredictionHistory<T>``. When a confirmed value encodes differently from the prediction
+  for its tick, the client restores the confirmed state and replays the ticks since with the
+  rollback step (``Timeline::rollingBack`` is true meanwhile); without a step, or beyond
+  ``maxRollbackTicks``, it snaps to the newest confirmed value.
+
+Bandwidth
+---------
+
+``ClientBudget::mutationBytesPerPass`` (or ``ServerConfig::mutationBytesPerPass``) caps the mutation
+bytes a client gets per pass. Entities that wait accumulate priority every pass by their
+``ecs::ReplicationPriority`` (1 by default) and the highest accumulated go first, so nothing starves
+and important entities update more often. Unchanged entities send nothing once acknowledged.
+
+Sample
+------
+
+``Samples/EcsReplication`` is a small arena: avatars owned by their client and driven by inputs,
+predicted by their owner and interpolated by the others, crates streamed by distance, and a
+validated owner-written nickname. Run it with no argument for a server and two clients in one
+process, or as ``server [port]`` and ``client host [port]``.
+
+Limits
+------
+
+* ``ecs::Receive`` drains a raw ``RakPeerInterface`` and does not run beside ``MafiaNet::Server``
+  / ``MafiaNet::Client``, which poll the same peer.
+* Change tracking is per entity and component; the server visits every replicated entity per
+  client per pass (no archetype skipping yet).
+* Replication is server-authoritative with owner writes; there is no peer-to-peer replication.

@@ -207,8 +207,10 @@ struct ClientSide
 	std::vector<std::unique_ptr<OutgoingMessage>> outgoing;
 	ReplicationStats stats;
 	flecs::world_t *world = nullptr;
-	// True while replication writes components, so the owner-write observers ignore them.
-	bool applying = false;
+	// The component replication is writing right now (entity, component id), so the owner-write
+	// observer ignores exactly that write and not what game observers do in reaction to it.
+	flecs::entity_t applyingEntity = 0;
+	flecs::id_t applyingComponent = 0;
 
 	// Owner writes.
 	std::unordered_set<uint64_t> controlled;
