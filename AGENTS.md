@@ -226,17 +226,25 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
 
 **Replication is ECS-first** (`mafianet/ecs.h` umbrella over `ecs_components.h`, `ecs_traits.h`, `ecs_codec.h`;
 `Source/src/ecs.cpp` module/protocol/lifecycle/dispatch, `ecs_values.cpp` type-erased values and the reflection codec,
-`ecs_server.cpp`, `ecs_client.cpp`, private state in `ecs_internal.h`; guide `docs/guide/replication.rst`; sample
+`ecs_lanes.cpp` lanes (quantization, absolute and delta encoding, bit codes, entropy coding), `ecs_server.cpp`,
+`ecs_client.cpp`, private state in `ecs_internal.h`; guide `docs/guide/replication.rst`; sample
 `Samples/EcsReplication`):
 - The game's `flecs::world` is the replicated state, modelled on bevy_replicon / lightyear and written the Flecs way:
   the library is the `ecs::Replication` module and a protocol is a module both peers import; rules are traits on
-  component entities (`Replicate`, `Predict`, `Interpolate`, `Validate`, `Input`, `Message`, `Codec`); values travel
-  through Flecs reflection (`.member<>()`, `std::string` built in, `ecs::ReflectVector<T>`), wire names are the
+  component entities (`Replicate`, `Predict`, `Interpolate`, `Validate`, `Input`, `Message`, `Codec`, `Quantize`,
+  `SmallestThree`, `Extrapolate`); values travel through Flecs reflection (`.member<>()`, `.range()`, `std::string`
+  built in, `ecs::ReflectVector<T>`) as bit-packed lanes, delta-encoded against the value the client acknowledged;
+  entities travel as dense network ids (`ecs::NetworkId`, `Remote{networkId}`); wire names are the
   components' Flecs symbols; ownership and visibility are relationships (`OwnedBy`, `RelevantWith`, `VisibleTo`,
   `HiddenFrom`); the role is the `ecs::Server` / `ecs::Client` singleton; received messages are Flecs events; the
   simulation is `ecs::SimulatePhase`, which rollbacks replay with `ecs_run`. Never add free-function registration
   (`Replicate<T>(world, "name")`-style) or replica classes back; `ReplicaManager3`, `ReplicationManager`,
   `SnapshotReplica` and `NetworkIDManager` were removed on purpose.
+- The wire is bit-packed: never append one `BitStream` to another with `Write(BitStream&, bits)` in hot paths (it copies
+  bit by bit when either side is unaligned); use `AppendBits` / `AppendEncoded` (`WriteBits`, a byte at a time). A
+  baseline a client acknowledged must be one it holds: every value it decodes is recorded by tick, even when not
+  applied, and the server never uses baselines older than `deltaHistoryTicks` or before a client's base floor
+  (spawn, insertion, ownership change). Measure with `Ecs_GameServer` before and after encoding changes.
 - Flecs is a public dependency (`cmake/FetchFlecs.cmake`): `MafiaNetStatic` links `flecs::flecs_static`, the shared
   `MafiaNet` links the shared `flecs::flecs`. Never link a second static Flecs into the shared library: a process must
   have one Flecs runtime.

@@ -123,18 +123,46 @@ registers ``std::vector<T>``.
        .member(flecs::Entity, "holder")                   // an entity reference, mapped
        .add<ecs::Replicate>();
 
+Quantization
+   Values travel bit-packed, as *lanes*: each reflected member becomes an integer of the bits it
+   needs. A float member with the ``ecs::Quantize{precision}`` trait (on the component, or on the
+   member entity to override it) travels as an integer of that precision: with bounds (the trait's
+   ``min``/``max``, else the member's Flecs ``.range(min, max)``) in ``ceil(log2((max - min) /
+   precision + 1))`` bits, clamped; without bounds as a signed integer. An integer member with a
+   Flecs range takes the bits that range needs. A struct type of four floats with
+   ``ecs::SmallestThree{bits}`` (a quaternion) travels as the index of its largest component and
+   the other three in ``bits`` each. Strings, collections and opaque types travel whole. All of it
+   is part of the protocol hash.
+
+.. code-block:: cpp
+
+   world.component<Rotation>().member<float>("x").member<float>("y").member<float>("z")
+       .member<float>("w").set(ecs::SmallestThree{10});   // 32 bits instead of 128
+   world.component<Transform>()
+       .member<float>("x").range(-8192, 8192)               // 21 bits at 1 cm
+       .member<float>("y").range(-8192, 8192)
+       .member<float>("z").range(-512, 1536)                // 18 bits
+       .member<Rotation>("rotation")
+       .set(ecs::Quantize{0.01})                            // centimetres
+       .add<ecs::Replicate>();
+
 Entity references
-   On the wire an entity is the server's entity id. The client keeps a server-to-client map
-   (``ecs::FindRemote``) and every received entity carries ``ecs::Remote{serverEntity}``.
-   Reflected ``flecs::Entity`` members are mapped automatically; a reference to an entity the
-   client has not received yet maps to a placeholder that becomes that entity when it is spawned.
+   On the wire an entity is its *network id*: a small, dense number the server gives every
+   ``Replicated`` entity (the ``ecs::NetworkId`` component, read-only; a freed id is reused only
+   after a quarantine). Every received entity carries ``ecs::Remote{networkId}``, and
+   ``ecs::FindRemote(world, id)`` finds it (or ``FindRemote(world, serverEntity)`` with a server
+   world's entity, in-process). Reflected ``flecs::Entity`` members are mapped automatically; a
+   reference to an entity the client has not received yet (or that is not replicated yet) maps to
+   a placeholder that becomes that entity when it is spawned.
 
 Hand-written codecs
    The ``ecs::Codec`` trait replaces reflection for one type: ``Codec::Of<T>(write, read, id,
    version)`` for quantization or compression, ``Codec::Archive<T>()`` for a type with
    ``serialize(Ar&)`` (``mafianet/archive.h``), ``Codec::Bytes<T>()`` for the raw bytes of a
    trivially copyable type. Bump the version whenever an encoding changes. Hand-written codecs map
-   entity references with ``ecs::WriteEntity`` / ``ecs::ReadEntity``.
+   entity references with ``ecs::WriteEntity`` / ``ecs::ReadEntity``. A hand-written codec's value
+   travels whole (a changed bit, then its bits with their length): prefer the quantization traits,
+   which also get per-member deltas.
 
 .. code-block:: cpp
 
@@ -174,6 +202,21 @@ Mutations (unreliable, acknowledged)
    stale. A mutation carries the tick of the last update the server had sent, and the client
    holds it back until that update arrived, so a mutation never lands before its entity's spawn.
 
+The encoding (Gaffer on Games' snapshot compression, Quake 3, Unity Netcode, replicon's framing):
+
+* Entities are named by network id, sorted, as gaps (a few bits each). An entry names its
+  changed components as a bitmask or an index list, whichever is smaller; there are no
+  per-component lengths.
+* Each value is written lane by lane against a *baseline*: a changed bit, then a short zigzag
+  difference (or the value). Spawns and insertions are encoded against the type's
+  default-constructed value. Mutations are encoded against the value the client acknowledged last,
+  which both sides keep for ``ServerConfig::deltaHistoryTicks`` ticks (32 by default; older, or 0,
+  against defaults). A steadily moving position costs a few bits per axis.
+* ``ecs::Extrapolate`` on a component encodes it against a linear extrapolation of the client's
+  last two acknowledged values (Unity Netcode's predictive delta compression): constant motion
+  costs a bit per lane.
+* An encoded entry is shared by every client that acknowledged the same ticks.
+
 Visibility
 ----------
 
@@ -187,7 +230,9 @@ the entity; they do not fragment tables and go away with the client:
    questItem.add<ecs::VisibleTo>(clientEntity);
 
 An entity that becomes invisible is despawned on that client; when it becomes visible again it is
-spawned with its current state.
+spawned with its current state. With ``ecs::RetainOnClients`` it stays on the client instead,
+paused, and catches up from what the client holds when it comes back (worth it for entities that
+come and go often); ``HiddenFrom`` still despawns it.
 
 Messages
 --------
@@ -374,10 +419,34 @@ Both are client-side, opt-in per component, as traits on the same replicated com
 Bandwidth
 ---------
 
-``ClientBudget::mutationBytesPerPass`` (or ``ServerConfig::mutationBytesPerPass``) caps the mutation
-bytes a client gets per pass. Entities that wait accumulate priority every pass by their
-``ecs::ReplicationPriority`` (1 by default) and the highest accumulated go first, so nothing starves
-and important entities update more often. Unchanged entities send nothing once acknowledged.
+Quantize what you replicate and keep deltas on (the default) first: they do the most. Then:
+
+Send rates
+   ``ServerConfig::rateBands`` (``{distance, everyTicks}``, sorted) slows far entities down for each
+   client: an entity with ``Spatial`` at that distance or farther from the client's
+   ``InterestObserver`` sends its changes once every ``everyTicks`` ticks (the latest value, due
+   ticks staggered), with or without the interest grid. ``ecs::SendInterval{ticks}`` caps one
+   entity (Unity Netcode's ``MaxSendRate``). Clients interpolate between updates.
+
+Budgets
+   ``ClientBudget::mutationBytesPerPass`` (or ``ServerConfig::mutationBytesPerPass``) caps the
+   mutation bytes a client gets per pass. Entities that wait accumulate priority every pass by their
+   ``ecs::ReplicationPriority`` (1 by default) and the highest accumulated go first, so nothing
+   starves and important entities update more often. Unchanged entities send nothing once
+   acknowledged.
+
+Compression
+   ``ServerConfig::compressMessages`` entropy-codes update and mutation messages (an adaptive range
+   coder over their bits) and sends them that way only when smaller: a third less on top of the
+   rest, at a CPU cost per client and message. Measure before turning it on for many clients.
+
+Inputs
+   Each redundant input repeated in an input message costs one bit when it equals the newer one.
+
+``Benchmarks/ecs_replication_bench.cpp``'s ``Ecs_GameServer`` (300 players who all see each other,
+100 vehicles, 500 static objects, 200 NPCs, ~534 moving per tick) measures it: 24.7 KB per client
+per tick with plain floats, 8.3 KB with the quantization traits, 4.2 KB with deltas, 3.4 KB with
+``Extrapolate``, 2.5 KB with rate bands, 1.65 KB compressed.
 
 Sample
 ------
@@ -396,9 +465,10 @@ Limits
   / ``MafiaNet::Client``, which poll the same peer.
 * A server pass costs what changed since the last one: observers collect the entities whose
   values, components, owner or visibility changed, and each client's pass visits only those,
-  what entered or left its view, and what it has not acknowledged yet. A changed value is
-  encoded once per pass and the bytes are shared by every client sent the same components
-  (``Benchmarks/ecs_replication_bench.cpp`` measures the passes).
+  what entered or left its view, and what it has not acknowledged yet. Encoded entries are shared
+  by every client that acknowledged the same ticks.
+* Delta baselines cost memory: the server keeps each changing component's quantized values for
+  ``deltaHistoryTicks`` ticks, a client those it received for twice that.
 * A held simulation tick (when the client must slow down) simulates that tick again; lightyear
   stretches time instead.
 * Replication is server-authoritative with owner writes; there is no peer-to-peer replication.

@@ -74,7 +74,17 @@ struct Protocol
 		world.module<Protocol>();
 		world.import <ecs::Replication>();
 
-		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp));
+		// Positions travel as centimetres within the arena's bounds (17 bits an axis), each change
+		// as a few bits against what the client acknowledged.
+		world.component<Position>()
+		    .member<float>("x")
+		    .range(-200, 1200)
+		    .member<float>("y")
+		    .range(-200, 1200)
+		    .set(ecs::Quantize{0.01})
+		    .add<ecs::Replicate>()
+		    .add<ecs::Predict>()
+		    .set(ecs::Interpolate::With(&Lerp));
 		world.component<Nickname>().member<std::string>("text").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner});
 		world.component<Crate>().add<ecs::Replicate>();
 		world.component<Drive>().member<float>("dx").member<float>("dy").add<ecs::Input>();

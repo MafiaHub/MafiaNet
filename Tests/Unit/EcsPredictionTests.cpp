@@ -31,6 +31,13 @@ struct Move
 	uint32_t stamp = 0; // the tick the client meant it for
 };
 
+// Quantized (centimetres) and predicted: the simulation moves it by steps that are not a whole
+// number of centimetres, so a restored state rounds.
+struct Glide
+{
+	float x = 0;
+};
+
 Position Lerp(const Position &a, const Position &b, float t)
 {
 	return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
@@ -44,6 +51,7 @@ struct Protocol
 		world.import <ecs::Replication>();
 		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp));
 		world.component<Move>().member<int32_t>("dx").member<uint32_t>("stamp").add<ecs::Input>();
+		world.component<Glide>().member<float>("x").range(-100000, 100000).set(ecs::Quantize{0.01}).add<ecs::Replicate>().add<ecs::Predict>();
 	}
 };
 
@@ -54,6 +62,10 @@ void AddSimulation(flecs::world &world)
 	                                                                               {
 		p.x += static_cast<float>(move.dx);
 		e.modified<Position>(); });
+	world.system<Glide, const Move>("SimulateGlide").kind<ecs::SimulatePhase>().each([](flecs::entity e, Glide &g, const Move &move)
+	                                                                                 {
+		g.x += static_cast<float>(move.dx) * 0.337f;
+		e.modified<Glide>(); });
 }
 
 // A client that drives every entity it controls with Move{1}: it gives the entity the input when
@@ -275,6 +287,21 @@ TEST_F(EcsPrediction, CorrectPredictionsNeverRollBack)
 	Frames(200);
 	EXPECT_EQ(settled, client.get<ecs::Timeline>().rollbacks);
 	ExpectAheadByTheTicksInFlight(client);
+}
+
+TEST_F(EcsPrediction, QuantizedPredictionsDoNotRollBackOnRounding)
+{
+	// After any restore the client simulates from a value rounded to the centimetre while the
+	// server keeps its exact float: a prediction a rounding away is still a correct one.
+	avatar.set(Glide{0.123f});
+	flecs::world &client = AddPredictingClient();
+	Control(client);
+	const uint32_t settled = client.get<ecs::Timeline>().rollbacks;
+	Frames(200);
+	EXPECT_LE(client.get<ecs::Timeline>().rollbacks, settled + 1);
+	const auto &timeline = client.get<ecs::Timeline>();
+	const float ahead = static_cast<float>(timeline.simulationTick) - static_cast<float>(server.get<ecs::ReplicationTick>().value);
+	EXPECT_NEAR(avatar.get<Glide>().x + ahead * 0.337f, Mirror(client, avatar).get<Glide>().x, 0.7f);
 }
 
 TEST_F(EcsPrediction, MispredictionRollsBackAndReplaysSimulatePhase)

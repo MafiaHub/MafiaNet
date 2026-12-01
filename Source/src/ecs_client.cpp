@@ -832,6 +832,41 @@ std::vector<flecs::entity_t> SimulateSystems(flecs::world &world)
 	return systems;
 }
 
+// A prediction matches its confirmed value when every quantized lane is within one step: a
+// restored (quantized) state simulates to values a rounding away from the server's.
+bool Matches(const ValueType &type, const Lanes &predicted, const Lanes &confirmed)
+{
+	if (predicted.v.size() != confirmed.v.size() || predicted.v.size() != type.lanes.size())
+		return false;
+	for (std::size_t i = 0; i < type.lanes.size(); ++i)
+	{
+		const Lane &lane = type.lanes[i];
+		const uint64_t a = predicted.v[i], b = confirmed.v[i];
+		switch (lane.kind)
+		{
+		case LaneKind::Fixed:
+		case LaneKind::Signed:
+		{
+			const bool quantized = lane.source == LaneSource::QuantF32 || lane.source == LaneSource::QuantF64 || lane.source == LaneSource::ScaledF32 ||
+			                       lane.source == LaneSource::ScaledF64 || lane.source == LaneSource::QuatPart;
+			const int64_t d = static_cast<int64_t>(a - b);
+			if (quantized ? (d > 1 || d < -1) : d != 0)
+				return false;
+			break;
+		}
+		case LaneKind::Blob:
+			if (a >= predicted.blobs.size() || b >= confirmed.blobs.size() || !(predicted.blobs[a] == confirmed.blobs[b]))
+				return false;
+			break;
+		default:
+			if (a != b)
+				return false;
+			break;
+		}
+	}
+	return true;
+}
+
 const Lanes *SampleAt(const std::vector<LaneHistory> &histories, uint32_t rule, uint32_t tick)
 {
 	if (rule >= histories.size())
@@ -864,7 +899,7 @@ void Rollback(flecs::world &world, State &state)
 				continue;
 			const Lanes *mine = SampleAt(remote.predicted, i, check.tick);
 			const Lanes *theirs = SampleAt(remote.received, i, check.tick);
-			if (!mine || !theirs || !(*mine == *theirs))
+			if (!mine || !theirs || !Matches(state.rules[i].value, *mine, *theirs))
 			{
 				if (!mismatch || TickNewer(from, check.tick))
 					from = check.tick;
