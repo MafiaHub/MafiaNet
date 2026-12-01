@@ -199,29 +199,29 @@ protected:
 
 TEST_F(EcsRates, FarEntitiesChangeLessOften)
 {
-	flecs::entity near = At(10), middle = At(150), far = At(600);
+	flecs::entity closeBy = At(10), middle = At(150), distant = At(600);
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
-	                     { return Spawned(client, near) && Spawned(client, middle) && Spawned(client, far); }));
+	                     { return Spawned(client, closeBy) && Spawned(client, middle) && Spawned(client, distant); }));
 	ClientEntity(0).set(ecs::InterestObserver{{0, 0}, 1000, 1100});
 	Frames(5);
-	auto counts = Run(client, {near, middle, far}, 100);
-	EXPECT_GE(counts[near.id()], 90);
+	auto counts = Run(client, {closeBy, middle, distant}, 100);
+	EXPECT_GE(counts[closeBy.id()], 90);
 	EXPECT_NEAR(50, counts[middle.id()], 6);
-	EXPECT_NEAR(20, counts[far.id()], 4);
+	EXPECT_NEAR(20, counts[distant.id()], 4);
 	// The newest value arrives once changes stop.
 	Frames(10);
-	EXPECT_EQ(100u, Mirror(client, far).get<Sample>().value);
+	EXPECT_EQ(100u, Mirror(client, distant).get<Sample>().value);
 }
 
 TEST_F(EcsRates, WithoutAnObserverEveryTickGoes)
 {
-	flecs::entity far = At(600);
+	flecs::entity distant = At(600);
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
-	                     { return Spawned(client, far); }));
-	auto counts = Run(client, {far}, 50);
-	EXPECT_GE(counts[far.id()], 45);
+	                     { return Spawned(client, distant); }));
+	auto counts = Run(client, {distant}, 50);
+	EXPECT_GE(counts[distant.id()], 45);
 }
 
 TEST_F(EcsRates, SendIntervalCapsAnEntity)
