@@ -11,6 +11,7 @@
 #include "mafianet/time.h"
 
 #include <array>
+#include <atomic>
 #include <mutex>
 #include <cstddef>
 #include <cstdint>
@@ -456,16 +457,24 @@ struct EntityRecord
 	uint32_t netId = 0;
 	// Rules added since the last pass (their histories start afresh).
 	uint64_t addedSincePass = 0;
-	// Mutation bodies encoded during the pass of \a encodedTick, by component mask and baseline
-	// ticks: clients that acknowledged the same ticks get the same bytes.
+	// Mutation bodies encoded during the current pass, by component mask and baseline ticks:
+	// clients that acknowledged the same ticks get the same bytes. Client passes run in parallel:
+	// readers scan what is published (an atomic tick and count) without a lock; a miss encodes
+	// under the entity's own lock and publishes. Slots never move during a pass.
 	struct EncodedBody
 	{
-		uint64_t mask;
-		uint32_t base, prev;
+		uint64_t mask = 0;
+		uint32_t base = 0, prev = 0;
 		Encoded bits;
 	};
-	std::deque<EncodedBody> encoded;
-	uint32_t encodedTick = 0;
+	struct EncodeCache
+	{
+		static constexpr unsigned Slots = 8;
+		std::mutex lock;
+		std::atomic<uint64_t> published{0}; // tick << 8 | count
+		std::array<EncodedBody, Slots> slots;
+	};
+	std::unique_ptr<EncodeCache> encoded = std::make_unique<EncodeCache>();
 	// The clients that know the entity: a changed value is offered to them only.
 	std::vector<ClientRecord *> knownBy;
 	// Per rule: the quantized values by the tick they were set (the newest is the current one);
@@ -482,10 +491,12 @@ struct KnownEntity
 	// Baselines before this tick are not used (the client may not hold the server's values for
 	// owner-written components it wrote itself).
 	uint32_t baseFloor = 0;
-	uint32_t epochSent = 0; // the authority epoch the client was told about
-	bool owned = false;     // the client was told it owns the entity
-	bool paused = false;    // out of view but kept by the client (RetainOnClients)
-	float accumulated = 0;  // priority accumulated while a budget deferred it
+	uint32_t epochSent = 0;   // the authority epoch the client was told about
+	bool owned = false;       // the client was told it owns the entity
+	bool paused = false;      // out of view but kept by the client (RetainOnClients)
+	uint8_t tierInterval = 1; // its proximity tier's send interval for this client (rankTiers)
+	uint32_t netId = 0;       // the entity's network id (staggers due ticks without a lookup)
+	float accumulated = 0;    // priority accumulated while a budget deferred it
 };
 
 struct PendingMutation
@@ -526,12 +537,17 @@ struct ClientRecord
 	// The pass visits only what changed. The first pass after authorization (or a change of the
 	// visibility policy) checks every entity instead.
 	bool fullScan = true;
+	// A fingerprint of the visible set at the last diff (unchanged: no diff needed).
+	uint64_t viewFingerprint = 0;
+	bool tiersStale = false; // entities were spawned since the tiers were last assigned
 	// Spatial entities the client's observer saw at the last pass (diffed against the grid).
 	std::unordered_set<flecs::entity_t> inView;
 	// Visible entities waiting for the spawn budget.
 	std::unordered_set<flecs::entity_t> pendingSpawns;
 	// Known entities that may have values the client has not acknowledged.
 	std::unordered_set<flecs::entity_t> unacked;
+	// Entities whose values changed this pass, queued for this client's pass.
+	std::vector<flecs::entity_t> offered;
 	// By (entity, input index).
 	std::map<std::pair<flecs::entity_t, uint32_t>, InputBuffer> inputs;
 	// Smallest (newest input tick - tick being simulated) seen since the last InputLead report.
@@ -569,7 +585,6 @@ struct ServerSide
 	std::unordered_set<flecs::entity_t> corrections;
 	bool shareEncodings = false;                       // more than one authorized client this pass
 	bool anySendInterval = false, anyPriority = false; // this pass
-	std::array<std::mutex, 64> encodeLocks;            // the shared encodings, striped by network id
 	// Rule masks by option.
 	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0;
 };

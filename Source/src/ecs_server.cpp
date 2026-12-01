@@ -758,7 +758,7 @@ void PickBaselines(const State &state, const EntityRecord &record, const KnownEn
 
 // A mutation body, encoded once per pass for each (entity, mask, baselines) and shared by every
 // client that acknowledged the same ticks (kept on the entity's record: no lookup).
-const Encoded &SharedMutationBody(State &state, EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, Encoded *scratch)
+const Encoded &SharedMutationBody(State &state, EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, Encoded &scratch)
 {
 	auto encode = [&](Encoded &out)
 	{
@@ -767,25 +767,44 @@ const Encoded &SharedMutationBody(State &state, EntityRecord &record, uint64_t m
 		WriteMutationBody(bits, state, record, mask, tick, base, prev);
 		bits.Into(out);
 	};
-	if (!state.server->shareEncodings && scratch)
+	if (!state.server->shareEncodings)
 	{
-		encode(*scratch);
-		return *scratch;
+		encode(scratch);
+		return scratch;
 	}
-	// Client passes may run in parallel: the cache is shared under a lock (striped by netId), and
-	// its entries never move (a deque).
-	std::lock_guard<std::mutex> lock(state.server->encodeLocks[record.netId % state.server->encodeLocks.size()]);
-	if (record.encodedTick != tick)
+	auto &cache = *record.encoded;
+	auto find = [&](uint64_t published) -> const Encoded *
 	{
-		record.encoded.clear();
-		record.encodedTick = tick;
+		if ((published >> 8) != tick)
+			return nullptr;
+		const unsigned count = static_cast<unsigned>(published & 0xff);
+		for (unsigned i = 0; i < count; ++i)
+		{
+			const auto &body = cache.slots[i];
+			if (body.mask == mask && body.base == base && body.prev == prev)
+				return &body.bits;
+		}
+		return nullptr;
+	};
+	if (const Encoded *hit = find(cache.published.load(std::memory_order_acquire)))
+		return *hit;
+	std::lock_guard<std::mutex> guard(cache.lock);
+	const uint64_t published = cache.published.load(std::memory_order_acquire);
+	if (const Encoded *hit = find(published))
+		return *hit;
+	const unsigned count = (published >> 8) == tick ? static_cast<unsigned>(published & 0xff) : 0;
+	if (count >= EntityRecord::EncodeCache::Slots)
+	{
+		encode(scratch); // more distinct baselines this pass than slots: this client's own
+		return scratch;
 	}
-	for (const auto &body : record.encoded)
-		if (body.mask == mask && body.base == base && body.prev == prev)
-			return body.bits;
-	record.encoded.push_back({mask, base, prev, Encoded{}});
-	encode(record.encoded.back().bits);
-	return record.encoded.back().bits;
+	auto &slot = cache.slots[count];
+	slot.mask = mask;
+	slot.base = base;
+	slot.prev = prev;
+	encode(slot.bits);
+	cache.published.store((static_cast<uint64_t>(tick) << 8) | (count + 1), std::memory_order_release);
+	return slot.bits;
 }
 
 // Sends a record, entropy-coded when the server compresses messages and that is smaller.
@@ -867,13 +886,12 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	std::vector<flecs::entity_t> recheck;
 	if (server.grid)
 	{
-		std::unordered_set<flecs::entity_t> nowInView;
+		std::vector<NetworkID> fetched;
+		const std::vector<NetworkID> *visibleIds = &fetched;
 		if (observer)
 		{
 			// The executor already rebuilt the visible sets in parallel this pass: read them
 			// (GetVisible would count another call and could rebuild again).
-			std::vector<NetworkID> fetched;
-			const std::vector<NetworkID> *visibleIds = &fetched;
 			if (server.config.executor)
 			{
 				const std::vector<NetworkID> *refreshed = State::VisibleOf(*server.grid, client.guid);
@@ -881,6 +899,17 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			}
 			else
 				server.grid->GetVisible(client.guid, fetched);
+		}
+		// A visible set that did not change since the last pass (observers rebuild only every few
+		// passes) needs no diff and no new tiers: a fingerprint of its ids in order tells.
+		uint64_t fingerprint = 1469598103934665603ull ^ visibleIds->size();
+		for (NetworkID id : *visibleIds)
+			fingerprint = (fingerprint ^ id) * 1099511628211ull;
+		const bool viewChanged = fingerprint != client.viewFingerprint || client.fullScan;
+		if (viewChanged)
+		{
+			client.viewFingerprint = fingerprint;
+			std::unordered_set<flecs::entity_t> nowInView;
 			nowInView.reserve(visibleIds->size());
 			for (NetworkID id : *visibleIds)
 			{
@@ -888,11 +917,34 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 				if (!client.inView.count(static_cast<flecs::entity_t>(id)))
 					recheck.push_back(static_cast<flecs::entity_t>(id));
 			}
+			for (flecs::entity_t entity : client.inView)
+				if (!nowInView.count(entity))
+					recheck.push_back(entity);
+			client.inView = std::move(nowInView);
 		}
-		for (flecs::entity_t entity : client.inView)
-			if (!nowInView.count(entity))
-				recheck.push_back(entity);
-		client.inView = std::move(nowInView);
+		// Proximity tiers: the view is ordered nearest first; each known entity takes its tier's
+		// interval, again whenever the view changes or entities were spawned since (an entity
+		// entering the view is known only once spawned).
+		if ((viewChanged || client.tiersStale) && !server.config.rankTiers.empty() && observer)
+		{
+			client.tiersStale = false;
+			{
+				std::size_t rank = 0;
+				for (const RankTier &tier : server.config.rankTiers)
+				{
+					const std::size_t last = tier.count ? std::min(visibleIds->size(), rank + tier.count) : visibleIds->size();
+					const uint8_t interval = static_cast<uint8_t>(std::min<uint32_t>(std::max<uint32_t>(tier.everyTicks, 1), 255));
+					for (; rank < last; ++rank)
+					{
+						auto known = client.known.find(static_cast<flecs::entity_t>((*visibleIds)[rank]));
+						if (known != client.known.end())
+							known->second.tierInterval = interval;
+					}
+					if (rank >= visibleIds->size())
+						break;
+				}
+			}
+		}
 	}
 	auto visible = [&](flecs::entity_t entity, const EntityRecord &record)
 	{
@@ -990,6 +1042,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	for (flecs::entity_t entity : spawns)
 	{
 		client.pendingSpawns.erase(entity);
+		client.tiersStale = true;
 		const EntityRecord &record = server.entities[entity];
 		const uint64_t mask = effectiveMask(record);
 		changes.push_back({record.netId, true, entity, 0, mask});
@@ -997,6 +1050,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		fresh.mask = mask;
 		fresh.ackedTick = tick;
 		fresh.baseFloor = tick;
+		fresh.netId = record.netId;
 		client.known.emplace(entity, fresh);
 		server.entities[entity].knownBy.push_back(&client);
 		authorityCheck.push_back(entity);
@@ -1133,6 +1187,9 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	const uint32_t byteBudget = budget && budget->mutationBytesPerPass ? budget->mutationBytesPerPass : server.config.mutationBytesPerPass;
 	const auto &insertedNow = client.insertedNow;
 	bool &sentSomething = client.sentThisPass;
+	for (flecs::entity_t entity : client.offered)
+		client.unacked.insert(entity);
+	client.offered.clear();
 
 	// --- Mutations: values changed since the client's last acknowledged tick (unreliable) ---
 	const bool gridBands = server.grid && !server.grid->GetDistanceIntervals().empty();
@@ -1155,6 +1212,13 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	{
 		const flecs::entity_t entity = *it;
 		auto known = client.known.find(entity);
+		// Not due this tick for its proximity tier: nothing else is looked at (it stays unacked and
+		// goes, with its latest value, on a due tick).
+		if (known != client.known.end() && known->second.tierInterval > 1 && (tick + known->second.netId) % known->second.tierInterval != 0)
+		{
+			++it;
+			continue;
+		}
 		auto record = server.entities.find(entity);
 		if (known == client.known.end() || record == server.entities.end() || !TickNewer(record->second.lastChange, known->second.ackedTick))
 		{
@@ -1203,6 +1267,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		if (anyInterval)
 			if (const auto *own = static_cast<const SendInterval *>(ecs_get_id(w, entity, intervalId)))
 				interval = std::max<uint32_t>(interval, own->ticks);
+		interval = std::max<uint32_t>(interval, known->second.tierInterval);
 		if (interval > 1 && (tick + record->second.netId) % interval != 0)
 			continue;
 		float priority = 1.0f;
@@ -1232,13 +1297,8 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	{
 		uint32_t base, prev;
 		PickBaselines(state, *candidate.record, *candidate.known, candidate.changed, tick, base, prev);
-		Encoded *scratch = nullptr;
-		if (!server.shareEncodings)
-		{
-			privateBodies.emplace_back();
-			scratch = &privateBodies.back();
-		}
-		const Encoded &body = SharedMutationBody(state, *candidate.record, candidate.changed, tick, base, prev, scratch);
+		privateBodies.emplace_back();
+		const Encoded &body = SharedMutationBody(state, *candidate.record, candidate.changed, tick, base, prev, privateBodies.back());
 		const uint64_t entryBytes = BITS_TO_BYTES(body.bits + 8);
 		if (byteBudget && usedBytes && usedBytes + entryBytes > byteBudget)
 		{
@@ -1572,13 +1632,14 @@ void ServerSend(flecs::world &world, State &state)
 	const std::vector<flecs::entity_t> structure = Sorted(server.structureDirty, authorityChanged);
 	const std::vector<flecs::entity_t> visibility = Sorted(server.visibilityDirty, authorityChanged);
 	const std::vector<flecs::entity_t> values = Sorted(server.valueDirty, {});
-	// A changed value is offered to the clients that know the entity, and only to them.
+	// A changed value is offered to the clients that know the entity, and only to them (queued
+	// here; each client's pass, possibly on another thread, takes its queue).
 	for (flecs::entity_t entity : values)
 	{
 		auto record = server.entities.find(entity);
 		if (record != server.entities.end())
 			for (ClientRecord *client : record->second.knownBy)
-				client->unacked.insert(entity);
+				client->offered.push_back(entity);
 	}
 	server.structureDirty.clear();
 	server.visibilityDirty.clear();

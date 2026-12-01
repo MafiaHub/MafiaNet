@@ -235,3 +235,53 @@ TEST_F(EcsRates, SendIntervalCapsAnEntity)
 	EXPECT_NEAR(25, counts[capped.id()], 4);
 	EXPECT_GE(counts[free.id()], 90);
 }
+
+namespace
+{
+class EcsTiers : public EcsNet
+{
+protected:
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
+	void SetUp() override
+	{
+		ecs::ServerConfig config;
+		config.interest = {{0, 0}, {1000, 1000}, 50};
+		config.rankTiers = {{1, 1}, {1, 3}, {0, 6}}; // the nearest every tick, the next every 3rd, the rest every 6th
+		StartServer(config);
+	}
+};
+}
+
+TEST_F(EcsTiers, ProximityRanksSetTheRates)
+{
+	// Ranks, not distances: all three stand within a few metres, as in a crowd.
+	flecs::entity first = server.entity().add<ecs::Replicated>().set(Sample{}).set(ecs::Spatial{{101, 100}});
+	flecs::entity second = server.entity().add<ecs::Replicated>().set(Sample{}).set(ecs::Spatial{{103, 100}});
+	flecs::entity third = server.entity().add<ecs::Replicated>().set(Sample{}).set(ecs::Spatial{{105, 100}});
+	flecs::entity fourth = server.entity().add<ecs::Replicated>().set(Sample{}).set(ecs::Spatial{{107, 100}});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	ClientEntity(0).set(ecs::InterestObserver{{100, 100}, 200, 220});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, first) && Spawned(client, second) && Spawned(client, third) && Spawned(client, fourth); }));
+	Frames(5);
+	auto counts = std::make_shared<std::map<flecs::entity_t, int>>();
+	auto observer = client.observer<Sample>().event(flecs::OnSet).each([counts](flecs::entity e, Sample &)
+	                                                                   { ++(*counts)[e.id()]; });
+	for (uint32_t frame = 1; frame <= 120; ++frame)
+	{
+		for (flecs::entity e : {first, second, third, fourth})
+			e.set(Sample{frame});
+		Frame();
+	}
+	observer.destruct();
+	EXPECT_GE((*counts)[Mirror(client, first).id()], 110);
+	EXPECT_NEAR(40, (*counts)[Mirror(client, second).id()], 4);
+	EXPECT_NEAR(20, (*counts)[Mirror(client, third).id()], 3);
+	EXPECT_NEAR(20, (*counts)[Mirror(client, fourth).id()], 3);
+	// The newest value still arrives.
+	Frames(10);
+	EXPECT_EQ(120u, Mirror(client, fourth).get<Sample>().value);
+}

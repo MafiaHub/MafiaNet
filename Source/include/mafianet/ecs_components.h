@@ -69,6 +69,14 @@ struct RateBand
 	uint32_t everyTicks = 1;
 };
 
+/// A proximity tier of ServerConfig::rankTiers: the next \a count entities of a client's view, by
+/// distance (0: all the rest), send their changes to it once every \a everyTicks ticks.
+struct RankTier
+{
+	uint32_t count = 0;
+	uint32_t everyTicks = 1;
+};
+
 struct ServerConfig
 {
 	VisibilityPolicy visibility = VisibilityPolicy::All;
@@ -106,6 +114,12 @@ struct ServerConfig
 	/// client, which interpolates between updates. Empty: every tick. Changes keep accumulating and
 	/// the latest value goes when the entity is due, staggered by network id.
 	std::vector<RateBand> rateBands;
+	/// Send rates by proximity rank (with the interest grid): each client's view is ranked by
+	/// distance and its tiers updated at their own rates, e.g. {{32, 1}, {64, 2}, {0, 4}}: the 32
+	/// nearest every tick, the next 64 every 2nd, the rest every 4th. Unlike distance bands, a crowd
+	/// costs the same whatever its size and density. The slowest of bands, tiers and SendInterval
+	/// applies; due ticks are staggered by network id.
+	std::vector<RankTier> rankTiers;
 	/// Entropy-code update and mutation messages (an adaptive range coder over their bits), sent
 	/// that way only when smaller. Saves bytes at a CPU cost per client and per message: measure
 	/// before turning it on for many clients.

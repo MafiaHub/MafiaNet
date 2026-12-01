@@ -779,14 +779,14 @@ public:
 			context = ctx;
 			next = 0;
 			total = count;
-			done = 0;
+			done.store(0);
 			++generation;
 		}
 		wake.notify_all();
 		Run();
 		std::unique_lock<std::mutex> lock(mutex);
 		finished.wait(lock, [this]
-		              { return done == total; });
+		              { return done.load() == total; });
 	}
 
 private:
@@ -798,9 +798,11 @@ private:
 			if (i >= total)
 				return;
 			job(context, i);
-			std::lock_guard<std::mutex> lock(mutex);
-			if (++done == total)
+			if (done.fetch_add(1) + 1 == total)
+			{
+				std::lock_guard<std::mutex> lock(mutex);
 				finished.notify_all();
+			}
 		}
 	}
 	void Work()
@@ -825,7 +827,8 @@ private:
 	void (*job)(void *, unsigned int) = nullptr;
 	void *context = nullptr;
 	std::atomic<unsigned> next{0};
-	unsigned total = 0, done = 0;
+	unsigned total = 0;
+	std::atomic<unsigned> done{0};
 	uint64_t generation = 0;
 	bool stop = false;
 };
@@ -840,11 +843,15 @@ void Ecs_CityServer(benchmark::State &state)
 	const int players = static_cast<int>(state.range(0));
 	const int hotspot = static_cast<int>(state.range(1));
 	// tuning: 0 defaults; 1 observers rebuild their visible sets every 4th pass on small moves
-	// (InterestGrid::SetObserverRefresh); 2 that, with the rebuilds on 8 threads (executor).
+	// (InterestGrid::SetObserverRefresh); 2 that, with the rebuilds on 8 threads (executor);
+	// 3 that, with proximity tiers (the 32 nearest every tick, the next 64 every 2nd, the rest
+	// every 4th).
 	const int tuning = static_cast<int>(state.range(2));
 	ecs::ServerConfig config;
 	config.interest = {{-4096, -4096}, {4096, 4096}, 64};
 	config.rateBands = {{150, 2}, {250, 3}};
+	if (tuning >= 3)
+		config.rankTiers = {{32, 1}, {64, 2}, {0, 4}};
 	std::unique_ptr<Pool> pool;
 	if (tuning >= 2)
 	{
@@ -1006,8 +1013,12 @@ BENCHMARK(Ecs_CityServer)
     ->Args({5000, 0, 0})
     ->Args({5000, 0, 1})
     ->Args({5000, 0, 2})
+    ->Args({5000, 0, 3})
     ->Args({5000, 10, 0})
     ->Args({5000, 10, 2})
+    ->Args({5000, 10, 3})
+    ->Args({5000, 20, 2})
+    ->Args({5000, 20, 3})
     ->ArgNames({"players", "hotspot", "tuning"})
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)

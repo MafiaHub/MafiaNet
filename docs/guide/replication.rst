@@ -428,6 +428,13 @@ Send rates
    ticks staggered), with or without the interest grid. ``ecs::SendInterval{ticks}`` caps one
    entity (Unity Netcode's ``MaxSendRate``). Clients interpolate between updates.
 
+Proximity tiers
+   ``ServerConfig::rankTiers`` (``{count, everyTicks}``) ranks each client's view by distance (with
+   the interest grid) and updates its tiers at their own rates: ``{{32, 1}, {64, 2}, {0, 4}}`` sends
+   the 32 nearest every tick, the next 64 every 2nd, the rest every 4th. Unlike distance bands, a
+   crowd costs the same whatever its density: in ``Ecs_CityServer`` with 1,000 players crowded in a
+   300 m square, tiers halve the bandwidth (327 to 171 kbit/s per player) and the server time.
+
 Budgets
    ``ClientBudget::mutationBytesPerPass`` (or ``ServerConfig::mutationBytesPerPass``) caps the
    mutation bytes a client gets per pass. Entities that wait accumulate priority every pass by their
