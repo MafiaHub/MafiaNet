@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <memory>
@@ -32,6 +33,101 @@ struct Position
 	float x = 0, y = 0, z = 0;
 };
 
+// A game's transform and velocity, as plain floats through reflection.
+struct Transform
+{
+	float x = 0, y = 0, z = 0;
+	float qx = 0, qy = 0, qz = 0, qw = 1;
+};
+
+struct Velocity
+{
+	float x = 0, y = 0, z = 0;
+};
+
+// The same, through a hand-written codec: centimetres in 32 bits, the rotation as smallest-three in
+// 32 bits, the velocity in cm/s in 16 bits.
+struct QTransform : Transform
+{
+};
+
+struct QVelocity : Velocity
+{
+};
+
+struct Model
+{
+	uint32_t id = 0;
+};
+
+void WriteQTransform(const QTransform &t, BitStream &out, const ecs::WriteContext &)
+{
+	for (float v : {t.x, t.y, t.z})
+		out.Write(static_cast<int32_t>(std::lround(v * 100)));
+	const float q[4] = {t.qx, t.qy, t.qz, t.qw};
+	uint32_t largest = 0;
+	for (uint32_t i = 1; i < 4; ++i)
+		if (std::fabs(q[i]) > std::fabs(q[largest]))
+			largest = i;
+	const float sign = q[largest] < 0 ? -1.0f : 1.0f;
+	uint32_t packed = largest << 30, shift = 20;
+	for (uint32_t i = 0; i < 4; ++i)
+	{
+		if (i == largest)
+			continue;
+		const float scaled = (q[i] * sign * 0.70710678f + 0.5f) * 1023.0f; // [-1/sqrt2, 1/sqrt2] to 10 bits
+		packed |= static_cast<uint32_t>(std::lround(std::fmin(std::fmax(scaled, 0.0f), 1023.0f))) << shift;
+		shift -= 10;
+	}
+	out.Write(packed);
+}
+
+bool ReadQTransform(QTransform &t, BitStream &in, ecs::ReadContext &)
+{
+	int32_t cm[3];
+	uint32_t packed;
+	if (!in.Read(cm[0]) || !in.Read(cm[1]) || !in.Read(cm[2]) || !in.Read(packed))
+		return false;
+	t.x = cm[0] / 100.0f;
+	t.y = cm[1] / 100.0f;
+	t.z = cm[2] / 100.0f;
+	float q[4];
+	const uint32_t largest = packed >> 30;
+	float sum = 0;
+	uint32_t shift = 20;
+	for (uint32_t i = 0; i < 4; ++i)
+	{
+		if (i == largest)
+			continue;
+		q[i] = ((static_cast<float>((packed >> shift) & 1023u) / 1023.0f) - 0.5f) / 0.70710678f;
+		sum += q[i] * q[i];
+		shift -= 10;
+	}
+	q[largest] = std::sqrt(std::fmax(0.0f, 1.0f - sum));
+	t.qx = q[0];
+	t.qy = q[1];
+	t.qz = q[2];
+	t.qw = q[3];
+	return true;
+}
+
+void WriteQVelocity(const QVelocity &v, BitStream &out, const ecs::WriteContext &)
+{
+	for (float c : {v.x, v.y, v.z})
+		out.Write(static_cast<int16_t>(std::lround(std::fmin(std::fmax(c * 100, -32767.0f), 32767.0f))));
+}
+
+bool ReadQVelocity(QVelocity &v, BitStream &in, ecs::ReadContext &)
+{
+	int16_t c[3];
+	if (!in.Read(c[0]) || !in.Read(c[1]) || !in.Read(c[2]))
+		return false;
+	v.x = c[0] / 100.0f;
+	v.y = c[1] / 100.0f;
+	v.z = c[2] / 100.0f;
+	return true;
+}
+
 struct Protocol
 {
 	Protocol(flecs::world &world)
@@ -40,6 +136,19 @@ struct Protocol
 		world.import <ecs::Replication>();
 		world.component<Counter>().member<uint32_t>("value").add<ecs::Replicate>();
 		world.component<Position>().member<float>("x").member<float>("y").member<float>("z").add<ecs::Replicate>();
+		world.component<Transform>()
+		    .member<float>("x")
+		    .member<float>("y")
+		    .member<float>("z")
+		    .member<float>("qx")
+		    .member<float>("qy")
+		    .member<float>("qz")
+		    .member<float>("qw")
+		    .add<ecs::Replicate>();
+		world.component<Velocity>().member<float>("x").member<float>("y").member<float>("z").add<ecs::Replicate>();
+		world.component<QTransform>().set(ecs::Replicate{}).set(ecs::Codec::Of<QTransform>(&WriteQTransform, &ReadQTransform, "qtransform", 1));
+		world.component<QVelocity>().set(ecs::Replicate{}).set(ecs::Codec::Of<QVelocity>(&WriteQVelocity, &ReadQVelocity, "qvelocity", 1));
+		world.component<Model>().member<uint32_t>("id").add<ecs::Replicate>();
 	}
 };
 }
@@ -87,8 +196,8 @@ struct Rig
 	{
 		// Room for every client connected and pending at once: they all connect in the same frame,
 		// past the default 32 concurrent handshakes.
-		serverPeer = static_cast<TimedPeer *>(net.AddCustomPeer(std::make_unique<TimedPeer>(), 512, 256));
-		serverPeer->SetMaximumPendingSessions(256, 0);
+		serverPeer = static_cast<TimedPeer *>(net.AddCustomPeer(std::make_unique<TimedPeer>(), 1024, 512));
+		serverPeer->SetMaximumPendingSessions(512, 0);
 		net.SetReceiveEnabled(serverPeer, false);
 		server.import <ecs_bench::Protocol>();
 		server.set(ecs::Server{serverPeer, config});
@@ -359,4 +468,126 @@ void Ecs_ClientApply(benchmark::State &state)
 	state.counters["applied_per_tick"] = benchmark::Counter(static_cast<double>(applied), benchmark::Counter::kAvgIterations);
 }
 BENCHMARK(Ecs_ClientApply)->ArgName("changed_of_50000")->Arg(500)->Arg(50000)->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
+
+// A game server as it is today: 300 players who all see each other, each with an avatar; 100
+// vehicles, 500 static map objects and 200 NPCs, all visible to everyone (no interest grid). Every
+// tick every avatar moves (transform and velocity), a third of the vehicles drive and every NPC
+// walks; static objects never change. One iteration is one server tick; the clients receive,
+// apply and acknowledge untimed (their apply time is a counter). After the ticks, one more player
+// joins the full server (its spawn passes are timed separately). Arg: 0 plain floats through
+// reflection, 1 the quantized codec.
+template <class TransformT, class VelocityT>
+void MeasureGameServer(benchmark::State &state)
+{
+	const int players = static_cast<int>(state.range(0));
+	Rig rig;
+	auto transform = [](float x, float y, float yaw)
+	{
+		TransformT t;
+		t.x = x;
+		t.y = y;
+		t.z = 10;
+		t.qz = std::sin(yaw / 2);
+		t.qw = std::cos(yaw / 2);
+		return t;
+	};
+	auto velocity = [](float x, float y)
+	{
+		VelocityT v;
+		v.x = x;
+		v.y = y;
+		return v;
+	};
+	std::vector<flecs::entity> avatars, vehicles, npcs;
+	for (int i = 0; i < players; ++i)
+		avatars.push_back(rig.server.entity().add<ecs::Replicated>().set(transform(static_cast<float>(i), 0, 0)).set(velocity(0, 0)).set(ecs_bench::Model{1}));
+	for (int i = 0; i < 100; ++i)
+		vehicles.push_back(rig.server.entity().add<ecs::Replicated>().set(transform(static_cast<float>(i) * 10, 50, 0)).set(velocity(0, 0)).set(ecs_bench::Model{2}));
+	for (int i = 0; i < 500; ++i)
+		rig.server.entity().add<ecs::Replicated>().set(transform(static_cast<float>(i % 25) * 40, static_cast<float>(i / 25) * 40, 0)).set(ecs_bench::Model{100u + static_cast<uint32_t>(i % 50)});
+	for (int i = 0; i < 200; ++i)
+		npcs.push_back(rig.server.entity().add<ecs::Replicated>().set(transform(static_cast<float>(i) * 5, 100, 0)).set(ecs_bench::Model{3}));
+	const int total = players + 100 + 500 + 200;
+	rig.AddClients(players);
+	if (!rig.Settle(total))
+	{
+		state.SkipWithError("clients never mirrored the world");
+		return;
+	}
+	// Each player owns its avatar.
+	std::vector<flecs::entity> clientEntities;
+	rig.server.each([&](flecs::entity e, const ecs::ConnectedClient &)
+	                { clientEntities.push_back(e); });
+	for (size_t i = 0; i < clientEntities.size() && i < avatars.size(); ++i)
+		avatars[i].add<ecs::OwnedBy>(clientEntities[i]);
+	for (int i = 0; i < 20; ++i)
+	{
+		rig.StepClients();
+		rig.server.progress();
+	}
+	rig.serverPeer->Reset();
+
+	double serverTotal = 0, clientTotal = 0;
+	uint32_t tick = 0;
+	for (auto _ : state)
+	{
+		++tick;
+		rig.net.Step(10);
+		const Clock::time_point clientsStart = Clock::now();
+		for (auto &client : rig.clients)
+			client->progress();
+		clientTotal += Seconds(clientsStart);
+
+		const Clock::time_point start = Clock::now();
+		const float t = static_cast<float>(tick) * 0.016f;
+		for (size_t i = 0; i < avatars.size(); ++i)
+		{
+			const float a = t + static_cast<float>(i);
+			avatars[i].set(transform(static_cast<float>(i) + std::cos(a) * 5, std::sin(a) * 5, a)).set(velocity(-std::sin(a) * 5, std::cos(a) * 5));
+		}
+		for (size_t i = tick % 3; i < vehicles.size(); i += 3)
+		{
+			const float a = t + static_cast<float>(i);
+			vehicles[i].set(transform(static_cast<float>(i) * 10 + t * 20, 50, a)).set(velocity(20, 0));
+		}
+		for (size_t i = 0; i < npcs.size(); ++i)
+			npcs[i].set(transform(static_cast<float>(i) * 5 + std::sin(t + static_cast<float>(i)), 100, t));
+		rig.server.progress();
+		const double elapsed = Seconds(start);
+		serverTotal += elapsed;
+		state.SetIterationTime(elapsed);
+	}
+	const double ticks = static_cast<double>(state.iterations());
+	const double bytesPerClientTick = static_cast<double>(rig.serverPeer->bytes) / ticks / players;
+	state.counters["bytes_per_client_tick"] = bytesPerClientTick;
+	state.counters["kbit_s_per_client_30hz"] = bytesPerClientTick * 8 * 30 / 1000;
+	state.counters["kbit_s_per_client_60hz"] = bytesPerClientTick * 8 * 60 / 1000;
+	state.counters["mbit_s_server_60hz"] = static_cast<double>(rig.serverPeer->bytes) / ticks * 8 * 60 / 1e6;
+	state.counters["client_apply_us"] = clientTotal / ticks / players * 1e6;
+	state.counters["send_share"] = serverTotal > 0 ? rig.serverPeer->sendSeconds / serverTotal : 0;
+
+	// One more player joins the full server.
+	rig.serverPeer->Reset();
+	rig.AddClients(1);
+	double joinSeconds = 0;
+	if (rig.Settle(total, &joinSeconds))
+	{
+		state.counters["join_server_ms_total"] = joinSeconds * 1e3;
+		uint64_t joinBytes = 0;
+		rig.server.each([&](flecs::entity e, const ecs::ConnectedClient &, const ecs::ReplicationStats &stats)
+		                {
+			if (std::find(clientEntities.begin(), clientEntities.end(), e) == clientEntities.end())
+				joinBytes = stats.updateBytes + stats.mutationBytes; });
+		state.counters["join_bytes"] = static_cast<double>(joinBytes);
+	}
+}
+
+void Ecs_GameServer(benchmark::State &state)
+{
+	if (state.range(1) == 0)
+		MeasureGameServer<ecs_bench::Transform, ecs_bench::Velocity>(state);
+	else
+		MeasureGameServer<ecs_bench::QTransform, ecs_bench::QVelocity>(state);
+}
+BENCHMARK(Ecs_GameServer)->ArgsProduct({{300}, {0, 1}})->ArgNames({"players", "quantized"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(200);
 }
