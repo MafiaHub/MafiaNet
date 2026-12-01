@@ -732,6 +732,39 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 			SampleTick(world, client, tick);
 		return;
 	}
+	case Kind::Tokens:
+	{
+		// Definitions of the token ids the next records use; they come on the update channel,
+		// so mutations sent after them wait for them like for an update.
+		uint32_t tick;
+		uint64_t count;
+		if (!in.Read(tick) || !ReadVarBits(in, count) || count > MaxListLength)
+		{
+			++client.stats.rejected;
+			return;
+		}
+		for (uint64_t i = 0; i < count; ++i)
+		{
+			uint64_t id, size;
+			std::string text;
+			if (!ReadVarBits(in, id) || !ReadVarUInt(in, size) || size > MaxStringLength || size * 8 > in.GetNumberOfUnreadBits())
+			{
+				++client.stats.rejected;
+				return;
+			}
+			text.resize(static_cast<std::size_t>(size));
+			if ((size && !in.Read(&text[0], static_cast<unsigned int>(size))) || !client.tokens.Define(id, std::move(text)))
+			{
+				++client.stats.rejected;
+				return;
+			}
+		}
+		if (!client.receivedUpdate || TickNewer(tick, client.lastUpdateTick))
+			client.lastUpdateTick = tick;
+		client.receivedUpdate = true;
+		DrainBuffered(world, state);
+		return;
+	}
 	case Kind::InputLead:
 	{
 		// How far ahead the client's inputs arrived at worst lately: steer it to the margin.
@@ -783,7 +816,7 @@ void RecordPredictions(flecs::world &world, State &state, const std::vector<std:
 {
 	auto &client = *state.client;
 	const uint32_t capacity = client.config.maxRollbackTicks + 8;
-	const WriteContext context{world.c_ptr(), tick};
+	const WriteContext context{world.c_ptr(), tick, &client.tokens};
 	for (const auto &[serverEntity, local] : entities)
 	{
 		RemoteEntity &remote = client.remote[serverEntity];

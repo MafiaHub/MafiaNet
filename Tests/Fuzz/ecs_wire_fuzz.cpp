@@ -109,7 +109,7 @@ struct Protocol
 		world.import <ecs::Replication>();
 		ecs::ReflectVector<int32_t>(world);
 		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp));
-		world.component<Name>().member<std::string>("text").add<ecs::Replicate>();
+		world.component<Name>().member<std::string>("text").add<ecs::Replicate>().add<ecs::Token>();
 		world.component<Link>().member(flecs::Entity, "target").add<ecs::Replicate>();
 		world.component<Steer>().member<int32_t>("value").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner});
 		world.component<Secret>().member<int32_t>("value").set(ecs::Replicate{ecs::Audience::Owner, ecs::Writer::Server});
@@ -182,6 +182,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		moved.rotation = {0, 0, 0.6f, 0.8f};
 		moved.altitude = frames * 0.25;
 		body.set(moved);
+		if (frames % 16 == 0)
+			a.set(Name{"name " + std::to_string(frames / 16)}); // new token definitions
 		net.Step(10);
 		server.progress();
 		client.progress();

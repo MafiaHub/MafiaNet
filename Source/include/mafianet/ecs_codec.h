@@ -29,6 +29,12 @@ namespace detail
 struct State;
 struct ClientSide;
 struct ServerSide;
+struct TokenTable;
+}
+class ReadContext;
+namespace detail
+{
+const TokenTable *TokensOf(const ReadContext &context);
 RAK_DLL_EXPORT void WriteVarUInt(BitStream &out, uint64_t value);
 RAK_DLL_EXPORT bool ReadVarUInt(BitStream &in, uint64_t &value);
 }
@@ -38,6 +44,7 @@ struct WriteContext
 {
 	flecs::world_t *world = nullptr;
 	uint32_t tick = 0;
+	detail::TokenTable *tokens = nullptr; // ecs::Token strings' ids (internal)
 };
 
 /// Handed to a codec's read function on the receiving peer.
@@ -54,6 +61,7 @@ public:
 
 private:
 	friend struct detail::State;
+	friend const detail::TokenTable *detail::TokensOf(const ReadContext &context);
 	detail::ClientSide *client = nullptr;
 	detail::ServerSide *server = nullptr;
 };

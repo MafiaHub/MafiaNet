@@ -194,6 +194,7 @@ struct Builder
 	uint64_t &hash;
 	std::string &error;
 	std::string name;
+	bool tokens = false; // ecs::Token: std::string members travel as token ids
 
 	bool Fail(const std::string &what)
 	{
@@ -221,6 +222,15 @@ struct Builder
 		const EcsType *meta = MetaOf(world, type);
 		if (!meta)
 			return Fail("no reflection data (describe it with .member<>() or set an ecs::Codec)");
+		if (tokens && type == flecs::world(world).id<std::string>())
+		{
+			Lane lane;
+			lane.kind = LaneKind::Token;
+			lane.source = LaneSource::TokenString;
+			lane.offset = offset;
+			Push(lane);
+			return true;
+		}
 		switch (meta->kind)
 		{
 		case EcsStructType:
@@ -675,17 +685,44 @@ bool BuildLanes(flecs::world_t *world, ValueType &type, std::string &error)
 	else
 	{
 		Builder builder{world, type.lanes, hash, error, type.name};
+		builder.tokens = flecs::entity(world, type.id).has<Token>();
 		if (!builder.Scalar(type.id, 0, QuantizeOf(world, type.id), nullptr, 0))
 			return false;
+		if (builder.tokens && std::none_of(type.lanes.begin(), type.lanes.end(), [](const Lane &lane)
+		                                   { return lane.kind == LaneKind::Token; }))
+		{
+			error = type.name + ": ecs::Token needs std::string members";
+			return false;
+		}
 	}
 	type.layout = hash;
 	type.pure = std::none_of(type.lanes.begin(), type.lanes.end(), [](const Lane &lane)
-	                         { return lane.kind == LaneKind::Entity || lane.kind == LaneKind::Blob; });
+	                         { return lane.kind == LaneKind::Entity || lane.kind == LaneKind::Blob || lane.kind == LaneKind::Token; });
+	type.tokenLanes.clear();
+	for (uint32_t i = 0; i < type.lanes.size(); ++i)
+		if (type.lanes[i].kind == LaneKind::Token)
+			type.tokenLanes.push_back(i);
 	// The defaults: what a spawn is encoded against.
 	Scratch defaults(type);
 	const WriteContext context{world, 0};
 	QuantizeValue(type, defaults.Get(), type.defaults, context);
 	return true;
+}
+
+const TokenTable *TokensOf(const ReadContext &context)
+{
+	if (context.client)
+		return &context.client->tokens;
+	return context.server ? &context.server->tokens : nullptr;
+}
+
+namespace
+{
+const std::string &EmptyString()
+{
+	static const std::string empty;
+	return empty;
+}
 }
 
 void QuantizeValue(const ValueType &type, const void *value, Lanes &out, const WriteContext &context)
@@ -756,6 +793,12 @@ void QuantizeValue(const ValueType &type, const void *value, Lanes &out, const W
 		case LaneSource::EntityRef:
 			out.v[i] = WireEntity(context.world, Load<ecs_entity_t>(p));
 			break;
+		case LaneSource::TokenString:
+		{
+			const std::string &text = *reinterpret_cast<const std::string *>(p);
+			out.v[i] = context.tokens ? context.tokens->Id(text) : (text.empty() ? 0 : UINT32_MAX);
+			break;
+		}
 		case LaneSource::BlobReflect:
 		case LaneSource::BlobCodec:
 		{
@@ -836,6 +879,15 @@ bool DequantizeValue(const ValueType &type, const Lanes &lanes, void *value, Rea
 		case LaneSource::EntityRef:
 			Store<ecs_entity_t>(p, v ? context.MapEntity(v) : 0);
 			break;
+		case LaneSource::TokenString:
+		{
+			const TokenTable *tokens = TokensOf(context);
+			const std::string *text = tokens ? tokens->Find(v) : (v == 0 ? &EmptyString() : nullptr);
+			if (!text)
+				return false; // an id this peer has no definition of
+			*reinterpret_cast<std::string *>(p) = *text;
+			break;
+		}
 		case LaneSource::BlobReflect:
 		case LaneSource::BlobCodec:
 		{
@@ -869,6 +921,7 @@ void WriteAbsolute(const ValueType &type, const Lanes &lanes, BitStream &out)
 			WriteVarBits(out, ZigZag(static_cast<int64_t>(v)));
 			break;
 		case LaneKind::Entity:
+		case LaneKind::Token:
 			WriteVarBits(out, v);
 			break;
 		case LaneKind::Blob:
@@ -898,6 +951,7 @@ bool ReadLaneAbsolute(const ValueType &type, const Lane &lane, BitStream &in, ui
 		return true;
 	}
 	case LaneKind::Entity:
+	case LaneKind::Token:
 		return ReadVarBits(in, v) && v <= 0xffffffffull;
 	case LaneKind::Blob:
 	{
@@ -1020,6 +1074,7 @@ void DeltaInto(const ValueType &type, const Lanes &lanes, const Lanes &base, Out
 			out.Value(v, lane.bits);
 			break;
 		case LaneKind::Entity:
+		case LaneKind::Token:
 			out.Var(v);
 			break;
 		case LaneKind::Blob:
@@ -1121,6 +1176,7 @@ bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &o
 				return false;
 			break;
 		case LaneKind::Entity:
+		case LaneKind::Token:
 			if (!ReadVarBits(in, v) || v > 0xffffffffull)
 				return false;
 			break;

@@ -887,6 +887,52 @@ uint64_t SendRecord(State &state, const BitStream &record, Reliability reliabili
 	return record.GetNumberOfBytesUsed();
 }
 
+// The token ids of \a mask's current values the client has no definition of yet (marked known:
+// the definitions go reliably, before anything that uses them).
+void CollectTokens(const State &state, const EntityRecord &record, uint64_t mask, ClientRecord &client, std::vector<uint32_t> &missing)
+{
+	for (uint32_t i = 0; i < state.rules.size(); ++i)
+	{
+		if (!(mask & (uint64_t(1) << i)) || state.rules[i].value.tokenLanes.empty())
+			continue;
+		const Lanes &lanes = Current(state, record, i);
+		for (uint32_t lane : state.rules[i].value.tokenLanes)
+		{
+			const uint64_t id = lane < lanes.v.size() ? lanes.v[lane] : 0;
+			if (id == 0 || id >= MaxTokens)
+				continue;
+			if (client.tokensKnown.size() <= id)
+				client.tokensKnown.resize(static_cast<std::size_t>(id) + 1);
+			if (client.tokensKnown[static_cast<std::size_t>(id)])
+				continue;
+			client.tokensKnown[static_cast<std::size_t>(id)] = true;
+			missing.push_back(static_cast<uint32_t>(id));
+		}
+	}
+}
+
+// Sends token definitions on the update channel. Mutations of this pass then require this tick's
+// update (the definitions arrive first, like an update).
+void SendTokens(State &state, ClientRecord &client, const std::vector<uint32_t> &ids, uint32_t tick)
+{
+	if (ids.empty())
+		return;
+	BitStream record;
+	BeginRecord(record, Kind::Tokens);
+	record.Write(tick);
+	WriteVarBits(record, ids.size());
+	for (uint32_t id : ids)
+	{
+		const std::string *text = state.server->tokens.Find(id);
+		WriteVarBits(record, id);
+		WriteVarUInt(record, text ? text->size() : 0);
+		if (text && !text->empty())
+			record.Write(text->data(), static_cast<unsigned int>(text->size()));
+	}
+	client.stats.updateBytes += SendRecord(state, record, Reliability::ReliableOrdered, state.server->config.updateChannel, client.rakGuid);
+	client.lastUpdateTick = tick;
+}
+
 float DistanceSquared(SpatialPoint a, SpatialPoint b)
 {
 	const float dx = a.x - b.x, dy = a.y - b.y;
@@ -1215,6 +1261,13 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 
 	bool &sentSomething = client.sentThisPass;
 	sentSomething = false;
+	if (state.anyTokens)
+	{
+		std::vector<uint32_t> missing;
+		for (const Change &change : changes)
+			CollectTokens(state, RecordOf(server, change.entity), change.inserted, client, missing);
+		SendTokens(state, client, missing, tick);
+	}
 	if (!despawnIds.empty() || !changes.empty() || !authorities.empty())
 	{
 		BitStream update;
@@ -1429,6 +1482,14 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	}
 	std::sort(chosen.begin(), chosen.end(), [](const Chosen &a, const Chosen &b)
 	          { return a.netId < b.netId; });
+	if (state.anyTokens && !chosen.empty())
+	{
+		std::vector<uint32_t> missing;
+		for (const Chosen &entry : chosen)
+			CollectTokens(state, RecordOf(server, entry.entity), entry.mask, client, missing);
+		SendTokens(state, client, missing, tick);
+		sentSomething = sentSomething || !missing.empty();
+	}
 
 	const uint32_t messageBytes = MutationMessageBudget(state, client);
 	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
@@ -1752,7 +1813,7 @@ void ServerSend(flecs::world &world, State &state)
 	// The quantized values of what changed (or was added) this pass, recorded once: they are what
 	// every client is sent, and the baselines of the next passes.
 	{
-		const WriteContext context{w, server.tick};
+		const WriteContext context{w, server.tick, &server.tokens};
 		const uint32_t window = server.config.deltaHistoryTicks;
 		// pure: the rules whose values may be quantized on several threads at once (numbers
 		// only), else the others. The second call, serial, ends the entity's pass.
@@ -1807,7 +1868,7 @@ void ServerSend(flecs::world &world, State &state)
 				dirty.push_back(entity);
 		// Numbers on the executor's threads (each entity's own record; chunks of entities), then
 		// the rest in order.
-		constexpr unsigned Chunk = 128;
+		static constexpr unsigned Chunk = 128; // static: the captureless job reads it (MSVC)
 		if (server.config.executor && dirty.size() > Chunk)
 		{
 			struct Job

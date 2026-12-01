@@ -44,6 +44,7 @@ enum class Kind : uint8_t
 	Input,       // client -> server, unreliable: varuint input index, varuint entity, u32 newest tick, framed inputs
 	Tick,        // server -> client, unreliable: u32 tick (heartbeat for the timeline)
 	InputLead,   // server -> client, unreliable: i32 smallest lead of the client's inputs lately
+	Tokens,      // server -> client, reliable ordered (update channel): u32 tick, (id, string) definitions
 };
 
 // Passes between two InputLead reports to a client that sends inputs.
@@ -254,7 +255,8 @@ enum class LaneKind : uint8_t
 	Float32, // raw IEEE bits
 	Float64,
 	Entity, // a network id
-	Blob    // an encoded subtree (strings, collections, opaque types, hand-written codecs)
+	Blob,   // an encoded subtree (strings, collections, opaque types, hand-written codecs)
+	Token   // a std::string as its id in the server's token table (ecs::Token)
 };
 
 enum class LaneSource : uint8_t
@@ -281,7 +283,54 @@ enum class LaneSource : uint8_t
 	QuatPart,  // smallest-three: one of the three others
 	EntityRef,
 	BlobReflect, // the subtree at `offset` of reflected type `type`
-	BlobCodec    // the whole value through its Codec trait
+	BlobCodec,   // the whole value through its Codec trait
+	TokenString  // a std::string member with ecs::Token
+};
+
+// ecs::Token strings by id. The server gives every distinct string an id (0: the empty string);
+// a client knows the ids it was sent definitions of.
+constexpr uint64_t MaxTokens = 1u << 20;
+struct TokenTable
+{
+	explicit TokenTable(bool assignsIds = false)
+	    : assigns(assignsIds) {}
+	bool assigns; // the server's: unknown strings get ids
+	std::unordered_map<std::string, uint32_t> ids;
+	std::vector<std::string> strings{std::string()};
+	// A string's id; on a client, an unknown string gets one no definition has.
+	uint32_t Id(const std::string &text)
+	{
+		if (text.empty())
+			return 0;
+		auto found = ids.find(text);
+		if (found != ids.end())
+			return found->second;
+		if (!assigns || strings.size() >= MaxTokens)
+			return UINT32_MAX;
+		const uint32_t id = static_cast<uint32_t>(strings.size());
+		strings.push_back(text);
+		ids.emplace(text, id);
+		return id;
+	}
+	const std::string *Find(uint64_t id) const
+	{
+		if (id == 0)
+			return &strings[0];
+		return id < strings.size() && !strings[id].empty() ? &strings[static_cast<std::size_t>(id)] : nullptr;
+	}
+	// A client: a definition the server sent.
+	bool Define(uint64_t id, std::string text)
+	{
+		if (id == 0 || id >= MaxTokens || text.empty())
+			return false;
+		if (strings.size() <= id)
+			strings.resize(static_cast<std::size_t>(id) + 1);
+		if (!strings[id].empty())
+			ids.erase(strings[id]);
+		ids[text] = static_cast<uint32_t>(id);
+		strings[static_cast<std::size_t>(id)] = std::move(text);
+		return true;
+	}
 };
 
 struct Lane
@@ -335,9 +384,11 @@ struct ValueType
 	std::string codecId;
 	uint16_t codecVersion = 0;
 	uint64_t layout = 0; // hash of the lanes and the reflected layout
-	// Numbers only (no entity reference, no blob): quantizing it touches nothing shared, so
-	// different entities' values may be quantized at once.
+	// Numbers only (no entity reference, no blob, no token): quantizing it touches nothing
+	// shared, so different entities' values may be quantized at once.
 	bool pure = false;
+	// The indices of its Token lanes.
+	std::vector<uint32_t> tokenLanes;
 	flecs::world_t *world = nullptr;
 	std::vector<Lane> lanes;
 	Lanes defaults; // a default-constructed value's lanes: the baseline of spawns
@@ -565,6 +616,8 @@ struct ClientRecord
 	std::vector<flecs::entity_t> knownAdded, knownRemoved;
 	// Per rule, with ServerConfig::componentStats (published as ComponentTraffic).
 	std::vector<ComponentBytes> traffic;
+	// The token ids the client was sent definitions of.
+	std::vector<bool> tokensKnown;
 	// By (entity, input index).
 	std::map<std::pair<flecs::entity_t, uint32_t>, InputBuffer> inputs;
 	// Smallest (newest input tick - tick being simulated) seen since the last InputLead report.
@@ -575,6 +628,7 @@ struct ClientRecord
 struct ServerSide
 {
 	ServerConfig config;
+	TokenTable tokens{true};
 	std::unordered_map<flecs::entity_t, EntityRecord> entities;
 	std::vector<std::pair<flecs::entity_t, uint32_t>> despawned; // since the last pass, with their network ids
 	// Network ids: by id, the entity; freed ids wait out a quarantine (release tick, id).
@@ -653,6 +707,7 @@ struct RollbackCheck
 struct ClientSide
 {
 	ClientConfig config;
+	TokenTable tokens;
 	// The server's delta window (ServerConfig::deltaHistoryTicks), from its HelloResult.
 	uint32_t deltaWindow = 0;
 	ClientStatus::State state = ClientStatus::State::Disconnected;
@@ -717,6 +772,7 @@ struct State
 	std::unordered_map<flecs::id_t, uint32_t> messageByComponent;
 	std::unordered_map<flecs::id_t, uint32_t> inputByComponent;
 	uint64_t hash = 0;
+	bool anyTokens = false; // a replicated component has ecs::Token members
 
 	Role role = Role::None;
 	RakPeerInterface *peer = nullptr;

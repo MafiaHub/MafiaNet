@@ -125,13 +125,17 @@ registers ``std::vector<T>``.
 
 Quantization
    Values travel bit-packed, as *lanes*: each reflected member becomes an integer of the bits it
-   needs. A float member with the ``ecs::Quantize{precision}`` trait (on the component, or on the
-   member entity to override it) travels as an integer of that precision: with bounds (the trait's
+   needs. A float member of a struct with the ``ecs::Quantize{precision}`` trait (the component,
+   or a struct type it contains) travels as an integer of that precision: with bounds (the trait's
    ``min``/``max``, else the member's Flecs ``.range(min, max)``) in ``ceil(log2((max - min) /
    precision + 1))`` bits, clamped; without bounds as a signed integer. An integer member with a
    Flecs range takes the bits that range needs. A struct type of four floats with
    ``ecs::SmallestThree{bits}`` (a quaternion) travels as the index of its largest component and
-   the other three in ``bits`` each. Strings, collections and opaque types travel whole. All of it
+   the other three in ``bits`` each. Strings, collections and opaque types travel whole, except
+   the ``std::string`` members of a component with ``ecs::Token``: each string gets an id on the
+   server and travels as that id, the string itself going to each client once, reliably, before
+   the first value that uses it (Unreal Iris's NetTokens). Worth it for model and asset paths,
+   kinds and names on entities that spawn often; only on server-written components. All of it
    is part of the protocol hash.
 
 .. code-block:: cpp

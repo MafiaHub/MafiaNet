@@ -68,12 +68,12 @@ struct Replicate
 	bool once = false;
 };
 
-/// Trait, on a component entity or a member entity: floats travel as integers of \a precision
+/// Trait, on a struct type (a component, or a struct one contains): floats travel as integers of \a precision
 /// (a value is rounded to the nearest multiple). With bounds (this trait's min < max, else the
 /// member's Flecs `.range(min, max)`), a float takes ceil(log2((max - min) / precision + 1)) bits and
-/// is clamped to the bounds; without bounds it travels as a signed integer of \a precision. On a
-/// component entity it applies to the float members the component declares; a member entity's
-/// trait overrides it. Integers with a Flecs range travel in the bits that range needs (clamped).
+/// is clamped to the bounds; without bounds it travels as a signed integer of \a precision. It
+/// applies to the float members that struct declares (Flecs 4 creates no member entities to put
+/// a trait on). Integers with a Flecs range travel in the bits that range needs (clamped).
 ///
 /// \code
 /// world.component<Position>()
@@ -95,6 +95,18 @@ struct Quantize
 struct SmallestThree
 {
 	uint8_t bits = 10;
+};
+
+/// Trait, on a server-written replicated component entity: its std::string members travel as
+/// small ids the server gives them, and each client receives every string itself once (Unreal
+/// Iris's NetTokens). For strings that repeat: model and asset paths, kinds, names; keep free
+/// text in another component. Every distinct string is kept for the server's lifetime. Not for
+/// owner-written components, inputs or messages (the server refuses to start).
+/// \code
+/// world.component<Look>().member<std::string>("model").member<uint32_t>("tint").add<ecs::Replicate>().add<ecs::Token>();
+/// \endcode
+struct Token
+{
 };
 
 /// Trait, on a replicated component entity: mutations are encoded against a linear extrapolation

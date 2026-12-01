@@ -192,6 +192,11 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 			}
 			rule.validate = *validate;
 		}
+		if (!rule.value.tokenLanes.empty() && rule.options.writer != Writer::Server)
+		{
+			error = rule.value.name + ": ecs::Token is for server-written components";
+			return false;
+		}
 		state.rules.push_back(std::move(rule));
 	}
 	if (state.rules.size() > MaxReplicatedComponents)
@@ -209,6 +214,11 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 			error = input.value.name + ": an input needs a value, and is not a message";
 			return false;
 		}
+		if (!input.value.tokenLanes.empty())
+		{
+			error = input.value.name + ": ecs::Token is for server-written components, not inputs";
+			return false;
+		}
 		state.inputs.push_back(std::move(input));
 	}
 	for (flecs::entity_t component : CollectWith(w, world.id<Message>()))
@@ -217,16 +227,23 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 		if (!ResolveValueType(w, component, message.value, error))
 			return false;
 		message.options = flecs::entity(w, component).get<Message>();
+		if (!message.value.tokenLanes.empty())
+		{
+			error = message.value.name + ": ecs::Token is for server-written components, not messages";
+			return false;
+		}
 		state.messages.push_back(std::move(message));
 	}
 	if (!SortUnique(state.rules, error) || !SortUnique(state.inputs, error) || !SortUnique(state.messages, error))
 		return false;
+	state.anyTokens = std::any_of(state.rules.begin(), state.rules.end(), [](const Rule &rule)
+	                              { return !rule.value.tokenLanes.empty(); });
 
 	state.ruleByComponent.clear();
 	state.messageByComponent.clear();
 	state.inputByComponent.clear();
 	uint64_t h = 1469598103934665603ull;
-	const char tag[] = "mafianet.ecs.5";
+	const char tag[] = "mafianet.ecs.6";
 	h = Fnv1a(h, tag, sizeof(tag));
 	for (uint32_t i = 0; i < state.rules.size(); ++i)
 	{
@@ -619,6 +636,7 @@ Replication::Replication(flecs::world &world)
 	world.component<Quantize>("Quantize");
 	world.component<SmallestThree>("SmallestThree");
 	world.component<Extrapolate>("Extrapolate");
+	world.component<Token>("Token");
 
 	// Roles and singletons. Server and Client are not flecs::Singleton: a client's messages are
 	// emitted on the Client singleton's entity.

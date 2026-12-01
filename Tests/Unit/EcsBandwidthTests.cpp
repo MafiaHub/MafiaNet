@@ -347,7 +347,7 @@ TEST_F(EcsTraffic, CountsEachComponentsValuesAndBits)
 	uint64_t sampleBits = 0, sampleMutations = 0;
 	for (size_t c = 0; c < 2; ++c)
 	{
-		const auto &traffic = ClientEntity(c).get<ecs::ComponentTraffic>();
+		const ecs::ComponentTraffic traffic = ClientEntity(c).get<ecs::ComponentTraffic>();
 		const ecs::ComponentBytes *s = traffic.Find(sample);
 		const ecs::ComponentBytes *l = traffic.Find(level);
 		ASSERT_NE(nullptr, s);
@@ -360,7 +360,7 @@ TEST_F(EcsTraffic, CountsEachComponentsValuesAndBits)
 		EXPECT_EQ(0u, l->mutations);
 		// Noisy samples: about 36 bytes of values each, all counted, within the messages sent.
 		EXPECT_GT(s->mutationBits, 20u * 250u);
-		const auto &stats = ClientEntity(c).get<ecs::ReplicationStats>();
+		const ecs::ReplicationStats stats = ClientEntity(c).get<ecs::ReplicationStats>();
 		EXPECT_LT(s->mutationBits, stats.mutationBytes * 8);
 		sampleBits += s->mutationBits;
 		sampleMutations += s->mutations;
@@ -405,7 +405,7 @@ TEST_F(EcsTraffic, FramingAroundTheValuesStaysSmall)
 		Frame();
 	}
 	const auto after = ClientEntity(0).get<ecs::ReplicationStats>();
-	const auto &traffic = ClientEntity(0).get<ecs::ComponentTraffic>();
+	const ecs::ComponentTraffic traffic = ClientEntity(0).get<ecs::ComponentTraffic>();
 	const uint64_t entries = traffic.Find(server.id<Level>())->mutations - trafficBefore.Find(server.id<Level>())->mutations;
 	const uint64_t valueBits = traffic.Find(server.id<Level>())->mutationBits - trafficBefore.Find(server.id<Level>())->mutationBits;
 	const uint64_t messageBits = (after.mutationBytes - before.mutationBytes) * 8;
