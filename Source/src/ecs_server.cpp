@@ -719,18 +719,26 @@ const Lanes *LanesAtOrBefore(const EntityRecord &record, uint32_t rule, uint32_t
 }
 
 // Values in full (against the type's defaults): spawns, insertions, corrections.
-void WriteInserted(BitStream &out, const State &state, const EntityRecord &record, uint64_t mask)
+void WriteInserted(BitStream &out, const State &state, const EntityRecord &record, uint64_t mask, ComponentBytes *traffic = nullptr)
 {
 	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
 	WriteRuleSet(out, mask, ruleCount);
 	for (uint32_t i = 0; i < ruleCount; ++i)
 		if ((mask & (uint64_t(1) << i)) && !state.rules[i].value.empty)
+		{
+			const BitSize_t before = out.GetNumberOfBitsUsed();
 			WriteDelta(state.rules[i].value, Current(state, record, i), state.rules[i].value.defaults, out);
+			if (traffic)
+			{
+				++traffic[i].insertions;
+				traffic[i].insertionBits += out.GetNumberOfBitsUsed() - before;
+			}
+		}
 }
 
 // A mutation entry without its id: the baseline ticks (as gaps back from the pass tick, 0: none),
 // the changed rules, and each value against its baseline.
-void WriteMutationBody(FastBitWriter &out, const State &state, const EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev)
+void WriteMutationBody(FastBitWriter &out, const State &state, const EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, uint32_t *ruleBits = nullptr)
 {
 	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
 	WriteVarBits(out, base ? tick - base : 0);
@@ -745,17 +753,17 @@ void WriteMutationBody(FastBitWriter &out, const State &state, const EntityRecor
 		if (!(mask & (uint64_t(1) << i)) || state.rules[i].value.empty)
 			continue;
 		const ValueType &type = state.rules[i].value;
+		const uint64_t before = out.Bits();
 		const Lanes *baseline = base ? LanesAtOrBefore(record, i, base) : nullptr;
+		const Lanes *older = baseline && prev && state.rules[i].extrapolate ? LanesAtOrBefore(record, i, prev) : nullptr;
 		if (!baseline)
-		{
 			WriteDelta(type, Current(state, record, i), type.defaults, out);
-			continue;
-		}
-		const Lanes *older = prev && state.rules[i].extrapolate ? LanesAtOrBefore(record, i, prev) : nullptr;
-		if (older)
+		else if (older)
 			WriteDelta(type, Current(state, record, i), Extrapolated(type, *older, prev, *baseline, base, tick), out);
 		else
 			WriteDelta(type, Current(state, record, i), *baseline, out);
+		if (ruleBits)
+			ruleBits[i] = static_cast<uint32_t>(out.Bits() - before);
 	}
 }
 
@@ -789,14 +797,17 @@ void PickBaselines(const State &state, const EntityRecord &record, const KnownEn
 
 // A mutation body, encoded once per pass for each (entity, mask, baselines) and shared by every
 // client that acknowledged the same ticks (kept on the entity's record: no lookup).
-const Encoded &SharedMutationBody(State &state, EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, Encoded &scratch)
+const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, EntityRecord::EncodedBody &scratch)
 {
-	auto encode = [&](Encoded &out)
+	const bool countBits = state.server->config.componentStats;
+	auto encode = [&](EntityRecord::EncodedBody &out)
 	{
 		thread_local FastBitWriter bits;
 		bits.Clear();
-		WriteMutationBody(bits, state, record, mask, tick, base, prev);
-		bits.Into(out);
+		if (countBits)
+			out.ruleBits.assign(state.rules.size(), 0);
+		WriteMutationBody(bits, state, record, mask, tick, base, prev, countBits ? out.ruleBits.data() : nullptr);
+		bits.Into(out.bits);
 	};
 	if (!state.server->shareEncodings)
 	{
@@ -804,7 +815,7 @@ const Encoded &SharedMutationBody(State &state, EntityRecord &record, uint64_t m
 		return scratch;
 	}
 	auto &cache = *record.encoded;
-	auto find = [&](uint64_t published) -> const Encoded *
+	auto find = [&](uint64_t published) -> const EntityRecord::EncodedBody *
 	{
 		if ((published >> 8) != tick)
 			return nullptr;
@@ -813,15 +824,15 @@ const Encoded &SharedMutationBody(State &state, EntityRecord &record, uint64_t m
 		{
 			const auto &body = cache.slots[i];
 			if (body.mask == mask && body.base == base && body.prev == prev)
-				return &body.bits;
+				return &body;
 		}
 		return nullptr;
 	};
-	if (const Encoded *hit = find(cache.published.load(std::memory_order_acquire)))
+	if (const auto *hit = find(cache.published.load(std::memory_order_acquire)))
 		return *hit;
 	std::lock_guard<std::mutex> guard(cache.lock);
 	const uint64_t published = cache.published.load(std::memory_order_acquire);
-	if (const Encoded *hit = find(published))
+	if (const auto *hit = find(published))
 		return *hit;
 	const unsigned count = (published >> 8) == tick ? static_cast<unsigned>(published & 0xff) : 0;
 	if (count >= EntityRecord::EncodeCache::Slots)
@@ -833,9 +844,9 @@ const Encoded &SharedMutationBody(State &state, EntityRecord &record, uint64_t m
 	slot.mask = mask;
 	slot.base = base;
 	slot.prev = prev;
-	encode(slot.bits);
+	encode(slot);
 	cache.published.store((static_cast<uint64_t>(tick) << 8) | (count + 1), std::memory_order_release);
-	return slot.bits;
+	return slot;
 }
 
 // Sends a record, entropy-coded when the server compresses messages and that is smaller.
@@ -1162,7 +1173,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			update.Write(change.spawn);
 			if (!change.spawn)
 				WriteRuleSet(update, change.removed, ruleCount);
-			WriteInserted(update, state, RecordOf(server, change.entity), change.inserted);
+			WriteInserted(update, state, RecordOf(server, change.entity), change.inserted, client.traffic.empty() ? nullptr : client.traffic.data());
 		}
 		WriteVarBits(update, authorities.size());
 		GapWriter authorityGaps;
@@ -1174,7 +1185,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			update.Write(entry.owned);
 			update.Write(entry.correction);
 			if (entry.correction)
-				WriteInserted(update, state, record, record.mask & server.ownerWriterMask);
+				WriteInserted(update, state, record, record.mask & server.ownerWriterMask, client.traffic.empty() ? nullptr : client.traffic.data());
 		}
 		client.stats.updateBytes += SendRecord(state, update, Reliability::ReliableOrdered, server.config.updateChannel, client.rakGuid);
 		client.lastUpdateTick = tick;
@@ -1328,14 +1339,15 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	};
 	std::vector<Chosen> chosen;
 	chosen.reserve(candidates.size());
-	std::deque<Encoded> privateBodies; // bodies not shared (a single client); stable addresses
+	std::deque<EntityRecord::EncodedBody> privateBodies; // bodies not shared (a single client); stable addresses
 	uint64_t usedBytes = 0;
 	for (const Candidate &candidate : candidates)
 	{
 		uint32_t base, prev;
 		PickBaselines(state, *candidate.record, *candidate.known, candidate.changed, tick, base, prev);
 		privateBodies.emplace_back();
-		const Encoded &body = SharedMutationBody(state, *candidate.record, candidate.changed, tick, base, prev, privateBodies.back());
+		const EntityRecord::EncodedBody &encoded = SharedMutationBody(state, *candidate.record, candidate.changed, tick, base, prev, privateBodies.back());
+		const Encoded &body = encoded.bits;
 		const uint64_t entryBytes = BITS_TO_BYTES(body.bits + 8);
 		if (byteBudget && usedBytes && usedBytes + entryBytes > byteBudget)
 		{
@@ -1346,6 +1358,13 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		chosen.push_back({candidate.record->netId, candidate.entity, &body});
 		candidate.known->accumulated = 0;
 		client.stats.mutations += PopCount(candidate.changed);
+		if (!client.traffic.empty())
+			for (uint32_t i = 0; i < client.traffic.size(); ++i)
+				if (candidate.changed & (uint64_t(1) << i))
+				{
+					++client.traffic[i].mutations;
+					client.traffic[i].mutationBits += encoded.ruleBits[i];
+				}
 	}
 	std::sort(chosen.begin(), chosen.end(), [](const Chosen &a, const Chosen &b)
 	          { return a.netId < b.netId; });
@@ -1739,7 +1758,15 @@ void ServerSend(flecs::world &world, State &state)
 	std::vector<ClientRecord *> serving;
 	for (auto &[guid, client] : server.clients)
 		if (client.authorized)
+		{
 			serving.push_back(&client);
+			if (server.config.componentStats && client.traffic.size() != state.rules.size())
+			{
+				client.traffic.resize(state.rules.size());
+				for (uint32_t i = 0; i < state.rules.size(); ++i)
+					client.traffic[i].component = state.rules[i].value.id;
+			}
+		}
 	// Each client's pass (its update, then its mutations) on the executor's threads when there is
 	// one (and more than one client): a pass reads the shared records and the world and writes only
 	// its client's state (the Replication Graph and the sharded replicon fork plan per connection
@@ -1784,6 +1811,29 @@ void ServerSend(flecs::world &world, State &state)
 	for (auto &[guid, client] : server.clients)
 		if (ecs_is_alive(w, client.entity))
 			flecs::entity(w, client.entity).set(client.stats);
+	if (server.config.componentStats)
+	{
+		// Per client, and summed over the clients connected now.
+		ComponentTraffic total;
+		total.components.resize(state.rules.size());
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
+			total.components[i].component = state.rules[i].value.id;
+		for (auto &[guid, client] : server.clients)
+		{
+			if (client.traffic.size() != total.components.size())
+				continue;
+			for (uint32_t i = 0; i < client.traffic.size(); ++i)
+			{
+				total.components[i].mutations += client.traffic[i].mutations;
+				total.components[i].mutationBits += client.traffic[i].mutationBits;
+				total.components[i].insertions += client.traffic[i].insertions;
+				total.components[i].insertionBits += client.traffic[i].insertionBits;
+			}
+			if (ecs_is_alive(w, client.entity))
+				flecs::entity(w, client.entity).set(ComponentTraffic{client.traffic});
+		}
+		world.set(std::move(total));
+	}
 	server.despawned.clear();
 	for (flecs::entity_t entity : authorityChanged)
 	{

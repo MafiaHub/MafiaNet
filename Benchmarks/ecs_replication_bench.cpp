@@ -660,6 +660,7 @@ void MeasureGameServer(benchmark::State &state)
 		config.rateBands = {{50, 1}, {150, 2}, {400, 3}, {800, 6}};
 	// encoding 5: and entropy-coded messages.
 	config.compressMessages = state.range(1) == 5;
+	config.componentStats = true; // the bytes of each component (counters below; ~5% of the pass)
 	// threads: every client's pass and the value recording on a pool (ServerConfig::executor).
 	std::unique_ptr<Pool> pool;
 	if (state.range(3) > 1)
@@ -741,6 +742,8 @@ void MeasureGameServer(benchmark::State &state)
 
 	double serverTotal = 0, clientTotal = 0;
 	uint32_t tick = 0;
+	// Each component's share of the measured ticks.
+	const ecs::ComponentTraffic trafficBefore = rig.server.has<ecs::ComponentTraffic>() ? rig.server.get<ecs::ComponentTraffic>() : ecs::ComponentTraffic{};
 	for (auto _ : state)
 	{
 		++tick;
@@ -787,6 +790,23 @@ void MeasureGameServer(benchmark::State &state)
 	state.counters["kbit_s_per_client_30hz"] = bytesPerClientTick * 8 * 30 / 1000;
 	state.counters["client_apply_us"] = clientTotal / ticks / players * 1e6;
 	state.counters["send_share"] = serverTotal > 0 ? rig.serverPeer->sendSeconds / serverTotal : 0;
+	// Values per component (the ones sent), and the rest of the messages: ids, masks, baselines,
+	// headers (before compression, so not meaningful with encoding 5).
+	if (rig.server.has<ecs::ComponentTraffic>())
+	{
+		double values = 0;
+		for (const ecs::ComponentBytes &entry : rig.server.get<ecs::ComponentTraffic>().components)
+		{
+			const ecs::ComponentBytes *before = trafficBefore.Find(entry.component);
+			const uint64_t bits = entry.mutationBits - (before ? before->mutationBits : 0);
+			if (!bits)
+				continue;
+			const double bytes = static_cast<double>(bits) / 8 / ticks / players;
+			values += bytes;
+			state.counters["bytes_" + std::string(flecs::entity(rig.server, entry.component).name().c_str())] = bytes;
+		}
+		state.counters["bytes_framing"] = bytesPerClientTick - values;
+	}
 
 	// One more player joins the full server.
 	rig.serverPeer->Reset();

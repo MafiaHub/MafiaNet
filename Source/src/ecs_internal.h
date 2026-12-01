@@ -469,6 +469,7 @@ struct EntityRecord
 		uint64_t mask = 0;
 		uint32_t base = 0, prev = 0;
 		Encoded bits;
+		std::vector<uint32_t> ruleBits; // per rule, with ServerConfig::componentStats
 	};
 	struct EncodeCache
 	{
@@ -561,6 +562,8 @@ struct ClientRecord
 	// Entities this pass made known or unknown to the client: their records' knownBy lists are
 	// updated after the (parallel) client passes.
 	std::vector<flecs::entity_t> knownAdded, knownRemoved;
+	// Per rule, with ServerConfig::componentStats (published as ComponentTraffic).
+	std::vector<ComponentBytes> traffic;
 	// By (entity, input index).
 	std::map<std::pair<flecs::entity_t, uint32_t>, InputBuffer> inputs;
 	// Smallest (newest input tick - tick being simulated) seen since the last InputLead report.

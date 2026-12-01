@@ -40,6 +40,11 @@ Sample Noisy(uint32_t frame, uint32_t index)
 	return sample;
 }
 
+struct Level
+{
+	uint8_t value = 0;
+};
+
 struct Protocol
 {
 	Protocol(flecs::world &world)
@@ -47,6 +52,7 @@ struct Protocol
 		world.module<Protocol>();
 		world.import <ecs::Replication>();
 		world.component<Sample>().member<uint32_t>("value").member<uint32_t>("padding", 7).add<ecs::Replicate>();
+		world.component<Level>().member<uint8_t>("value").add<ecs::Replicate>();
 	}
 };
 }
@@ -306,4 +312,74 @@ TEST_F(EcsTiers, IntervalsLongerThanTheWheelStillSend)
 	EXPECT_LE(*counts, 4);
 	Frames(110);
 	EXPECT_EQ(300u, Mirror(client, slow).get<Sample>().value);
+}
+
+namespace
+{
+class EcsTraffic : public EcsNet
+{
+protected:
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
+	void SetUp() override
+	{
+		ecs::ServerConfig config;
+		config.componentStats = true;
+		StartServer(config);
+	}
+};
+}
+
+TEST_F(EcsTraffic, CountsEachComponentsValuesAndBits)
+{
+	flecs::entity a = server.entity().add<ecs::Replicated>().set(Sample{}).set(Level{1});
+	flecs::entity b = server.entity().add<ecs::Replicated>().set(Sample{}).set(Level{2});
+	flecs::world &first = AddClient();
+	flecs::world &second = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(first, a) && Spawned(first, b) && Spawned(second, a) && Spawned(second, b); }));
+	for (uint32_t frame = 1; frame <= 20; ++frame)
+	{
+		a.set(Noisy(frame, 0)); // only Sample changes
+		Frame();
+	}
+	const flecs::entity_t sample = server.id<Sample>(), level = server.id<Level>();
+	uint64_t sampleBits = 0, sampleMutations = 0;
+	for (size_t c = 0; c < 2; ++c)
+	{
+		const auto &traffic = ClientEntity(c).get<ecs::ComponentTraffic>();
+		const ecs::ComponentBytes *s = traffic.Find(sample);
+		const ecs::ComponentBytes *l = traffic.Find(level);
+		ASSERT_NE(nullptr, s);
+		ASSERT_NE(nullptr, l);
+		// Spawned with both components (2 entities each), then 20 changes of one Sample.
+		EXPECT_EQ(2u, s->insertions);
+		EXPECT_EQ(2u, l->insertions);
+		EXPECT_GT(l->insertionBits, 0u);
+		EXPECT_EQ(20u, s->mutations);
+		EXPECT_EQ(0u, l->mutations);
+		// Noisy samples: about 36 bytes of values each, all counted, within the messages sent.
+		EXPECT_GT(s->mutationBits, 20u * 250u);
+		const auto &stats = ClientEntity(c).get<ecs::ReplicationStats>();
+		EXPECT_LT(s->mutationBits, stats.mutationBytes * 8);
+		sampleBits += s->mutationBits;
+		sampleMutations += s->mutations;
+	}
+	// The singleton sums the clients.
+	const auto &total = server.get<ecs::ComponentTraffic>();
+	ASSERT_NE(nullptr, total.Find(sample));
+	EXPECT_EQ(sampleMutations, total.Find(sample)->mutations);
+	EXPECT_EQ(sampleBits, total.Find(sample)->mutationBits);
+	EXPECT_EQ(nullptr, total.Find(server.id<ecs::Replicated>()));
+}
+
+TEST_F(EcsBandwidth, ComponentTrafficIsOffByDefault)
+{
+	server.entity().add<ecs::Replicated>().set(Sample{});
+	AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(*clients[0].world); }));
+	Frames(5);
+	EXPECT_FALSE(ClientEntity(0).has<ecs::ComponentTraffic>());
+	EXPECT_FALSE(server.has<ecs::ComponentTraffic>());
 }

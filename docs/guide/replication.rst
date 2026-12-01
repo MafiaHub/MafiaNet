@@ -450,6 +450,14 @@ Compression
 Inputs
    Each redundant input repeated in an input message costs one bit when it equals the newer one.
 
+Measuring
+   ``ecs::ReplicationStats`` counts messages and bytes per client. With
+   ``ServerConfig::componentStats``, ``ecs::ComponentTraffic`` adds, per replicated component, the
+   values sent and the bits they took (changes, and spawns or insertions), on each
+   ``ConnectedClient`` and summed as a world singleton: the component to quantize harder is the one
+   at the top. What the messages carry beyond the values (ids, masks, baselines, headers) is the
+   difference with ``ReplicationStats``. It costs about 5% of the pass; leave it off in production.
+
 Many clients
    A pass costs, per client, what that client has due. A changed value is offered only to the
    clients that know the entity (a reverse index) and waits in each client's send wheel for the

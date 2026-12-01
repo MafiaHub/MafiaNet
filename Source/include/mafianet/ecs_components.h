@@ -124,6 +124,9 @@ struct ServerConfig
 	/// that way only when smaller. Saves bytes at a CPU cost per client and per message: measure
 	/// before turning it on for many clients.
 	bool compressMessages = false;
+	/// Counts the bits each replicated component takes in what every client is sent
+	/// (ComponentTraffic): what to quantize harder. Off by default (a little CPU per value).
+	bool componentStats = false;
 };
 
 struct ClientConfig
@@ -267,6 +270,31 @@ struct ReceivedPacket
 struct ReceivedPackets
 {
 	std::vector<ReceivedPacket> packets;
+};
+
+/// The traffic of one replicated component, in ComponentTraffic. Bits are those of its values
+/// (before ServerConfig::compressMessages); ids, masks, baselines and headers are not counted.
+struct ComponentBytes
+{
+	flecs::entity_t component = 0;
+	uint64_t mutations = 0, mutationBits = 0;   // values sent as changes
+	uint64_t insertions = 0, insertionBits = 0; // values sent with spawns and insertions (and corrections)
+};
+
+/// Server, with ServerConfig::componentStats: what each replicated component took, on each
+/// ConnectedClient entity and summed over the clients as a world singleton. Updated every
+/// SendPhase; the components in protocol order.
+struct ComponentTraffic
+{
+	std::vector<ComponentBytes> components;
+	/// The component's entry, or null when it is not replicated.
+	const ComponentBytes *Find(flecs::entity_t component) const
+	{
+		for (const ComponentBytes &entry : components)
+			if (entry.component == component)
+				return &entry;
+		return nullptr;
+	}
 };
 
 /// Replication counters. Server: on each ConnectedClient entity. Client: a singleton. Updated

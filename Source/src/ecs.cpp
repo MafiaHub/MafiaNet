@@ -631,6 +631,7 @@ Replication::Replication(flecs::world &world)
 	world.component<ReceivedPackets>("ReceivedPackets").add(flecs::Singleton);
 	world.component<detail::Runtime>("Runtime").add(flecs::Singleton);
 	world.component<ReplicationStats>("ReplicationStats");
+	world.component<ComponentTraffic>("ComponentTraffic");
 
 	// Entities and connections.
 	world.component<Replicated>("Replicated");
