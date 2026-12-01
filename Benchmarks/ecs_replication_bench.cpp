@@ -191,6 +191,10 @@ struct Rig
 	TimedPeer *serverPeer = nullptr;
 	flecs::world server;
 	std::vector<std::unique_ptr<flecs::world>> clients;
+	// What the server puts on the wire: every datagram it sends (RakNet reliability, datagram and
+	// encryption headers included), plus 28 bytes of IPv4 + UDP headers each.
+	SystemAddress serverAddress;
+	uint64_t wireBytes = 0, wireDatagrams = 0;
 
 	explicit Rig(const ecs::ServerConfig &config = {})
 	{
@@ -199,6 +203,14 @@ struct Rig
 		serverPeer = static_cast<TimedPeer *>(net.AddCustomPeer(std::make_unique<TimedPeer>(), 1024, 512));
 		serverPeer->SetMaximumPendingSessions(512, 0);
 		net.SetReceiveEnabled(serverPeer, false);
+		serverAddress = net.AddressOf(serverPeer);
+		net.SetTap([this](const SystemAddress &from, const SystemAddress &, const char *, int length)
+		           {
+			if (from == serverAddress)
+			{
+				wireBytes += static_cast<uint64_t>(length) + 28;
+				++wireDatagrams;
+			} });
 		server.import <ecs_bench::Protocol>();
 		server.set(ecs::Server{serverPeer, config});
 	}
@@ -526,6 +538,7 @@ void MeasureGameServer(benchmark::State &state)
 		rig.server.progress();
 	}
 	rig.serverPeer->Reset();
+	rig.wireBytes = rig.wireDatagrams = 0;
 
 	double serverTotal = 0, clientTotal = 0;
 	uint32_t tick = 0;
@@ -558,11 +571,14 @@ void MeasureGameServer(benchmark::State &state)
 		state.SetIterationTime(elapsed);
 	}
 	const double ticks = static_cast<double>(state.iterations());
+	rig.net.Step(10); // the last tick's datagrams leave
+	const double wirePerClientTick = static_cast<double>(rig.wireBytes) / ticks / players;
+	state.counters["wire_bytes_per_client_tick"] = wirePerClientTick;
+	state.counters["wire_kbit_s_per_client_30hz"] = wirePerClientTick * 8 * 30 / 1000;
+	state.counters["datagrams_per_client_tick"] = static_cast<double>(rig.wireDatagrams) / ticks / players;
 	const double bytesPerClientTick = static_cast<double>(rig.serverPeer->bytes) / ticks / players;
 	state.counters["bytes_per_client_tick"] = bytesPerClientTick;
 	state.counters["kbit_s_per_client_30hz"] = bytesPerClientTick * 8 * 30 / 1000;
-	state.counters["kbit_s_per_client_60hz"] = bytesPerClientTick * 8 * 60 / 1000;
-	state.counters["mbit_s_server_60hz"] = static_cast<double>(rig.serverPeer->bytes) / ticks * 8 * 60 / 1e6;
 	state.counters["client_apply_us"] = clientTotal / ticks / players * 1e6;
 	state.counters["send_share"] = serverTotal > 0 ? rig.serverPeer->sendSeconds / serverTotal : 0;
 
