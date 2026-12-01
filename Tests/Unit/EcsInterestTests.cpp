@@ -445,23 +445,23 @@ TEST_F(EcsInterest, ACameraSeesWhatTheBodyCannot)
 {
 	// A spectator or drone camera far from the player's avatar: what is around either replicates,
 	// and rates are measured from the nearer of the two.
-	flecs::entity near = At(110, 100, 1);
-	flecs::entity farAway = At(700, 700, 2);
+	flecs::entity closeBy = At(110, 100, 1);
+	flecs::entity distant = At(700, 700, 2);
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(client); }));
 	ecs::InterestObserver observer{{100, 100}, 100, 120};
 	ClientEntity(0).set(observer);
 	ASSERT_TRUE(RunUntil([&]
-	                     { return Spawned(client, near); }));
-	EXPECT_FALSE(Spawned(client, farAway));
+	                     { return Spawned(client, closeBy); }));
+	EXPECT_FALSE(Spawned(client, distant));
 	observer.camera = SpatialPoint{690, 700};
 	ClientEntity(0).set(observer);
 	ASSERT_TRUE(RunUntil([&]
-	                     { return Spawned(client, farAway) && Spawned(client, near); }));
+	                     { return Spawned(client, distant) && Spawned(client, closeBy); }));
 	observer.camera.reset();
 	ClientEntity(0).set(observer);
 	ASSERT_TRUE(RunUntil([&]
-	                     { return !Spawned(client, farAway); }));
-	EXPECT_TRUE(Spawned(client, near));
+	                     { return !Spawned(client, distant); }));
+	EXPECT_TRUE(Spawned(client, closeBy));
 }
