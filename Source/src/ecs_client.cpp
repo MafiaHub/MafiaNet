@@ -211,7 +211,8 @@ uint32_t KeepTicks(const ClientSide &client, const Rule &rule)
 
 // Inserts a received value in tick order (a late datagram's value goes before newer ones), then
 // keeps the ticks within \a keepTicks of the newest plus the newest older one.
-void InsertSample(History &history, uint32_t tick, Encoded value, uint32_t keepTicks)
+template <class T>
+void InsertSample(std::deque<std::pair<uint32_t, T>> &history, uint32_t tick, T value, uint32_t keepTicks)
 {
 	auto it = history.end();
 	while (it != history.begin())
@@ -243,7 +244,7 @@ bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntit
 	if (mode != ApplyMode::Correction)
 	{
 		remote.received.resize(state.rules.size());
-		InsertSample(remote.received[ruleIndex], tick, EncodeLanes(rule.value, lanes), KeepTicks(client, rule));
+		InsertSample(remote.received[ruleIndex], tick, lanes, KeepTicks(client, rule));
 	}
 	if (!live)
 		return true;
@@ -469,12 +470,9 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 }
 
 // The baseline value of a rule at \a tick: the newest value received at or before it.
-bool BaseLanes(const State &state, const RemoteEntity &remote, uint32_t rule, uint32_t tick, Lanes &out, ReadContext &context)
+const Lanes *BaseLanes(const RemoteEntity &remote, uint32_t rule, uint32_t tick)
 {
-	if (rule >= remote.received.size())
-		return false;
-	const Encoded *sample = SampleAtOrBefore(remote.received[rule], tick);
-	return sample && DecodeLanes(state.rules[rule].value, *sample, out, context);
+	return rule < remote.received.size() ? SampleAtOrBefore(remote.received[rule], tick) : nullptr;
 }
 
 // \return false on malformed input.
@@ -528,20 +526,21 @@ bool ApplyMutation(flecs::world &world, State &state, BitStream &in, uint32_t ti
 			if (!(mask & (uint64_t(1) << r)) || state.rules[r].value.empty)
 				continue;
 			const ValueType &type = state.rules[r].value;
-			Lanes baseline;
+			Lanes extrapolated;
 			const Lanes *against = remote ? &type.defaults : nullptr;
 			if (remote && baseGap)
 			{
-				if (!BaseLanes(state, *remote, r, base, baseline, context))
+				against = BaseLanes(*remote, r, base);
+				if (!against)
 					return false; // a baseline this client never received
 				if (prev && state.rules[r].extrapolate)
 				{
-					Lanes older;
-					if (!BaseLanes(state, *remote, r, prev, older, context))
+					const Lanes *older = BaseLanes(*remote, r, prev);
+					if (!older)
 						return false;
-					baseline = Extrapolated(type, older, prev, baseline, base, tick);
+					extrapolated = Extrapolated(type, *older, prev, *against, base, tick);
+					against = &extrapolated;
 				}
-				against = &baseline;
 			}
 			Lanes lanes;
 			if (!ReadDelta(type, in, against, lanes, context))
@@ -771,7 +770,11 @@ void RecordPredictions(flecs::world &world, State &state, const std::vector<std:
 		remote.predicted.resize(state.rules.size());
 		for (uint32_t i = 0; i < state.rules.size(); ++i)
 			if (state.rules[i].predicted && ecs_has_id(world.c_ptr(), local, state.rules[i].value.id))
-				PushSample(remote.predicted[i], tick, EncodeComponent(world.c_ptr(), local, state.rules[i].value, context), capacity);
+			{
+				Lanes lanes;
+				QuantizeValue(state.rules[i].value, ecs_get_id(world.c_ptr(), local, state.rules[i].value.id), lanes, context);
+				PushSample(remote.predicted[i], tick, std::move(lanes), capacity);
+			}
 	}
 }
 
@@ -829,7 +832,7 @@ std::vector<flecs::entity_t> SimulateSystems(flecs::world &world)
 	return systems;
 }
 
-const Encoded *SampleAt(const std::vector<History> &histories, uint32_t rule, uint32_t tick)
+const Lanes *SampleAt(const std::vector<LaneHistory> &histories, uint32_t rule, uint32_t tick)
 {
 	if (rule >= histories.size())
 		return nullptr;
@@ -859,8 +862,8 @@ void Rollback(flecs::world &world, State &state)
 		{
 			if (!state.rules[i].predicted || !ecs_has_id(w, remote.local, state.rules[i].value.id))
 				continue;
-			const Encoded *mine = SampleAt(remote.predicted, i, check.tick);
-			const Encoded *theirs = SampleAt(remote.received, i, check.tick);
+			const Lanes *mine = SampleAt(remote.predicted, i, check.tick);
+			const Lanes *theirs = SampleAt(remote.received, i, check.tick);
 			if (!mine || !theirs || !(*mine == *theirs))
 			{
 				if (!mismatch || TickNewer(from, check.tick))
@@ -884,10 +887,11 @@ void Rollback(flecs::world &world, State &state)
 		ReadContext context = State::MakeReadContext(w, &client, restoreTick);
 		for (uint32_t i = 0; i < state.rules.size() && i < remote.received.size(); ++i)
 			if (state.rules[i].predicted && ecs_has_id(w, local, state.rules[i].value.id))
-				if (const Encoded *value = SampleAtOrBefore(remote.received[i], restoreTick))
+				if (const Lanes *value = SampleAtOrBefore(remote.received[i], restoreTick))
 				{
-					EncodedReader in(*value);
-					ApplyComponent(w, local, state.rules[i].value, in, context);
+					Scratch restored(state.rules[i].value);
+					if (DequantizeValue(state.rules[i].value, *value, restored.Get(), context))
+						SetComponent(w, local, state.rules[i].value, restored.Get());
 				}
 	}
 	if (!replay)
@@ -928,10 +932,10 @@ void InterpolateRemote(flecs::world &world, State &state)
 		for (uint32_t i = 0; i < state.rules.size() && i < remote.received.size(); ++i)
 		{
 			const Rule &rule = state.rules[i];
-			const History &samples = remote.received[i];
+			const LaneHistory &samples = remote.received[i];
 			if (!rule.interpolate.apply || samples.empty() || !ecs_has_id(w, remote.local, rule.value.id))
 				continue;
-			const std::pair<uint32_t, Encoded> *a = &samples.front(), *b = &samples.front();
+			const std::pair<uint32_t, Lanes> *a = &samples.front(), *b = &samples.front();
 			float fraction = 0;
 			if (tick >= static_cast<double>(samples.back().first))
 				a = b = &samples.back();
@@ -948,8 +952,7 @@ void InterpolateRemote(flecs::world &world, State &state)
 			Scratch from(rule.value), to(rule.value);
 			ReadContext contextA = State::MakeReadContext(w, &client, a->first);
 			ReadContext contextB = State::MakeReadContext(w, &client, b->first);
-			EncodedReader inA(a->second), inB(b->second);
-			if (ReadValue(rule.value, from.Get(), inA, contextA) && ReadValue(rule.value, to.Get(), inB, contextB))
+			if (DequantizeValue(rule.value, a->second, from.Get(), contextA) && DequantizeValue(rule.value, b->second, to.Get(), contextB))
 				rule.interpolate.apply(entity, from.Get(), to.Get(), fraction);
 		}
 	}

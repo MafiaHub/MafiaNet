@@ -1403,7 +1403,8 @@ void ServerSend(flecs::world &world, State &state)
 				auto &history = record.history[i];
 				if (!(record.mask & bit) || state.rules[i].value.empty)
 				{
-					history.clear();
+					if (!history.empty())
+						history.clear();
 					continue;
 				}
 				if (record.addedSincePass & bit)

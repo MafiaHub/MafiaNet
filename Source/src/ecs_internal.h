@@ -480,6 +480,7 @@ struct ServerSide
 // -------------------------------------------------------------------------------------------
 
 using History = std::deque<std::pair<uint32_t, Encoded>>;
+using LaneHistory = std::deque<std::pair<uint32_t, Lanes>>;
 
 struct RemoteEntity
 {
@@ -493,7 +494,7 @@ struct RemoteEntity
 	uint32_t ownerAcked = 0;
 	// Per rule: the values received (absolute encodings by tick: delta baselines, confirmed
 	// values for rollback, interpolation samples) and the predicted ones.
-	std::vector<History> received, predicted;
+	std::vector<LaneHistory> received, predicted;
 	// Per input type: the local inputs by simulation tick (controlled entities).
 	std::vector<History> inputs;
 };
