@@ -587,13 +587,15 @@ TEST(EcsEntropy, RoundTripsAnyBitsAndShrinksPatterns)
 		ASSERT_EQ(plain.GetNumberOfBitsUsed(), back.GetNumberOfBitsUsed());
 		for (BitSize_t i = 0; i < bits; ++i)
 		{
-			bool a, b;
-			plain.Read(a);
-			back.Read(b);
+			bool a = false, b = true;
+			ASSERT_TRUE(plain.Read(a));
+			ASSERT_TRUE(back.Read(b));
 			ASSERT_EQ(a, b) << i;
 		}
 		if (bits >= 20000) // long enough for the model to learn the shape
+		{
 			EXPECT_LT(packed.GetNumberOfBitsUsed(), bits / 2);
+		}
 	}
 }
 
@@ -618,7 +620,9 @@ TEST(EcsEntropy, MalformedInputIsRefusedWithoutHarm)
 		BitStream garbage(bytes.data(), static_cast<unsigned int>(bytes.size()), true);
 		BitStream result;
 		if (lanes::DecompressBits(garbage, result))
+		{
 			EXPECT_LE(result.GetNumberOfBitsUsed(), lanes::MaxRecordBits);
+		}
 	}
 }
 
