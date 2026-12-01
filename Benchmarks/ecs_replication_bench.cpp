@@ -565,9 +565,11 @@ void MeasureGameServer(benchmark::State &state)
 	ecs::ServerConfig config;
 	config.deltaHistoryTicks = static_cast<uint32_t>(state.range(2));
 	// encoding 4: distance bands from each player's avatar (full rate within 50 m).
-	const bool bands = state.range(1) == 4;
+	const bool bands = state.range(1) >= 4;
 	if (bands)
 		config.rateBands = {{50, 1}, {150, 2}, {400, 3}, {800, 6}};
+	// encoding 5: and entropy-coded messages.
+	config.compressMessages = state.range(1) == 5;
 	Rig rig(config);
 	auto transform = [](float x, float y, float yaw)
 	{
@@ -706,7 +708,8 @@ void MeasureGameServer(benchmark::State &state)
 }
 
 // encoding: 0 plain floats (reflection), 1 a hand-written quantizing codec, 2 the quantization
-// traits, 3 the traits with ecs::Extrapolate, 4 that with distance bands (ServerConfig::rateBands). delta: ServerConfig::deltaHistoryTicks (0: every
+// traits, 3 the traits with ecs::Extrapolate, 4 that with distance bands (ServerConfig::rateBands),
+// 5 that with entropy-coded messages (ServerConfig::compressMessages). delta: ServerConfig::deltaHistoryTicks (0: every
 // mutation against defaults, no acknowledged baselines).
 void Ecs_GameServer(benchmark::State &state)
 {
@@ -721,7 +724,7 @@ void Ecs_GameServer(benchmark::State &state)
 	case 2:
 		MeasureGameServer<ecs_bench::LTransform, ecs_bench::LVelocity>(state);
 		break;
-	default: // 3, and 4 with distance bands
+	default: // 3, and 4 / 5 with distance bands / compression
 		MeasureGameServer<ecs_bench::XTransform, ecs_bench::XVelocity>(state);
 		break;
 	}
@@ -734,6 +737,7 @@ BENCHMARK(Ecs_GameServer)
     ->Args({300, 2, 32})
     ->Args({300, 3, 32})
     ->Args({300, 4, 32})
+    ->Args({300, 5, 32})
     ->ArgNames({"players", "encoding", "delta"})
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)

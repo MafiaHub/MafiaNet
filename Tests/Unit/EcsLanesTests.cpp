@@ -568,3 +568,106 @@ TEST(EcsLanes, ParsingWithoutABaselineConsumesTheSameBits)
 	ASSERT_TRUE(lanes::ReadBitsU(delta, marker, 7));
 	EXPECT_EQ(0x2au, marker);
 }
+
+// --- Entropy coding ------------------------------------------------------------------------------
+
+TEST(EcsEntropy, RoundTripsAnyBitsAndShrinksPatterns)
+{
+	std::mt19937 random(5);
+	for (BitSize_t bits : {BitSize_t(0), BitSize_t(1), BitSize_t(7), BitSize_t(9), BitSize_t(1000), BitSize_t(20000)})
+	{
+		// Patterned data: a repeated 13-bit shape with a little noise, like entries of one type.
+		BitStream plain;
+		for (BitSize_t i = 0; i < bits; ++i)
+			plain.Write((i % 13 == 3 || i % 13 == 7 || random() % 50 == 0) != 0);
+		BitStream packed;
+		lanes::CompressBits(plain.GetData(), plain.GetNumberOfBitsUsed(), packed);
+		BitStream back;
+		ASSERT_TRUE(lanes::DecompressBits(packed, back));
+		ASSERT_EQ(plain.GetNumberOfBitsUsed(), back.GetNumberOfBitsUsed());
+		for (BitSize_t i = 0; i < bits; ++i)
+		{
+			bool a, b;
+			plain.Read(a);
+			back.Read(b);
+			ASSERT_EQ(a, b) << i;
+		}
+		if (bits >= 20000) // long enough for the model to learn the shape
+			EXPECT_LT(packed.GetNumberOfBitsUsed(), bits / 2);
+	}
+}
+
+TEST(EcsEntropy, MalformedInputIsRefusedWithoutHarm)
+{
+	std::mt19937 random(9);
+	BitStream plain;
+	for (int i = 0; i < 4000; ++i)
+		plain.Write(random() % 3 == 0);
+	BitStream packed;
+	lanes::CompressBits(plain.GetData(), plain.GetNumberOfBitsUsed(), packed);
+	// Truncated: refused.
+	BitStream truncated(packed.GetData(), packed.GetNumberOfBytesUsed() / 2, true);
+	BitStream out;
+	EXPECT_FALSE(lanes::DecompressBits(truncated, out));
+	// Garbage: refused or decoded to something bounded, never a crash or an overrun.
+	for (int round = 0; round < 200; ++round)
+	{
+		std::vector<unsigned char> bytes(1 + random() % 64);
+		for (auto &b : bytes)
+			b = static_cast<unsigned char>(random());
+		BitStream garbage(bytes.data(), static_cast<unsigned int>(bytes.size()), true);
+		BitStream result;
+		if (lanes::DecompressBits(garbage, result))
+			EXPECT_LE(result.GetNumberOfBitsUsed(), lanes::MaxRecordBits);
+	}
+}
+
+TEST(EcsEntropy, CompressedMessagesReplicateAndAreSmaller)
+{
+	// Many entities of one shape changing a little each tick: the coder learns their entries.
+	auto run = [](bool compress)
+	{
+		SimulatedNetwork net;
+		RakPeer *serverPeer = net.AddPeer(4, 4);
+		RakPeer *clientPeer = net.AddPeer(1);
+		net.SetReceiveEnabled(serverPeer, false);
+		net.SetReceiveEnabled(clientPeer, false);
+		flecs::world server, client;
+		server.import <Protocol>();
+		client.import <Protocol>();
+		ecs::ServerConfig config;
+		config.compressMessages = compress;
+		server.set(ecs::Server{serverPeer, config});
+		client.set(ecs::Client{clientPeer});
+		std::vector<flecs::entity> entities;
+		for (int i = 0; i < 200; ++i)
+			entities.push_back(server.entity().add<ecs::Replicated>().set(Position{static_cast<float>(i), 0, 0}));
+		EXPECT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(clientPeer, serverPeer));
+		auto frame = [&]
+		{
+			net.Step(10);
+			server.progress();
+			client.progress();
+		};
+		for (int i = 0; i < 100 && !ecs::FindRemote(client, entities.back()); ++i)
+			frame();
+		for (int tick = 1; tick <= 100; ++tick)
+		{
+			for (size_t i = 0; i < entities.size(); ++i)
+				entities[i].set(Position{static_cast<float>(i) + tick * 0.05f, 0, 0});
+			frame();
+		}
+		for (int i = 0; i < 10; ++i)
+			frame();
+		for (size_t i = 0; i < entities.size(); ++i)
+			EXPECT_NEAR(static_cast<float>(i) + 5.0f, flecs::entity(client, ecs::FindRemote(client, entities[i])).get<Position>().x, 0.006);
+		uint64_t bytes = 0;
+		server.each([&](const ecs::ConnectedClient &, const ecs::ReplicationStats &s)
+		            { bytes = s.mutationBytes + s.updateBytes; });
+		const auto *stats = client.try_get<ecs::ReplicationStats>();
+		EXPECT_EQ(0u, stats ? stats->rejected : 1u);
+		return bytes;
+	};
+	const uint64_t plain = run(false), compressed = run(true);
+	EXPECT_LT(compressed, plain);
+}

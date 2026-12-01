@@ -744,6 +744,25 @@ const Encoded &SharedMutationBody(State &state, flecs::entity_t entity, const En
 	return slots.back().second;
 }
 
+// Sends a record, entropy-coded when the server compresses messages and that is smaller.
+// \return the bytes sent.
+uint64_t SendRecord(State &state, const BitStream &record, Reliability reliability, char channel, PeerGuid to)
+{
+	if (state.server->config.compressMessages && record.GetNumberOfBitsUsed() > 16)
+	{
+		BitStream compressed;
+		BeginRecord(compressed, static_cast<Kind>(record.GetData()[1] | CompressedKind));
+		CompressBits(record.GetData() + 2, record.GetNumberOfBitsUsed() - 16, compressed);
+		if (compressed.GetNumberOfBytesUsed() < record.GetNumberOfBytesUsed())
+		{
+			SendBits(state, compressed, reliability, channel, to);
+			return compressed.GetNumberOfBytesUsed();
+		}
+	}
+	SendBits(state, record, reliability, channel, to);
+	return record.GetNumberOfBytesUsed();
+}
+
 void Append(BitStream &out, const Encoded &bits)
 {
 	AppendEncoded(out, bits);
@@ -1006,10 +1025,9 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			if (entry.correction)
 				WriteInserted(update, state, record, record.mask & server.ownerWriterMask);
 		}
-		SendBits(state, update, Reliability::ReliableOrdered, server.config.updateChannel, client.guid);
+		client.stats.updateBytes += SendRecord(state, update, Reliability::ReliableOrdered, server.config.updateChannel, client.guid);
 		client.lastUpdateTick = tick;
 		++client.stats.updateMessages;
-		client.stats.updateBytes += update.GetNumberOfBytesUsed();
 		client.stats.despawns += despawnIds.size();
 		sentSomething = true;
 	}
@@ -1157,14 +1175,13 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		WriteBitsU(message, index, 16);
 		WriteVarBits(message, bodyEntities);
 		AppendStream(message, body);
-		SendBits(state, message, Reliability::Unreliable, 0, client.guid);
+		client.stats.mutationBytes += SendRecord(state, message, Reliability::Unreliable, 0, client.guid);
 		PendingMutation pending;
 		pending.tick = tick;
 		pending.sentAt = GetTimeMS();
 		pending.entities = std::move(bodyList);
 		client.pending[index] = std::move(pending);
 		++client.stats.mutationMessages;
-		client.stats.mutationBytes += message.GetNumberOfBytesUsed();
 		sentSomething = true;
 		body.Reset();
 		bodyEntities = 0;

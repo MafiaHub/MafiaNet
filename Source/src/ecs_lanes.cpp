@@ -1119,3 +1119,178 @@ bool ReadValue(const ValueType &type, void *value, BitStream &in, ReadContext &c
 }
 }
 }
+
+namespace MafiaNet
+{
+namespace ecs
+{
+namespace detail
+{
+// -------------------------------------------------------------------------------------------
+// Entropy coding: an adaptive binary range coder (LZMA's), each bit predicted from the 11 bits
+// before it. Bit-packed replication data repeats short patterns (changed flags, prefix codes,
+// the same shape entry after entry) that this learns within a message.
+// -------------------------------------------------------------------------------------------
+
+namespace
+{
+constexpr unsigned ProbBits = 11;
+constexpr uint32_t ProbOne = 1u << ProbBits;
+constexpr unsigned ProbShift = 5;
+constexpr unsigned ContextBits = 11;
+constexpr uint32_t TopValue = 1u << 24;
+
+class RangeEncoder
+{
+public:
+	explicit RangeEncoder(std::vector<unsigned char> &out)
+	    : bytes(out)
+	{
+	}
+	void Bit(uint16_t &prob, unsigned bit)
+	{
+		const uint32_t bound = (range >> ProbBits) * prob;
+		if (bit == 0)
+		{
+			range = bound;
+			prob = static_cast<uint16_t>(prob + ((ProbOne - prob) >> ProbShift));
+		}
+		else
+		{
+			low += bound;
+			range -= bound;
+			prob = static_cast<uint16_t>(prob - (prob >> ProbShift));
+		}
+		while (range < TopValue)
+		{
+			range <<= 8;
+			ShiftLow();
+		}
+	}
+	void Flush()
+	{
+		for (int i = 0; i < 5; ++i)
+			ShiftLow();
+	}
+
+private:
+	void ShiftLow()
+	{
+		if (static_cast<uint32_t>(low) < 0xFF000000u || (low >> 32) != 0)
+		{
+			unsigned char carry = cache;
+			do
+			{
+				bytes.push_back(static_cast<unsigned char>(carry + static_cast<unsigned char>(low >> 32)));
+				carry = 0xFF;
+			} while (--cacheSize != 0);
+			cache = static_cast<unsigned char>(static_cast<uint32_t>(low) >> 24);
+		}
+		++cacheSize;
+		low = static_cast<uint32_t>(low) << 8;
+	}
+	std::vector<unsigned char> &bytes;
+	uint64_t low = 0;
+	uint32_t range = 0xFFFFFFFFu;
+	unsigned char cache = 0;
+	uint64_t cacheSize = 1;
+};
+
+class RangeDecoder
+{
+public:
+	RangeDecoder(const unsigned char *data, std::size_t size)
+	    : input(data), length(size)
+	{
+		for (int i = 0; i < 5; ++i)
+			code = (code << 8) | Next();
+	}
+	unsigned Bit(uint16_t &prob)
+	{
+		const uint32_t bound = (range >> ProbBits) * prob;
+		unsigned bit;
+		if (code < bound)
+		{
+			range = bound;
+			prob = static_cast<uint16_t>(prob + ((ProbOne - prob) >> ProbShift));
+			bit = 0;
+		}
+		else
+		{
+			code -= bound;
+			range -= bound;
+			prob = static_cast<uint16_t>(prob - (prob >> ProbShift));
+			bit = 1;
+		}
+		while (range < TopValue)
+		{
+			range <<= 8;
+			code = (code << 8) | Next();
+		}
+		return bit;
+	}
+	// Reading well past the end means the input was not ours.
+	bool Overran() const { return position > length + 4; }
+
+private:
+	uint32_t Next()
+	{
+		const uint32_t byte = position < length ? input[position] : 0;
+		++position;
+		return byte;
+	}
+	const unsigned char *input;
+	std::size_t length, position = 0;
+	uint32_t code = 0, range = 0xFFFFFFFFu;
+};
+} // namespace
+
+void CompressBits(const unsigned char *data, BitSize_t bits, BitStream &out)
+{
+	std::vector<uint16_t> probs(std::size_t(1) << ContextBits, static_cast<uint16_t>(ProbOne / 2));
+	std::vector<unsigned char> coded;
+	coded.reserve(BITS_TO_BYTES(bits));
+	RangeEncoder encoder(coded);
+	uint32_t context = 0;
+	const uint32_t mask = (1u << ContextBits) - 1;
+	for (BitSize_t i = 0; i < bits; ++i)
+	{
+		const unsigned bit = (data[i >> 3] >> (7 - (i & 7))) & 1u;
+		encoder.Bit(probs[context], bit);
+		context = ((context << 1) | bit) & mask;
+	}
+	encoder.Flush();
+	WriteVarBits(out, bits);
+	WriteVarBits(out, coded.size());
+	AppendBits(out, coded.data(), static_cast<BitSize_t>(coded.size() * 8));
+}
+
+bool DecompressBits(BitStream &in, BitStream &out)
+{
+	uint64_t bits, size;
+	if (!ReadVarBits(in, bits) || bits > MaxRecordBits || !ReadVarBits(in, size) || size > BITS_TO_BYTES(MaxRecordBits) + 16 || size * 8 > in.GetNumberOfUnreadBits())
+		return false;
+	Encoded coded;
+	if (!ReadEncoded(in, static_cast<BitSize_t>(size * 8), coded))
+		return false;
+	std::vector<uint16_t> probs(std::size_t(1) << ContextBits, static_cast<uint16_t>(ProbOne / 2));
+	std::vector<unsigned char> plain(BITS_TO_BYTES(bits), 0);
+	RangeDecoder decoder(coded.bytes.data(), coded.bytes.size());
+	uint32_t context = 0;
+	const uint32_t mask = (1u << ContextBits) - 1;
+	for (uint64_t i = 0; i < bits; ++i)
+	{
+		const unsigned bit = decoder.Bit(probs[context]);
+		if (bit)
+			plain[i >> 3] = static_cast<unsigned char>(plain[i >> 3] | (0x80u >> (i & 7)));
+		context = ((context << 1) | bit) & mask;
+		if (decoder.Overran())
+			return false;
+	}
+	out.Reset();
+	AppendBits(out, plain.data(), static_cast<BitSize_t>(bits));
+	return true;
+}
+}
+}
+}

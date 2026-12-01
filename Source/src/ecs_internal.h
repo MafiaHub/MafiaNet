@@ -145,6 +145,12 @@ inline void AppendEncoded(BitStream &out, const Encoded &bits)
 }
 // Reads \a bits bits at the read offset into \a out.
 bool ReadEncoded(BitStream &in, BitSize_t bits, Encoded &out);
+// Entropy coding of a record's payload (ServerConfig::compressMessages): the bit count, the
+// coded size, the range-coded bytes. Decompressing refuses malformed input.
+void CompressBits(const unsigned char *data, BitSize_t bits, BitStream &out);
+bool DecompressBits(BitStream &in, BitStream &out);
+// A record kind with this bit set carries a compressed payload.
+constexpr uint8_t CompressedKind = 0x80;
 void WriteBitsU(BitStream &out, uint64_t value, unsigned bits);
 bool ReadBitsU(BitStream &in, uint64_t &value, unsigned bits);
 // Unsigned values, small ones short: 4, 8, 16, 32 or 64 bits after a unary prefix.

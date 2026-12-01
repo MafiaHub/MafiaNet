@@ -106,6 +106,10 @@ struct ServerConfig
 	/// client, which interpolates between updates. Empty: every tick. Changes keep accumulating and
 	/// the latest value goes when the entity is due, staggered by network id.
 	std::vector<RateBand> rateBands;
+	/// Entropy-code update and mutation messages (an adaptive range coder over their bits), sent
+	/// that way only when smaller. Saves bytes at a CPU cost per client and per message: measure
+	/// before turning it on for many clients.
+	bool compressMessages = false;
 };
 
 struct ClientConfig

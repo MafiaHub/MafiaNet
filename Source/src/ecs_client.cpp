@@ -1157,8 +1157,20 @@ void ClientHandlePacket(flecs::world &world, State &state, const Packet &packet)
 		BitStream in(packet.data, packet.length, false);
 		in.IgnoreBytes(1);
 		uint8_t kind;
-		if (in.Read(kind))
-			HandleRecord(world, state, packet, in, static_cast<Kind>(kind));
+		if (!in.Read(kind))
+			return;
+		if (kind & CompressedKind)
+		{
+			BitStream plain;
+			if (!DecompressBits(in, plain))
+			{
+				++client.stats.rejected;
+				return;
+			}
+			HandleRecord(world, state, packet, plain, static_cast<Kind>(kind & ~CompressedKind));
+			return;
+		}
+		HandleRecord(world, state, packet, in, static_cast<Kind>(kind));
 		return;
 	}
 	default:
