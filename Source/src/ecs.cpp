@@ -47,8 +47,7 @@ bool ReadVarUInt(BitStream &in, uint64_t &value)
 void WriteFramed(BitStream &out, BitStream &payload)
 {
 	WriteVarUInt(out, payload.GetNumberOfBitsUsed());
-	payload.ResetReadPointer();
-	out.Write(payload, payload.GetNumberOfBitsUsed());
+	AppendStream(out, payload);
 }
 
 bool ReadFramed(BitStream &in, BitStream &payload)
@@ -175,6 +174,15 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 			}
 			rule.interpolate = *interpolate;
 		}
+		if (traits.has<Extrapolate>())
+		{
+			if (rule.value.empty)
+			{
+				error = rule.value.name + ": Extrapolate needs a component with a value";
+				return false;
+			}
+			rule.extrapolate = true;
+		}
 		if (const auto *validate = traits.try_get<Validate>())
 		{
 			if (rule.options.writer != Writer::Owner || !validate->accept)
@@ -218,7 +226,7 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 	state.messageByComponent.clear();
 	state.inputByComponent.clear();
 	uint64_t h = 1469598103934665603ull;
-	const char tag[] = "mafianet.ecs.3";
+	const char tag[] = "mafianet.ecs.4";
 	h = Fnv1a(h, tag, sizeof(tag));
 	for (uint32_t i = 0; i < state.rules.size(); ++i)
 	{
@@ -228,6 +236,7 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 		h = HashByte(h, static_cast<uint8_t>(rule.options.audience));
 		h = HashByte(h, static_cast<uint8_t>(rule.options.writer));
 		h = HashByte(h, rule.options.once ? 1 : 0);
+		h = HashByte(h, rule.extrapolate ? 1 : 0);
 	}
 	h = HashByte(h, 0xfe);
 	for (uint32_t i = 0; i < state.messages.size(); ++i)
@@ -302,7 +311,7 @@ bool QueueServerMessage(flecs::world &world, flecs::entity_t type, const void *m
 	BeginRecord(body, Kind::Message);
 	WriteVarUInt(body, found->second);
 	const WriteContext context{world.c_ptr(), server.tick};
-	messageType.value.write(message, body, context);
+	WriteValue(messageType.value, message, body, context);
 	for (auto &[guid, client] : server.clients)
 	{
 		if (!client.authorized)
@@ -337,7 +346,7 @@ bool QueueClientMessage(flecs::world &world, flecs::entity_t type, const void *m
 	BeginRecord(outgoing->bits, Kind::Message);
 	WriteVarUInt(outgoing->bits, found->second);
 	const WriteContext context{world.c_ptr(), state->client->lastUpdateTick};
-	messageType.value.write(message, outgoing->bits, context);
+	WriteValue(messageType.value, message, outgoing->bits, context);
 	state->client->outgoing.push_back(std::move(outgoing));
 	return true;
 }
@@ -469,31 +478,103 @@ void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
 // Public API
 // -------------------------------------------------------------------------------------------
 
-flecs::entity_t ReadContext::MapEntity(uint64_t serverEntity)
+flecs::entity_t ReadContext::MapEntity(uint64_t networkId)
 {
+	if (networkId == 0 || networkId > 0xffffffffull || !world)
+		return 0;
 	if (!client)
 	{
-		// Server side: the id is ours; refuse ids that are not live entities.
-		return world && ecs_is_alive(world, serverEntity) ? static_cast<flecs::entity_t>(serverEntity) : 0;
+		// Server side: the id must name one of our live replicated entities.
+		if (!server)
+			return 0;
+		auto found = server->entityByNetId.find(static_cast<uint32_t>(networkId));
+		return found != server->entityByNetId.end() && ecs_is_alive(world, found->second) ? found->second : 0;
 	}
-	auto &remote = client->remote[serverEntity];
+	auto &remote = client->remote[networkId];
 	if (!remote.local || !ecs_is_alive(world, remote.local))
 	{
 		remote.local = ecs_new(world);
-		client->serverOf[remote.local] = serverEntity;
+		client->serverOf[remote.local] = networkId;
 	}
 	return remote.local;
 }
 
 void WriteEntity(BitStream &out, flecs::entity_t entity, const WriteContext &context)
 {
-	if (context.world && entity && ecs_is_alive(context.world, entity))
-		if (const auto *remote = flecs::entity(context.world, entity).try_get<Remote>())
+	detail::WriteVarUInt(out, detail::WireEntity(context.world, entity));
+}
+
+namespace detail
+{
+uint64_t WireEntity(flecs::world_t *world, flecs::entity_t entity)
+{
+	if (!world || !entity || !ecs_is_alive(world, entity))
+		return 0;
+	flecs::world wrapper(world);
+	if (auto state = FindState(wrapper))
+	{
+		if (state->role == Role::Server)
 		{
-			detail::WriteVarUInt(out, remote->serverEntity);
-			return;
+			auto &side = *state->server;
+			auto found = side.entities.find(entity);
+			if (found != side.entities.end())
+				return found->second.netId;
+			// Not replicated (yet): an id is reserved for it.
+			auto reserved = side.reservedNetIds.find(entity);
+			if (reserved != side.reservedNetIds.end())
+				return reserved->second;
+			const uint32_t id = AllocateNetId(side);
+			side.reservedNetIds[entity] = id;
+			return id;
 		}
-	detail::WriteVarUInt(out, entity);
+		if (state->role == Role::Client)
+		{
+			auto found = state->client->serverOf.find(entity);
+			return found == state->client->serverOf.end() ? 0 : found->second;
+		}
+	}
+	return 0;
+}
+
+void WriteRuleSet(BitStream &out, uint64_t mask, uint32_t ruleCount)
+{
+	const unsigned width = BitsFor(ruleCount > 0 ? ruleCount - 1 : 0);
+	const uint64_t count = PopCount(mask);
+	const uint64_t listBits = BitsFor(ruleCount) + count * width;
+	if (ruleCount <= listBits)
+	{
+		out.Write0();
+		WriteBitsU(out, mask, ruleCount);
+		return;
+	}
+	out.Write1();
+	WriteBitsU(out, count, BitsFor(ruleCount));
+	for (uint32_t i = 0; i < ruleCount; ++i)
+		if (mask & (uint64_t(1) << i))
+			WriteBitsU(out, i, width);
+}
+
+bool ReadRuleSet(BitStream &in, uint64_t &mask, uint32_t ruleCount)
+{
+	mask = 0;
+	bool list;
+	if (!in.Read(list))
+		return false;
+	if (!list)
+		return ReadBitsU(in, mask, ruleCount);
+	const unsigned width = BitsFor(ruleCount > 0 ? ruleCount - 1 : 0);
+	uint64_t count;
+	if (!ReadBitsU(in, count, BitsFor(ruleCount)) || count > ruleCount)
+		return false;
+	for (uint64_t i = 0; i < count; ++i)
+	{
+		uint64_t index;
+		if (!ReadBitsU(in, index, width) || index >= ruleCount)
+			return false;
+		mask |= uint64_t(1) << index;
+	}
+	return true;
+}
 }
 
 Replication::Replication(flecs::world &world)
@@ -512,6 +593,9 @@ Replication::Replication(flecs::world &world)
 	world.component<Input>("Input");
 	world.component<Message>("Message");
 	world.component<Codec>("Codec");
+	world.component<Quantize>("Quantize");
+	world.component<SmallestThree>("SmallestThree");
+	world.component<Extrapolate>("Extrapolate");
 
 	// Roles and singletons. Server and Client are not flecs::Singleton: a client's messages are
 	// emitted on the Client singleton's entity.
@@ -528,6 +612,7 @@ Replication::Replication(flecs::world &world)
 	// Entities and connections.
 	world.component<Replicated>("Replicated");
 	world.component<Remote>("Remote");
+	world.component<NetworkId>("NetworkId");
 	world.component<ConnectedClient>("ConnectedClient");
 	world.component<AuthorizedClient>("AuthorizedClient");
 	world.component<VisibleTo>("VisibleTo").add(flecs::DontFragment).add(flecs::OnDeleteTarget, flecs::Remove);
@@ -633,13 +718,21 @@ uint64_t ProtocolHash(flecs::world &world)
 	return detail::BuildProtocol(world, scratch, error) ? scratch.hash : 0;
 }
 
-flecs::entity_t FindRemote(flecs::world &world, uint64_t serverEntity)
+flecs::entity_t FindRemote(flecs::world &world, NetworkId id)
 {
 	auto state = detail::FindState(world);
-	if (!state || state->role != detail::Role::Client)
+	if (!state || state->role != detail::Role::Client || id.value == 0)
 		return 0;
-	auto found = state->client->remote.find(serverEntity);
+	auto found = state->client->remote.find(id.value);
 	return found == state->client->remote.end() ? 0 : found->second.local;
+}
+
+flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity)
+{
+	if (!serverEntity.is_valid() || !serverEntity.is_alive())
+		return 0;
+	const auto *id = serverEntity.try_get<NetworkId>();
+	return id ? FindRemote(world, *id) : 0;
 }
 
 InterestGrid *GetInterestGrid(flecs::world &world)

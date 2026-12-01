@@ -23,6 +23,7 @@ set(MAFIANET_SOURCES
     src/ecs_client.cpp
     src/ecs_server.cpp
     src/ecs_values.cpp
+    src/ecs_lanes.cpp
     src/file_list.cpp
     src/file_list_transfer.cpp
     src/file_operations.cpp

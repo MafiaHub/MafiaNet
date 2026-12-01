@@ -189,7 +189,7 @@ TEST_F(EcsReplication, SpawnCarriesEveryReplicatedComponent)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(client, entity).is_valid() && Mirror(client, entity).has<Position>(); }));
 	flecs::entity mirror = Mirror(client, entity);
-	EXPECT_EQ(entity.id(), mirror.get<ecs::Remote>().serverEntity);
+	EXPECT_EQ(entity.get<ecs::NetworkId>().value, mirror.get<ecs::Remote>().networkId);
 	EXPECT_FLOAT_EQ(1.f, mirror.get<Position>().x);
 	EXPECT_FLOAT_EQ(2.f, mirror.get<Position>().y);
 	EXPECT_EQ(100, mirror.get<Health>().value);
@@ -450,8 +450,8 @@ TEST(EcsReplicationPolicy, WhitelistShowsOnlyRevealedEntities)
 	shown.add<ecs::VisibleTo>(clientEntity);
 	for (int i = 0; i < 100; ++i)
 		frame();
-	EXPECT_NE(0u, ecs::FindRemote(client, shown.id()));
-	EXPECT_EQ(0u, ecs::FindRemote(client, other.id()));
+	EXPECT_NE(0u, ecs::FindRemote(client, shown));
+	EXPECT_EQ(0u, ecs::FindRemote(client, other));
 }
 
 TEST_F(EcsReplication, EntityReferencesAreMappedToClientEntities)
@@ -581,7 +581,7 @@ TEST_F(EcsReplication, RemovingTheRoleStopsReplication)
 	client.remove<ecs::Client>();
 	Frame();
 	EXPECT_FALSE(client.is_alive(mirror));
-	EXPECT_EQ(0u, ecs::FindRemote(client, entity.id()));
+	EXPECT_EQ(0u, ecs::FindRemote(client, entity));
 
 	server.remove<ecs::Server>();
 	Frame();

@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 using namespace MafiaNet;
@@ -54,6 +55,47 @@ struct QTransform : Transform
 struct QVelocity : Velocity
 {
 };
+
+// The same described with the library's quantization traits (Flecs ranges + ecs::Quantize at
+// 1 cm, the rotation as smallest-three in 10 bits), and once more with ecs::Extrapolate.
+struct Rotation
+{
+	float qx = 0, qy = 0, qz = 0, qw = 1;
+};
+
+struct LTransform
+{
+	float x = 0, y = 0, z = 0;
+	Rotation rot;
+};
+
+struct LVelocity
+{
+	float x = 0, y = 0, z = 0;
+};
+
+struct XTransform : LTransform
+{
+};
+
+struct XVelocity : LVelocity
+{
+};
+
+template <class T>
+void SetYaw(T &t, float yaw)
+{
+	if constexpr (std::is_base_of_v<LTransform, T>)
+	{
+		t.rot.qz = std::sin(yaw / 2);
+		t.rot.qw = std::cos(yaw / 2);
+	}
+	else
+	{
+		t.qz = std::sin(yaw / 2);
+		t.qw = std::cos(yaw / 2);
+	}
+}
 
 struct Model
 {
@@ -149,6 +191,34 @@ struct Protocol
 		world.component<QTransform>().set(ecs::Replicate{}).set(ecs::Codec::Of<QTransform>(&WriteQTransform, &ReadQTransform, "qtransform", 1));
 		world.component<QVelocity>().set(ecs::Replicate{}).set(ecs::Codec::Of<QVelocity>(&WriteQVelocity, &ReadQVelocity, "qvelocity", 1));
 		world.component<Model>().member<uint32_t>("id").add<ecs::Replicate>();
+		world.component<Rotation>().member<float>("qx").member<float>("qy").member<float>("qz").member<float>("qw").set(ecs::SmallestThree{10});
+		auto transform = [](auto component)
+		{
+			return component.template member<float>("x")
+			    .range(-8192, 8192)
+			    .template member<float>("y")
+			    .range(-8192, 8192)
+			    .template member<float>("z")
+			    .range(-512, 1536)
+			    .template member<Rotation>("rot")
+			    .set(ecs::Quantize{0.01})
+			    .template add<ecs::Replicate>();
+		};
+		auto velocity = [](auto component)
+		{
+			return component.template member<float>("x")
+			    .range(-64, 64)
+			    .template member<float>("y")
+			    .range(-64, 64)
+			    .template member<float>("z")
+			    .range(-64, 64)
+			    .set(ecs::Quantize{0.01})
+			    .template add<ecs::Replicate>();
+		};
+		transform(world.component<LTransform>());
+		velocity(world.component<LVelocity>());
+		transform(world.component<XTransform>()).template add<ecs::Extrapolate>();
+		velocity(world.component<XVelocity>()).template add<ecs::Extrapolate>();
 	}
 };
 }
@@ -492,15 +562,16 @@ template <class TransformT, class VelocityT>
 void MeasureGameServer(benchmark::State &state)
 {
 	const int players = static_cast<int>(state.range(0));
-	Rig rig;
+	ecs::ServerConfig config;
+	config.deltaHistoryTicks = static_cast<uint32_t>(state.range(2));
+	Rig rig(config);
 	auto transform = [](float x, float y, float yaw)
 	{
 		TransformT t;
 		t.x = x;
 		t.y = y;
 		t.z = 10;
-		t.qz = std::sin(yaw / 2);
-		t.qw = std::cos(yaw / 2);
+		ecs_bench::SetYaw(t, yaw);
 		return t;
 	};
 	auto velocity = [](float x, float y)
@@ -598,12 +669,36 @@ void MeasureGameServer(benchmark::State &state)
 	}
 }
 
+// encoding: 0 plain floats (reflection), 1 a hand-written quantizing codec, 2 the quantization
+// traits, 3 the traits with ecs::Extrapolate. delta: ServerConfig::deltaHistoryTicks (0: every
+// mutation against defaults, no acknowledged baselines).
 void Ecs_GameServer(benchmark::State &state)
 {
-	if (state.range(1) == 0)
+	switch (state.range(1))
+	{
+	case 0:
 		MeasureGameServer<ecs_bench::Transform, ecs_bench::Velocity>(state);
-	else
+		break;
+	case 1:
 		MeasureGameServer<ecs_bench::QTransform, ecs_bench::QVelocity>(state);
+		break;
+	case 2:
+		MeasureGameServer<ecs_bench::LTransform, ecs_bench::LVelocity>(state);
+		break;
+	default:
+		MeasureGameServer<ecs_bench::XTransform, ecs_bench::XVelocity>(state);
+		break;
+	}
 }
-BENCHMARK(Ecs_GameServer)->ArgsProduct({{300}, {0, 1}})->ArgNames({"players", "quantized"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(200);
+BENCHMARK(Ecs_GameServer)
+    ->Args({300, 0, 0})
+    ->Args({300, 1, 0})
+    ->Args({300, 2, 0})
+    ->Args({300, 0, 32})
+    ->Args({300, 2, 32})
+    ->Args({300, 3, 32})
+    ->ArgNames({"players", "encoding", "delta"})
+    ->UseManualTime()
+    ->Unit(benchmark::kMillisecond)
+    ->Iterations(200);
 }

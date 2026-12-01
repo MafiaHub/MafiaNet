@@ -116,7 +116,7 @@ protected:
 
 	static flecs::entity Mirror(flecs::world &client, flecs::entity serverEntity)
 	{
-		return flecs::entity(client, ecs::FindRemote(client, serverEntity.id()));
+		return flecs::entity(client, ecs::FindRemote(client, serverEntity));
 	}
 
 	// The mirror exists and was spawned (not only a placeholder).

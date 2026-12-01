@@ -45,6 +45,25 @@ Scratch::~Scratch()
 		info->hooks.dtor(pointer, 1, info);
 }
 
+TypedScratch::TypedScratch(const ecs_type_info_t *typeInfo)
+    : info(typeInfo)
+{
+	if (!info || info->size <= 0)
+		return;
+	storage.resize((static_cast<std::size_t>(info->size) + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
+	pointer = storage.data();
+	if (info->hooks.ctor)
+		info->hooks.ctor(pointer, 1, info);
+	else
+		std::memset(pointer, 0, static_cast<std::size_t>(info->size));
+}
+
+TypedScratch::~TypedScratch()
+{
+	if (pointer && info->hooks.dtor)
+		info->hooks.dtor(pointer, 1, info);
+}
+
 namespace
 {
 // -------------------------------------------------------------------------------------------
@@ -754,9 +773,35 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 // Type-erased components
 // -------------------------------------------------------------------------------------------
 
+bool EncodeReflected(flecs::world_t *world, flecs::entity_t type, const void *value, BitStream &out, const WriteContext &context)
+{
+	return Encode(world, type, value, out, context, 0);
+}
+
+bool DecodeReflected(flecs::world_t *world, flecs::entity_t type, void *value, BitStream &in, ReadContext &context)
+{
+	return Decode(world, type, value, in, context, 0);
+}
+
+bool ReflectedLayout(flecs::world_t *world, flecs::entity_t type, uint64_t &hash, std::string &error, bool underOpaque)
+{
+	return Layout(world, type, hash, error, 0, underOpaque);
+}
+
+uint64_t MixHash(uint64_t hash, uint64_t value)
+{
+	return Mix(hash, value);
+}
+
+uint64_t MixHash(uint64_t hash, const char *text)
+{
+	return Mix(hash, text);
+}
+
 bool ResolveValueType(flecs::world_t *world, flecs::entity_t type, ValueType &out, std::string &error)
 {
 	out.id = type;
+	out.world = world;
 	out.name = NameOf(world, type);
 	out.info = ecs_get_type_info(world, type);
 	out.empty = !out.info || out.info->size <= 0;
@@ -767,33 +812,23 @@ bool ResolveValueType(flecs::world_t *world, flecs::entity_t type, ValueType &ou
 			error = out.name + ": an ecs::Codec needs a component with a value and both functions";
 			return false;
 		}
-		out.write = codec->write;
-		out.read = codec->read;
+		out.codecWrite = codec->write;
+		out.codecRead = codec->read;
 		out.codecId = codec->id;
 		out.codecVersion = codec->version;
-		out.layout = 0;
-		return true;
 	}
-	if (out.empty)
+	else if (out.empty)
 	{
 		out.codecId = "empty";
 		out.codecVersion = 1;
-		out.write = [](const void *, BitStream &, const WriteContext &) {};
-		out.read = [](void *, BitStream &, ReadContext &)
-		{ return true; };
 		return true;
 	}
-	uint64_t layout = 1469598103934665603ull;
-	if (!Layout(world, type, layout, error, 0, false))
-		return false;
-	out.codecId = "reflect";
-	out.codecVersion = 1;
-	out.layout = layout;
-	out.write = [world, type](const void *value, BitStream &bits, const WriteContext &context)
-	{ Encode(world, type, value, bits, context, 0); };
-	out.read = [world, type](void *value, BitStream &bits, ReadContext &context)
-	{ return Decode(world, type, value, bits, context, 0); };
-	return true;
+	else
+	{
+		out.codecId = "lanes";
+		out.codecVersion = 1;
+	}
+	return BuildLanes(world, out, error);
 }
 
 void EncodeComponent(flecs::world_t *world, flecs::entity_t entity, const ValueType &type, BitStream &out, const WriteContext &context)
@@ -801,7 +836,7 @@ void EncodeComponent(flecs::world_t *world, flecs::entity_t entity, const ValueT
 	if (type.empty)
 		return;
 	if (const void *value = ecs_get_id(world, entity, type.id))
-		type.write(value, out, context);
+		WriteValue(type, value, out, context);
 }
 
 Encoded EncodeComponent(flecs::world_t *world, flecs::entity_t entity, const ValueType &type, const WriteContext &context)
@@ -827,7 +862,7 @@ bool ApplyComponent(flecs::world_t *world, flecs::entity_t entity, const ValueTy
 		return true;
 	}
 	Scratch value(type);
-	if (!type.read(value.Get(), in, context))
+	if (!ReadValue(type, value.Get(), in, context))
 		return false;
 	SetComponent(world, entity, type, value.Get());
 	return true;

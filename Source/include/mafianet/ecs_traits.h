@@ -68,6 +68,43 @@ struct Replicate
 	bool once = false;
 };
 
+/// Trait, on a component entity or a member entity: floats travel as integers of \a precision
+/// (a value is rounded to the nearest multiple). With bounds (this trait's min < max, else the
+/// member's Flecs `.range(min, max)`), a float takes ceil(log2((max - min) / precision + 1)) bits and
+/// is clamped to the bounds; without bounds it travels as a signed integer of \a precision. On a
+/// component entity it applies to the float members the component declares; a member entity's
+/// trait overrides it. Integers with a Flecs range travel in the bits that range needs (clamped).
+///
+/// \code
+/// world.component<Position>()
+///     .member<float>("x").range(-4096, 4096)
+///     .member<float>("y").range(-4096, 4096)
+///     .member<float>("z").range(-64, 1024)
+///     .set(ecs::Quantize{0.01f})             // centimetres: x and y 20 bits, z 17
+///     .add<ecs::Replicate>();
+/// \endcode
+struct Quantize
+{
+	double precision = 0.01;
+	double min = 0, max = 0;
+};
+
+/// Trait, on a struct type of four float members (a quaternion x, y, z, w): it travels as the
+/// index of its largest component and the other three in \a bits each ("smallest three"). The
+/// quaternion should be normalized.
+struct SmallestThree
+{
+	uint8_t bits = 10;
+};
+
+/// Trait, on a replicated component entity: mutations are encoded against a linear extrapolation
+/// of the client's last two acknowledged values instead of the last one, so steady motion costs a
+/// few bits (Unity Netcode's predictive delta compression). Worth it for values that change
+/// steadily every tick (positions in motion, timers); for others it can cost more.
+struct Extrapolate
+{
+};
+
 /// Trait, on a replicated server-written component entity: Predicted entities keep their locally
 /// simulated value, and a confirmed value that differs from the prediction for its tick rolls
 /// back and replays SimulatePhase.

@@ -19,8 +19,25 @@ namespace bandwidth_test
 struct Sample
 {
 	uint32_t value = 0;
-	uint32_t padding[7] = {}; // 32 bytes on the wire
+	uint32_t padding[7] = {};
 };
+
+// A sample whose every field changes unpredictably, so delta encoding cannot shrink it: about 36
+// bytes on the wire, whatever the encoding does with steady values.
+Sample Noisy(uint32_t frame, uint32_t index)
+{
+	Sample sample;
+	sample.value = frame;
+	uint32_t x = frame * 2654435761u ^ index * 40503u;
+	for (uint32_t &p : sample.padding)
+	{
+		x ^= x << 13;
+		x ^= x >> 17;
+		x ^= x << 5;
+		p = x;
+	}
+	return sample;
+}
 
 struct Protocol
 {
@@ -84,8 +101,8 @@ TEST_F(EcsBandwidth, BudgetDefersButEveryEntityKeepsUpdating)
 	auto &updates = CountUpdates(client);
 	for (uint32_t frame = 1; frame <= 120; ++frame)
 	{
-		for (auto &e : crowd)
-			e.set(Sample{frame});
+		for (size_t i = 0; i < crowd.size(); ++i)
+			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
 		Frame();
 	}
 	EXPECT_GT(ServerStats(0).deferredMutations, 0u);
@@ -111,8 +128,8 @@ TEST_F(EcsBandwidth, HigherPriorityIsSentMoreOften)
 	auto &updates = CountUpdates(client);
 	for (uint32_t frame = 1; frame <= 120; ++frame)
 	{
-		for (auto &e : crowd)
-			e.set(Sample{frame});
+		for (size_t i = 0; i < crowd.size(); ++i)
+			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
 		Frame();
 	}
 	int important = 0, ordinary = 0;
@@ -129,8 +146,8 @@ TEST_F(EcsBandwidth, ConvergesOnceChangesStop)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(client, crowd.back()); }));
 	for (uint32_t frame = 1; frame <= 30; ++frame)
-		for (auto &e : crowd)
-			e.set(Sample{frame});
+		for (size_t i = 0; i < crowd.size(); ++i)
+			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
 	ASSERT_TRUE(RunUntil([&]
 	                     {
 		for (auto &e : crowd)

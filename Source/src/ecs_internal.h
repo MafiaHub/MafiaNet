@@ -76,6 +76,14 @@ void BeginRecord(BitStream &out, Kind kind);
 // Values (ecs_values.cpp)
 // -------------------------------------------------------------------------------------------
 
+// The network id an entity reference travels as: a server entity's NetworkId, a client entity's
+// Remote id; 0 for none (or an entity the other peer cannot name).
+uint64_t WireEntity(flecs::world_t *world, flecs::entity_t entity);
+// Rule sets (which components an entry carries): a bitmask, or a count and indices, whichever is
+// smaller for \a ruleCount rules.
+void WriteRuleSet(BitStream &out, uint64_t mask, uint32_t ruleCount);
+bool ReadRuleSet(BitStream &in, uint64_t &mask, uint32_t ruleCount);
+
 // An encoded value, kept to compare, replay or resend it.
 struct Encoded
 {
@@ -116,6 +124,124 @@ const T *SampleAtOrBefore(const std::deque<std::pair<uint32_t, T>> &samples, uin
 	return nullptr;
 }
 
+// -------------------------------------------------------------------------------------------
+// Bit codes (ecs_lanes.cpp)
+// -------------------------------------------------------------------------------------------
+
+// Bit copies at any offset, a byte at a time (BitStream's stream-to-stream copy goes a bit at a
+// time when either side is unaligned).
+inline void AppendBits(BitStream &out, const unsigned char *data, BitSize_t bits)
+{
+	if (bits)
+		out.WriteBits(data, bits, false);
+}
+inline void AppendStream(BitStream &out, const BitStream &in)
+{
+	AppendBits(out, in.GetData(), in.GetNumberOfBitsUsed());
+}
+inline void AppendEncoded(BitStream &out, const Encoded &bits)
+{
+	AppendBits(out, bits.bytes.data(), bits.bits);
+}
+// Reads \a bits bits at the read offset into \a out.
+bool ReadEncoded(BitStream &in, BitSize_t bits, Encoded &out);
+void WriteBitsU(BitStream &out, uint64_t value, unsigned bits);
+bool ReadBitsU(BitStream &in, uint64_t &value, unsigned bits);
+// Unsigned values, small ones short: 4, 8, 16, 32 or 64 bits after a unary prefix.
+void WriteVarBits(BitStream &out, uint64_t value);
+bool ReadVarBits(BitStream &in, uint64_t &value);
+// Gaps between sorted ids (Gaffer's relative index encoding): 3, 6, 10 or 32 bits.
+void WriteGap(BitStream &out, uint64_t gap);
+bool ReadGap(BitStream &in, uint64_t &gap);
+unsigned BitsFor(uint64_t maxValue);
+inline uint64_t ZigZag(int64_t v)
+{
+	return (static_cast<uint64_t>(v) << 1) ^ static_cast<uint64_t>(v >> 63);
+}
+inline int64_t UnZigZag(uint64_t v)
+{
+	return static_cast<int64_t>(v >> 1) ^ -static_cast<int64_t>(v & 1);
+}
+
+// -------------------------------------------------------------------------------------------
+// Lanes: a value as a list of integers, the unit of quantization and delta encoding
+// -------------------------------------------------------------------------------------------
+
+enum class LaneKind : uint8_t
+{
+	Fixed,   // an unsigned integer of `bits` bits
+	Signed,  // a signed integer (zigzag var-bits)
+	Float32, // raw IEEE bits
+	Float64,
+	Entity, // a network id
+	Blob    // an encoded subtree (strings, collections, opaque types, hand-written codecs)
+};
+
+enum class LaneSource : uint8_t
+{
+	Bool,
+	U8,
+	I8,
+	U16,
+	I16,
+	U32,
+	I32,
+	U64,
+	I64,
+	UPtr,
+	IPtr,
+	F32,
+	F64,
+	RangedInt, // an integer member with a Flecs range: value - min in `bits`
+	QuantF32,  // a bounded quantized float: (value - min) / precision in `bits`
+	QuantF64,
+	ScaledF32, // an unbounded quantized float: value / precision, signed
+	ScaledF64,
+	QuatIndex, // smallest-three: the index of the largest component (first of four lanes)
+	QuatPart,  // smallest-three: one of the three others
+	EntityRef,
+	BlobReflect, // the subtree at `offset` of reflected type `type`
+	BlobCodec    // the whole value through its Codec trait
+};
+
+struct Lane
+{
+	LaneKind kind = LaneKind::Fixed;
+	LaneSource source = LaneSource::U32;
+	uint8_t bits = 0;
+	ecs_primitive_kind_t primitive = static_cast<ecs_primitive_kind_t>(0); // RangedInt's storage
+	uint32_t offset = 0;
+	double min = 0, precision = 1;
+	uint64_t max = 0;         // largest quantized value (Fixed lanes)
+	flecs::entity_t type = 0; // BlobReflect's type
+};
+
+struct Lanes
+{
+	std::vector<uint64_t> v;    // one per lane (a Blob lane: its index in blobs)
+	std::vector<Encoded> blobs; // the encoded subtrees, in lane order
+	bool operator==(const Lanes &other) const { return v == other.v && blobs == other.blobs; }
+};
+
+struct ValueType;
+// Builds the lanes of a type from its reflection and traits; hashes them into \a layout.
+bool BuildLanes(flecs::world_t *world, ValueType &type, std::string &error);
+void QuantizeValue(const ValueType &type, const void *value, Lanes &out, const WriteContext &context);
+// \return false when a blob does not decode.
+bool DequantizeValue(const ValueType &type, const Lanes &lanes, void *value, ReadContext &context);
+// Every lane in full.
+void WriteAbsolute(const ValueType &type, const Lanes &lanes, BitStream &out);
+bool ReadAbsolute(const ValueType &type, BitStream &in, Lanes &out, ReadContext &context);
+// Each lane against \a base: a changed bit, then a short delta (or the value).
+void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, BitStream &out);
+// \a base null: parsed only (the values are meaningless; nothing is validated but the shape).
+bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &out, ReadContext &context);
+// \a base extrapolated linearly from \a older (at tick \a olderTick) through \a newer (at
+// \a newerTick) to \a tick; integer lanes only, others keep \a newer.
+Lanes Extrapolated(const ValueType &type, const Lanes &older, uint32_t olderTick, const Lanes &newer, uint32_t newerTick, uint32_t tick);
+Encoded EncodeLanes(const ValueType &type, const Lanes &lanes);
+bool DecodeLanes(const ValueType &type, const Encoded &encoded, Lanes &out, ReadContext &context);
+
 // A type the protocol carries (a replicated component, an input or a message), with its codec.
 struct ValueType
 {
@@ -123,12 +249,21 @@ struct ValueType
 	flecs::entity_t id = 0;
 	const ecs_type_info_t *info = nullptr;
 	bool empty = false; // a tag: no value
-	std::function<void(const void *, BitStream &, const WriteContext &)> write;
-	std::function<bool(void *, BitStream &, ReadContext &)> read;
 	std::string codecId;
 	uint16_t codecVersion = 0;
-	uint64_t layout = 0; // hash of the reflected layout (0 for a hand-written codec)
+	uint64_t layout = 0; // hash of the lanes and the reflected layout
+	flecs::world_t *world = nullptr;
+	std::vector<Lane> lanes;
+	Lanes defaults; // a default-constructed value's lanes: the baseline of spawns
+	// The Codec trait's functions (BlobCodec).
+	std::function<void(const void *, BitStream &, const WriteContext &)> codecWrite;
+	std::function<bool(void *, BitStream &, ReadContext &)> codecRead;
 };
+
+// The value in full (quantized): Quantize + WriteAbsolute; ReadAbsolute + Dequantize (false on
+// malformed input). Nothing for a tag.
+void WriteValue(const ValueType &type, const void *value, BitStream &out, const WriteContext &context);
+bool ReadValue(const ValueType &type, void *value, BitStream &in, ReadContext &context);
 
 // A default-constructed value of a type, destroyed with it.
 class Scratch
@@ -145,6 +280,30 @@ private:
 	std::vector<std::max_align_t> storage;
 	void *pointer = nullptr;
 };
+
+// A default-constructed value of any type with type info (size 0: no storage).
+class TypedScratch
+{
+public:
+	TypedScratch(const ecs_type_info_t *info);
+	~TypedScratch();
+	TypedScratch(const TypedScratch &) = delete;
+	TypedScratch &operator=(const TypedScratch &) = delete;
+	void *Get() { return pointer; }
+
+private:
+	const ecs_type_info_t *info;
+	std::vector<std::max_align_t> storage;
+	void *pointer = nullptr;
+};
+
+// The reflection codec of a subtree (strings, collections, opaque types): self-delimiting.
+bool EncodeReflected(flecs::world_t *world, flecs::entity_t type, const void *value, BitStream &out, const WriteContext &context);
+bool DecodeReflected(flecs::world_t *world, flecs::entity_t type, void *value, BitStream &in, ReadContext &context);
+// Validates that a reflected subtree can be carried, hashing its layout.
+bool ReflectedLayout(flecs::world_t *world, flecs::entity_t type, uint64_t &hash, std::string &error, bool underOpaque);
+uint64_t MixHash(uint64_t hash, uint64_t value);
+uint64_t MixHash(uint64_t hash, const char *text);
 
 // Resolves the codec of \a type: its Codec trait, else nothing for a tag, else its reflection.
 bool ResolveValueType(flecs::world_t *world, flecs::entity_t type, ValueType &out, std::string &error);
@@ -165,6 +324,7 @@ struct Rule
 	ValueType value;
 	Replicate options;
 	bool predicted = false;
+	bool extrapolate = false; // ecs::Extrapolate
 	Interpolate interpolate;
 	Validate validate;
 };
@@ -208,13 +368,23 @@ struct EntityRecord
 	uint32_t lastOwnerSeq = 0;
 	// Tracked in the interest grid.
 	bool spatial = false;
+	uint32_t netId = 0;
+	// Rules added since the last pass (their histories start afresh).
+	uint64_t addedSincePass = 0;
+	// Per rule: the quantized values by the tick they were set (the newest is the current one);
+	// ticks within the delta window, plus the newest older one. Cleared when the component goes.
+	std::vector<std::deque<std::pair<uint32_t, Lanes>>> history;
 };
 
 // What one client knows about one entity.
 struct KnownEntity
 {
-	uint64_t mask = 0;      // components the client has
-	uint32_t ackedTick = 0; // every change up to this tick has reached the client
+	uint64_t mask = 0;          // components the client has
+	uint32_t ackedTick = 0;     // every change up to this tick has reached the client
+	uint32_t prevAckedTick = 0; // the acknowledged tick before ackedTick (0: none)
+	// Baselines before this tick are not used (the client may not hold the server's values for
+	// owner-written components it wrote itself).
+	uint32_t baseFloor = 0;
 	uint32_t epochSent = 0; // the authority epoch the client was told about
 	bool owned = false;     // the client was told it owns the entity
 	float accumulated = 0;  // priority accumulated while a budget deferred it
@@ -241,7 +411,7 @@ struct ClientRecord
 	SystemAddress address;
 	bool authorized = false;
 	std::unordered_map<flecs::entity_t, KnownEntity> known;
-	std::map<uint32_t, PendingMutation> pending; // by mutation index
+	std::map<uint32_t, PendingMutation> pending; // by mutation index (16 bits on the wire)
 	uint32_t nextMutationIndex = 1;
 	uint32_t lastUpdateTick = 0;
 	std::vector<std::unique_ptr<OutgoingMessage>> outgoing;
@@ -266,7 +436,15 @@ struct ServerSide
 {
 	ServerConfig config;
 	std::unordered_map<flecs::entity_t, EntityRecord> entities;
-	std::vector<flecs::entity_t> despawned; // since the last pass
+	std::vector<std::pair<flecs::entity_t, uint32_t>> despawned; // since the last pass, with their network ids
+	// Network ids: by id, the entity; freed ids wait out a quarantine (release tick, id).
+	std::unordered_map<uint32_t, flecs::entity_t> entityByNetId;
+	std::deque<std::pair<uint32_t, uint32_t>> freedNetIds;
+	uint32_t nextNetId = 1;
+	std::vector<flecs::entity_t> unnamed; // tracked since the last pass, NetworkId not set yet
+	// Ids handed out for entities referenced before they are replicated: the client's placeholder
+	// becomes the entity when it is (replicon's entity mapping). Freed when such an entity dies.
+	std::unordered_map<flecs::entity_t, uint32_t> reservedNetIds;
 	std::unordered_map<PeerGuid, ClientRecord> clients;
 	std::unordered_map<flecs::entity_t, PeerGuid> clientByEntity;
 	uint32_t tick = 0;
@@ -282,10 +460,16 @@ struct ServerSide
 	std::unordered_set<flecs::entity_t> valueDirty;
 	std::unordered_set<flecs::entity_t> visibilityDirty;
 	std::unordered_set<flecs::entity_t> corrections;
-	// Values encoded during the current pass, by entity and component mask: every client sent
-	// the same components of an entity gets the same bytes (encoding does not depend on the
+	// Entries encoded during the current pass, by entity, component mask and baseline ticks:
+	// clients that acknowledged the same tick get the same bytes (encoding does not depend on the
 	// client). Cleared at each pass.
-	std::unordered_map<flecs::entity_t, std::vector<std::pair<uint64_t, Encoded>>> encoded;
+	struct EncodedKey
+	{
+		uint64_t mask;
+		uint32_t base, prev;
+		bool operator==(const EncodedKey &o) const { return mask == o.mask && base == o.base && prev == o.prev; }
+	};
+	std::unordered_map<flecs::entity_t, std::vector<std::pair<EncodedKey, Encoded>>> encoded;
 	bool shareEncodings = false; // more than one authorized client this pass
 	// Rule masks by option.
 	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0;
@@ -307,8 +491,9 @@ struct RemoteEntity
 	// server acknowledged.
 	std::vector<uint32_t> ownerChange;
 	uint32_t ownerAcked = 0;
-	// Per rule: confirmed server values (predicted and interpolated rules) and predicted values.
-	std::vector<History> confirmed, predicted;
+	// Per rule: the values received (absolute encodings by tick: delta baselines, confirmed
+	// values for rollback, interpolation samples) and the predicted ones.
+	std::vector<History> received, predicted;
 	// Per input type: the local inputs by simulation tick (controlled entities).
 	std::vector<History> inputs;
 };
@@ -324,18 +509,20 @@ struct PendingOwnerUpdate
 {
 	uint32_t clock = 0;
 	TimeMS sentAt = 0;
-	std::vector<uint64_t> entities; // server ids
+	std::vector<uint64_t> entities; // network ids
 };
 
 struct RollbackCheck
 {
-	uint64_t serverEntity;
+	uint64_t networkId;
 	uint32_t tick;
 };
 
 struct ClientSide
 {
 	ClientConfig config;
+	// The server's delta window (ServerConfig::deltaHistoryTicks), from its HelloResult.
+	uint32_t deltaWindow = 0;
 	ClientStatus::State state = ClientStatus::State::Disconnected;
 	PeerGuid server{};
 	SystemAddress serverAddress;
@@ -406,12 +593,13 @@ struct State
 	std::unique_ptr<ServerSide> server;
 	std::unique_ptr<ClientSide> client;
 
-	static ReadContext MakeReadContext(flecs::world_t *world, ClientSide *client, uint32_t tick)
+	static ReadContext MakeReadContext(flecs::world_t *world, ClientSide *client, uint32_t tick, ServerSide *server = nullptr)
 	{
 		ReadContext context;
 		context.world = world;
 		context.tick = tick;
 		context.client = client;
+		context.server = server;
 		return context;
 	}
 	// The grid's private members (VisibleOf, RefreshObservers) are reached through State.
@@ -452,6 +640,7 @@ void ServerHandlePacket(flecs::world &world, State &state, const Packet &packet)
 void ServerAfterReceive(flecs::world &world, State &state);
 void ServerSend(flecs::world &world, State &state);
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid);
+uint32_t AllocateNetId(ServerSide &side);
 
 // Client (ecs_client.cpp).
 void ClientStart(flecs::world &world, const std::shared_ptr<State> &state);

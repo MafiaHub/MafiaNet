@@ -89,6 +89,10 @@ struct ServerConfig
 	uint32_t maxInputLeadTicks = 128;
 	/// Ordering channel of the update stream (and of Ordered messages). Read when the server starts.
 	char updateChannel = 0;
+	/// Mutations are encoded against the value the client acknowledged last (delta compression)
+	/// when that is at most this many ticks old; older (or 0: always) they are encoded in full.
+	/// Clients keep this many ticks of received values per component. Read when the server starts.
+	uint32_t deltaHistoryTicks = 32;
 };
 
 struct ClientConfig
@@ -156,10 +160,18 @@ struct Replicated
 {
 };
 
-/// Client: the entity was spawned by replication. \a serverEntity is its id on the server.
+/// Server, on every Replicated entity (set by replication, read-only): the entity's id on the
+/// wire. Network ids are small and dense (a freed id is reused only after a quarantine), so they
+/// cost a few bits; a client finds its copy with FindRemote().
+struct NetworkId
+{
+	uint32_t value = 0;
+};
+
+/// Client: the entity was spawned by replication, from the server entity with this NetworkId.
 struct Remote
 {
-	uint64_t serverEntity = 0;
+	uint32_t networkId = 0;
 };
 
 /// Server: one entity per connected peer, from ID_NEW_INCOMING_CONNECTION to its disconnect.

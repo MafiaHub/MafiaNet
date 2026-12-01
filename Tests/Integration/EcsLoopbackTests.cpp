@@ -104,9 +104,9 @@ TEST_F(EcsLoopback, ReplicatesAWholeSessionOverUdp)
 	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{1, 1}).set(Steer{});
 	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, clientPeer->Connect("127.0.0.1", port, nullptr, 0));
 	ASSERT_TRUE(Pump([&]
-	                 { return ecs::FindRemote(client, avatar.id()) != 0 && flecs::entity(client, ecs::FindRemote(client, avatar.id())).has<Position>(); }));
+	                 { return ecs::FindRemote(client, avatar) != 0 && flecs::entity(client, ecs::FindRemote(client, avatar)).has<Position>(); }));
 	auto mirror = [&]
-	{ return flecs::entity(client, ecs::FindRemote(client, avatar.id())); };
+	{ return flecs::entity(client, ecs::FindRemote(client, avatar)); };
 
 	// Mutations stream (unreliable, acknowledged).
 	for (int i = 2; i <= 40; ++i)

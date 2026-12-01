@@ -1,0 +1,1121 @@
+// Copyright (c) 2026, MafiaHub. MIT license.
+//
+// ECS replication: values as lanes. A replicated type is flattened from its Flecs reflection into
+// a list of integer lanes (quantized where its traits say so) plus blob lanes for what has no
+// fixed shape (strings, collections, opaque types, hand-written codecs). Lanes are written in full
+// (absolute) or against a baseline (delta: a changed bit per lane, then a short difference), the
+// way Gaffer's snapshot compression, Unity Netcode and Unreal's Iris do it. Everything read here
+// comes from a remote peer: malformed input is refused, never asserted.
+
+#include "ecs_internal.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+namespace MafiaNet
+{
+namespace ecs
+{
+namespace detail
+{
+// -------------------------------------------------------------------------------------------
+// Bit codes
+// -------------------------------------------------------------------------------------------
+
+bool ReadEncoded(BitStream &in, BitSize_t bits, Encoded &out)
+{
+	if (bits > in.GetNumberOfUnreadBits())
+		return false;
+	out.bits = bits;
+	out.bytes.assign((bits + 7) / 8, 0);
+	return bits == 0 || in.ReadBits(out.bytes.data(), bits, false);
+}
+
+void WriteBitsU(BitStream &out, uint64_t value, unsigned bits)
+{
+	if (bits == 0)
+		return;
+	unsigned char bytes[8];
+	for (unsigned i = 0; i < 8; ++i)
+		bytes[i] = static_cast<unsigned char>(value >> (8 * i));
+	out.WriteBits(bytes, bits, true);
+}
+
+bool ReadBitsU(BitStream &in, uint64_t &value, unsigned bits)
+{
+	value = 0;
+	if (bits == 0)
+		return true;
+	if (bits > 64 || in.GetNumberOfUnreadBits() < bits)
+		return false;
+	unsigned char bytes[8] = {};
+	if (!in.ReadBits(bytes, bits, true))
+		return false;
+	for (unsigned i = 0; i < 8; ++i)
+		value |= static_cast<uint64_t>(bytes[i]) << (8 * i);
+	if (bits < 64)
+		value &= (uint64_t(1) << bits) - 1;
+	return true;
+}
+
+namespace
+{
+// A unary prefix choosing one of the widths, then the value in that width.
+template <std::size_t N>
+void WriteTiered(BitStream &out, uint64_t value, const unsigned (&widths)[N])
+{
+	for (std::size_t i = 0; i < N; ++i)
+	{
+		const bool last = i + 1 == N;
+		if (last || value < (uint64_t(1) << widths[i]))
+		{
+			for (std::size_t p = 0; p < i; ++p)
+				out.Write1();
+			if (!last)
+				out.Write0();
+			WriteBitsU(out, value, widths[i]);
+			return;
+		}
+	}
+}
+
+template <std::size_t N>
+bool ReadTiered(BitStream &in, uint64_t &value, const unsigned (&widths)[N])
+{
+	std::size_t tier = 0;
+	while (tier + 1 < N)
+	{
+		bool one;
+		if (!in.Read(one))
+			return false;
+		if (!one)
+			break;
+		++tier;
+	}
+	return ReadBitsU(in, value, widths[tier]);
+}
+
+constexpr unsigned VarWidths[] = {4, 8, 16, 32, 64};
+constexpr unsigned GapWidths[] = {3, 6, 10, 32};
+constexpr unsigned DeltaWidths[] = {4, 8, 12, 64}; // the last tier carries the value itself
+} // namespace
+
+void WriteVarBits(BitStream &out, uint64_t value)
+{
+	WriteTiered(out, value, VarWidths);
+}
+
+bool ReadVarBits(BitStream &in, uint64_t &value)
+{
+	return ReadTiered(in, value, VarWidths);
+}
+
+void WriteGap(BitStream &out, uint64_t gap)
+{
+	WriteTiered(out, gap, GapWidths);
+}
+
+bool ReadGap(BitStream &in, uint64_t &gap)
+{
+	return ReadTiered(in, gap, GapWidths);
+}
+
+unsigned BitsFor(uint64_t maxValue)
+{
+	unsigned bits = 0;
+	while (bits < 64 && (maxValue >> bits) != 0)
+		++bits;
+	return bits;
+}
+
+namespace
+{
+// -------------------------------------------------------------------------------------------
+// Building lanes
+// -------------------------------------------------------------------------------------------
+
+constexpr int MaxDepth = 32;
+
+const EcsType *MetaOf(flecs::world_t *world, flecs::entity_t type)
+{
+	return type && ecs_is_alive(world, type) ? ecs_get(world, type, EcsType) : nullptr;
+}
+
+ecs_primitive_kind_t PrimitiveOf(flecs::world_t *world, flecs::entity_t type)
+{
+	const EcsType *meta = MetaOf(world, type);
+	if (!meta)
+		return static_cast<ecs_primitive_kind_t>(0);
+	switch (meta->kind)
+	{
+	case EcsPrimitiveType:
+		return ecs_get(world, type, EcsPrimitive)->kind;
+	case EcsEnumType:
+	{
+		const EcsEnum *e = ecs_get(world, type, EcsEnum);
+		return e && e->underlying_type ? PrimitiveOf(world, e->underlying_type) : EcsI32;
+	}
+	case EcsBitmaskType:
+		return EcsU32;
+	default:
+		return static_cast<ecs_primitive_kind_t>(0);
+	}
+}
+
+const Quantize *QuantizeOf(flecs::world_t *world, flecs::entity_t entity)
+{
+	return entity && ecs_is_alive(world, entity) ? flecs::entity(world, entity).try_get<Quantize>() : nullptr;
+}
+
+struct Builder
+{
+	flecs::world_t *world;
+	std::vector<Lane> &lanes;
+	uint64_t &hash;
+	std::string &error;
+	std::string name;
+
+	bool Fail(const std::string &what)
+	{
+		error = name + ": " + what;
+		return false;
+	}
+
+	void Push(Lane lane)
+	{
+		hash = MixHash(hash, static_cast<uint64_t>(lane.kind));
+		hash = MixHash(hash, static_cast<uint64_t>(lane.source));
+		hash = MixHash(hash, static_cast<uint64_t>(lane.bits));
+		hash = MixHash(hash, lane.max);
+		uint64_t bits;
+		std::memcpy(&bits, &lane.min, sizeof(bits));
+		hash = MixHash(hash, bits);
+		std::memcpy(&bits, &lane.precision, sizeof(bits));
+		hash = MixHash(hash, bits);
+		lanes.push_back(lane);
+	}
+
+	// A scalar (or anything else) at \a offset. \a quantize and the range come from the member.
+	bool Scalar(flecs::entity_t type, uint32_t offset, const Quantize *quantize, const ecs_member_value_range_t *range, int depth)
+	{
+		const EcsType *meta = MetaOf(world, type);
+		if (!meta)
+			return Fail("no reflection data (describe it with .member<>() or set an ecs::Codec)");
+		switch (meta->kind)
+		{
+		case EcsStructType:
+			return Struct(type, offset, depth + 1);
+		case EcsArrayType:
+		{
+			const EcsArray *array = ecs_get(world, type, EcsArray);
+			const ecs_type_info_t *info = ecs_get_type_info(world, array->type);
+			if (!info)
+				return Fail("array element without type info");
+			for (int32_t e = 0; e < array->count; ++e)
+				if (!Scalar(array->type, offset + static_cast<uint32_t>(e * info->size), quantize, range, depth + 1))
+					return false;
+			return true;
+		}
+		case EcsOpaqueType:
+		case EcsVectorType:
+		{
+			if (!ReflectedLayout(world, type, hash, error, false))
+				return false;
+			Lane lane;
+			lane.kind = LaneKind::Blob;
+			lane.source = LaneSource::BlobReflect;
+			lane.offset = offset;
+			lane.type = type;
+			Push(lane);
+			return true;
+		}
+		case EcsPrimitiveType:
+		case EcsEnumType:
+		case EcsBitmaskType:
+			break;
+		default:
+			return Fail("unsupported reflection kind");
+		}
+		const ecs_primitive_kind_t kind = PrimitiveOf(world, type);
+		Lane lane;
+		lane.offset = offset;
+		lane.primitive = kind;
+		const bool ranged = range && range->min < range->max;
+		switch (kind)
+		{
+		case EcsF32:
+		case EcsF64:
+		{
+			const bool f32 = kind == EcsF32;
+			if (!quantize)
+			{
+				lane.kind = f32 ? LaneKind::Float32 : LaneKind::Float64;
+				lane.source = f32 ? LaneSource::F32 : LaneSource::F64;
+				lane.bits = f32 ? 32 : 64;
+				break;
+			}
+			if (!(quantize->precision > 0) || !std::isfinite(quantize->precision))
+				return Fail("ecs::Quantize needs a positive precision");
+			lane.precision = quantize->precision;
+			double lo = 0, hi = 0;
+			if (quantize->min < quantize->max)
+			{
+				lo = quantize->min;
+				hi = quantize->max;
+			}
+			else if (ranged)
+			{
+				lo = range->min;
+				hi = range->max;
+			}
+			if (lo < hi)
+			{
+				const double steps = std::ceil((hi - lo) / lane.precision);
+				if (!(steps < 4294967296.0))
+					return Fail("a quantized range needs more than 32 bits at this precision");
+				lane.kind = LaneKind::Fixed;
+				lane.source = f32 ? LaneSource::QuantF32 : LaneSource::QuantF64;
+				lane.min = lo;
+				lane.max = static_cast<uint64_t>(steps);
+				lane.bits = static_cast<uint8_t>(BitsFor(lane.max));
+			}
+			else
+			{
+				lane.kind = LaneKind::Signed;
+				lane.source = f32 ? LaneSource::ScaledF32 : LaneSource::ScaledF64;
+			}
+			break;
+		}
+		case EcsString:
+		{
+			if (!ReflectedLayout(world, type, hash, error, false))
+				return false;
+			lane.kind = LaneKind::Blob;
+			lane.source = LaneSource::BlobReflect;
+			lane.type = type;
+			break;
+		}
+		case EcsEntity:
+			lane.kind = LaneKind::Entity;
+			lane.source = LaneSource::EntityRef;
+			break;
+		case EcsBool:
+			lane.kind = LaneKind::Fixed;
+			lane.source = LaneSource::Bool;
+			lane.bits = 1;
+			lane.max = 1;
+			break;
+		default:
+		{
+			static const LaneSource sources[] = {LaneSource::U8, LaneSource::I8, LaneSource::U16, LaneSource::I16, LaneSource::U32,
+			                                     LaneSource::I32, LaneSource::U64, LaneSource::I64, LaneSource::UPtr, LaneSource::IPtr};
+			LaneSource source;
+			switch (kind)
+			{
+			case EcsChar:
+			case EcsByte:
+			case EcsU8:
+				source = sources[0];
+				break;
+			case EcsI8:
+				source = sources[1];
+				break;
+			case EcsU16:
+				source = sources[2];
+				break;
+			case EcsI16:
+				source = sources[3];
+				break;
+			case EcsU32:
+				source = sources[4];
+				break;
+			case EcsI32:
+				source = sources[5];
+				break;
+			case EcsU64:
+			case EcsId:
+				source = sources[6];
+				break;
+			case EcsI64:
+				source = sources[7];
+				break;
+			case EcsUPtr:
+				source = sources[8];
+				break;
+			case EcsIPtr:
+				source = sources[9];
+				break;
+			default:
+				return Fail("unsupported primitive kind");
+			}
+			if (ranged && kind != EcsChar && kind != EcsByte)
+			{
+				const double width = std::floor(range->max) - std::ceil(range->min);
+				if (!(width >= 0) || !(width < 18446744073709551616.0))
+					return Fail("an integer range that does not fit 64 bits");
+				lane.kind = LaneKind::Fixed;
+				lane.source = LaneSource::RangedInt;
+				lane.min = std::ceil(range->min);
+				lane.max = static_cast<uint64_t>(width);
+				lane.bits = static_cast<uint8_t>(BitsFor(lane.max));
+				hash = MixHash(hash, static_cast<uint64_t>(source));
+			}
+			else if (source == LaneSource::U8 || source == LaneSource::I8)
+			{
+				lane.kind = LaneKind::Fixed;
+				lane.source = source;
+				lane.bits = 8;
+				lane.max = 255;
+			}
+			else
+			{
+				lane.kind = LaneKind::Signed;
+				lane.source = source;
+			}
+			break;
+		}
+		}
+		Push(lane);
+		return true;
+	}
+
+	bool Struct(flecs::entity_t type, uint32_t offset, int depth)
+	{
+		if (depth > MaxDepth)
+			return Fail("reflection nested too deep");
+		int32_t count = 0;
+		const EcsStruct *st = ecs_get(world, type, EcsStruct);
+		count = st ? ecs_vec_count(&st->members) : 0;
+		const ecs_member_t *members = st ? ecs_vec_first_t(&st->members, ecs_member_t) : nullptr;
+		hash = MixHash(hash, static_cast<uint64_t>(count));
+		if (const auto *smallest = flecs::entity(world, type).try_get<SmallestThree>())
+		{
+			if (count != 4)
+				return Fail("ecs::SmallestThree needs a struct of four float members");
+			for (int32_t i = 0; i < 4; ++i)
+				if (members[i].count > 1 || PrimitiveOf(world, members[i].type) != EcsF32)
+					return Fail("ecs::SmallestThree needs a struct of four float members");
+			if (smallest->bits < 2 || smallest->bits > 30)
+				return Fail("ecs::SmallestThree bits must be between 2 and 30");
+			// Quantizing reads x, y, z, w as four consecutive floats from the struct's offset.
+			for (int32_t i = 0; i < 4; ++i)
+				if (members[i].offset != i * static_cast<int32_t>(sizeof(float)))
+					return Fail("ecs::SmallestThree needs four consecutive float members");
+			Lane index;
+			index.kind = LaneKind::Fixed;
+			index.source = LaneSource::QuatIndex;
+			index.bits = 2;
+			index.max = 3;
+			index.offset = offset;
+			Push(index);
+			for (int32_t part = 0; part < 3; ++part)
+			{
+				Lane lane;
+				lane.kind = LaneKind::Fixed;
+				lane.source = LaneSource::QuatPart;
+				lane.bits = smallest->bits;
+				lane.max = (uint64_t(1) << smallest->bits) - 1;
+				lane.offset = offset;
+				Push(lane);
+			}
+			return true;
+		}
+		const Quantize *structQuantize = QuantizeOf(world, type);
+		for (int32_t m = 0; m < count; ++m)
+		{
+			hash = MixHash(hash, members[m].name);
+			hash = MixHash(hash, static_cast<uint64_t>(members[m].count));
+			const Quantize *quantize = QuantizeOf(world, members[m].member);
+			if (!quantize)
+				quantize = structQuantize;
+			const ecs_type_info_t *info = ecs_get_type_info(world, members[m].type);
+			if (!info)
+				return Fail("a member without type info");
+			const int32_t elements = members[m].count > 1 ? members[m].count : 1;
+			for (int32_t e = 0; e < elements; ++e)
+				if (!Scalar(members[m].type, offset + static_cast<uint32_t>(members[m].offset + e * info->size), quantize, &members[m].range, depth))
+					return false;
+		}
+		return true;
+	}
+};
+
+// -------------------------------------------------------------------------------------------
+// Quantizing
+// -------------------------------------------------------------------------------------------
+
+template <class T>
+T Load(const unsigned char *p)
+{
+	T value;
+	std::memcpy(&value, p, sizeof(T));
+	return value;
+}
+
+template <class T>
+void Store(unsigned char *p, T value)
+{
+	std::memcpy(p, &value, sizeof(T));
+}
+
+int64_t LoadInt(ecs_primitive_kind_t kind, const unsigned char *p)
+{
+	switch (kind)
+	{
+	case EcsI8:
+		return Load<int8_t>(p);
+	case EcsI16:
+		return Load<int16_t>(p);
+	case EcsI32:
+		return Load<int32_t>(p);
+	case EcsI64:
+		return Load<int64_t>(p);
+	case EcsIPtr:
+		return static_cast<int64_t>(Load<intptr_t>(p));
+	case EcsU8:
+	case EcsChar:
+	case EcsByte:
+		return Load<uint8_t>(p);
+	case EcsU16:
+		return Load<uint16_t>(p);
+	case EcsU32:
+		return Load<uint32_t>(p);
+	case EcsU64:
+	case EcsId:
+		return static_cast<int64_t>(Load<uint64_t>(p));
+	case EcsUPtr:
+		return static_cast<int64_t>(Load<uintptr_t>(p));
+	default:
+		return 0;
+	}
+}
+
+void StoreInt(ecs_primitive_kind_t kind, unsigned char *p, int64_t v)
+{
+	switch (kind)
+	{
+	case EcsI8:
+		Store(p, static_cast<int8_t>(v));
+		return;
+	case EcsI16:
+		Store(p, static_cast<int16_t>(v));
+		return;
+	case EcsI32:
+		Store(p, static_cast<int32_t>(v));
+		return;
+	case EcsI64:
+		Store(p, v);
+		return;
+	case EcsIPtr:
+		Store(p, static_cast<intptr_t>(v));
+		return;
+	case EcsU8:
+	case EcsChar:
+	case EcsByte:
+		Store(p, static_cast<uint8_t>(v));
+		return;
+	case EcsU16:
+		Store(p, static_cast<uint16_t>(v));
+		return;
+	case EcsU32:
+		Store(p, static_cast<uint32_t>(v));
+		return;
+	case EcsU64:
+	case EcsId:
+		Store(p, static_cast<uint64_t>(v));
+		return;
+	case EcsUPtr:
+		Store(p, static_cast<uintptr_t>(v));
+		return;
+	default:
+		return;
+	}
+}
+
+uint64_t QuantizeBounded(double value, const Lane &lane)
+{
+	if (!(value == value)) // NaN
+		return 0;
+	const double q = std::round((value - lane.min) / lane.precision);
+	if (!(q > 0))
+		return 0;
+	if (q >= static_cast<double>(lane.max))
+		return lane.max;
+	return static_cast<uint64_t>(q);
+}
+
+int64_t QuantizeScaled(double value, double precision)
+{
+	if (!(value == value))
+		return 0;
+	const double q = std::round(value / precision);
+	constexpr double limit = 4611686018427387904.0; // 2^62
+	if (q >= limit)
+		return static_cast<int64_t>(limit);
+	if (q <= -limit)
+		return -static_cast<int64_t>(limit);
+	return static_cast<int64_t>(q);
+}
+
+constexpr float InvSqrt2 = 0.70710678118654752f;
+
+void QuantizeQuat(const unsigned char *p, const Lane &part, uint64_t out[4])
+{
+	float q[4];
+	for (int i = 0; i < 4; ++i)
+		q[i] = Load<float>(p + i * sizeof(float));
+	int largest = 0;
+	for (int i = 1; i < 4; ++i)
+		if (std::fabs(q[i]) > std::fabs(q[largest]))
+			largest = i;
+	const float sign = q[largest] < 0 ? -1.0f : 1.0f;
+	out[0] = static_cast<uint64_t>(largest);
+	int slot = 1;
+	const double scale = static_cast<double>(part.max);
+	for (int i = 0; i < 4; ++i)
+	{
+		if (i == largest)
+			continue;
+		double normalized = (static_cast<double>(q[i] * sign) / InvSqrt2 + 1.0) * 0.5; // [-1/sqrt2, 1/sqrt2] -> [0, 1]
+		if (!(normalized == normalized))
+			normalized = 0.5;
+		normalized = std::min(1.0, std::max(0.0, normalized));
+		out[slot++] = static_cast<uint64_t>(std::llround(normalized * scale));
+	}
+}
+
+void DequantizeQuat(unsigned char *p, const Lane &part, const uint64_t in[4])
+{
+	float q[4];
+	const int largest = static_cast<int>(in[0] & 3);
+	float sum = 0;
+	int slot = 1;
+	for (int i = 0; i < 4; ++i)
+	{
+		if (i == largest)
+			continue;
+		const double normalized = static_cast<double>(in[slot++]) / static_cast<double>(part.max);
+		q[i] = static_cast<float>((normalized * 2.0 - 1.0) * InvSqrt2);
+		sum += q[i] * q[i];
+	}
+	q[largest] = std::sqrt(std::max(0.0f, 1.0f - sum));
+	for (int i = 0; i < 4; ++i)
+		Store(p + i * sizeof(float), q[i]);
+}
+
+// A blob lane read in full from \a in: decoded into a scratch value (which validates it), and its
+// bits kept. A hand-written codec's bits travel with their length and are decoded from a stream of
+// their own, so its aligned reads and writes line up wherever the blob sits in a message.
+bool ReadBlob(const ValueType &type, const Lane &lane, BitStream &in, Encoded &out, ReadContext &context)
+{
+	if (lane.source == LaneSource::BlobCodec)
+	{
+		uint64_t bits;
+		if (!ReadVarBits(in, bits) || bits > MaxRecordBits || bits > in.GetNumberOfUnreadBits())
+			return false;
+		if (!ReadEncoded(in, static_cast<BitSize_t>(bits), out))
+			return false;
+		EncodedReader check(out);
+		Scratch scratch(type);
+		return type.codecRead(scratch.Get(), check, context) && check.GetNumberOfUnreadBits() == 0;
+	}
+	const BitSize_t start = in.GetReadOffset();
+	TypedScratch scratch(ecs_get_type_info(type.world, lane.type));
+	if (!scratch.Get() || !DecodeReflected(type.world, lane.type, scratch.Get(), in, context))
+		return false;
+	const BitSize_t end = in.GetReadOffset();
+	in.SetReadOffset(start);
+	return ReadEncoded(in, end - start, out);
+}
+
+void WriteBlob(BitStream &out, const Lane &lane, const Encoded &blob)
+{
+	if (lane.source == LaneSource::BlobCodec)
+		WriteVarBits(out, blob.bits);
+	AppendEncoded(out, blob);
+}
+} // namespace
+
+// -------------------------------------------------------------------------------------------
+// Public (to the library) entry points
+// -------------------------------------------------------------------------------------------
+
+bool BuildLanes(flecs::world_t *world, ValueType &type, std::string &error)
+{
+	type.lanes.clear();
+	uint64_t hash = 1469598103934665603ull;
+	if (type.codecWrite)
+	{
+		Lane lane;
+		lane.kind = LaneKind::Blob;
+		lane.source = LaneSource::BlobCodec;
+		type.lanes.push_back(lane);
+		hash = MixHash(hash, static_cast<uint64_t>(LaneSource::BlobCodec));
+	}
+	else
+	{
+		Builder builder{world, type.lanes, hash, error, type.name};
+		if (!builder.Scalar(type.id, 0, QuantizeOf(world, type.id), nullptr, 0))
+			return false;
+	}
+	type.layout = hash;
+	// The defaults: what a spawn is encoded against.
+	Scratch defaults(type);
+	const WriteContext context{world, 0};
+	QuantizeValue(type, defaults.Get(), type.defaults, context);
+	return true;
+}
+
+void QuantizeValue(const ValueType &type, const void *value, Lanes &out, const WriteContext &context)
+{
+	const auto *bytes = static_cast<const unsigned char *>(value);
+	out.v.assign(type.lanes.size(), 0);
+	out.blobs.clear();
+	for (std::size_t i = 0; i < type.lanes.size(); ++i)
+	{
+		const Lane &lane = type.lanes[i];
+		const unsigned char *p = bytes + lane.offset;
+		switch (lane.source)
+		{
+		case LaneSource::Bool:
+			out.v[i] = Load<bool>(p) ? 1 : 0;
+			break;
+		case LaneSource::U8:
+		case LaneSource::I8:
+			out.v[i] = Load<uint8_t>(p);
+			break;
+		case LaneSource::U16:
+		case LaneSource::I16:
+		case LaneSource::U32:
+		case LaneSource::I32:
+		case LaneSource::U64:
+		case LaneSource::I64:
+		case LaneSource::UPtr:
+		case LaneSource::IPtr:
+			out.v[i] = static_cast<uint64_t>(LoadInt(lane.primitive, p));
+			break;
+		case LaneSource::F32:
+			out.v[i] = Load<uint32_t>(p);
+			break;
+		case LaneSource::F64:
+			out.v[i] = Load<uint64_t>(p);
+			break;
+		case LaneSource::RangedInt:
+		{
+			const int64_t v = LoadInt(lane.primitive, p);
+			const double offset = static_cast<double>(v) - lane.min;
+			out.v[i] = offset <= 0 ? 0 : offset >= static_cast<double>(lane.max) ? lane.max
+			                                                                     : static_cast<uint64_t>(v - static_cast<int64_t>(lane.min));
+			break;
+		}
+		case LaneSource::QuantF32:
+			out.v[i] = QuantizeBounded(Load<float>(p), lane);
+			break;
+		case LaneSource::QuantF64:
+			out.v[i] = QuantizeBounded(Load<double>(p), lane);
+			break;
+		case LaneSource::ScaledF32:
+			out.v[i] = static_cast<uint64_t>(QuantizeScaled(Load<float>(p), lane.precision));
+			break;
+		case LaneSource::ScaledF64:
+			out.v[i] = static_cast<uint64_t>(QuantizeScaled(Load<double>(p), lane.precision));
+			break;
+		case LaneSource::QuatIndex:
+		{
+			uint64_t q[4];
+			QuantizeQuat(p, type.lanes[i + 1], q);
+			for (int k = 0; k < 4; ++k)
+				out.v[i + k] = q[k];
+			i += 3;
+			break;
+		}
+		case LaneSource::QuatPart:
+			break; // filled with its index lane
+		case LaneSource::EntityRef:
+			out.v[i] = WireEntity(context.world, Load<ecs_entity_t>(p));
+			break;
+		case LaneSource::BlobReflect:
+		case LaneSource::BlobCodec:
+		{
+			BitStream bits;
+			if (lane.source == LaneSource::BlobCodec)
+				type.codecWrite(value, bits, context);
+			else
+				EncodeReflected(type.world, lane.type, p, bits, context);
+			out.v[i] = out.blobs.size();
+			out.blobs.push_back(Encoded::From(bits));
+			break;
+		}
+		}
+	}
+}
+
+bool DequantizeValue(const ValueType &type, const Lanes &lanes, void *value, ReadContext &context)
+{
+	auto *bytes = static_cast<unsigned char *>(value);
+	if (lanes.v.size() != type.lanes.size())
+		return false;
+	for (std::size_t i = 0; i < type.lanes.size(); ++i)
+	{
+		const Lane &lane = type.lanes[i];
+		unsigned char *p = bytes + lane.offset;
+		const uint64_t v = lanes.v[i];
+		switch (lane.source)
+		{
+		case LaneSource::Bool:
+			Store(p, v != 0);
+			break;
+		case LaneSource::U8:
+		case LaneSource::I8:
+			Store(p, static_cast<uint8_t>(v));
+			break;
+		case LaneSource::U16:
+		case LaneSource::I16:
+		case LaneSource::U32:
+		case LaneSource::I32:
+		case LaneSource::U64:
+		case LaneSource::I64:
+		case LaneSource::UPtr:
+		case LaneSource::IPtr:
+			StoreInt(lane.primitive, p, static_cast<int64_t>(v));
+			break;
+		case LaneSource::F32:
+			Store(p, static_cast<uint32_t>(v));
+			break;
+		case LaneSource::F64:
+			Store(p, v);
+			break;
+		case LaneSource::RangedInt:
+			StoreInt(lane.primitive, p, static_cast<int64_t>(lane.min) + static_cast<int64_t>(std::min(v, lane.max)));
+			break;
+		case LaneSource::QuantF32:
+			Store(p, static_cast<float>(lane.min + static_cast<double>(std::min(v, lane.max)) * lane.precision));
+			break;
+		case LaneSource::QuantF64:
+			Store(p, lane.min + static_cast<double>(std::min(v, lane.max)) * lane.precision);
+			break;
+		case LaneSource::ScaledF32:
+			Store(p, static_cast<float>(static_cast<double>(static_cast<int64_t>(v)) * lane.precision));
+			break;
+		case LaneSource::ScaledF64:
+			Store(p, static_cast<double>(static_cast<int64_t>(v)) * lane.precision);
+			break;
+		case LaneSource::QuatIndex:
+		{
+			if (i + 3 >= type.lanes.size())
+				return false;
+			const uint64_t q[4] = {lanes.v[i], lanes.v[i + 1], lanes.v[i + 2], lanes.v[i + 3]};
+			DequantizeQuat(p, type.lanes[i + 1], q);
+			i += 3;
+			break;
+		}
+		case LaneSource::QuatPart:
+			break;
+		case LaneSource::EntityRef:
+			Store<ecs_entity_t>(p, v ? context.MapEntity(v) : 0);
+			break;
+		case LaneSource::BlobReflect:
+		case LaneSource::BlobCodec:
+		{
+			if (v >= lanes.blobs.size())
+				return false;
+			EncodedReader in(lanes.blobs[v]);
+			const bool ok = lane.source == LaneSource::BlobCodec ? type.codecRead(value, in, context) : DecodeReflected(type.world, lane.type, p, in, context);
+			if (!ok)
+				return false;
+			break;
+		}
+		}
+	}
+	return true;
+}
+
+void WriteAbsolute(const ValueType &type, const Lanes &lanes, BitStream &out)
+{
+	for (std::size_t i = 0; i < type.lanes.size(); ++i)
+	{
+		const Lane &lane = type.lanes[i];
+		const uint64_t v = lanes.v[i];
+		switch (lane.kind)
+		{
+		case LaneKind::Fixed:
+		case LaneKind::Float32:
+		case LaneKind::Float64:
+			WriteBitsU(out, v, lane.bits);
+			break;
+		case LaneKind::Signed:
+			WriteVarBits(out, ZigZag(static_cast<int64_t>(v)));
+			break;
+		case LaneKind::Entity:
+			WriteVarBits(out, v);
+			break;
+		case LaneKind::Blob:
+			WriteBlob(out, lane, lanes.blobs[v]);
+			break;
+		}
+	}
+}
+
+namespace
+{
+bool ReadLaneAbsolute(const ValueType &type, const Lane &lane, BitStream &in, uint64_t &v, Lanes &out, ReadContext &context)
+{
+	switch (lane.kind)
+	{
+	case LaneKind::Fixed:
+		return ReadBitsU(in, v, lane.bits) && v <= lane.max;
+	case LaneKind::Float32:
+	case LaneKind::Float64:
+		return ReadBitsU(in, v, lane.bits);
+	case LaneKind::Signed:
+	{
+		uint64_t z;
+		if (!ReadVarBits(in, z))
+			return false;
+		v = static_cast<uint64_t>(UnZigZag(z));
+		return true;
+	}
+	case LaneKind::Entity:
+		return ReadVarBits(in, v) && v <= 0xffffffffull;
+	case LaneKind::Blob:
+	{
+		Encoded blob;
+		if (!ReadBlob(type, lane, in, blob, context))
+			return false;
+		v = out.blobs.size();
+		out.blobs.push_back(std::move(blob));
+		return true;
+	}
+	}
+	return false;
+}
+} // namespace
+
+bool ReadAbsolute(const ValueType &type, BitStream &in, Lanes &out, ReadContext &context)
+{
+	out.v.assign(type.lanes.size(), 0);
+	out.blobs.clear();
+	for (std::size_t i = 0; i < type.lanes.size(); ++i)
+		if (!ReadLaneAbsolute(type, type.lanes[i], in, out.v[i], out, context))
+			return false;
+	return true;
+}
+
+void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, BitStream &out)
+{
+	for (std::size_t i = 0; i < type.lanes.size(); ++i)
+	{
+		const Lane &lane = type.lanes[i];
+		const uint64_t v = lanes.v[i], b = base.v[i];
+		const bool changed = lane.kind == LaneKind::Blob ? !(lanes.blobs[v] == base.blobs[b]) : v != b;
+		out.Write(changed);
+		if (!changed)
+			continue;
+		switch (lane.kind)
+		{
+		case LaneKind::Fixed:
+			if (lane.bits <= 8)
+				WriteBitsU(out, v, lane.bits);
+			else
+			{
+				const uint64_t d = ZigZag(static_cast<int64_t>(v) - static_cast<int64_t>(b)) - 1;
+				// The last tier carries the value itself, in the lane's width.
+				if (d < 16 && lane.bits > 4)
+				{
+					out.Write0();
+					WriteBitsU(out, d, 4);
+				}
+				else if (d < 256 && lane.bits > 8)
+				{
+					out.Write1();
+					out.Write0();
+					WriteBitsU(out, d, 8);
+				}
+				else if (d < 4096 && lane.bits > 12)
+				{
+					out.Write1();
+					out.Write1();
+					out.Write0();
+					WriteBitsU(out, d, 12);
+				}
+				else
+				{
+					out.Write1();
+					out.Write1();
+					out.Write1();
+					WriteBitsU(out, v, lane.bits);
+				}
+			}
+			break;
+		case LaneKind::Signed:
+			WriteVarBits(out, ZigZag(static_cast<int64_t>(v - b)) - 1);
+			break;
+		case LaneKind::Float32:
+		case LaneKind::Float64:
+			WriteBitsU(out, v, lane.bits);
+			break;
+		case LaneKind::Entity:
+			WriteVarBits(out, v);
+			break;
+		case LaneKind::Blob:
+			WriteBlob(out, lane, lanes.blobs[v]);
+			break;
+		}
+	}
+}
+
+bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &out, ReadContext &context)
+{
+	if (base && base->v.size() != type.lanes.size())
+		return false;
+	out.v.assign(type.lanes.size(), 0);
+	out.blobs.clear();
+	for (std::size_t i = 0; i < type.lanes.size(); ++i)
+	{
+		const Lane &lane = type.lanes[i];
+		const uint64_t b = base ? base->v[i] : 0;
+		bool changed;
+		if (!in.Read(changed))
+			return false;
+		if (!changed)
+		{
+			if (lane.kind == LaneKind::Blob && base)
+			{
+				if (b >= base->blobs.size())
+					return false;
+				out.v[i] = out.blobs.size();
+				out.blobs.push_back(base->blobs[b]);
+			}
+			else
+				out.v[i] = b;
+			continue;
+		}
+		uint64_t &v = out.v[i];
+		switch (lane.kind)
+		{
+		case LaneKind::Fixed:
+			if (lane.bits <= 8)
+			{
+				if (!ReadBitsU(in, v, lane.bits))
+					return false;
+			}
+			else
+			{
+				unsigned tier = 0;
+				for (; tier < 3; ++tier)
+				{
+					bool one;
+					if (!in.Read(one))
+						return false;
+					if (!one)
+						break;
+				}
+				if (tier == 3)
+				{
+					if (!ReadBitsU(in, v, lane.bits))
+						return false;
+				}
+				else
+				{
+					uint64_t d;
+					if (!ReadBitsU(in, d, DeltaWidths[tier]))
+						return false;
+					v = b + static_cast<uint64_t>(UnZigZag(d + 1));
+				}
+			}
+			if (base && v > lane.max)
+				return false;
+			break;
+		case LaneKind::Signed:
+		{
+			uint64_t d;
+			if (!ReadVarBits(in, d) || d == std::numeric_limits<uint64_t>::max())
+				return false;
+			v = b + static_cast<uint64_t>(UnZigZag(d + 1));
+			break;
+		}
+		case LaneKind::Float32:
+		case LaneKind::Float64:
+			if (!ReadBitsU(in, v, lane.bits))
+				return false;
+			break;
+		case LaneKind::Entity:
+			if (!ReadVarBits(in, v) || v > 0xffffffffull)
+				return false;
+			break;
+		case LaneKind::Blob:
+			if (!ReadLaneAbsolute(type, lane, in, v, out, context))
+				return false;
+			break;
+		}
+	}
+	return true;
+}
+
+Lanes Extrapolated(const ValueType &type, const Lanes &older, uint32_t olderTick, const Lanes &newer, uint32_t newerTick, uint32_t tick)
+{
+	Lanes out = newer;
+	const int64_t span = static_cast<int32_t>(newerTick - olderTick);
+	const int64_t ahead = static_cast<int32_t>(tick - newerTick);
+	if (span <= 0 || ahead <= 0 || older.v.size() != newer.v.size() || newer.v.size() != type.lanes.size())
+		return out;
+	for (std::size_t i = 0; i < type.lanes.size(); ++i)
+	{
+		const Lane &lane = type.lanes[i];
+		if (lane.source == LaneSource::QuatIndex)
+		{
+			if (older.v[i] != newer.v[i])
+				i += 3; // the largest component changed: the parts are not comparable
+			continue;
+		}
+		if (lane.kind != LaneKind::Fixed && lane.kind != LaneKind::Signed)
+			continue;
+		if (lane.kind == LaneKind::Fixed && lane.bits <= 8)
+			continue; // flags and small enums do not move linearly
+		const int64_t a = static_cast<int64_t>(older.v[i]), c = static_cast<int64_t>(newer.v[i]);
+		const int64_t step = c - a;
+		// Rounded to nearest: step * ahead / span.
+		const int64_t numerator = step * ahead;
+		const int64_t moved = numerator >= 0 ? (numerator + span / 2) / span : -((-numerator + span / 2) / span);
+		int64_t p = c + moved;
+		if (lane.kind == LaneKind::Fixed)
+			p = std::max<int64_t>(0, std::min<int64_t>(p, static_cast<int64_t>(lane.max)));
+		out.v[i] = static_cast<uint64_t>(p);
+	}
+	return out;
+}
+
+Encoded EncodeLanes(const ValueType &type, const Lanes &lanes)
+{
+	BitStream bits;
+	WriteAbsolute(type, lanes, bits);
+	return Encoded::From(bits);
+}
+
+bool DecodeLanes(const ValueType &type, const Encoded &encoded, Lanes &out, ReadContext &context)
+{
+	EncodedReader in(encoded);
+	return ReadAbsolute(type, in, out, context) && in.GetNumberOfUnreadBits() == 0;
+}
+
+void WriteValue(const ValueType &type, const void *value, BitStream &out, const WriteContext &context)
+{
+	if (type.empty)
+		return;
+	Lanes lanes;
+	QuantizeValue(type, value, lanes, context);
+	WriteAbsolute(type, lanes, out);
+}
+
+bool ReadValue(const ValueType &type, void *value, BitStream &in, ReadContext &context)
+{
+	if (type.empty)
+		return true;
+	Lanes lanes;
+	return ReadAbsolute(type, in, lanes, context) && DequantizeValue(type, lanes, value, context);
+}
+}
+}
+}

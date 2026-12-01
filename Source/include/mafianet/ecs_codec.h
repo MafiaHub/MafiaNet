@@ -28,6 +28,7 @@ namespace detail
 {
 struct State;
 struct ClientSide;
+struct ServerSide;
 RAK_DLL_EXPORT void WriteVarUInt(BitStream &out, uint64_t value);
 RAK_DLL_EXPORT bool ReadVarUInt(BitStream &in, uint64_t &value);
 }
@@ -43,21 +44,23 @@ struct WriteContext
 class RAK_DLL_EXPORT ReadContext
 {
 public:
-	/// The local entity for a server entity id written with WriteEntity(). A client creates an
-	/// empty placeholder for an entity it has not received yet, which becomes the replicated
-	/// entity when it is spawned. On a server (client messages and writes) the id must be a live
-	/// entity, otherwise 0.
-	flecs::entity_t MapEntity(uint64_t serverEntity);
+	/// The local entity for a network id written with WriteEntity() (0 for 0). A client creates
+	/// an empty placeholder for an entity it has not received yet, which becomes the replicated
+	/// entity when it is spawned. On a server (client messages and writes) the id must name a live
+	/// replicated entity, otherwise 0.
+	flecs::entity_t MapEntity(uint64_t networkId);
 	flecs::world_t *world = nullptr;
 	uint32_t tick = 0;
 
 private:
 	friend struct detail::State;
 	detail::ClientSide *client = nullptr;
+	detail::ServerSide *server = nullptr;
 };
 
-/// Writes an entity reference; a client writes the server id of a remote entity it names.
-/// Reflected flecs::entity_t members are written this way automatically.
+/// Writes an entity reference as its network id (ecs::NetworkId on a server, ecs::Remote's id on a
+/// client; 0 for an entity the other peer cannot name). Reflected flecs::entity_t members are
+/// written this way automatically.
 RAK_DLL_EXPORT void WriteEntity(BitStream &out, flecs::entity_t entity, const WriteContext &context);
 /// Reads an entity reference written with WriteEntity() and maps it to a local entity.
 inline bool ReadEntity(BitStream &in, ReadContext &context, flecs::entity_t &entity)

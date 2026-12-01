@@ -128,8 +128,11 @@ bool SendToServer(flecs::world &world, const M &message)
 	return detail::QueueClientMessage(world, world.component<M>().id(), &message);
 }
 
-/// Client: the local entity for a server entity id, or 0.
-RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, uint64_t serverEntity);
+/// Client: the local entity replicating the server entity with \a id, or 0.
+RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, NetworkId id);
+/// Client: the local entity replicating \a serverEntity (a server world's entity, for a server and
+/// a client in one process: tests, tools), or 0.
+RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity);
 /// Server: the interest grid, for settings beyond the components (category limits, distance
 /// bands, observer refresh, look-ahead); null when interest is off or the server is not running.
 RAK_DLL_EXPORT InterestGrid *GetInterestGrid(flecs::world &world);

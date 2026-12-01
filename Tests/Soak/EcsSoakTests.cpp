@@ -40,6 +40,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "SimulatedNetwork.h"
@@ -540,6 +541,9 @@ private:
 				ADD_FAILURE() << what;
 		};
 		const std::vector<flecs::entity> entities = Replicated();
+		std::unordered_set<uint32_t> liveIds;
+		for (flecs::entity e : entities)
+			liveIds.insert(e.get<ecs::NetworkId>().value);
 		for (Node &node : nodes)
 		{
 			if (!node.world || !IsAuthorized(*node.world))
@@ -557,7 +561,7 @@ private:
 			const auto *observer = client.try_get<ecs::InterestObserver>();
 			for (flecs::entity e : entities)
 			{
-				const flecs::entity_t mirrorId = ecs::FindRemote(w, e.id());
+				const flecs::entity_t mirrorId = ecs::FindRemote(w, e);
 				const flecs::entity mirror(w, mirrorId);
 				const bool mirrored = mirrorId && mirror.is_alive() && mirror.has<ecs::Remote>();
 				const int expected = Expected(e, client, observer);
@@ -586,8 +590,7 @@ private:
 			// No orphan: every mirror stands for a live replicated server entity.
 			w.each([&](flecs::entity mirror, const ecs::Remote &remote)
 			       {
-				const flecs::entity source(*server, static_cast<flecs::entity_t>(remote.serverEntity));
-				if (!source.is_alive() || !source.has<ecs::Replicated>())
+				if (!liveIds.count(remote.networkId))
 					mismatch("orphan mirror " + std::to_string(mirror.id())); });
 			// Every chat message of this connection arrived.
 			if (chatsReceived[client.id()] != node.chatsSent)

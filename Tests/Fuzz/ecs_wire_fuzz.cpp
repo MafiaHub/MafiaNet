@@ -153,7 +153,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	{
 		frame();
 		const auto *status = client.try_get<ecs::ClientStatus>();
-		if (status && status->state == ecs::ClientStatus::State::Authorized && ecs::FindRemote(client, b.id()))
+		if (status && status->state == ecs::ClientStatus::State::Authorized && ecs::FindRemote(client, b))
 			break;
 	}
 	std::vector<flecs::entity> connected;

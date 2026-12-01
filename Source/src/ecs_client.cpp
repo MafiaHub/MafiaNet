@@ -198,117 +198,175 @@ enum class ApplyMode
 	Correction // the server's values of owner-written components, adopted by their owner
 };
 
-bool SkipValues(BitStream &in, const State &state)
+// Ticks of received values kept per component: the server's delta window (its baselines), twice
+// (a datagram up to a window late still finds its baseline), and what prediction and
+// interpolation look back at.
+uint32_t KeepTicks(const ClientSide &client, const Rule &rule)
 {
-	uint64_t count;
-	if (!ReadVarUInt(in, count) || count > state.rules.size())
-		return false;
-	BitStream skipped;
-	for (uint64_t c = 0; c < count; ++c)
-	{
-		uint64_t ruleIndex;
-		if (!ReadVarUInt(in, ruleIndex) || ruleIndex >= state.rules.size() || !ReadFramed(in, skipped))
-			return false;
-	}
-	return true;
+	uint32_t keep = 2 * client.deltaWindow + 2;
+	if (rule.predicted || rule.interpolate.apply)
+		keep = std::max(keep, client.config.historyCapacity);
+	return keep;
 }
 
-bool ApplyValues(flecs::world &world, State &state, uint64_t serverEntity, RemoteEntity &remote, BitStream &in, ReadContext &context, ApplyMode mode, uint64_t &applied)
+// Inserts a received value in tick order (a late datagram's value goes before newer ones), then
+// keeps the ticks within \a keepTicks of the newest plus the newest older one.
+void InsertSample(History &history, uint32_t tick, Encoded value, uint32_t keepTicks)
+{
+	auto it = history.end();
+	while (it != history.begin())
+	{
+		auto before = std::prev(it);
+		if (before->first == tick)
+		{
+			before->second = std::move(value);
+			return;
+		}
+		if (TickNewer(tick, before->first))
+			break;
+		it = before;
+	}
+	history.insert(it, {tick, std::move(value)});
+	const uint32_t newest = history.back().first;
+	while (history.size() >= 2 && !TickNewer(history[1].first, newest - keepTicks))
+		history.pop_front();
+}
+
+// A decoded value: recorded as received at \a tick, and set on the entity unless the mode or
+// the entity's state says otherwise.
+bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntity &remote, uint32_t ruleIndex, const Lanes &lanes, uint32_t tick, ReadContext &context,
+              ApplyMode mode, bool live)
 {
 	auto &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
-	uint64_t count;
-	if (!ReadVarUInt(in, count) || count > state.rules.size())
-		return false;
-	const flecs::entity_t local = remote.local;
-	flecs::entity entity(w, local);
-	const bool controlled = entity.has<Controlled>();
-	const bool predicted = entity.has<Predicted>();
-	BitStream payload;
-	for (uint64_t i = 0; i < count; ++i)
+	const Rule &rule = state.rules[ruleIndex];
+	if (mode != ApplyMode::Correction)
 	{
-		uint64_t ruleIndex;
-		if (!ReadVarUInt(in, ruleIndex) || ruleIndex >= state.rules.size() || !ReadFramed(in, payload))
+		remote.received.resize(state.rules.size());
+		InsertSample(remote.received[ruleIndex], tick, EncodeLanes(rule.value, lanes), KeepTicks(client, rule));
+	}
+	if (!live)
+		return true;
+	const flecs::entity_t local = remote.local;
+	const bool has = ecs_has_id(w, local, rule.value.id);
+	// A late mutation never brings back a component a newer update removed.
+	if (mode == ApplyMode::Mutation && !has)
+		return true;
+	// The owner is the authority on what it writes: only a correction overrides it.
+	if (remote.controlled && rule.options.writer == Writer::Owner && mode != ApplyMode::Correction && has)
+		return true;
+	if (mode == ApplyMode::Mutation && rule.predicted && ecs_has_id(w, local, world.id<Predicted>()))
+	{
+		// The prediction keeps its value: the confirmed one is checked against it.
+		client.rollbackChecks.push_back({networkId, tick});
+		return true;
+	}
+	Scratch value(rule.value);
+	if (!DequantizeValue(rule.value, lanes, value.Get(), context))
+		return false;
+	Applying guard(client, local, rule.value.id);
+	SetComponent(w, local, rule.value, value.Get());
+	return true;
+}
+
+// Values in full (against each type's defaults): a rule set, then each value. \a remote null:
+// parsed and dropped.
+bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, RemoteEntity *remote, BitStream &in, uint32_t tick, ReadContext &context, ApplyMode mode,
+                   uint64_t &applied)
+{
+	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
+	uint64_t mask;
+	if (!ReadRuleSet(in, mask, ruleCount))
+		return false;
+	for (uint32_t i = 0; i < ruleCount; ++i)
+	{
+		if (!(mask & (uint64_t(1) << i)))
+			continue;
+		const Rule &rule = state.rules[i];
+		if (rule.value.empty)
+		{
+			if (remote)
+			{
+				ecs_add_id(world.c_ptr(), remote->local, rule.value.id);
+				++applied;
+			}
+			continue;
+		}
+		Lanes lanes;
+		if (!ReadDelta(rule.value, in, remote ? &rule.value.defaults : nullptr, lanes, context))
 			return false;
-		const Rule &rule = state.rules[ruleIndex];
-		const bool has = ecs_has_id(w, local, rule.value.id);
-		// A late mutation never brings back a component a newer update removed.
-		if (mode == ApplyMode::Mutation && !has)
+		if (!remote)
 			continue;
-		// The owner is the authority on what it writes: only a correction overrides it.
-		if (controlled && rule.options.writer == Writer::Owner && mode != ApplyMode::Correction && has)
-			continue;
-		const bool history = rule.predicted || rule.interpolate.apply;
-		if (history)
-		{
-			remote.confirmed.resize(state.rules.size());
-			PushSample(remote.confirmed[ruleIndex], context.tick, Encoded::From(payload), client.config.historyCapacity);
-		}
-		if (predicted && rule.predicted && mode == ApplyMode::Mutation)
-		{
-			// The prediction keeps its value: the confirmed one is checked against it.
-			Scratch value(rule.value);
-			if (!rule.value.read(value.Get(), payload, context) || payload.GetNumberOfUnreadBits() != 0)
-				return false;
-			client.rollbackChecks.push_back({serverEntity, context.tick});
-		}
-		else
-		{
-			Applying guard(client, local, rule.value.id);
-			if (!ApplyComponent(w, local, rule.value, payload, context) || payload.GetNumberOfUnreadBits() != 0)
-				return false;
-		}
+		if (!UseValue(world, state, networkId, *remote, i, lanes, tick, context, mode, true))
+			return false;
 		++applied;
 	}
 	return true;
 }
 
-flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t serverEntity)
+flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkId)
 {
-	auto &remote = client.remote[serverEntity];
+	auto &remote = client.remote[networkId];
 	if (!remote.local || !ecs_is_alive(world.c_ptr(), remote.local))
 		remote.local = world.entity().id();
-	client.serverOf[remote.local] = serverEntity;
-	flecs::entity(world, remote.local).set<Remote>({serverEntity});
+	client.serverOf[remote.local] = networkId;
+	flecs::entity(world, remote.local).set<Remote>({static_cast<uint32_t>(networkId)});
 	return remote.local;
 }
 
-void Despawn(flecs::world &world, ClientSide &client, uint64_t serverEntity)
+void Despawn(flecs::world &world, ClientSide &client, uint64_t networkId)
 {
-	auto found = client.remote.find(serverEntity);
+	auto found = client.remote.find(networkId);
 	if (found == client.remote.end())
 		return;
 	client.serverOf.erase(found->second.local);
-	client.controlled.erase(serverEntity);
+	client.controlled.erase(networkId);
 	if (ecs_is_alive(world.c_ptr(), found->second.local))
 		ecs_delete(world.c_ptr(), found->second.local);
 	client.remote.erase(found);
 	++client.stats.despawns;
 }
 
-bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, ReadContext &context)
+// Reads ids written ascending as gaps.
+struct GapReader
+{
+	uint64_t previous = 0;
+	bool Read(BitStream &in, uint64_t &id)
+	{
+		uint64_t gap;
+		if (!ReadGap(in, gap))
+			return false;
+		id = previous + gap + 1;
+		previous = id;
+		return id <= 0xffffffffull;
+	}
+};
+
+bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, uint32_t tick, ReadContext &context)
 {
 	auto &client = *state.client;
 	uint64_t count;
-	if (!ReadVarUInt(in, count) || count > MaxListLength)
+	if (!ReadVarBits(in, count) || count > MaxListLength)
 		return false;
+	GapReader ids;
 	for (uint64_t i = 0; i < count; ++i)
 	{
-		uint64_t serverEntity;
-		uint32_t epoch = 0;
+		uint64_t networkId, epoch;
 		bool owned, correction;
-		if (!ReadVarUInt(in, serverEntity) || !in.Read(epoch) || !in.Read(owned) || !in.Read(correction))
+		if (!ids.Read(in, networkId) || !ReadVarBits(in, epoch) || epoch > 0xffffffffull || !in.Read(owned) || !in.Read(correction))
 			return false;
-		auto found = client.remote.find(serverEntity);
-		if (found == client.remote.end() || !ecs_is_alive(world.c_ptr(), found->second.local))
+		auto found = client.remote.find(networkId);
+		const bool known = found != client.remote.end() && ecs_is_alive(world.c_ptr(), found->second.local);
+		if (!known)
 		{
-			if (correction && !SkipValues(in, state))
+			uint64_t ignored = 0;
+			if (correction && !ApplyInserted(world, state, networkId, nullptr, in, tick, context, ApplyMode::Correction, ignored))
 				return false;
 			continue;
 		}
 		RemoteEntity &remote = found->second;
 		flecs::entity entity(world, remote.local);
-		remote.epoch = epoch;
+		remote.epoch = static_cast<uint32_t>(epoch);
 		remote.inputs.clear();
 		// A new epoch drops whatever this client wrote under the previous one.
 		remote.ownerChange.assign(state.rules.size(), 0);
@@ -317,9 +375,9 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, ReadContex
 		const bool wasControlled = remote.controlled;
 		remote.controlled = owned;
 		if (owned)
-			client.controlled.insert(serverEntity);
+			client.controlled.insert(networkId);
 		else
-			client.controlled.erase(serverEntity);
+			client.controlled.erase(networkId);
 		if (owned && !wasControlled)
 		{
 			entity.add<Controlled>();
@@ -335,7 +393,7 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, ReadContex
 		if (correction)
 		{
 			uint64_t applied = 0;
-			if (!ApplyValues(world, state, serverEntity, remote, in, context, ApplyMode::Correction, applied))
+			if (!ApplyInserted(world, state, networkId, &remote, in, tick, context, ApplyMode::Correction, applied))
 				return false;
 		}
 	}
@@ -346,57 +404,62 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 {
 	auto &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
+	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
 	uint32_t tick = 0;
 	uint64_t despawns;
-	if (!in.Read(tick) || !ReadVarUInt(in, despawns) || despawns > MaxListLength)
+	if (!in.Read(tick) || !ReadVarBits(in, despawns) || despawns > MaxListLength)
 		return false;
+	GapReader despawnIds;
 	for (uint64_t i = 0; i < despawns; ++i)
 	{
-		uint64_t serverEntity;
-		if (!ReadVarUInt(in, serverEntity))
+		uint64_t networkId;
+		if (!despawnIds.Read(in, networkId))
 			return false;
-		Despawn(world, client, serverEntity);
+		Despawn(world, client, networkId);
 	}
 	uint64_t changes;
-	if (!ReadVarUInt(in, changes) || changes > MaxListLength)
+	if (!ReadVarBits(in, changes) || changes > MaxListLength)
 		return false;
 	ReadContext context = State::MakeReadContext(w, &client, tick);
+	GapReader changeIds;
 	for (uint64_t i = 0; i < changes; ++i)
 	{
+		uint64_t networkId;
 		bool spawn;
-		uint64_t serverEntity, removals;
-		if (!in.Read(spawn) || !ReadVarUInt(in, serverEntity) || !ReadVarUInt(in, removals) || removals > state.rules.size())
+		if (!changeIds.Read(in, networkId) || !in.Read(spawn))
 			return false;
-		flecs::entity_t local;
+		uint64_t removed = 0;
+		if (!spawn && !ReadRuleSet(in, removed, ruleCount))
+			return false;
 		if (spawn)
 		{
-			local = Spawn(world, client, serverEntity);
-			client.remote[serverEntity].mutationTick = tick;
+			Spawn(world, client, networkId);
+			client.remote[networkId].mutationTick = tick;
 			++client.stats.spawns;
 		}
 		else
 		{
-			auto found = client.remote.find(serverEntity);
+			auto found = client.remote.find(networkId);
 			if (found == client.remote.end() || !ecs_is_alive(w, found->second.local))
 				return false;
-			local = found->second.local;
 		}
-		RemoteEntity &remote = client.remote[serverEntity];
-		for (uint64_t r = 0; r < removals; ++r)
+		RemoteEntity &remote = client.remote[networkId];
+		for (uint32_t r = 0; r < ruleCount; ++r)
 		{
-			uint64_t ruleIndex;
-			if (!ReadVarUInt(in, ruleIndex) || ruleIndex >= state.rules.size())
-				return false;
-			ecs_remove_id(w, local, state.rules[ruleIndex].value.id);
+			if (!(removed & (uint64_t(1) << r)))
+				continue;
+			ecs_remove_id(w, remote.local, state.rules[r].value.id);
+			if (r < remote.received.size())
+				remote.received[r].clear();
 			++client.stats.removals;
 		}
 		uint64_t applied = 0;
-		if (!ApplyValues(world, state, serverEntity, remote, in, context, spawn ? ApplyMode::Spawn : ApplyMode::Insert, applied))
+		if (!ApplyInserted(world, state, networkId, &remote, in, tick, context, spawn ? ApplyMode::Spawn : ApplyMode::Insert, applied))
 			return false;
 		if (!spawn)
 			client.stats.insertions += applied;
 	}
-	if (!ApplyAuthority(world, state, in, context))
+	if (!ApplyAuthority(world, state, in, tick, context))
 		return false;
 	client.lastUpdateTick = tick;
 	client.receivedUpdate = true;
@@ -405,38 +468,111 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 	return true;
 }
 
+// The baseline value of a rule at \a tick: the newest value received at or before it.
+bool BaseLanes(const State &state, const RemoteEntity &remote, uint32_t rule, uint32_t tick, Lanes &out, ReadContext &context)
+{
+	if (rule >= remote.received.size())
+		return false;
+	const Encoded *sample = SampleAtOrBefore(remote.received[rule], tick);
+	return sample && DecodeLanes(state.rules[rule].value, *sample, out, context);
+}
+
 // \return false on malformed input.
 bool ApplyMutation(flecs::world &world, State &state, BitStream &in, uint32_t tick, uint32_t index)
 {
 	auto &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
+	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
 	uint64_t entities;
-	if (!ReadVarUInt(in, entities) || entities > MaxListLength)
+	if (!ReadVarBits(in, entities) || entities > MaxListLength)
 		return false;
 	ReadContext context = State::MakeReadContext(w, &client, tick);
+	GapReader ids;
 	for (uint64_t i = 0; i < entities; ++i)
 	{
-		uint64_t serverEntity;
-		if (!ReadVarUInt(in, serverEntity))
+		uint64_t networkId, baseGap, mask;
+		if (!ids.Read(in, networkId) || !ReadVarBits(in, baseGap) || baseGap > 0xffffffffull || !ReadRuleSet(in, mask, ruleCount))
 			return false;
-		auto found = client.remote.find(serverEntity);
-		const bool apply = found != client.remote.end() && TickNewer(tick, found->second.mutationTick) && ecs_is_alive(w, found->second.local);
-		if (!apply)
+		const uint32_t base = baseGap ? tick - static_cast<uint32_t>(baseGap) : 0;
+		bool extrapolates = false;
+		for (uint32_t r = 0; r < ruleCount; ++r)
+			extrapolates = extrapolates || ((mask & (uint64_t(1) << r)) && state.rules[r].extrapolate);
+		uint32_t prev = 0;
+		if (baseGap && extrapolates)
 		{
-			// Despawned since, or a newer mutation already applied: skip its values.
-			if (!SkipValues(in, state))
+			uint64_t prevGap;
+			if (!ReadVarBits(in, prevGap) || prevGap > 0xffffffffull)
 				return false;
-			continue;
+			prev = prevGap ? base - static_cast<uint32_t>(prevGap) : 0;
 		}
+		auto found = client.remote.find(networkId);
+		RemoteEntity *remote = found != client.remote.end() && ecs_is_alive(w, found->second.local) ? &found->second : nullptr;
+		// Despawned since: its values are parsed and dropped. Older than a mutation already
+		// applied: recorded (a baseline the server may use) but not applied.
+		const bool live = remote && TickNewer(tick, remote->mutationTick);
+		// A stale datagram (older than what was applied) whose baseline was already dropped
+		// carries nothing this client needs: parsed and dropped too.
+		if (remote && !live && baseGap)
+			for (uint32_t r = 0; r < ruleCount && remote; ++r)
+			{
+				if (!(mask & (uint64_t(1) << r)) || state.rules[r].value.empty)
+					continue;
+				const bool hasBase = r < remote->received.size() && SampleAtOrBefore(remote->received[r], base);
+				const bool hasPrev = !prev || !state.rules[r].extrapolate || (r < remote->received.size() && SampleAtOrBefore(remote->received[r], prev));
+				if (!hasBase || !hasPrev)
+					remote = nullptr;
+			}
 		uint64_t applied = 0;
-		if (!ApplyValues(world, state, serverEntity, found->second, in, context, ApplyMode::Mutation, applied))
-			return false;
-		found->second.mutationTick = tick;
-		client.stats.mutations += applied;
+		for (uint32_t r = 0; r < ruleCount; ++r)
+		{
+			if (!(mask & (uint64_t(1) << r)) || state.rules[r].value.empty)
+				continue;
+			const ValueType &type = state.rules[r].value;
+			Lanes baseline;
+			const Lanes *against = remote ? &type.defaults : nullptr;
+			if (remote && baseGap)
+			{
+				if (!BaseLanes(state, *remote, r, base, baseline, context))
+					return false; // a baseline this client never received
+				if (prev && state.rules[r].extrapolate)
+				{
+					Lanes older;
+					if (!BaseLanes(state, *remote, r, prev, older, context))
+						return false;
+					baseline = Extrapolated(type, older, prev, baseline, base, tick);
+				}
+				against = &baseline;
+			}
+			Lanes lanes;
+			if (!ReadDelta(type, in, against, lanes, context))
+				return false;
+			if (!remote)
+				continue;
+			if (!UseValue(world, state, networkId, *remote, r, lanes, tick, context, ApplyMode::Mutation, live))
+				return false;
+			++applied;
+		}
+		if (live)
+		{
+			remote->mutationTick = tick;
+			client.stats.mutations += applied;
+		}
 	}
 	SampleTick(world, client, tick);
 	client.acks.push_back(index);
 	++client.stats.mutationMessages;
+	return true;
+}
+
+// The header after the kind: tick, the update it needs (0: none), the message index.
+bool ReadMutationHeader(BitStream &in, uint32_t &tick, uint32_t &required, uint32_t &index)
+{
+	bool hasRequired;
+	uint64_t gap = 0, idx;
+	if (!in.Read(tick) || !in.Read(hasRequired) || (hasRequired && (!ReadVarBits(in, gap) || gap > 0xffffffffull)) || !ReadBitsU(in, idx, 16))
+		return false;
+	required = hasRequired ? tick - static_cast<uint32_t>(gap) : 0;
+	index = static_cast<uint32_t>(idx);
 	return true;
 }
 
@@ -454,7 +590,7 @@ void DrainBuffered(flecs::world &world, State &state)
 		BitStream in(it->bytes.data(), static_cast<unsigned int>(it->bytes.size()), false);
 		in.SetWriteOffset(it->bits);
 		uint32_t tick = 0, required = 0, index = 0;
-		bool ok = in.Read(tick) && in.Read(required) && in.Read(index);
+		bool ok = ReadMutationHeader(in, tick, required, index);
 		ok = ok && ApplyMutation(world, state, in, tick, index);
 		if (!ok)
 			++client.stats.rejected;
@@ -475,8 +611,12 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 	{
 		uint8_t accepted;
 		uint64_t serverHash;
+		uint32_t window = 0;
 		if (!in.Read(accepted) || !in.Read(serverHash) || client.state != ClientStatus::State::Connected)
 			return;
+		if (accepted && !in.Read(window))
+			return;
+		client.deltaWindow = std::min<uint32_t>(window, 1024);
 		SetStatus(world, client, accepted ? ClientStatus::State::Authorized : ClientStatus::State::Rejected);
 		return;
 	}
@@ -492,7 +632,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 	{
 		const BitSize_t start = in.GetReadOffset();
 		uint32_t tick = 0, required = 0, index = 0;
-		if (!in.Read(tick) || !in.Read(required) || !in.Read(index))
+		if (!ReadMutationHeader(in, tick, required, index))
 		{
 			++client.stats.rejected;
 			return;
@@ -504,10 +644,11 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 			BufferedMutation buffered;
 			buffered.requiredUpdateTick = required;
 			in.SetReadOffset(start);
-			BitStream copy;
-			copy.Write(in);
-			buffered.bits = copy.GetNumberOfBitsUsed();
-			buffered.bytes.assign(copy.GetData(), copy.GetData() + copy.GetNumberOfBytesUsed());
+			Encoded copy;
+			if (!ReadEncoded(in, in.GetNumberOfUnreadBits(), copy))
+				return;
+			buffered.bits = copy.bits;
+			buffered.bytes = std::move(copy.bytes);
 			client.buffered.push_back(std::move(buffered));
 			return;
 		}
@@ -526,7 +667,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		const MessageType &type = state.messages[index];
 		ReadContext context = State::MakeReadContext(world.c_ptr(), &client, client.lastUpdateTick);
 		Scratch message(type.value);
-		if (type.options.direction != Direction::ServerToClient || !type.value.read(message.Get(), in, context))
+		if (type.options.direction != Direction::ServerToClient || !ReadValue(type.value, message.Get(), in, context))
 		{
 			++client.stats.rejected;
 			return;
@@ -710,7 +851,7 @@ void Rollback(flecs::world &world, State &state)
 	uint32_t from = 0;
 	for (const RollbackCheck &check : client.rollbackChecks)
 	{
-		auto found = client.remote.find(check.serverEntity);
+		auto found = client.remote.find(check.networkId);
 		if (found == client.remote.end() || !ecs_is_alive(w, found->second.local))
 			continue;
 		const RemoteEntity &remote = found->second;
@@ -719,7 +860,7 @@ void Rollback(flecs::world &world, State &state)
 			if (!state.rules[i].predicted || !ecs_has_id(w, remote.local, state.rules[i].value.id))
 				continue;
 			const Encoded *mine = SampleAt(remote.predicted, i, check.tick);
-			const Encoded *theirs = SampleAt(remote.confirmed, i, check.tick);
+			const Encoded *theirs = SampleAt(remote.received, i, check.tick);
 			if (!mine || !theirs || !(*mine == *theirs))
 			{
 				if (!mismatch || TickNewer(from, check.tick))
@@ -741,9 +882,9 @@ void Rollback(flecs::world &world, State &state)
 	{
 		const RemoteEntity &remote = client.remote[serverEntity];
 		ReadContext context = State::MakeReadContext(w, &client, restoreTick);
-		for (uint32_t i = 0; i < state.rules.size() && i < remote.confirmed.size(); ++i)
+		for (uint32_t i = 0; i < state.rules.size() && i < remote.received.size(); ++i)
 			if (state.rules[i].predicted && ecs_has_id(w, local, state.rules[i].value.id))
-				if (const Encoded *value = SampleAtOrBefore(remote.confirmed[i], restoreTick))
+				if (const Encoded *value = SampleAtOrBefore(remote.received[i], restoreTick))
 				{
 					EncodedReader in(*value);
 					ApplyComponent(w, local, state.rules[i].value, in, context);
@@ -784,10 +925,10 @@ void InterpolateRemote(flecs::world &world, State &state)
 		flecs::entity entity(w, remote.local);
 		if (entity.has<Controlled>() || entity.has<Predicted>())
 			continue;
-		for (uint32_t i = 0; i < state.rules.size() && i < remote.confirmed.size(); ++i)
+		for (uint32_t i = 0; i < state.rules.size() && i < remote.received.size(); ++i)
 		{
 			const Rule &rule = state.rules[i];
-			const History &samples = remote.confirmed[i];
+			const History &samples = remote.received[i];
 			if (!rule.interpolate.apply || samples.empty() || !ecs_has_id(w, remote.local, rule.value.id))
 				continue;
 			const std::pair<uint32_t, Encoded> *a = &samples.front(), *b = &samples.front();
@@ -808,7 +949,7 @@ void InterpolateRemote(flecs::world &world, State &state)
 			ReadContext contextA = State::MakeReadContext(w, &client, a->first);
 			ReadContext contextB = State::MakeReadContext(w, &client, b->first);
 			EncodedReader inA(a->second), inB(b->second);
-			if (rule.value.read(from.Get(), inA, contextA) && rule.value.read(to.Get(), inB, contextB))
+			if (ReadValue(rule.value, from.Get(), inA, contextA) && ReadValue(rule.value, to.Get(), inB, contextB))
 				rule.interpolate.apply(entity, from.Get(), to.Get(), fraction);
 		}
 	}
@@ -874,7 +1015,7 @@ void SendOwnerWrites(flecs::world &world, State &state)
 	BeginRecord(message, Kind::OwnerUpdate);
 	message.Write(sequence);
 	WriteVarUInt(message, entryCount);
-	message.Write(entries);
+	AppendStream(message, entries);
 	SendBits(state, message, Reliability::Unreliable, 0, client.server);
 	PendingOwnerUpdate pending;
 	pending.clock = clock;
@@ -1046,7 +1187,7 @@ void ClientSend(flecs::world &world, State &state)
 		BeginRecord(ack, Kind::Ack);
 		WriteVarUInt(ack, client.acks.size());
 		for (uint32_t index : client.acks)
-			ack.Write(index);
+			WriteBitsU(ack, index, 16);
 		SendBits(state, ack, Reliability::Reliable, 0, client.server);
 		client.stats.acks += client.acks.size();
 		client.acks.clear();
