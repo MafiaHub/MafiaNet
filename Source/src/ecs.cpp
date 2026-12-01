@@ -277,6 +277,11 @@ void SendBits(State &state, const BitStream &bits, Reliability reliability, char
 	state.peer->Send(&bits, Priority::High, reliability, channel, ToGuid(to), false);
 }
 
+void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, const RakNetGUID &to)
+{
+	state.peer->Send(&bits, Priority::High, reliability, channel, to, false);
+}
+
 void EmitMessage(flecs::world &world, const MessageType &type, const void *message, flecs::entity_t entity, flecs::id_t component)
 {
 	flecs::id_t ids[] = {component};

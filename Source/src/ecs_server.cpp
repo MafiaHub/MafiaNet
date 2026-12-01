@@ -194,8 +194,27 @@ void Accept(flecs::world &world, State &state, const Packet &packet)
 	record.entity = entity.id();
 	record.guid = guid;
 	record.address = packet.systemAddress;
+	record.rakGuid = packet.guid;
+	const int index = state.peer->GetIndexFromSystemAddress(packet.systemAddress);
+	if (index >= 0)
+	{
+		record.rakGuid.systemIndex = static_cast<SystemIndex>(index);
+		record.address.systemIndex = static_cast<SystemIndex>(index);
+	}
 	server.clientByEntity[entity.id()] = guid;
 	server.clients.emplace(guid, std::move(record));
+}
+
+void Unknow(EntityRecord &record, ClientRecord &client)
+{
+	auto &by = record.knownBy;
+	for (std::size_t i = 0; i < by.size(); ++i)
+		if (by[i] == &client)
+		{
+			by[i] = by.back();
+			by.pop_back();
+			return;
+		}
 }
 
 void Drop(flecs::world &world, State &state, PeerGuid guid)
@@ -212,6 +231,12 @@ void Drop(flecs::world &world, State &state, PeerGuid guid)
 			ecs_delete(world.c_ptr(), owned);
 	if (server.grid)
 		server.grid->RemoveObserver(guid);
+	for (const auto &known : found->second.known)
+	{
+		auto record = server.entities.find(known.first);
+		if (record != server.entities.end())
+			Unknow(record->second, found->second);
+	}
 	server.observerDirty.erase(entity);
 	server.clientByEntity.erase(entity);
 	server.clients.erase(found);
@@ -358,7 +383,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		reply.Write(static_cast<uint8_t>(accepted ? 1 : 0));
 		reply.Write(state.hash);
 		reply.Write(server.config.deltaHistoryTicks);
-		SendBits(state, reply, Reliability::ReliableOrdered, server.config.updateChannel, client.guid);
+		SendBits(state, reply, Reliability::ReliableOrdered, server.config.updateChannel, client.rakGuid);
 		if (accepted)
 		{
 			client.authorized = true;
@@ -390,7 +415,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 				++client.stats.rejected;
 				return;
 			}
-			auto pending = client.pending.find(index);
+			auto pending = client.pending.find(static_cast<uint32_t>(index));
 			if (pending == client.pending.end())
 				continue;
 			for (flecs::entity_t entity : pending->second.entities)
@@ -630,13 +655,20 @@ void Delegate(flecs::world &world, ServerSide &server)
 // The per-client pass
 // -------------------------------------------------------------------------------------------
 
-uint32_t MutationMessageBudget(const State &state, const ClientRecord &client)
+uint32_t MutationMessageBudget(const State &state, ClientRecord &client)
 {
 	if (state.server->config.mutationMessageBytes)
 		return state.server->config.mutationMessageBytes;
-	const int mtu = state.peer->GetMTUSize(client.address);
-	const int budget = mtu - MutationHeadroomBytes;
-	return budget > static_cast<int>(MinMutationMessageBytes) ? static_cast<uint32_t>(budget) : MinMutationMessageBytes;
+	// The MTU changes rarely (path MTU discovery); RakPeer finds it by a search over every
+	// connection, so it is asked every 256 passes per client, staggered.
+	const uint32_t tick = state.server->tick;
+	if (!client.mutationMessageBytes || !TickNewer(client.mtuCheckedTick, tick))
+	{
+		const int budget = state.peer->GetMTUSize(client.address) - MutationHeadroomBytes;
+		client.mutationMessageBytes = budget > static_cast<int>(MinMutationMessageBytes) ? static_cast<uint32_t>(budget) : MinMutationMessageBytes;
+		client.mtuCheckedTick = tick + 256 + static_cast<uint32_t>(client.entity & 0xff); // the next check
+	}
+	return client.mutationMessageBytes;
 }
 
 // The current quantized value of a rule (recorded at the start of the pass).
@@ -730,7 +762,7 @@ const Encoded &SharedMutationBody(State &state, EntityRecord &record, uint64_t m
 {
 	auto encode = [&](Encoded &out)
 	{
-		FastBitWriter &bits = state.server->entryBody;
+		thread_local FastBitWriter bits;
 		bits.Clear();
 		WriteMutationBody(bits, state, record, mask, tick, base, prev);
 		bits.Into(out);
@@ -740,6 +772,9 @@ const Encoded &SharedMutationBody(State &state, EntityRecord &record, uint64_t m
 		encode(*scratch);
 		return *scratch;
 	}
+	// Client passes may run in parallel: the cache is shared under a lock (striped by netId), and
+	// its entries never move (a deque).
+	std::lock_guard<std::mutex> lock(state.server->encodeLocks[record.netId % state.server->encodeLocks.size()]);
 	if (record.encodedTick != tick)
 	{
 		record.encoded.clear();
@@ -755,7 +790,7 @@ const Encoded &SharedMutationBody(State &state, EntityRecord &record, uint64_t m
 
 // Sends a record, entropy-coded when the server compresses messages and that is smaller.
 // \return the bytes sent.
-uint64_t SendRecord(State &state, const BitStream &record, Reliability reliability, char channel, PeerGuid to)
+uint64_t SendRecord(State &state, const BitStream &record, Reliability reliability, char channel, const RakNetGUID &to)
 {
 	if (state.server->config.compressMessages && record.GetNumberOfBitsUsed() > 16)
 	{
@@ -825,7 +860,6 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	const InterestObserver *observer = clientAlive ? clientEntity.try_get<InterestObserver>() : nullptr;
 	const ClientBudget *budget = clientAlive ? clientEntity.try_get<ClientBudget>() : nullptr;
 	const uint32_t spawnBudget = budget && budget->spawnsPerPass ? budget->spawnsPerPass : server.config.spawnsPerPass;
-	const uint32_t byteBudget = budget && budget->mutationBytesPerPass ? budget->mutationBytesPerPass : server.config.mutationBytesPerPass;
 	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
 
 	// Spatial entities this client's observer sees, diffed against the last pass: what entered or
@@ -836,10 +870,19 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		std::unordered_set<flecs::entity_t> nowInView;
 		if (observer)
 		{
-			std::vector<NetworkID> visibleIds;
-			server.grid->GetVisible(client.guid, visibleIds);
-			nowInView.reserve(visibleIds.size());
-			for (NetworkID id : visibleIds)
+			// The executor already rebuilt the visible sets in parallel this pass: read them
+			// (GetVisible would count another call and could rebuild again).
+			std::vector<NetworkID> fetched;
+			const std::vector<NetworkID> *visibleIds = &fetched;
+			if (server.config.executor)
+			{
+				const std::vector<NetworkID> *refreshed = State::VisibleOf(*server.grid, client.guid);
+				visibleIds = refreshed ? refreshed : &fetched;
+			}
+			else
+				server.grid->GetVisible(client.guid, fetched);
+			nowInView.reserve(visibleIds->size());
+			for (NetworkID id : *visibleIds)
 			{
 				nowInView.insert(static_cast<flecs::entity_t>(id));
 				if (!client.inView.count(static_cast<flecs::entity_t>(id)))
@@ -874,6 +917,9 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		client.unacked.erase(entity);
 		if (!client.known.erase(entity))
 			return;
+		auto record = server.entities.find(entity);
+		if (record != server.entities.end())
+			Unknow(record->second, client);
 		despawnIds.push_back(netId);
 	};
 	for (const auto &[entity, netId] : server.despawned)
@@ -938,7 +984,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		uint64_t removed, inserted;
 	};
 	std::vector<Change> changes;
-	std::unordered_map<flecs::entity_t, uint64_t> insertedNow;
+	auto &insertedNow = client.insertedNow;
+	insertedNow.clear();
 	std::vector<flecs::entity_t> authorityCheck;
 	for (flecs::entity_t entity : spawns)
 	{
@@ -951,6 +998,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		fresh.ackedTick = tick;
 		fresh.baseFloor = tick;
 		client.known.emplace(entity, fresh);
+		server.entities[entity].knownBy.push_back(&client);
 		authorityCheck.push_back(entity);
 		++client.stats.spawns;
 	}
@@ -1010,7 +1058,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	          { return a.netId < b.netId; });
 	std::sort(despawnIds.begin(), despawnIds.end());
 
-	bool sentSomething = false;
+	bool &sentSomething = client.sentThisPass;
+	sentSomething = false;
 	if (!despawnIds.empty() || !changes.empty() || !authorities.empty())
 	{
 		BitStream update;
@@ -1042,7 +1091,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			if (entry.correction)
 				WriteInserted(update, state, record, record.mask & server.ownerWriterMask);
 		}
-		client.stats.updateBytes += SendRecord(state, update, Reliability::ReliableOrdered, server.config.updateChannel, client.guid);
+		client.stats.updateBytes += SendRecord(state, update, Reliability::ReliableOrdered, server.config.updateChannel, client.rakGuid);
 		client.lastUpdateTick = tick;
 		++client.stats.updateMessages;
 		client.stats.despawns += despawnIds.size();
@@ -1053,7 +1102,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	for (auto &message : client.outgoing)
 	{
 		const char channel = message->channel == Channel::Ordered ? server.config.updateChannel : 0;
-		SendBits(state, message->bits, ReliabilityOf(message->channel), channel, client.guid);
+		SendBits(state, message->bits, ReliabilityOf(message->channel), channel, client.rakGuid);
 	}
 	client.outgoing.clear();
 
@@ -1064,9 +1113,26 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		WriteVarUInt(acks, client.ownerAcks.size());
 		for (uint32_t sequence : client.ownerAcks)
 			acks.Write(sequence);
-		SendBits(state, acks, Reliability::Reliable, 0, client.guid);
+		SendBits(state, acks, Reliability::Reliable, 0, client.rakGuid);
 		client.ownerAcks.clear();
 	}
+}
+
+// The mutation half of a client's pass. Touches only this client's state, the server's read-only
+// pass data, and the shared encodings (under their lock): passes of different clients may run
+// in parallel (ServerConfig::executor).
+void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
+{
+	auto &server = *state.server;
+	flecs::world_t *w = world.c_ptr();
+	const uint32_t tick = server.tick;
+	flecs::entity clientEntity(w, client.entity);
+	const bool clientAlive = ecs_is_alive(w, client.entity);
+	const InterestObserver *observer = clientAlive ? clientEntity.try_get<InterestObserver>() : nullptr;
+	const ClientBudget *budget = clientAlive ? clientEntity.try_get<ClientBudget>() : nullptr;
+	const uint32_t byteBudget = budget && budget->mutationBytesPerPass ? budget->mutationBytesPerPass : server.config.mutationBytesPerPass;
+	const auto &insertedNow = client.insertedNow;
+	bool &sentSomething = client.sentThisPass;
 
 	// --- Mutations: values changed since the client's last acknowledged tick (unreliable) ---
 	const bool gridBands = server.grid && !server.grid->GetDistanceIntervals().empty();
@@ -1083,11 +1149,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		float rank;
 	};
 	std::vector<Candidate> candidates;
-	candidates.reserve(client.unacked.size() + pass.values.size());
+	candidates.reserve(client.unacked.size());
 	const uint64_t neverMutated = server.tagMask | server.onceMask;
-	for (flecs::entity_t entity : pass.values)
-		if (client.known.count(entity))
-			client.unacked.insert(entity);
 	for (auto it = client.unacked.begin(); it != client.unacked.end();)
 	{
 		const flecs::entity_t entity = *it;
@@ -1191,7 +1254,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	          { return a.netId < b.netId; });
 
 	const uint32_t messageBytes = MutationMessageBudget(state, client);
-	FastBitWriter &body = server.mutationBody;
+	thread_local FastBitWriter body;
 	body.Clear();
 	uint64_t bodyEntities = 0;
 	std::vector<flecs::entity_t> bodyList;
@@ -1211,7 +1274,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		WriteBitsU(message, index, 16);
 		WriteVarBits(message, bodyEntities);
 		body.Into(message);
-		client.stats.mutationBytes += SendRecord(state, message, Reliability::Unreliable, 0, client.guid);
+		client.stats.mutationBytes += SendRecord(state, message, Reliability::Unreliable, 0, client.rakGuid);
 		PendingMutation pending;
 		pending.tick = tick;
 		pending.sentAt = GetTimeMS();
@@ -1241,7 +1304,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		BitStream lead;
 		BeginRecord(lead, Kind::InputLead);
 		lead.Write(client.minInputLead);
-		SendBits(state, lead, Reliability::Unreliable, 0, client.guid);
+		SendBits(state, lead, Reliability::Unreliable, 0, client.rakGuid);
 		client.minInputLead = INT32_MAX;
 	}
 
@@ -1250,7 +1313,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		BitStream heartbeat;
 		BeginRecord(heartbeat, Kind::Tick);
 		heartbeat.Write(tick);
-		SendBits(state, heartbeat, Reliability::Unreliable, 0, client.guid);
+		SendBits(state, heartbeat, Reliability::Unreliable, 0, client.rakGuid);
 	}
 
 	// Bound the bookkeeping of mutation messages that were never acknowledged (and the 16-bit
@@ -1509,6 +1572,14 @@ void ServerSend(flecs::world &world, State &state)
 	const std::vector<flecs::entity_t> structure = Sorted(server.structureDirty, authorityChanged);
 	const std::vector<flecs::entity_t> visibility = Sorted(server.visibilityDirty, authorityChanged);
 	const std::vector<flecs::entity_t> values = Sorted(server.valueDirty, {});
+	// A changed value is offered to the clients that know the entity, and only to them.
+	for (flecs::entity_t entity : values)
+	{
+		auto record = server.entities.find(entity);
+		if (record != server.entities.end())
+			for (ClientRecord *client : record->second.knownBy)
+				client->unacked.insert(entity);
+	}
 	server.structureDirty.clear();
 	server.visibilityDirty.clear();
 	server.valueDirty.clear();
@@ -1541,13 +1612,31 @@ void ServerSend(flecs::world &world, State &state)
 	}
 
 	const PassContext pass{structure, visibility, values, fullScan ? &all : nullptr, authorityChanged};
+	std::vector<ClientRecord *> serving;
 	for (auto &[guid, client] : server.clients)
-	{
 		if (client.authorized)
+		{
 			ServeClient(world, state, client, pass);
+			serving.push_back(&client);
+		}
+	// Mutations: on the executor's threads when there is one (and more than one client).
+	struct Job
+	{
+		flecs::world *world;
+		State *state;
+		std::vector<ClientRecord *> *clients;
+	} job{&world, &state, &serving};
+	if (server.config.executor && serving.size() > 1)
+		server.config.executor->ParallelFor(static_cast<unsigned int>(serving.size()), [](void *context, unsigned int index)
+		                                    {
+			auto &j = *static_cast<Job *>(context);
+			ServeMutations(*j.world, *j.state, *(*j.clients)[index]); }, &job);
+	else
+		for (ClientRecord *client : serving)
+			ServeMutations(world, state, *client);
+	for (auto &[guid, client] : server.clients)
 		if (ecs_is_alive(w, client.entity))
 			flecs::entity(w, client.entity).set(client.stats);
-	}
 	server.despawned.clear();
 	for (flecs::entity_t entity : authorityChanged)
 	{

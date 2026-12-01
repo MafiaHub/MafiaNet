@@ -288,3 +288,73 @@ TEST_F(EcsInterest, HidingStillDespawnsARetainedEntity)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return !Mirror(client, entity).is_valid(); }));
 }
+
+namespace
+{
+// A real thread pool for ServerConfig::executor (TSan checks the parallel mutation passes).
+class TestPool final : public ParallelExecutor
+{
+public:
+	void ParallelFor(unsigned int count, void (*fn)(void *, unsigned int), void *context) override
+	{
+		std::atomic<unsigned> next{0};
+		auto work = [&]
+		{
+			for (unsigned i = next.fetch_add(1); i < count; i = next.fetch_add(1))
+				fn(context, i);
+		};
+		std::vector<std::thread> threads;
+		for (int t = 0; t < 3; ++t)
+			threads.emplace_back(work);
+		work();
+		for (auto &t : threads)
+			t.join();
+	}
+};
+
+class EcsParallel : public EcsNet
+{
+protected:
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
+	flecs::entity At(float x, float y, int value)
+	{
+		return server.entity().add<ecs::Replicated>().set(Tag{value}).set(ecs::Spatial{{x, y}});
+	}
+	void Observe(size_t client, float x, float y)
+	{
+		ClientEntity(client).set(ecs::InterestObserver{{x, y}, 120, 150});
+	}
+	TestPool pool;
+};
+}
+
+TEST_F(EcsParallel, MutationPassesOnTheExecutorConverge)
+{
+	// Several clients share most entities, so their passes share encodings across threads.
+	ecs::ServerConfig config;
+	config.interest = {{0, 0}, {1000, 1000}, 50};
+	config.executor = &pool;
+	StartServer(config);
+	std::vector<flecs::entity> entities;
+	for (int i = 0; i < 60; ++i)
+		entities.push_back(At(100 + static_cast<float>(i % 10) * 10, 100 + static_cast<float>(i / 10) * 10, i));
+	for (int c = 0; c < 6; ++c)
+		AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return AllAuthorized(); }));
+	for (size_t c = 0; c < clients.size(); ++c)
+		Observe(c, 130 + static_cast<float>(c), 120);
+	for (int frame = 1; frame <= 60; ++frame)
+	{
+		for (size_t i = 0; i < entities.size(); ++i)
+			entities[i].set(Tag{frame * 100 + static_cast<int>(i)});
+		Frame();
+	}
+	ASSERT_TRUE(RunUntil([&]
+	                     {
+		for (auto &client : clients)
+			for (size_t i = 0; i < entities.size(); ++i)
+				if (!Spawned(*client.world, entities[i]) || Mirror(*client.world, entities[i]).get<Tag>().value != 6000 + static_cast<int>(i))
+					return false;
+		return true; }));
+}

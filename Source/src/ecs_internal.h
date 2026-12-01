@@ -10,6 +10,8 @@
 #include "mafianet/packet_priority.h"
 #include "mafianet/time.h"
 
+#include <array>
+#include <mutex>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -431,6 +433,8 @@ struct OutgoingMessage
 // Server
 // -------------------------------------------------------------------------------------------
 
+struct ClientRecord;
+
 // What the server tracks for one replicated entity.
 struct EntityRecord
 {
@@ -460,8 +464,10 @@ struct EntityRecord
 		uint32_t base, prev;
 		Encoded bits;
 	};
-	std::vector<EncodedBody> encoded;
+	std::deque<EncodedBody> encoded;
 	uint32_t encodedTick = 0;
+	// The clients that know the entity: a changed value is offered to them only.
+	std::vector<ClientRecord *> knownBy;
 	// Per rule: the quantized values by the tick they were set (the newest is the current one);
 	// ticks within the delta window, plus the newest older one. Cleared when the component goes.
 	std::vector<std::deque<std::pair<uint32_t, Lanes>>> history;
@@ -500,8 +506,17 @@ struct ClientRecord
 {
 	flecs::entity_t entity = 0;
 	PeerGuid guid{};
+	// The GUID with its connection index: sends find the connection without a search.
+	RakNetGUID rakGuid;
 	SystemAddress address;
 	bool authorized = false;
+	// This pass: the components inserted per entity (not mutations yet), and whether anything was
+	// sent (else a heartbeat goes).
+	std::unordered_map<flecs::entity_t, uint64_t> insertedNow;
+	bool sentThisPass = false;
+	// The connection's MTU, refreshed now and then (RakPeer looks it up by a linear search).
+	uint32_t mutationMessageBytes = 0;
+	uint32_t mtuCheckedTick = 0; // the tick of the next check
 	std::unordered_map<flecs::entity_t, KnownEntity> known;
 	std::map<uint32_t, PendingMutation> pending; // by mutation index (16 bits on the wire)
 	uint32_t nextMutationIndex = 1;
@@ -554,8 +569,7 @@ struct ServerSide
 	std::unordered_set<flecs::entity_t> corrections;
 	bool shareEncodings = false;                       // more than one authorized client this pass
 	bool anySendInterval = false, anyPriority = false; // this pass
-	FastBitWriter mutationBody;                        // reused by every client's pass
-	FastBitWriter entryBody;                           // reused for every encoded entry
+	std::array<std::mutex, 64> encodeLocks;            // the shared encodings, striped by network id
 	// Rule masks by option.
 	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0;
 };
@@ -706,6 +720,8 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error);
 std::shared_ptr<State> StateOf(flecs::world &world);
 std::shared_ptr<State> FindState(const flecs::world &world);
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, PeerGuid to);
+// To a connection whose GUID carries its system index (RakPeer's fast lookup).
+void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, const RakNetGUID &to);
 // Emits a received message as a Flecs event of its type on \a entity (which has \a component).
 void EmitMessage(flecs::world &world, const MessageType &type, const void *message, flecs::entity_t entity, flecs::id_t component);
 template <class Fn>

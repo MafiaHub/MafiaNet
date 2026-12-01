@@ -13,6 +13,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
+#include <deque>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -266,11 +271,11 @@ struct Rig
 	SystemAddress serverAddress;
 	uint64_t wireBytes = 0, wireDatagrams = 0;
 
-	explicit Rig(const ecs::ServerConfig &config = {})
+	explicit Rig(const ecs::ServerConfig &config = {}, unsigned short capacity = 512)
 	{
 		// Room for every client connected and pending at once: they all connect in the same frame,
 		// past the default 32 concurrent handshakes.
-		serverPeer = static_cast<TimedPeer *>(net.AddCustomPeer(std::make_unique<TimedPeer>(), 1024, 512));
+		serverPeer = static_cast<TimedPeer *>(net.AddCustomPeer(std::make_unique<TimedPeer>(), capacity * 2u, capacity));
 		serverPeer->SetMaximumPendingSessions(512, 0);
 		net.SetReceiveEnabled(serverPeer, false);
 		serverAddress = net.AddressOf(serverPeer);
@@ -742,4 +747,269 @@ BENCHMARK(Ecs_GameServer)
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)
     ->Iterations(200);
+}
+
+namespace
+{
+// A small persistent pool for ServerConfig::executor (the interest grid's observer rebuilds).
+class Pool final : public ParallelExecutor
+{
+public:
+	explicit Pool(unsigned threads)
+	{
+		for (unsigned i = 0; i < threads; ++i)
+			workers.emplace_back([this]
+			                     { Work(); });
+	}
+	~Pool() override
+	{
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			stop = true;
+		}
+		wake.notify_all();
+		for (auto &t : workers)
+			t.join();
+	}
+	void ParallelFor(unsigned int count, void (*fn)(void *, unsigned int), void *ctx) override
+	{
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			job = fn;
+			context = ctx;
+			next = 0;
+			total = count;
+			done = 0;
+			++generation;
+		}
+		wake.notify_all();
+		Run();
+		std::unique_lock<std::mutex> lock(mutex);
+		finished.wait(lock, [this]
+		              { return done == total; });
+	}
+
+private:
+	void Run()
+	{
+		for (;;)
+		{
+			const unsigned i = next.fetch_add(1);
+			if (i >= total)
+				return;
+			job(context, i);
+			std::lock_guard<std::mutex> lock(mutex);
+			if (++done == total)
+				finished.notify_all();
+		}
+	}
+	void Work()
+	{
+		uint64_t seen = 0;
+		for (;;)
+		{
+			{
+				std::unique_lock<std::mutex> lock(mutex);
+				wake.wait(lock, [&]
+				          { return stop || generation != seen; });
+				if (stop)
+					return;
+				seen = generation;
+			}
+			Run();
+		}
+	}
+	std::vector<std::thread> workers;
+	std::mutex mutex;
+	std::condition_variable wake, finished;
+	void (*job)(void *, unsigned int) = nullptr;
+	void *context = nullptr;
+	std::atomic<unsigned> next{0};
+	unsigned total = 0, done = 0;
+	uint64_t generation = 0;
+	bool stop = false;
+};
+
+// A city server: \a players clients on an 8 x 8 km map with the interest grid (300 m view),
+// 500 vehicles (a third driving), 1,000 static meshes, and short-lived particle effects (10
+// spawned and 10 despawned every tick). Players walk 5 m/s, vehicles drive 20 m/s, ticks at 30 Hz.
+// hotspot: the percentage of players crowded into a 300 m square (a town square, a race start).
+// Positions use the quantization traits with Extrapolate; rate bands slow the far half of the view.
+void Ecs_CityServer(benchmark::State &state)
+{
+	const int players = static_cast<int>(state.range(0));
+	const int hotspot = static_cast<int>(state.range(1));
+	// tuning: 0 defaults; 1 observers rebuild their visible sets every 4th pass on small moves
+	// (InterestGrid::SetObserverRefresh); 2 that, with the rebuilds on 8 threads (executor).
+	const int tuning = static_cast<int>(state.range(2));
+	ecs::ServerConfig config;
+	config.interest = {{-4096, -4096}, {4096, 4096}, 64};
+	config.rateBands = {{150, 2}, {250, 3}};
+	std::unique_ptr<Pool> pool;
+	if (tuning >= 2)
+	{
+		pool = std::make_unique<Pool>(8);
+		config.executor = pool.get();
+	}
+	Rig rig(config, static_cast<unsigned short>(players + 64));
+	if (tuning >= 1)
+		ecs::GetInterestGrid(rig.server)->SetObserverRefresh(4, 0.5f);
+	uint32_t seed = 12345;
+	auto random = [&](float lo, float hi)
+	{
+		seed = seed * 1664525u + 1013904223u;
+		return lo + (hi - lo) * static_cast<float>(seed >> 8) / 16777216.0f;
+	};
+	auto place = [](flecs::entity e, float x, float y, float yaw)
+	{
+		ecs_bench::XTransform t;
+		t.x = x;
+		t.y = y;
+		t.z = 10;
+		ecs_bench::SetYaw(t, yaw);
+		e.set(t).set(ecs::Spatial{{x, y}});
+	};
+	// The world before anyone joins.
+	std::vector<flecs::entity> vehicles;
+	for (int i = 0; i < 500; ++i)
+	{
+		flecs::entity v = rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{2}).set(ecs_bench::XVelocity{});
+		place(v, random(-4000, 4000), random(-4000, 4000), random(0, 6.28f));
+		vehicles.push_back(v);
+	}
+	for (int i = 0; i < 1000; ++i)
+		place(rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{100u + static_cast<uint32_t>(i % 50)}), random(-4000, 4000), random(-4000, 4000), 0);
+
+	// Clients connect in batches (the transport takes a few hundred handshakes at once).
+	for (int connected = 0; connected < players;)
+	{
+		const int batch = std::min(250, players - connected);
+		rig.AddClients(batch);
+		connected += batch;
+		bool all = false;
+		for (int frame = 0; frame < 3000 && !all; ++frame)
+		{
+			rig.StepClients();
+			rig.server.progress();
+			all = true;
+			for (size_t c = rig.clients.size() - static_cast<size_t>(batch); c < rig.clients.size() && all; ++c)
+			{
+				const auto *status = rig.clients[c]->try_get<ecs::ClientStatus>();
+				all = status && status->state == ecs::ClientStatus::State::Authorized;
+			}
+		}
+		if (!all)
+		{
+			int authorized = 0;
+			for (auto &c : rig.clients)
+			{
+				const auto *status = c->try_get<ecs::ClientStatus>();
+				authorized += status && status->state == ecs::ClientStatus::State::Authorized;
+			}
+			std::fprintf(stderr, "connect: %d of %zu authorized, server clients %d\n", authorized, rig.clients.size(), static_cast<int>(rig.server.count<ecs::ConnectedClient>()));
+			state.SkipWithError("clients did not connect");
+			return;
+		}
+	}
+	// An avatar per player, owned, its client looking from it.
+	std::vector<flecs::entity> clientEntities, avatars;
+	rig.server.each([&](flecs::entity e, const ecs::ConnectedClient &)
+	                { clientEntities.push_back(e); });
+	const int crowded = players * hotspot / 100;
+	for (size_t i = 0; i < clientEntities.size(); ++i)
+	{
+		const bool inHotspot = static_cast<int>(i) < crowded;
+		const float x = inHotspot ? random(-150, 150) : random(-4000, 4000), y = inHotspot ? random(-150, 150) : random(-4000, 4000);
+		flecs::entity a = rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{1}).set(ecs_bench::XVelocity{}).add<ecs::OwnedBy>(clientEntities[i]);
+		place(a, x, y, random(0, 6.28f));
+		clientEntities[i].set(ecs::InterestObserver{{x, y}, 300, 330});
+		avatars.push_back(a);
+	}
+	std::deque<flecs::entity> effects;
+	for (int i = 0; i < 300; ++i)
+	{
+		flecs::entity fx = rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{9});
+		const auto &at = avatars[static_cast<size_t>(i) % avatars.size()].get<ecs_bench::XTransform>();
+		place(fx, at.x + random(-20, 20), at.y + random(-20, 20), 0);
+		effects.push_back(fx);
+	}
+	for (int i = 0; i < 100; ++i)
+	{
+		rig.StepClients();
+		rig.server.progress();
+	}
+	rig.serverPeer->Reset();
+	rig.wireBytes = rig.wireDatagrams = 0;
+
+	double clientTotal = 0, gameTotal = 0, passTotal = 0;
+	uint32_t tick = 0;
+	for (auto _ : state)
+	{
+		++tick;
+		rig.net.Step(10);
+		const Clock::time_point clientsStart = Clock::now();
+		for (auto &client : rig.clients)
+			client->progress();
+		clientTotal += Seconds(clientsStart);
+
+		const Clock::time_point start = Clock::now();
+		for (size_t i = 0; i < avatars.size(); ++i)
+		{
+			const auto t = avatars[i].get<ecs_bench::XTransform>();
+			const float heading = static_cast<float>(i) * 0.37f + static_cast<float>(tick) * 0.01f;
+			const float x = std::clamp(t.x + std::cos(heading) * 0.167f, -4000.0f, 4000.0f), y = std::clamp(t.y + std::sin(heading) * 0.167f, -4000.0f, 4000.0f);
+			place(avatars[i], x, y, heading);
+			ecs_bench::XVelocity v;
+			v.x = std::cos(heading) * 5;
+			v.y = std::sin(heading) * 5;
+			avatars[i].set(v);
+			if (tick % 10 == 0)
+				clientEntities[i].set(ecs::InterestObserver{{x, y}, 300, 330});
+		}
+		for (size_t i = tick % 3; i < vehicles.size(); i += 3)
+		{
+			const auto t = vehicles[i].get<ecs_bench::XTransform>();
+			const float heading = static_cast<float>(i);
+			place(vehicles[i], std::clamp(t.x + std::cos(heading) * 0.667f, -4000.0f, 4000.0f), std::clamp(t.y + std::sin(heading) * 0.667f, -4000.0f, 4000.0f), heading);
+		}
+		for (int i = 0; i < 10; ++i)
+		{
+			effects.front().destruct();
+			effects.pop_front();
+			flecs::entity fx = rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{9});
+			const auto &at = avatars[(tick * 10 + static_cast<uint32_t>(i)) % avatars.size()].get<ecs_bench::XTransform>();
+			place(fx, at.x + random(-20, 20), at.y + random(-20, 20), 0);
+			effects.push_back(fx);
+		}
+		const Clock::time_point pass = Clock::now();
+		gameTotal += std::chrono::duration<double>(pass - start).count();
+		rig.server.progress();
+		passTotal += Seconds(pass);
+		state.SetIterationTime(Seconds(start));
+	}
+	const double ticks = static_cast<double>(state.iterations());
+	state.counters["game_ms"] = gameTotal / ticks * 1e3;
+	state.counters["replication_ms"] = passTotal / ticks * 1e3;
+	rig.net.Step(10);
+	uint64_t visible = 0;
+	for (auto &client : rig.clients)
+		visible += static_cast<uint64_t>(client->count<ecs::Remote>());
+	const double wirePerClientTick = static_cast<double>(rig.wireBytes) / ticks / players;
+	state.counters["visible_per_client"] = static_cast<double>(visible) / players;
+	state.counters["bytes_per_client_tick"] = static_cast<double>(rig.serverPeer->bytes) / ticks / players;
+	state.counters["wire_kbit_s_per_client_30hz"] = wirePerClientTick * 8 * 30 / 1000;
+	state.counters["server_mbit_s_30hz"] = static_cast<double>(rig.wireBytes) / ticks * 8 * 30 / 1e6;
+	state.counters["client_apply_us"] = clientTotal / ticks / players * 1e6;
+}
+BENCHMARK(Ecs_CityServer)
+    ->Args({1000, 0, 0})
+    ->Args({5000, 0, 0})
+    ->Args({5000, 0, 1})
+    ->Args({5000, 0, 2})
+    ->Args({5000, 10, 0})
+    ->Args({5000, 10, 2})
+    ->ArgNames({"players", "hotspot", "tuning"})
+    ->UseManualTime()
+    ->Unit(benchmark::kMillisecond)
+    ->Iterations(30);
 }
