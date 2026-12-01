@@ -486,11 +486,14 @@ Many clients
    mutations), the recording of changed values and the interest grid's rebuilds run on your
    threads. With thousands of moving observers, let them rebuild their visible sets every few
    passes on small moves (``ecs::GetInterestGrid(world)->SetObserverRefresh(4, 0.5f)``).
+   Acknowledgements are applied by each client's own pass and changed values offered by shards
+   of clients, so the serial part of a pass stays small; the server's grid skips sorting views it
+   does not need ordered (``InterestGrid::SetOrdered(false)``).
    ``Ecs_CityServer``, 5,000 players on an 8 km map (300 m view), 500 vehicles, 1,000 static
-   meshes, particle effects, 8 threads, proximity tiers: spread out (~30 visible each) 15 ms per
-   pass and 47 kbit/s per player at 30 Hz; with 500 of them in a 300 m square, 23 ms and 71 kbit/s;
-   with 1,000 there (~1,000 visible each for them), 56-62 ms and 136 kbit/s. ``Ecs_GameServer`` (300
-   players who all see each other) takes 4 ms per pass on 8 threads, 12 ms on one.
+   meshes, particle effects, 8 threads, proximity tiers: spread out (~30 visible each) 13 ms per
+   pass and 47 kbit/s per player at 30 Hz; with 500 of them in a 300 m square, 19 ms and 71 kbit/s;
+   with 1,000 there (~1,000 visible each for them), about 40 ms and 136 kbit/s. ``Ecs_GameServer`` (300
+   players who all see each other) takes 2.7 ms per pass on 8 threads, 12 ms on one.
 
 ``Benchmarks/ecs_replication_bench.cpp``'s ``Ecs_GameServer`` (300 players who all see each other,
 100 vehicles, 500 static objects, 200 NPCs, ~534 moving per tick) measures it: 15.2 KB per client

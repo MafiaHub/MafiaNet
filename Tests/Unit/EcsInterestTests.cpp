@@ -415,15 +415,16 @@ TEST_F(EcsParallel, ClientPassesOnTheExecutorFollowChurnAndViews)
 
 TEST_F(EcsParallel, ManyChangedValuesAreRecordedOnTheExecutor)
 {
-	// More changed entities than one chunk: their values are quantized on the executor's threads.
+	// More changed entities than one chunk: their values are quantized on the executor's threads;
+	// and more (entity, client) pairs than one job: they are offered by shards of clients.
 	ecs::ServerConfig config;
 	config.executor = &pool;
 	StartServer(config);
 	std::vector<flecs::entity> entities;
-	for (int i = 0; i < 400; ++i)
+	for (int i = 0; i < 800; ++i)
 		entities.push_back(server.entity().add<ecs::Replicated>().set(Tag{i}));
-	AddClient();
-	AddClient();
+	for (int c = 0; c < 7; ++c)
+		AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return AllAuthorized(); }));
 	for (int frame = 1; frame <= 20; ++frame)

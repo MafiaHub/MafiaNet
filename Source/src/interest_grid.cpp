@@ -102,6 +102,8 @@ public:
 			entry.second.slot = slot++;
 	}
 	float lookaheadSeconds = 0;
+	// GetVisible's order (see SetOrdered); without it, a rebuild that no limit selects from skips the sort.
+	bool ordered = true;
 	ObserverRefresh refresh;
 	std::vector<DistanceInterval> bands;
 	static constexpr double kMinLookaheadDist = 5;
@@ -926,7 +928,13 @@ public:
 			scratch.considered.clear();
 			Collect<false>(guid, observer, foci, stamp, scratch, counters);
 		}
-		std::sort(ranked.begin(), ranked.end());
+		// Sorted when the caller wants the order, or a limit selects from it; otherwise the entries
+		// required or always visible (uncounted) only need to come first.
+		if (ordered || observer.limit || !categoryLimits.empty())
+			std::sort(ranked.begin(), ranked.end());
+		else
+			std::partition(ranked.begin(), ranked.end(), [](const Ranked &item)
+			               { return !item.Counted(); });
 		stagedVisible.clear();
 		stagedOrdered.clear();
 		stagedIntervals.clear();
@@ -1047,6 +1055,7 @@ bool InterestGrid::Configure(InterestGridConfig config)
 	next.cellMoves.assign(static_cast<size_t>(next.width) * static_cast<size_t>(next.height), 0);
 	next.stampMoves = impl->stampMoves;
 	next.lookaheadSeconds = impl->lookaheadSeconds;
+	next.ordered = impl->ordered;
 	next.refresh = impl->refresh;
 	next.bands = impl->bands;
 	if (!next.index.Init(1, 1, 0, 0, static_cast<float>(w), static_cast<float>(h)))
@@ -1241,6 +1250,11 @@ bool InterestGrid::SetObserverPosition(PeerGuid guid, SpatialPoint p)
 {
 	auto it = impl->observers.find(guid);
 	return it != impl->observers.end() && it->second.radius && SetObserverRadius(guid, p, it->second.enter, it->second.leave);
+}
+void InterestGrid::SetOrdered(bool ordered)
+{
+	impl->CheckWritable();
+	impl->ordered = ordered;
 }
 bool InterestGrid::SetObserverCamera(PeerGuid guid, SpatialPoint camera)
 {

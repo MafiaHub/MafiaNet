@@ -452,6 +452,7 @@ void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
 			if (server->config.interest.cellSize > 0)
 			{
 				side->grid = std::make_unique<InterestGrid>();
+				side->grid->SetOrdered(false); // the ECS ranks the views itself (tiers, spawns)
 				if (!side->grid->Configure(server->config.interest))
 				{
 					Fail(world, *state, wanted, "ServerConfig::interest is not a valid grid");

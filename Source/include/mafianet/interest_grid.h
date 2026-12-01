@@ -102,6 +102,11 @@ public:
 	/// dependencies, ...) still rebuilds at the next call. Trade-off: an object that comes into range, by its move or the observer's small moves, can appear up to
 	/// maxStaleEvaluations - 1 calls later, one that leaves can stay as long, and the order and distance-band intervals can be as old. The default (1, 0) never defers. maxStaleEvaluations 0 is 1; a NaN or negative moveFraction is 0 and one above 1 is 1. A call rebuilds every stale observer at its next GetVisible.
 	void SetObserverRefresh(unsigned maxStaleEvaluations, float moveFraction);
+	/// GetVisible returns the visible set highest priority first, then nearest (the default). False:
+	/// in no particular order when no visible or category limit selects by distance (a limit still
+	/// keeps the nearest), which saves sorting every candidate of every rebuild: for callers that
+	/// rank what they see themselves, with crowds in view.
+	void SetOrdered(bool ordered);
 	ObserverRefresh GetObserverRefresh() const;
 	/// Scales how often visible objects are considered for state with their distance. During a rebuild, a counted spatial object visible to a radius observer gets the ticks of
 	/// the last band whose fraction * enter radius is within its distance (1 when none); required and always-visible objects get 1, and a dependency child gets its parent's

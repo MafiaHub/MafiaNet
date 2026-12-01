@@ -2469,3 +2469,32 @@ TEST(InterestGrid, ACameraIsASecondFocus)
 	EXPECT_FALSE(grid.SetObserverCamera(PeerGuid{3}, {10, 10}));
 	EXPECT_FALSE(grid.SetObserverCamera(player, {std::numeric_limits<float>::quiet_NaN(), 0}));
 }
+
+TEST(InterestGrid, UnorderedViewsKeepTheirMembersAndLimits)
+{
+	// SetOrdered(false) only drops the order: the same objects are visible, a limit still keeps
+	// the nearest, and Configure keeps the setting.
+	InterestGrid ordered, unordered;
+	unordered.SetOrdered(false);
+	for (InterestGrid *grid : {&ordered, &unordered})
+	{
+		ASSERT_TRUE(grid->Configure({{0, 0}, {1000, 1000}, 50}));
+		ASSERT_TRUE(grid->SetObserverRadius(PeerGuid{1}, {500, 500}, 200, 220));
+		ASSERT_TRUE(grid->SetObserverRadius(PeerGuid{2}, {500, 500}, 200, 220));
+		grid->SetObserverLimits(PeerGuid{2}, 5, 0);
+		for (NetworkID id = 1; id <= 60; ++id)
+			ASSERT_TRUE(grid->Track(id, {{500.0f + static_cast<float>(id) * 3, 500}}));
+	}
+	ASSERT_TRUE(unordered.Configure({{0, 0}, {1000, 1000}, 50}));
+	std::vector<NetworkID> a, b;
+	ordered.GetVisible(PeerGuid{1}, a);
+	unordered.GetVisible(PeerGuid{1}, b);
+	std::sort(b.begin(), b.end());
+	EXPECT_EQ(a, b);
+	ordered.GetVisible(PeerGuid{2}, a);
+	unordered.GetVisible(PeerGuid{2}, b);
+	std::sort(a.begin(), a.end());
+	std::sort(b.begin(), b.end());
+	EXPECT_EQ((std::vector<NetworkID>{1, 2, 3, 4, 5}), b);
+	EXPECT_EQ(a, b);
+}

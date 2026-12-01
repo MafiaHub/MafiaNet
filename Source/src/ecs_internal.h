@@ -538,7 +538,14 @@ struct EntityRecord
 	};
 	std::unique_ptr<EncodeCache> encoded = std::make_unique<EncodeCache>();
 	// The clients that know the entity: a changed value is offered to them only.
-	std::vector<ClientRecord *> knownBy;
+	// With each client's shard (ClientRecord::shard): offering is split by shard over threads
+	// without reading the client records.
+	struct Knower
+	{
+		ClientRecord *client;
+		uint32_t shard;
+	};
+	std::vector<Knower> knownBy;
 	// Per rule: the quantized values by the tick they were set (the newest is the current one);
 	// ticks within the delta window, plus the newest older one. Cleared when the component goes.
 	std::vector<std::deque<std::pair<uint32_t, Lanes>>> history;
@@ -595,6 +602,8 @@ struct ClientRecord
 	uint32_t mtuCheckedTick = 0; // the tick of the next check
 	std::unordered_map<flecs::entity_t, KnownEntity> known;
 	std::map<uint32_t, PendingMutation> pending; // by mutation index (16 bits on the wire)
+	std::vector<uint32_t> acksReceived;          // mutation indices acknowledged since the last pass
+	uint32_t shard = 0;                          // which offering job feeds it (OfferShards)
 	uint32_t nextMutationIndex = 1;
 	uint32_t lastUpdateTick = 0;
 	std::vector<std::unique_ptr<OutgoingMessage>> outgoing;
@@ -635,6 +644,10 @@ struct ClientRecord
 	ReplicationStats stats;
 };
 
+// Offering changed values to the clients that know them runs as this many jobs, each feeding
+// the clients of its shard.
+constexpr uint32_t OfferShards = 16;
+
 struct ServerSide
 {
 	ServerConfig config;
@@ -645,6 +658,7 @@ struct ServerSide
 	std::unordered_map<uint32_t, flecs::entity_t> entityByNetId;
 	std::deque<std::pair<uint32_t, uint32_t>> freedNetIds;
 	uint32_t nextNetId = 1;
+	uint32_t nextShard = 0;               // clients are dealt to offering shards in turn
 	std::vector<flecs::entity_t> unnamed; // tracked since the last pass, NetworkId not set yet
 	// Ids handed out for entities referenced before they are replicated: the client's placeholder
 	// becomes the entity when it is (replicon's entity mapping). Freed when such an entity dies.

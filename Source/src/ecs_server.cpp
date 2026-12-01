@@ -197,6 +197,7 @@ void Accept(flecs::world &world, State &state, const Packet &packet)
 	record.address = packet.systemAddress;
 	record.rakGuid = packet.guid;
 	record.lastHeardMs = GetTimeMS();
+	record.shard = server.nextShard++ % OfferShards;
 	const int index = state.peer->GetIndexFromSystemAddress(packet.systemAddress);
 	if (index >= 0)
 	{
@@ -241,7 +242,7 @@ void Unknow(EntityRecord &record, ClientRecord &client)
 {
 	auto &by = record.knownBy;
 	for (std::size_t i = 0; i < by.size(); ++i)
-		if (by[i] == &client)
+		if (by[i].client == &client)
 		{
 			by[i] = by.back();
 			by.pop_back();
@@ -450,20 +451,9 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 				++client.stats.rejected;
 				return;
 			}
-			auto pending = client.pending.find(static_cast<uint32_t>(index));
-			if (pending == client.pending.end())
-				continue;
-			for (flecs::entity_t entity : pending->second.entities)
-			{
-				auto known = client.known.find(entity);
-				if (known != client.known.end() && TickNewer(pending->second.tick, known->second.ackedTick))
-				{
-					known->second.prevAckedTick = known->second.ackedTick;
-					known->second.ackedTick = pending->second.tick;
-				}
-			}
-			client.pending.erase(pending);
-			++client.stats.acks;
+			// Applied by the client's own pass (in parallel with the others'): in a crowd an ack
+			// names a hundred entities, and 5,000 clients ack every tick.
+			client.acksReceived.push_back(static_cast<uint32_t>(index));
 		}
 		return;
 	}
@@ -1001,6 +991,29 @@ struct GapWriter
 		previous = id;
 	}
 };
+
+// The acknowledgements received since the last pass: each acknowledged entity's baseline moves.
+void ApplyAcks(ClientRecord &client)
+{
+	for (uint32_t index : client.acksReceived)
+	{
+		auto pending = client.pending.find(index);
+		if (pending == client.pending.end())
+			continue;
+		for (flecs::entity_t entity : pending->second.entities)
+		{
+			auto known = client.known.find(entity);
+			if (known != client.known.end() && TickNewer(pending->second.tick, known->second.ackedTick))
+			{
+				known->second.prevAckedTick = known->second.ackedTick;
+				known->second.ackedTick = pending->second.tick;
+			}
+		}
+		client.pending.erase(pending);
+		++client.stats.acks;
+	}
+	client.acksReceived.clear();
+}
 
 void ServeClient(flecs::world &world, State &state, ClientRecord &client, const PassContext &pass)
 {
@@ -1922,13 +1935,42 @@ void ServerSend(flecs::world &world, State &state)
 	const std::vector<flecs::entity_t> visibility = Sorted(server.visibilityDirty, authorityChanged);
 	const std::vector<flecs::entity_t> values = Sorted(server.valueDirty, {});
 	// A changed value is offered to the clients that know the entity, and only to them (queued
-	// here; each client's pass, possibly on another thread, takes its queue).
-	for (flecs::entity_t entity : values)
+	// here; each client's pass, possibly on another thread, takes its queue). With an executor,
+	// one job per shard of clients: each reads every changed entity's knowers, in order, and
+	// writes only to its own clients.
 	{
-		auto record = server.entities.find(entity);
-		if (record != server.entities.end())
-			for (ClientRecord *client : record->second.knownBy)
-				client->offered.push_back(entity);
+		std::vector<std::pair<flecs::entity_t, const EntityRecord *>> offers;
+		offers.reserve(values.size());
+		size_t pairs = 0;
+		for (flecs::entity_t entity : values)
+		{
+			auto record = server.entities.find(entity);
+			if (record != server.entities.end() && !record->second.knownBy.empty())
+			{
+				offers.emplace_back(entity, &record->second);
+				pairs += record->second.knownBy.size();
+			}
+		}
+		struct OfferJob
+		{
+			const std::vector<std::pair<flecs::entity_t, const EntityRecord *>> *offers;
+			uint32_t shards;
+		} job{&offers, 1};
+		auto offer = [](void *context, unsigned int shard)
+		{
+			const auto &j = *static_cast<OfferJob *>(context);
+			for (const auto &[entity, record] : *j.offers)
+				for (const EntityRecord::Knower &knower : record->knownBy)
+					if (j.shards == 1 || knower.shard == shard)
+						knower.client->offered.push_back(entity);
+		};
+		if (server.config.executor && pairs > 4096)
+		{
+			job.shards = OfferShards;
+			server.config.executor->ParallelFor(OfferShards, offer, &job);
+		}
+		else
+			offer(&job, 0);
 	}
 	server.structureDirty.clear();
 	server.visibilityDirty.clear();
@@ -1989,6 +2031,7 @@ void ServerSend(flecs::world &world, State &state)
 	{
 		auto &j = *static_cast<Job *>(context);
 		ClientRecord &client = *(*j.clients)[index];
+		ApplyAcks(client);
 		ServeClient(*j.world, *j.state, client, *j.pass);
 		ServeMutations(*j.world, *j.state, client);
 	};
@@ -2010,7 +2053,7 @@ void ServerSend(flecs::world &world, State &state)
 		{
 			auto record = server.entities.find(entity);
 			if (record != server.entities.end())
-				record->second.knownBy.push_back(client);
+				record->second.knownBy.push_back({client, client->shard});
 		}
 		client->knownRemoved.clear();
 		client->knownAdded.clear();
