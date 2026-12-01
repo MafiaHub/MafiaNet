@@ -208,6 +208,30 @@ TEST_F(EcsAuthority, OwnerOnlyComponentsReachOnlyTheOwner)
 	                     { return Mirror(b, car).has<Wallet>() && !Mirror(a, car).has<Wallet>(); }));
 }
 
+TEST_F(EcsAuthority, OneChangeEncodesPerClientComponents)
+{
+	flecs::entity car = Car();
+	flecs::world &a = AddClient();
+	flecs::world &b = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(a, car) && Spawned(b, car); }));
+	car.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Controls(a, car) && Mirror(a, car).has<Wallet>(); }));
+
+	// One pass, three components: the owner is sent Health and Wallet (Steer is its own write),
+	// the other client Health and Steer (Wallet is the owner's only). Encodings are shared per
+	// pass, so each must still get its own set.
+	car.set(Health{50}).set(Steer{7}).set(Wallet{9});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Mirror(a, car).get<Health>().value == 50 && Mirror(b, car).get<Health>().value == 50; }));
+	Frames(10);
+	EXPECT_EQ(9, Mirror(a, car).get<Wallet>().coins);
+	EXPECT_EQ(7, Mirror(b, car).get<Steer>().value);
+	EXPECT_FALSE(Mirror(b, car).has<Wallet>());
+	EXPECT_NE(7, Mirror(a, car).get<Steer>().value);
+}
+
 TEST_F(EcsAuthority, CorrectionOverridesTheOwner)
 {
 	flecs::entity car = Car();

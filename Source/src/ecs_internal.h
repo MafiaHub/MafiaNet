@@ -282,6 +282,11 @@ struct ServerSide
 	std::unordered_set<flecs::entity_t> valueDirty;
 	std::unordered_set<flecs::entity_t> visibilityDirty;
 	std::unordered_set<flecs::entity_t> corrections;
+	// Values encoded during the current pass, by entity and component mask: every client sent
+	// the same components of an entity gets the same bytes (encoding does not depend on the
+	// client). Cleared at each pass.
+	std::unordered_map<flecs::entity_t, std::vector<std::pair<uint64_t, Encoded>>> encoded;
+	bool shareEncodings = false; // more than one authorized client this pass
 	// Rule masks by option.
 	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0;
 };

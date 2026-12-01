@@ -596,6 +596,30 @@ void WriteValues(BitStream &out, flecs::world_t *world, flecs::entity_t entity, 
 	}
 }
 
+// WriteValues, encoded once per pass for each (entity, mask) and appended for every client.
+void WriteSharedValues(BitStream &out, flecs::world_t *world, flecs::entity_t entity, State &state, uint64_t mask, const WriteContext &context)
+{
+	if (!state.server->shareEncodings)
+	{
+		WriteValues(out, world, entity, state, mask, context);
+		return;
+	}
+	auto &slots = state.server->encoded[entity];
+	const Encoded *found = nullptr;
+	for (const auto &slot : slots)
+		if (slot.first == mask)
+			found = &slot.second;
+	if (!found)
+	{
+		BitStream bits;
+		WriteValues(bits, world, entity, state, mask, context);
+		slots.emplace_back(mask, Encoded::From(bits));
+		found = &slots.back().second;
+	}
+	EncodedReader in(*found);
+	out.Write(in, found->bits);
+}
+
 float DistanceSquared(SpatialPoint a, SpatialPoint b)
 {
 	const float dx = a.x - b.x, dy = a.y - b.y;
@@ -743,7 +767,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		changes.Write(true); // spawn
 		WriteVarUInt(changes, entity);
 		WriteVarUInt(changes, 0); // removals
-		WriteValues(changes, w, entity, state, mask, context);
+		WriteSharedValues(changes, w, entity, state, mask, context);
 		KnownEntity fresh;
 		fresh.mask = mask;
 		fresh.ackedTick = tick;
@@ -770,7 +794,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		for (uint32_t i = 0; i < state.rules.size(); ++i)
 			if (removed & (uint64_t(1) << i))
 				WriteVarUInt(changes, i);
-		WriteValues(changes, w, entity, state, inserted, context);
+		WriteSharedValues(changes, w, entity, state, inserted, context);
 		known->second.mask = mask;
 		insertedNow[entity] = inserted;
 		++changeCount;
@@ -937,7 +961,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	{
 		entry.Reset();
 		WriteVarUInt(entry, candidate.entity);
-		WriteValues(entry, w, candidate.entity, state, candidate.changed, context);
+		WriteSharedValues(entry, w, candidate.entity, state, candidate.changed, context);
 		const uint64_t entryBytes = BITS_TO_BYTES(entry.GetNumberOfBitsUsed());
 		if (byteBudget && usedBytes && usedBytes + entryBytes > byteBudget)
 		{
@@ -1154,8 +1178,13 @@ void ServerSend(flecs::world &world, State &state)
 	server.valueDirty.clear();
 	std::vector<flecs::entity_t> all;
 	bool fullScan = false;
+	size_t authorized = 0;
 	for (auto &entry : server.clients)
+	{
 		fullScan = fullScan || (entry.second.authorized && entry.second.fullScan);
+		authorized += entry.second.authorized ? 1 : 0;
+	}
+	server.shareEncodings = authorized > 1;
 	if (fullScan)
 	{
 		all.reserve(server.entities.size());
@@ -1174,6 +1203,7 @@ void ServerSend(flecs::world &world, State &state)
 	}
 
 	const PassContext pass{structure, visibility, values, fullScan ? &all : nullptr, authorityChanged};
+	server.encoded.clear();
 	for (auto &[guid, client] : server.clients)
 	{
 		if (client.authorized)
@@ -1182,6 +1212,7 @@ void ServerSend(flecs::world &world, State &state)
 			flecs::entity(w, client.entity).set(client.stats);
 	}
 	server.despawned.clear();
+	server.encoded.clear();
 	for (flecs::entity_t entity : authorityChanged)
 	{
 		auto record = server.entities.find(entity);

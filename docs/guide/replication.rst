@@ -396,8 +396,8 @@ Limits
   / ``MafiaNet::Client``, which poll the same peer.
 * A server pass costs what changed since the last one: observers collect the entities whose
   values, components, owner or visibility changed, and each client's pass visits only those,
-  what entered or left its view, and what it has not acknowledged yet. A value is encoded once
-  per client that receives it; encodings are not shared between clients yet
+  what entered or left its view, and what it has not acknowledged yet. A changed value is
+  encoded once per pass and the bytes are shared by every client sent the same components
   (``Benchmarks/ecs_replication_bench.cpp`` measures the passes).
 * A held simulation tick (when the client must slow down) simulates that tick again; lightyear
   stretches time instead.
