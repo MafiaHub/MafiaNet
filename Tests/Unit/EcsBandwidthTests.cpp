@@ -383,3 +383,76 @@ TEST_F(EcsBandwidth, ComponentTrafficIsOffByDefault)
 	EXPECT_FALSE(ClientEntity(0).has<ecs::ComponentTraffic>());
 	EXPECT_FALSE(server.has<ecs::ComponentTraffic>());
 }
+
+TEST_F(EcsTraffic, FramingAroundTheValuesStaysSmall)
+{
+	// Forty entities change one small component every tick: what is not values (ids, rule sets,
+	// baselines, headers) is a few bits per entity (the rule set and the baselines are shared by
+	// the message's entries).
+	std::vector<flecs::entity> entities;
+	for (int i = 0; i < 40; ++i)
+		entities.push_back(server.entity().add<ecs::Replicated>().set(Sample{}).set(Level{0}));
+	AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(*clients[0].world, entities.back()); }));
+	Frames(5);
+	const auto before = ClientEntity(0).get<ecs::ReplicationStats>();
+	const auto trafficBefore = ClientEntity(0).get<ecs::ComponentTraffic>();
+	for (uint32_t frame = 1; frame <= 30; ++frame)
+	{
+		for (auto &e : entities)
+			e.set(Level{static_cast<uint8_t>(frame)});
+		Frame();
+	}
+	const auto after = ClientEntity(0).get<ecs::ReplicationStats>();
+	const auto &traffic = ClientEntity(0).get<ecs::ComponentTraffic>();
+	const uint64_t entries = traffic.Find(server.id<Level>())->mutations - trafficBefore.Find(server.id<Level>())->mutations;
+	const uint64_t valueBits = traffic.Find(server.id<Level>())->mutationBits - trafficBefore.Find(server.id<Level>())->mutationBits;
+	const uint64_t messageBits = (after.mutationBytes - before.mutationBytes) * 8;
+	ASSERT_EQ(30u * 40u, entries);
+	EXPECT_LE(static_cast<double>(messageBits - valueBits) / static_cast<double>(entries), 9.0);
+}
+
+TEST_F(EcsTraffic, MixedRuleSetsAndBaselinesConverge)
+{
+	// Entries of one message change different components, against different baselines (new
+	// entities have none, others an acknowledged one; losses vary them): every value lands.
+	SimulatedNetwork::LinkRule lossy;
+	lossy.lossPercent = 20;
+	lossy.delayMs = 30;
+	std::vector<flecs::entity> entities;
+	for (int i = 0; i < 30; ++i)
+		entities.push_back(server.entity().add<ecs::Replicated>().set(Sample{}).set(Level{0}));
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, entities.back()); }));
+	net.SetLinkBothWays(clients[0].peer, serverPeer, lossy);
+	for (uint32_t frame = 1; frame <= 120; ++frame)
+	{
+		if (frame % 10 == 0)
+			entities.push_back(server.entity().add<ecs::Replicated>().set(Sample{}).set(Level{0}));
+		for (size_t i = 0; i < entities.size(); ++i)
+		{
+			if (i % 3 != 2)
+				entities[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+			if (i % 3 != 0)
+				entities[i].set(Level{static_cast<uint8_t>(frame + i)});
+		}
+		Frame();
+	}
+	net.SetLinkBothWays(clients[0].peer, serverPeer, SimulatedNetwork::LinkRule{});
+	ASSERT_TRUE(RunUntil([&]
+	                     {
+		for (size_t i = 0; i < entities.size(); ++i)
+		{
+			if (!Spawned(client, entities[i]))
+				return false;
+			const flecs::entity mirror = Mirror(client, entities[i]);
+			if (mirror.get<Sample>().value != entities[i].get<Sample>().value || mirror.get<Sample>().padding[6] != entities[i].get<Sample>().padding[6])
+				return false;
+			if (mirror.get<Level>().value != entities[i].get<Level>().value)
+				return false;
+		}
+		return true; }));
+	EXPECT_EQ(0u, client.get<ecs::ReplicationStats>().rejected);
+}

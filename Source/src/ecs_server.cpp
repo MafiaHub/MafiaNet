@@ -736,18 +736,12 @@ void WriteInserted(BitStream &out, const State &state, const EntityRecord &recor
 		}
 }
 
-// A mutation entry without its id: the baseline ticks (as gaps back from the pass tick, 0: none),
-// the changed rules, and each value against its baseline.
+// The values of a mutation entry, each against its baseline (\a base, extrapolated from \a prev
+// for Extrapolate rules; 0: none). Its id, rule set and baselines are framed per message (they are
+// what differs between clients that share these bytes).
 void WriteMutationBody(FastBitWriter &out, const State &state, const EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, uint32_t *ruleBits = nullptr)
 {
 	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
-	WriteVarBits(out, base ? tick - base : 0);
-	WriteRuleSet(out, mask, ruleCount);
-	bool extrapolates = false;
-	for (uint32_t i = 0; i < ruleCount; ++i)
-		extrapolates = extrapolates || ((mask & (uint64_t(1) << i)) && state.rules[i].extrapolate);
-	if (base && extrapolates)
-		WriteVarBits(out, prev ? base - prev : 0);
 	for (uint32_t i = 0; i < ruleCount; ++i)
 	{
 		if (!(mask & (uint64_t(1) << i)) || state.rules[i].value.empty)
@@ -847,6 +841,31 @@ const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &
 	encode(slot);
 	cache.published.store((static_cast<uint64_t>(tick) << 8) | (count + 1), std::memory_order_release);
 	return slot;
+}
+
+// The sizes of the bit codes (WriteVarBits, FastBitWriter::Gap, WriteRuleSet), to fill a message
+// without writing it twice.
+uint64_t TieredBits(uint64_t value, std::initializer_list<unsigned> widths)
+{
+	uint64_t prefix = 0;
+	const unsigned *last = widths.end() - 1;
+	for (const unsigned *width = widths.begin(); width != widths.end(); ++width, ++prefix)
+		if (width == last || value < (uint64_t(1) << *width))
+			return prefix + (width == last ? 0 : 1) + *width;
+	return 0;
+}
+uint64_t VarBitsSize(uint64_t value)
+{
+	return TieredBits(value, {4, 8, 16, 32, 64});
+}
+uint64_t GapBits(uint64_t gap)
+{
+	return TieredBits(gap, {3, 6, 10, 32});
+}
+uint64_t RuleSetBits(uint64_t mask, uint32_t ruleCount)
+{
+	const uint64_t listBits = BitsFor(ruleCount) + PopCount(mask) * BitsFor(ruleCount > 0 ? ruleCount - 1 : 0);
+	return 1 + (ruleCount <= listBits ? ruleCount : listBits);
 }
 
 // Sends a record, entropy-coded when the server compresses messages and that is smaller.
@@ -1336,6 +1355,8 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		uint32_t netId;
 		flecs::entity_t entity;
 		const Encoded *body;
+		uint64_t mask;
+		uint32_t base, prev;
 	};
 	std::vector<Chosen> chosen;
 	chosen.reserve(candidates.size());
@@ -1355,7 +1376,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 			continue; // keeps its accumulated priority
 		}
 		usedBytes += entryBytes;
-		chosen.push_back({candidate.record->netId, candidate.entity, &body});
+		chosen.push_back({candidate.record->netId, candidate.entity, &body, candidate.changed, base, prev});
 		candidate.known->accumulated = 0;
 		client.stats.mutations += PopCount(candidate.changed);
 		if (!client.traffic.empty())
@@ -1370,15 +1391,81 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	          { return a.netId < b.netId; });
 
 	const uint32_t messageBytes = MutationMessageBudget(state, client);
+	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
+	uint64_t extrapolating = 0;
+	for (uint32_t i = 0; i < ruleCount; ++i)
+		if (state.rules[i].extrapolate)
+			extrapolating |= uint64_t(1) << i;
+	// Messages of at most one datagram. Each carries the rule sets of its entries once (most
+	// entities change the same components), and every entry names its set by index; an entry with
+	// the previous entry's baselines says so in one bit.
+	std::vector<uint64_t> ruleSets;
 	thread_local FastBitWriter body;
-	body.Clear();
-	uint64_t bodyEntities = 0;
 	std::vector<flecs::entity_t> bodyList;
-	uint32_t previousId = 0;
-	auto flush = [&]()
+	for (std::size_t begin = 0; begin < chosen.size();)
 	{
-		if (!bodyEntities)
-			return;
+		// The entries that fit, counted exactly: header, table, each entry's id gap, baselines and
+		// values, and its set index (as wide as the final table needs).
+		ruleSets.clear();
+		uint64_t fixedBits = 8 + 32 + 1 + 66 + 16 + 2 * 66; // record header, entity and set counts
+		uint64_t tableBits = 0;
+		std::size_t end = begin;
+		{
+			uint32_t previousId = 0, lastBase = 0, lastPrev = 0;
+			for (; end < chosen.size(); ++end)
+			{
+				const Chosen &entry = chosen[end];
+				const bool known = std::find(ruleSets.begin(), ruleSets.end(), entry.mask) != ruleSets.end();
+				const uint64_t sets = ruleSets.size() + (known ? 0 : 1);
+				const bool extrapolates = (entry.mask & extrapolating) != 0;
+				const uint32_t prev = entry.base && extrapolates ? entry.prev : 0;
+				const bool same = entry.base == lastBase && (!extrapolates || prev == lastPrev);
+				uint64_t entryBits = GapBits(entry.netId - previousId - 1) + 1 + entry.body->bits;
+				if (!same)
+					entryBits += VarBitsSize(entry.base ? tick - entry.base : 0) + (entry.base && extrapolates ? VarBitsSize(prev ? entry.base - prev : 0) : 0);
+				const uint64_t total = fixedBits + entryBits + tableBits + (known ? 0 : RuleSetBits(entry.mask, ruleCount)) + (end - begin + 1) * (sets > 1 ? BitsFor(sets - 1) : 0);
+				if (end > begin && BITS_TO_BYTES(total) > messageBytes)
+					break;
+				fixedBits += entryBits;
+				if (!known)
+				{
+					ruleSets.push_back(entry.mask);
+					tableBits += RuleSetBits(entry.mask, ruleCount);
+				}
+				previousId = entry.netId;
+				if (!same)
+				{
+					lastBase = entry.base;
+					lastPrev = prev;
+				}
+			}
+		}
+		const unsigned setBits = ruleSets.size() > 1 ? BitsFor(ruleSets.size() - 1) : 0;
+		body.Clear();
+		bodyList.clear();
+		uint32_t previousId = 0, lastBase = 0, lastPrev = 0;
+		for (std::size_t i = begin; i < end; ++i)
+		{
+			const Chosen &entry = chosen[i];
+			body.Gap(entry.netId - previousId - 1);
+			previousId = entry.netId;
+			if (setBits)
+				body.Value(static_cast<uint64_t>(std::find(ruleSets.begin(), ruleSets.end(), entry.mask) - ruleSets.begin()), setBits);
+			const bool extrapolates = (entry.mask & extrapolating) != 0;
+			const uint32_t prev = entry.base && extrapolates ? entry.prev : 0;
+			const bool same = entry.base == lastBase && (!extrapolates || prev == lastPrev);
+			body.Bit(same);
+			if (!same)
+			{
+				WriteVarBits(body, entry.base ? tick - entry.base : 0);
+				if (entry.base && extrapolates)
+					WriteVarBits(body, prev ? entry.base - prev : 0);
+				lastBase = entry.base;
+				lastPrev = prev;
+			}
+			body.Append(*entry.body);
+			bodyList.push_back(entry.entity);
+		}
 		const uint32_t index = client.nextMutationIndex++ & 0xffff;
 		BitStream message;
 		BeginRecord(message, Kind::Mutation);
@@ -1388,32 +1475,22 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		if (required)
 			WriteVarBits(message, tick - client.lastUpdateTick);
 		WriteBitsU(message, index, 16);
-		WriteVarBits(message, bodyEntities);
+		WriteVarBits(message, end - begin);
+		WriteVarBits(message, ruleSets.size());
+		for (uint64_t set : ruleSets)
+			WriteRuleSet(message, set, ruleCount);
 		body.Into(message);
 		client.stats.mutationBytes += SendRecord(state, message, Reliability::Unreliable, 0, client.rakGuid);
 		PendingMutation pending;
 		pending.tick = tick;
 		pending.sentAt = GetTimeMS();
 		pending.entities = std::move(bodyList);
+		bodyList = {};
 		client.pending[index] = std::move(pending);
 		++client.stats.mutationMessages;
 		sentSomething = true;
-		body.Clear();
-		bodyEntities = 0;
-		bodyList.clear();
-		previousId = 0;
-	};
-	for (const Chosen &entry : chosen)
-	{
-		if (bodyEntities && BITS_TO_BYTES(body.Bits() + entry.body->bits + 16) > messageBytes)
-			flush();
-		body.Gap(entry.netId - previousId - 1);
-		previousId = entry.netId;
-		body.Append(*entry.body);
-		++bodyEntities;
-		bodyList.push_back(entry.entity);
+		begin = end;
 	}
-	flush();
 
 	if (client.minInputLead != INT32_MAX && tick % InputLeadInterval == 0)
 	{

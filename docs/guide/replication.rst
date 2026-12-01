@@ -433,7 +433,8 @@ Proximity tiers
    the interest grid) and updates its tiers at their own rates: ``{{32, 1}, {64, 2}, {0, 4}}`` sends
    the 32 nearest every tick, the next 64 every 2nd, the rest every 4th. Unlike distance bands, a
    crowd costs the same whatever its density: in ``Ecs_CityServer`` with 1,000 players crowded in a
-   300 m square, tiers halve the bandwidth (327 to 171 kbit/s per player) and the server time.
+   300 m square, tiers halve the bandwidth (249 to 136 kbit/s per player) and the server time
+   (140 to 62 ms on 8 threads).
 
 Budgets
    ``ClientBudget::mutationBytesPerPass`` (or ``ServerConfig::mutationBytesPerPass``) caps the
@@ -468,14 +469,15 @@ Many clients
    passes on small moves (``ecs::GetInterestGrid(world)->SetObserverRefresh(4, 0.5f)``).
    ``Ecs_CityServer``, 5,000 players on an 8 km map (300 m view), 500 vehicles, 1,000 static
    meshes, particle effects, 8 threads, proximity tiers: spread out (~30 visible each) 15 ms per
-   pass and 52 kbit/s per player at 30 Hz; with 500 of them in a 300 m square, 23 ms and 83 kbit/s;
-   with 1,000 there (~1,000 visible each for them), 56 ms and 171 kbit/s. ``Ecs_GameServer`` (300
+   pass and 47 kbit/s per player at 30 Hz; with 500 of them in a 300 m square, 23 ms and 71 kbit/s;
+   with 1,000 there (~1,000 visible each for them), 56-62 ms and 136 kbit/s. ``Ecs_GameServer`` (300
    players who all see each other) takes 4 ms per pass on 8 threads, 12 ms on one.
 
 ``Benchmarks/ecs_replication_bench.cpp``'s ``Ecs_GameServer`` (300 players who all see each other,
-100 vehicles, 500 static objects, 200 NPCs, ~534 moving per tick) measures it: 24.7 KB per client
-per tick with plain floats, 8.3 KB with the quantization traits, 4.2 KB with deltas, 3.4 KB with
-``Extrapolate``, 2.5 KB with rate bands, 1.65 KB compressed.
+100 vehicles, 500 static objects, 200 NPCs, ~534 moving per tick) measures it: 15.2 KB per client
+per tick with plain floats, 7.3 KB with the quantization traits, 3.2 KB with deltas, 2.1 KB with
+``Extrapolate`` (547 kbit/s at 30 Hz), 1.5 KB with rate bands, 1.2 KB compressed (the first wire
+format took 24.7 KB with plain floats).
 
 Sample
 ------

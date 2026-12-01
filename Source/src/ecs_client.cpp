@@ -487,24 +487,42 @@ bool ApplyMutation(flecs::world &world, State &state, BitStream &in, uint32_t ti
 	if (!ReadVarBits(in, entities) || entities > MaxListLength)
 		return false;
 	ReadContext context = State::MakeReadContext(w, &client, tick);
+	// The rule sets the entries name by index.
+	uint64_t setCount;
+	if (!ReadVarBits(in, setCount) || setCount == 0 || setCount > entities)
+		return false;
+	std::vector<uint64_t> ruleSets(static_cast<std::size_t>(setCount));
+	for (uint64_t &set : ruleSets)
+		if (!ReadRuleSet(in, set, ruleCount))
+			return false;
+	const unsigned setBits = setCount > 1 ? BitsFor(setCount - 1) : 0;
+	uint64_t extrapolating = 0;
+	for (uint32_t r = 0; r < ruleCount; ++r)
+		if (state.rules[r].extrapolate)
+			extrapolating |= uint64_t(1) << r;
 	GapReader ids;
+	uint32_t lastBase = 0, lastPrev = 0;
 	for (uint64_t i = 0; i < entities; ++i)
 	{
-		uint64_t networkId, baseGap, mask;
-		if (!ids.Read(in, networkId) || !ReadVarBits(in, baseGap) || baseGap > 0xffffffffull || !ReadRuleSet(in, mask, ruleCount))
+		uint64_t networkId, setIndex = 0;
+		bool same;
+		if (!ids.Read(in, networkId) || (setBits && !ReadBitsU(in, setIndex, setBits)) || setIndex >= setCount || !in.Read(same))
 			return false;
-		const uint32_t base = baseGap ? tick - static_cast<uint32_t>(baseGap) : 0;
-		bool extrapolates = false;
-		for (uint32_t r = 0; r < ruleCount; ++r)
-			extrapolates = extrapolates || ((mask & (uint64_t(1) << r)) && state.rules[r].extrapolate);
-		uint32_t prev = 0;
-		if (baseGap && extrapolates)
+		const uint64_t mask = ruleSets[static_cast<std::size_t>(setIndex)];
+		const bool extrapolates = (mask & extrapolating) != 0;
+		if (!same)
 		{
-			uint64_t prevGap;
-			if (!ReadVarBits(in, prevGap) || prevGap > 0xffffffffull)
+			uint64_t baseGap, prevGap = 0;
+			if (!ReadVarBits(in, baseGap) || baseGap > 0xffffffffull)
 				return false;
-			prev = prevGap ? base - static_cast<uint32_t>(prevGap) : 0;
+			lastBase = baseGap ? tick - static_cast<uint32_t>(baseGap) : 0;
+			if (baseGap && extrapolates && (!ReadVarBits(in, prevGap) || prevGap > 0xffffffffull))
+				return false;
+			lastPrev = baseGap && extrapolates && prevGap ? lastBase - static_cast<uint32_t>(prevGap) : 0;
 		}
+		const uint32_t base = lastBase;
+		const uint32_t prev = extrapolates ? lastPrev : 0;
+		const bool baseGap = base != 0;
 		auto found = client.remote.find(networkId);
 		RemoteEntity *remote = found != client.remote.end() && ecs_is_alive(w, found->second.local) ? &found->second : nullptr;
 		// Despawned since: its values are parsed and dropped. Older than a mutation already

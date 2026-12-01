@@ -194,11 +194,24 @@ public:
 		// grid record is a block of its own, so a leak of any of them shows here. Bytes are not
 		// compared: transport buffers keep the capacity of their largest burst (the transport soak
 		// covers those), which says nothing about leaks.
+		// A snapshot holds what is in flight at that moment too (unacknowledged mutations, queued
+		// and resent datagrams): with clients connected it swings by up to 10% from wave to wave,
+		// with them all gone by about 1%. A leak shows as a rising floor: the lowest of the first
+		// warm waves is compared with the lowest of the last ones (2% with every client gone, the
+		// strict check; 10% connected, which catches per-client or per-entity leaks only).
 		if (afterWave.size() >= 4 && Soak::CountsOperatorNew())
 		{
-			const size_t warm = 2;
-			EXPECT_LE(afterWave.back().newBlocks - afterWave[warm].newBlocks, std::max<int64_t>(500, afterWave[warm].newBlocks / 50)) << "server blocks grew across waves";
-			EXPECT_LE(quiesced.back().newBlocks - quiesced[warm].newBlocks, std::max<int64_t>(2000, quiesced[warm].newBlocks / 20)) << "connected blocks grew across waves";
+			const size_t warm = 2, window = std::min<size_t>(3, afterWave.size() - warm);
+			auto floor = [window](const auto &waves, size_t first)
+			{
+				int64_t lowest = waves[first].newBlocks;
+				for (size_t i = first + 1; i < first + window; ++i)
+					lowest = std::min(lowest, waves[i].newBlocks);
+				return lowest;
+			};
+			const size_t last = afterWave.size() - window;
+			EXPECT_LE(floor(afterWave, last) - floor(afterWave, warm), std::max<int64_t>(500, floor(afterWave, warm) / 50)) << "server blocks grew across waves";
+			EXPECT_LE(floor(quiesced, last) - floor(quiesced, warm), std::max<int64_t>(2000, floor(quiesced, warm) / 10)) << "connected blocks grew across waves";
 		}
 		else if (!Soak::CountsOperatorNew())
 			std::printf("[ecs soak] sanitizer build: operator new is not counted (LSan reports leaks)\n");

@@ -226,7 +226,7 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 	state.messageByComponent.clear();
 	state.inputByComponent.clear();
 	uint64_t h = 1469598103934665603ull;
-	const char tag[] = "mafianet.ecs.4";
+	const char tag[] = "mafianet.ecs.5";
 	h = Fnv1a(h, tag, sizeof(tag));
 	for (uint32_t i = 0; i < state.rules.size(); ++i)
 	{
