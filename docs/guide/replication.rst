@@ -435,6 +435,11 @@ Proximity tiers
    crowd costs the same whatever its density: in ``Ecs_CityServer`` with 1,000 players crowded in a
    300 m square, tiers halve the bandwidth (249 to 136 kbit/s per player) and the server time
    (140 to 62 ms on 8 threads).
+   The ranking is a score, not just the distance: the client's own entities come first,
+   ``ReplicationPriority`` divides the distance, and with ``ServerConfig::rankFacing`` and
+   ``InterestObserver::facing`` what the player looks at goes before what is behind them (an entity
+   straight behind counts ``1 + rankFacing`` times as far), as Unreal Iris's field-of-view
+   prioritizer does. Same bytes, spent where the player looks.
 
 Budgets
    ``ClientBudget::mutationBytesPerPass`` (or ``ServerConfig::mutationBytesPerPass``) caps the

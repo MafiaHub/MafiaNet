@@ -120,6 +120,11 @@ struct ServerConfig
 	/// costs the same whatever its size and density. The slowest of bands, tiers and SendInterval
 	/// applies; due ticks are staggered by network id.
 	std::vector<RankTier> rankTiers;
+	/// How much the tiers favour what a client faces (InterestObserver::facing): an entity
+	/// straight behind ranks as if 1 + rankFacing times farther, one to the side 1 + rankFacing / 2.
+	/// Its own entities rank first, and ReplicationPriority divides the distance (read when the
+	/// view next changes). 0: distance only.
+	float rankFacing = 0;
 	/// Entropy-code update and mutation messages (an adaptive range coder over their bits), sent
 	/// that way only when smaller. Saves bytes at a CPU cost per client and per message: measure
 	/// before turning it on for many clients.
@@ -358,6 +363,8 @@ struct InterestObserver
 	VirtualWorldId dimension = VIRTUAL_WORLD_DEFAULT;
 	/// Most spatial entities visible at once (nearest and highest priority first); 0 unlimited.
 	unsigned visibleLimit = 0;
+	/// Where the client looks (any length; zero: everywhere), for ServerConfig::rankFacing.
+	SpatialPoint facing{};
 };
 
 /// Server, on a ConnectedClient entity: per-pass limits for that client (0: the ServerConfig default).

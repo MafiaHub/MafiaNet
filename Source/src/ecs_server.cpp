@@ -977,21 +977,56 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			std::set_symmetric_difference(nowInView.begin(), nowInView.end(), client.inView.begin(), client.inView.end(), std::back_inserter(recheck));
 			client.inView.swap(nowInView);
 		}
-		// Proximity tiers: the view is ordered nearest first; each known entity takes its tier's
-		// interval, again whenever the view changes or entities were spawned since (an entity
-		// entering the view is known only once spawned).
-		if ((viewChanged || client.tiersStale) && !server.config.rankTiers.empty() && observer)
+		// Proximity tiers: the view is ranked by a score (the distance, stretched behind a facing
+		// observer and divided by ReplicationPriority; the client's own entities first) and each
+		// known entity takes its tier's interval. Again whenever the view changes, entities were
+		// spawned since (an entity entering the view is known only once spawned) or the observer
+		// turned (Unreal Iris's field-of-view prioritizer, an owner boost).
+		if (!server.config.rankTiers.empty() && observer)
 		{
-			client.tiersStale = false;
+			SpatialPoint facing{};
+			const float facingLength = std::sqrt(observer->facing.x * observer->facing.x + observer->facing.y * observer->facing.y);
+			const bool faces = server.config.rankFacing > 0 && facingLength > 0;
+			if (faces)
+				facing = {observer->facing.x / facingLength, observer->facing.y / facingLength};
+			const bool turned = faces && facing.x * client.tierFacing.x + facing.y * client.tierFacing.y < 0.966f; // 15 degrees
+			if (viewChanged || client.tiersStale || turned)
 			{
-				std::size_t rank = 0;
+				client.tiersStale = false;
+				client.tierFacing = facing;
+				thread_local std::vector<std::pair<float, flecs::entity_t>> ranked;
+				ranked.clear();
+				ranked.reserve(visibleIds->size());
+				const flecs::id_t spatialId = world.id<Spatial>(), priorityId = world.id<ReplicationPriority>();
+				for (NetworkID id : *visibleIds)
+				{
+					const flecs::entity_t entity = static_cast<flecs::entity_t>(id);
+					float score = 0;
+					if (RecordOf(server, entity).owner == client.entity)
+						score = -1;
+					else if (const auto *spatial = static_cast<const Spatial *>(ecs_get_id(w, entity, spatialId)))
+					{
+						const float dx = spatial->position.x - observer->position.x, dy = spatial->position.y - observer->position.y;
+						const float distance = std::sqrt(dx * dx + dy * dy);
+						score = distance;
+						if (faces && distance > 0)
+							score *= 1 + server.config.rankFacing * (1 - (dx * facing.x + dy * facing.y) / distance) / 2;
+						if (server.anyPriority)
+							if (const auto *priority = static_cast<const ReplicationPriority *>(ecs_get_id(w, entity, priorityId)))
+								score /= std::max(priority->value, 0.01f);
+					}
+					ranked.push_back({score, entity});
+				}
+				auto begin = ranked.begin();
 				for (const RankTier &tier : server.config.rankTiers)
 				{
-					const std::size_t last = tier.count ? std::min(visibleIds->size(), rank + tier.count) : visibleIds->size();
+					const auto end = tier.count && static_cast<std::size_t>(ranked.end() - begin) > tier.count ? begin + tier.count : ranked.end();
+					if (end != ranked.end())
+						std::nth_element(begin, end, ranked.end());
 					const uint8_t interval = static_cast<uint8_t>(std::min<uint32_t>(std::max<uint32_t>(tier.everyTicks, 1), 255));
-					for (; rank < last; ++rank)
+					for (auto it = begin; it != end; ++it)
 					{
-						auto known = client.known.find(static_cast<flecs::entity_t>((*visibleIds)[rank]));
+						auto known = client.known.find(it->second);
 						if (known != client.known.end() && known->second.tierInterval != interval)
 						{
 							known->second.tierInterval = interval;
@@ -1000,7 +1035,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 								Queue(client, known->first, known->second, NextDue(tick, known->second.netId, interval));
 						}
 					}
-					if (rank >= visibleIds->size())
+					begin = end;
+					if (begin == ranked.end())
 						break;
 				}
 			}
@@ -1162,9 +1198,13 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		const bool correction = owned && record.correction;
 		if (owned == known->second.owned && (!owned || known->second.epochSent == record.epoch) && !correction)
 			continue;
-		// Owner-written values the client wrote itself (or stops writing) are not baselines.
+		// Owner-written values the client wrote itself (or stops writing) are not baselines; its
+		// own entities rank first in the tiers.
 		if (owned != known->second.owned)
+		{
 			known->second.baseFloor = tick;
+			client.tiersStale = true;
+		}
 		authorities.push_back({record.netId, entity, owned, correction});
 		known->second.owned = owned;
 		known->second.epochSent = record.epoch;

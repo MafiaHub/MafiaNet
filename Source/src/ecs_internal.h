@@ -546,7 +546,8 @@ struct ClientRecord
 	bool fullScan = true;
 	// A fingerprint of the visible set at the last diff (unchanged: no diff needed).
 	uint64_t viewFingerprint = 0;
-	bool tiersStale = false; // entities were spawned since the tiers were last assigned
+	bool tiersStale = false;   // entities were spawned since the tiers were last assigned
+	SpatialPoint tierFacing{}; // the observer's direction when the tiers were last assigned
 	// Spatial entities the client's observer saw at the last pass (diffed against the grid).
 	std::vector<flecs::entity_t> inView; // sorted
 	// Visible entities waiting for the spawn budget.

@@ -456,3 +456,108 @@ TEST_F(EcsTraffic, MixedRuleSetsAndBaselinesConverge)
 		return true; }));
 	EXPECT_EQ(0u, client.get<ecs::ReplicationStats>().rejected);
 }
+
+namespace
+{
+// One entity every tick, the rest every 6th, ranked by score.
+class EcsScoredTiers : public EcsNet
+{
+protected:
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
+	void SetUp() override
+	{
+		ecs::ServerConfig config;
+		config.interest = {{0, 0}, {1000, 1000}, 50};
+		config.rankTiers = {{1, 1}, {0, 6}};
+		config.rankFacing = 3;
+		StartServer(config);
+	}
+
+	flecs::entity At(float x, float y)
+	{
+		return server.entity().add<ecs::Replicated>().set(Sample{}).set(ecs::Spatial{{x, y}});
+	}
+
+	// Updates the client receives of each entity over 60 frames of changes.
+	std::vector<int> Received(flecs::world &client, const std::vector<flecs::entity> &entities)
+	{
+		auto counts = std::make_shared<std::map<flecs::entity_t, int>>();
+		auto observer = client.observer<Sample>().event(flecs::OnSet).each([counts](flecs::entity e, Sample &)
+		                                                                   { ++(*counts)[e.id()]; });
+		for (uint32_t frame = 1; frame <= 60; ++frame)
+		{
+			for (flecs::entity e : entities)
+				e.set(Sample{frame});
+			Frame();
+		}
+		observer.destruct();
+		std::vector<int> result;
+		for (flecs::entity e : entities)
+			result.push_back((*counts)[Mirror(client, e).id()]);
+		return result;
+	}
+
+	flecs::world &Connect(const std::vector<flecs::entity> &entities, SpatialPoint facing)
+	{
+		flecs::world &client = AddClient();
+		EXPECT_TRUE(RunUntil([&]
+		                     { return Authorized(client); }));
+		ecs::InterestObserver observer{{100, 100}, 200, 220};
+		observer.facing = facing;
+		ClientEntity(0).set(observer);
+		EXPECT_TRUE(RunUntil([&]
+		                     {
+			for (flecs::entity e : entities)
+				if (!Spawned(client, e))
+					return false;
+			return true; }));
+		Frames(5);
+		return client;
+	}
+};
+}
+
+TEST_F(EcsScoredTiers, WhatTheClientFacesRanksFirst)
+{
+	// Behind is nearer (5 m) than ahead (10 m), but the observer faces ahead: straight behind
+	// counts 1 + 3 times as far.
+	flecs::entity behind = At(95, 100);
+	flecs::entity ahead = At(110, 100);
+	flecs::world &client = Connect({behind, ahead}, {1, 0});
+	const std::vector<int> counts = Received(client, {behind, ahead});
+	EXPECT_GE(counts[1], 55);
+	EXPECT_NEAR(10, counts[0], 2);
+}
+
+TEST_F(EcsScoredTiers, WithoutFacingTheNearestRanksFirst)
+{
+	flecs::entity behind = At(95, 100);
+	flecs::entity ahead = At(110, 100);
+	flecs::world &client = Connect({behind, ahead}, {0, 0});
+	const std::vector<int> counts = Received(client, {behind, ahead});
+	EXPECT_GE(counts[0], 55);
+	EXPECT_NEAR(10, counts[1], 2);
+}
+
+TEST_F(EcsScoredTiers, OwnedAndPrioritizedEntitiesRankFirst)
+{
+	flecs::entity nearest = At(101, 100);
+	flecs::entity owned = At(150, 100);
+	flecs::world &client = Connect({nearest, owned}, {0, 0});
+	owned.add<ecs::OwnedBy>(ClientEntity(0));
+	Frames(5);
+	std::vector<int> counts = Received(client, {nearest, owned});
+	EXPECT_GE(counts[1], 55) << "the client's own entity is in the first tier";
+	EXPECT_NEAR(10, counts[0], 2);
+
+	// A priority of 1,000 makes a 150 m entity rank as if 0.15 m away (nearer than 1 m).
+	owned.remove<ecs::OwnedBy>(ClientEntity(0));
+	flecs::entity important = At(250, 100).set(ecs::ReplicationPriority{1000});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, important); }));
+	Frames(5);
+	counts = Received(client, {nearest, important});
+	EXPECT_GE(counts[1], 55);
+	EXPECT_NEAR(10, counts[0], 2);
+}

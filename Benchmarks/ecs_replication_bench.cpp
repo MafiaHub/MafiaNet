@@ -874,13 +874,15 @@ void Ecs_CityServer(benchmark::State &state)
 	// tuning: 0 defaults; 1 observers rebuild their visible sets every 4th pass on small moves
 	// (InterestGrid::SetObserverRefresh); 2 that, with the rebuilds on 8 threads (executor);
 	// 3 that, with proximity tiers (the 32 nearest every tick, the next 64 every 2nd, the rest
-	// every 4th).
+	// every 4th); 4 that, ranked by where each player looks (ServerConfig::rankFacing 2).
 	const int tuning = static_cast<int>(state.range(2));
 	ecs::ServerConfig config;
 	config.interest = {{-4096, -4096}, {4096, 4096}, 64};
 	config.rateBands = {{150, 2}, {250, 3}};
 	if (tuning >= 3)
 		config.rankTiers = {{32, 1}, {64, 2}, {0, 4}};
+	if (tuning >= 4)
+		config.rankFacing = 2;
 	std::unique_ptr<Pool> pool;
 	if (tuning >= 2)
 	{
@@ -1000,7 +1002,11 @@ void Ecs_CityServer(benchmark::State &state)
 			v.y = std::sin(heading) * 5;
 			avatars[i].set(v);
 			if (tick % 10 == 0)
-				clientEntities[i].set(ecs::InterestObserver{{x, y}, 300, 330});
+			{
+				ecs::InterestObserver observer{{x, y}, 300, 330};
+				observer.facing = {std::cos(heading), std::sin(heading)};
+				clientEntities[i].set(observer);
+			}
 		}
 		for (size_t i = tick % 3; i < vehicles.size(); i += 3)
 		{
@@ -1050,6 +1056,7 @@ BENCHMARK(Ecs_CityServer)
     ->Args({5000, 10, 3})
     ->Args({5000, 20, 2})
     ->Args({5000, 20, 3})
+    ->Args({5000, 20, 4})
     ->ArgNames({"players", "hotspot", "tuning"})
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)
