@@ -14,7 +14,7 @@
 using namespace MafiaNet;
 using namespace MafiaNet::ecstest;
 
-namespace
+namespace bandwidth_test
 {
 struct Sample
 {
@@ -22,10 +22,25 @@ struct Sample
 	uint32_t padding[7] = {}; // 32 bytes on the wire
 };
 
+struct Protocol
+{
+	Protocol(flecs::world &world)
+	{
+		world.module<Protocol>();
+		world.import <ecs::Replication>();
+		world.component<Sample>().member<uint32_t>("value").member<uint32_t>("padding", 7).add<ecs::Replicate>();
+	}
+};
+}
+
+using namespace bandwidth_test;
+
+namespace
+{
 class EcsBandwidth : public EcsNet
 {
 protected:
-	void Register(flecs::world &world) override { ASSERT_TRUE(ecs::Replicate<Sample>(world, "Sample")); }
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
 
 	void SetUp() override
 	{
@@ -73,11 +88,11 @@ TEST_F(EcsBandwidth, BudgetDefersButEveryEntityKeepsUpdating)
 			e.set(Sample{frame});
 		Frame();
 	}
-	EXPECT_GT(ecs::GetStats(server, ClientEntity(0)).deferredMutations, 0u);
+	EXPECT_GT(ServerStats(0).deferredMutations, 0u);
 	for (auto &e : crowd)
 		EXPECT_GE(updates[Mirror(client, e).id()], 10) << "an entity starved";
 	// The bytes per pass stay near the budget.
-	const auto stats = ecs::GetStats(server, ClientEntity(0));
+	const auto stats = ServerStats(0);
 	EXPECT_LT(stats.mutationBytes / 120, 400u + 200u);
 }
 

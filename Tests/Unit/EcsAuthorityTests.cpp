@@ -4,8 +4,8 @@
  *  This source code is licensed under the MIT-style license found in the
  *  license.txt file in the root directory of this source tree.
  *
- *  ECS replication: authority (Owner / Controlled), owner-written components replicated upstream
- *  with validation and epochs, owner-only audience, corrections, and delegated simulation.
+ *  ECS replication: authority ((OwnedBy, client) / Controlled), owner-written components replicated
+ *  upstream with validation and epochs, owner-only audience, corrections, and delegated simulation.
  */
 
 #include "EcsFixture.h"
@@ -13,38 +13,50 @@
 using namespace MafiaNet;
 using namespace MafiaNet::ecstest;
 
-namespace
+namespace authority_test
 {
 struct Health
 {
-	int value = 0;
+	int32_t value = 0;
 };
 // Written by the owning client.
 struct Steer
 {
-	int value = 0;
+	int32_t value = 0;
 };
 // Only the owner receives it.
 struct Wallet
 {
-	int coins = 0;
+	int32_t coins = 0;
 };
 
+struct Protocol
+{
+	Protocol(flecs::world &world)
+	{
+		world.module<Protocol>();
+		world.import <ecs::Replication>();
+		world.component<Health>().member<int32_t>("value").add<ecs::Replicate>();
+		world.component<Steer>().member<int32_t>("value").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner});
+		world.component<Wallet>().member<int32_t>("coins").set(ecs::Replicate{ecs::Audience::Owner, ecs::Writer::Server});
+	}
+};
+}
+
+using namespace authority_test;
+
+namespace
+{
 class EcsAuthority : public EcsNet
 {
 protected:
-	void Register(flecs::world &world) override
-	{
-		ASSERT_TRUE(ecs::Replicate<Health>(world, "Health"));
-		ASSERT_TRUE(ecs::Replicate<Steer>(world, "Steer", ecs::RuleOptions{ecs::Audience::All, ecs::Writer::Owner}));
-		ASSERT_TRUE(ecs::Replicate<Wallet>(world, "Wallet", ecs::RuleOptions{ecs::Audience::Owner, ecs::Writer::Server}));
-	}
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
 
 	void SetUpServer(flecs::world &world) override
 	{
 		// Steering is clamped to [-100, 100]: anything else is refused.
-		ASSERT_TRUE(ecs::ValidateOwnerWrites<Steer>(world, [](flecs::entity, const Steer &proposed, flecs::entity)
-		                                            { return proposed.value >= -100 && proposed.value <= 100; }));
+		world.component<Steer>().set(ecs::Validate::With<Steer>([](flecs::entity, const Steer &proposed, flecs::entity)
+		                                                        { return proposed.value >= -100 && proposed.value <= 100; }));
 	}
 
 	void SetUp() override
@@ -75,14 +87,14 @@ TEST_F(EcsAuthority, OwnerGetsControlledAndTransfersMoveIt)
 	flecs::world &b = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(a, car) && Spawned(b, car); }));
-	car.set(ecs::Owner{ClientEntity(0).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(a, car); }));
 	EXPECT_FALSE(Controls(b, car));
-	car.set(ecs::Owner{ClientEntity(1).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(1));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(b, car) && !Controls(a, car); }));
-	car.remove<ecs::Owner>();
+	car.remove<ecs::OwnedBy>(flecs::Wildcard);
 	ASSERT_TRUE(RunUntil([&]
 	                     { return !Controls(b, car); }));
 }
@@ -94,7 +106,7 @@ TEST_F(EcsAuthority, OwnerWritesReachTheServerAndOtherClients)
 	flecs::world &b = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(a, car) && Spawned(b, car); }));
-	car.set(ecs::Owner{ClientEntity(0).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(a, car); }));
 
@@ -102,7 +114,7 @@ TEST_F(EcsAuthority, OwnerWritesReachTheServerAndOtherClients)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return car.get<Steer>().value == 42 && Mirror(b, car).get<Steer>().value == 42; }));
 	EXPECT_EQ(42, Mirror(a, car).get<Steer>().value);
-	EXPECT_GT(ecs::GetStats(server, ClientEntity(0)).ownerWrites, 0u);
+	EXPECT_GT(ServerStats(0).ownerWrites, 0u);
 }
 
 TEST_F(EcsAuthority, ServerWritesToOwnerComponentsAreNotEchoedToTheOwner)
@@ -111,7 +123,7 @@ TEST_F(EcsAuthority, ServerWritesToOwnerComponentsAreNotEchoedToTheOwner)
 	flecs::world &a = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(a, car); }));
-	car.set(ecs::Owner{ClientEntity(0).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(a, car); }));
 	Mirror(a, car).set(Steer{7});
@@ -128,12 +140,12 @@ TEST_F(EcsAuthority, ValidationRefusesOwnerWrites)
 	flecs::world &a = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(a, car); }));
-	car.set(ecs::Owner{ClientEntity(0).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(a, car); }));
 	Mirror(a, car).set(Steer{500});
 	ASSERT_TRUE(RunUntil([&]
-	                     { return ecs::GetStats(server, ClientEntity(0)).ownerWritesRefused > 0; }));
+	                     { return ServerStats(0).ownerWritesRefused > 0; }));
 	EXPECT_EQ(0, car.get<Steer>().value);
 	Mirror(a, car).set(Steer{50});
 	ASSERT_TRUE(RunUntil([&]
@@ -147,7 +159,7 @@ TEST_F(EcsAuthority, OnlyOwnerComponentsAreWritableUpstream)
 	flecs::world &b = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(a, car) && Spawned(b, car); }));
-	car.set(ecs::Owner{ClientEntity(0).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(a, car); }));
 	Mirror(a, car).set(Health{1}); // server-written: never sent upstream
@@ -164,10 +176,10 @@ TEST_F(EcsAuthority, StaleOwnerCannotWriteAfterTransfer)
 	flecs::world &b = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(a, car) && Spawned(b, car); }));
-	car.set(ecs::Owner{ClientEntity(0).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(a, car); }));
-	car.set(ecs::Owner{ClientEntity(1).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(1));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(b, car) && !Controls(a, car); }));
 	Mirror(a, car).set(Steer{-77});
@@ -186,12 +198,12 @@ TEST_F(EcsAuthority, OwnerOnlyComponentsReachOnlyTheOwner)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(a, car) && Spawned(b, car); }));
 	EXPECT_FALSE(Mirror(a, car).has<Wallet>());
-	car.set(ecs::Owner{ClientEntity(0).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(a, car).has<Wallet>(); }));
 	EXPECT_EQ(3, Mirror(a, car).get<Wallet>().coins);
 	EXPECT_FALSE(Mirror(b, car).has<Wallet>());
-	car.set(ecs::Owner{ClientEntity(1).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(1));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(b, car).has<Wallet>() && !Mirror(a, car).has<Wallet>(); }));
 }
@@ -202,14 +214,14 @@ TEST_F(EcsAuthority, CorrectionOverridesTheOwner)
 	flecs::world &a = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(a, car); }));
-	car.set(ecs::Owner{ClientEntity(0).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(a, car); }));
 	Mirror(a, car).set(Steer{10});
 	ASSERT_TRUE(RunUntil([&]
 	                     { return car.get<Steer>().value == 10; }));
 	car.set(Steer{-90});
-	ASSERT_TRUE(ecs::CorrectOwner(server, car.id()));
+	car.add<ecs::CorrectOwner>();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(a, car).get<Steer>().value == -90; }));
 	// The owner keeps control and writes from the corrected state.
@@ -225,12 +237,12 @@ TEST_F(EcsAuthority, DisconnectReturnsOwnershipToTheServer)
 	flecs::world &a = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(a, car); }));
-	car.set(ecs::Owner{ClientEntity(0).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(a, car); }));
 	clients[0].peer->CloseConnection(net.AddressOf(serverPeer), true);
 	ASSERT_TRUE(RunUntil([&]
-	                     { return !car.has<ecs::Owner>(); }));
+	                     { return !car.has<ecs::OwnedBy>(flecs::Wildcard); }));
 	EXPECT_TRUE(car.is_alive());
 }
 
@@ -250,7 +262,7 @@ TEST_F(EcsAuthority, DelegationElectsTheNearestObserverAndMigrates)
 	ClientEntity(1).set(ecs::InterestObserver{{800, 800}, 300, 350});
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Controls(a, car); }));
-	EXPECT_EQ(ClientEntity(0).id(), car.get<ecs::Owner>().client);
+	EXPECT_EQ(ClientEntity(0), car.target<ecs::OwnedBy>());
 
 	ClientEntity(0).set(ecs::InterestObserver{{700, 700}, 300, 350});
 	ClientEntity(1).set(ecs::InterestObserver{{100, 105}, 300, 350});
@@ -259,7 +271,7 @@ TEST_F(EcsAuthority, DelegationElectsTheNearestObserverAndMigrates)
 
 	ClientEntity(1).set(ecs::InterestObserver{{900, 900}, 300, 350});
 	ASSERT_TRUE(RunUntil([&]
-	                     { return !car.has<ecs::Owner>(); }));
+	                     { return !car.has<ecs::OwnedBy>(flecs::Wildcard); }));
 }
 
 TEST_F(EcsAuthority, CapacityLimitsDelegation)
@@ -272,11 +284,11 @@ TEST_F(EcsAuthority, CapacityLimitsDelegation)
 	                     { return Authorized(a); }));
 	ClientEntity(0).set(ecs::SimulationCapacity{1}).set(ecs::InterestObserver{{100, 100}, 300, 350});
 	ASSERT_TRUE(RunUntil([&]
-	                     { return car.has<ecs::Owner>(); }));
+	                     { return car.has<ecs::OwnedBy>(flecs::Wildcard); }));
 	flecs::entity truck = Car();
 	truck.set(ecs::Spatial{{105, 100}}).set(ecs::Delegated{});
 	Frames(60);
-	EXPECT_FALSE(truck.has<ecs::Owner>());
+	EXPECT_FALSE(truck.has<ecs::OwnedBy>(flecs::Wildcard));
 }
 
 // A game observer reacting to a replication write (here: gaining control) may write owner
@@ -289,7 +301,39 @@ TEST_F(EcsAuthority, OwnerWritesMadeInReactionToReplicationAreSent)
 		                                                                                            { it.entity(row).set(Steer{11}); }); });
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(a, car); }));
-	car.set(ecs::Owner{ClientEntity(0).id()});
+	car.add<ecs::OwnedBy>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return car.get<Steer>().value == 11; }));
+}
+
+TEST_F(EcsAuthority, CorrectOwnerIsACommand)
+{
+	flecs::entity car = Car();
+	flecs::world &a = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(a, car); }));
+	car.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Controls(a, car); }));
+	car.add<ecs::CorrectOwner>();
+	Frame();
+	EXPECT_FALSE(car.has<ecs::CorrectOwner>());
+}
+
+TEST_F(EcsAuthority, DespawnWithOwnerGoesWithTheClient)
+{
+	flecs::entity avatar = Car();
+	flecs::entity car = Car();
+	flecs::world &a = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(a, avatar) && Spawned(a, car); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0)).add<ecs::DespawnWithOwner>();
+	car.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Controls(a, avatar) && Controls(a, car); }));
+	clients[0].peer->CloseConnection(net.AddressOf(serverPeer), true);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !avatar.is_alive(); }));
+	EXPECT_TRUE(car.is_alive());
+	EXPECT_FALSE(car.has<ecs::OwnedBy>(flecs::Wildcard));
 }

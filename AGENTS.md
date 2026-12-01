@@ -224,25 +224,31 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
 - Extend functionality by attaching plugins to RakPeerInterface
 - Examples: `FileListTransfer`, `FullyConnectedMesh2`, `NatPunchthroughClient`
 
-**Replication is ECS-first** (`mafianet/ecs.h`; `Source/src/ecs.cpp` registry/dispatch, `ecs_server.cpp`, `ecs_client.cpp`,
-private state in `ecs_internal.h`; guide `docs/guide/replication.rst`; sample `Samples/EcsReplication`):
-- The game's `flecs::world` is the replicated state, modelled on bevy_replicon / lightyear: `ecs::Replicate<T>` rules,
-  the `ecs::Replicated` tag, connections as entities (`ConnectedClient` / `AuthorizedClient`), reliable ordered updates
-  plus unreliable acknowledged mutations on `ID_ECS_REPLICATION`. `ReplicaManager3`, `ReplicationManager`,
-  `SnapshotReplica` and `NetworkIDManager` were removed on purpose; do not reintroduce object/replica-class replication.
+**Replication is ECS-first** (`mafianet/ecs.h` umbrella over `ecs_components.h`, `ecs_traits.h`, `ecs_codec.h`;
+`Source/src/ecs.cpp` module/protocol/lifecycle/dispatch, `ecs_values.cpp` type-erased values and the reflection codec,
+`ecs_server.cpp`, `ecs_client.cpp`, private state in `ecs_internal.h`; guide `docs/guide/replication.rst`; sample
+`Samples/EcsReplication`):
+- The game's `flecs::world` is the replicated state, modelled on bevy_replicon / lightyear and written the Flecs way:
+  the library is the `ecs::Replication` module and a protocol is a module both peers import; rules are traits on
+  component entities (`Replicate`, `Predict`, `Interpolate`, `Validate`, `Input`, `Message`, `Codec`); values travel
+  through Flecs reflection (`.member<>()`, `std::string` built in, `ecs::ReflectVector<T>`), wire names are the
+  components' Flecs symbols; ownership and visibility are relationships (`OwnedBy`, `RelevantWith`, `VisibleTo`,
+  `HiddenFrom`); the role is the `ecs::Server` / `ecs::Client` singleton; received messages are Flecs events; the
+  simulation is `ecs::SimulatePhase`, which rollbacks replay with `ecs_run`. Never add free-function registration
+  (`Replicate<T>(world, "name")`-style) or replica classes back; `ReplicaManager3`, `ReplicationManager`,
+  `SnapshotReplica` and `NetworkIDManager` were removed on purpose.
 - Flecs is a public dependency (`cmake/FetchFlecs.cmake`): `MafiaNetStatic` links `flecs::flecs_static`, the shared
   `MafiaNet` links the shared `flecs::flecs`. Never link a second static Flecs into the shared library: a process must
   have one Flecs runtime.
 - Change detection is Flecs `OnSet`: writes must go through `set<T>()` or be followed by `modified<T>()`.
-- Interest (`Spatial`, `InterestObserver` over `InterestGrid`), authority (`Owner`/`Controlled`, `RuleOptions`
-  `Writer::Owner`/`Audience::Owner`, epochs, `Delegated`), the client `Timeline`, inputs (`AddInput`/`SetInput`/
-  `ActionState`), `Interpolate<T>`, `Predict<T>` + `SetRollbackStep`, and byte budgets follow lightyear.
-- Flecs rules that bite: never pass a tag as a typed `each`/observer argument (iterate by id); never change a
-  component while iterating its tables (collect first); game code may call `SetInput` from any system because
-  inputs live in replication state, not in Flecs storage.
+- Flecs rules that bite: never pass a tag as a typed `each`/observer argument (iterate by id or use `.with<T>()`);
+  never change a component while iterating its tables (collect first); do not create entities inside a module
+  constructor (they land in the module scope); running a pipeline from inside a system crashes, run systems with
+  `ecs_run` instead; Flecs 4.2 has no `ecs_is_deferred` (use `ecs_stage_is_readonly`).
 - Tests: `Tests/Unit/Ecs*Tests.cpp` on the simulated network via `Tests/Unit/EcsFixture.h` (each world drains its
-  own peer: `SetReceiveEnabled(peer, false)`), `Tests/Integration/EcsLoopbackTests.cpp` over UDP, and the
-  `ecs_wire` fuzz harness (`ecs::detail::HandlePacket` is the seam).
+  own peer: `SetReceiveEnabled(peer, false)`; peers are declared before worlds so they outlive them),
+  `Tests/Integration/EcsLoopbackTests.cpp` over UDP, and the `ecs_wire` fuzz harness (`ecs::detail::HandlePacket`
+  is the seam).
 
 **Data Structures**:
 - The library uses `std::` containers (`std::vector`, `std::deque`, `std::map`, `std::unordered_map`) and smart pointers; list-returning APIs fill a `std::vector<T>&` out-parameter. There is no `DataStructures` namespace, no `DS_*`/`ds_*` header and no `_FILE_AND_LINE_` macro; do not reintroduce them.

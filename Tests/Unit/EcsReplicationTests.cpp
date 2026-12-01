@@ -10,18 +10,19 @@
 
 #include <gtest/gtest.h>
 
-#include <memory>
+#include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include "SimulatedNetwork.h"
+#include "EcsFixture.h"
 
-#include "mafianet/ecs.h"
 #include "mafianet/message_identifiers.h"
 
 using namespace MafiaNet;
+using MafiaNet::ecstest::EcsNet;
 
-namespace
+namespace replication_test
 {
 struct Position
 {
@@ -30,153 +31,79 @@ struct Position
 
 struct Health
 {
-	int value = 0;
+	int32_t value = 0;
 	std::string label;
-	template <class Ar>
-	void serialize(Ar &ar)
-	{
-		ar & value & label;
-	}
 };
 
 struct Frozen
 {
 };
 
-// A component naming another entity: mapped through the codec context.
+// A component naming another entity: reflected as an entity, mapped on the client.
 struct Target
 {
 	flecs::entity_t entity = 0;
 };
 
-ecs::Codec<Target> TargetCodec()
-{
-	ecs::Codec<Target> codec;
-	codec.id = "target";
-	codec.write = [](const Target &value, BitStream &out, const ecs::WriteContext &)
-	{ ecs::WriteEntity(out, value.entity); };
-	codec.read = [](Target &value, BitStream &in, ecs::ReadContext &context)
-	{ return ecs::ReadEntity(in, context, value.entity); };
-	return codec;
-}
-
 struct Chat
 {
 	std::string text;
-	template <class Ar>
-	void serialize(Ar &ar)
-	{
-		ar & text;
-	}
 };
 
 struct Announce
 {
 	uint32_t code = 0;
-	template <class Ar>
-	void serialize(Ar &ar)
+};
+
+void Components(flecs::world &world)
+{
+	world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>();
+	world.component<Health>().member<int32_t>("value").member<std::string>("label").add<ecs::Replicate>();
+	world.component<Frozen>().add<ecs::Replicate>();
+	world.component<Target>().member(flecs::Entity, "entity").add<ecs::Replicate>();
+}
+
+void Messages(flecs::world &world)
+{
+	world.component<Chat>().member<std::string>("text").set(ecs::Message{ecs::Direction::ClientToServer});
+	world.component<Announce>().member<uint32_t>("code").set(ecs::Message{ecs::Direction::ServerToClient});
+}
+
+// The protocol, as both peers import it.
+struct Protocol
+{
+	Protocol(flecs::world &world)
 	{
-		ar & code;
+		world.module<Protocol>();
+		world.import <ecs::Replication>();
+		Components(world);
+		Messages(world);
 	}
 };
 
-void RegisterProtocol(flecs::world &world)
+// The same protocol registered in the other order: names, not order, decide the wire ids.
+struct ProtocolReversed
 {
-	// Registration order differs between peers on purpose: names decide the wire ids.
-	ASSERT_TRUE(ecs::Replicate<Position>(world, "Position"));
-	ASSERT_TRUE(ecs::Replicate<Health>(world, "Health"));
-	ASSERT_TRUE(ecs::Replicate<Frozen>(world, "Frozen"));
-	ASSERT_TRUE(ecs::Replicate<Target>(world, "Target", TargetCodec()));
-	ASSERT_TRUE(ecs::AddClientMessage<Chat>(world, "Chat"));
-	ASSERT_TRUE(ecs::AddServerMessage<Announce>(world, "Announce"));
-}
-
-void RegisterProtocolReversed(flecs::world &world)
-{
-	ASSERT_TRUE(ecs::AddServerMessage<Announce>(world, "Announce"));
-	ASSERT_TRUE(ecs::AddClientMessage<Chat>(world, "Chat"));
-	ASSERT_TRUE(ecs::Replicate<Target>(world, "Target", TargetCodec()));
-	ASSERT_TRUE(ecs::Replicate<Frozen>(world, "Frozen"));
-	ASSERT_TRUE(ecs::Replicate<Health>(world, "Health"));
-	ASSERT_TRUE(ecs::Replicate<Position>(world, "Position"));
-}
-
-struct ClientNode
-{
-	RakPeer *peer = nullptr;
-	std::unique_ptr<flecs::world> world;
+	ProtocolReversed(flecs::world &world)
+	{
+		world.module<ProtocolReversed>();
+		world.import <ecs::Replication>();
+		Messages(world);
+		Components(world);
+	}
 };
+}
 
-class EcsReplication : public ::testing::Test
+using namespace replication_test;
+
+namespace
+{
+class EcsReplication : public EcsNet
 {
 protected:
-	SimulatedNetwork net;
-	RakPeer *serverPeer = nullptr;
-	flecs::world server;
-	std::vector<ClientNode> clients;
-
-	void SetUp() override
-	{
-		serverPeer = net.AddPeer(16, 16);
-		net.SetReceiveEnabled(serverPeer, false);
-		RegisterProtocol(server);
-		ASSERT_TRUE(ecs::StartServer(server, *serverPeer));
-	}
-
-	void TearDown() override
-	{
-		for (auto &client : clients)
-			ecs::Stop(*client.world);
-		ecs::Stop(server);
-	}
-
-	// A client world whose peer is connecting to the server.
-	flecs::world &AddClient(bool reversed = true, ecs::ClientConfig config = {})
-	{
-		ClientNode node;
-		node.peer = net.AddPeer(1);
-		net.SetReceiveEnabled(node.peer, false);
-		node.world = std::make_unique<flecs::world>();
-		if (reversed)
-			RegisterProtocolReversed(*node.world);
-		else
-			RegisterProtocol(*node.world);
-		EXPECT_TRUE(ecs::StartClient(*node.world, *node.peer, config));
-		EXPECT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(node.peer, serverPeer));
-		clients.push_back(std::move(node));
-		return *clients.back().world;
-	}
-
-	// One frame everywhere: network time passes, then each world runs its pipeline.
-	void Frame(uint32_t ms = 10)
-	{
-		net.Step(ms);
-		server.progress();
-		for (auto &client : clients)
-			client.world->progress();
-	}
-
-	bool RunUntil(const std::function<bool()> &condition, uint32_t maxMs = 5000)
-	{
-		for (uint32_t elapsed = 0; elapsed < maxMs; elapsed += 10)
-		{
-			if (condition())
-				return true;
-			Frame();
-		}
-		return condition();
-	}
-
-	static bool Authorized(flecs::world &client)
-	{
-		const auto *status = client.try_get<ecs::ClientStatus>();
-		return status && status->state == ecs::ClientStatus::State::Authorized;
-	}
-
-	static flecs::entity Mirror(flecs::world &client, flecs::entity serverEntity)
-	{
-		return flecs::entity(client, ecs::FindRemote(client, serverEntity.id()));
-	}
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
+	void RegisterClient(flecs::world &world) override { world.import <ProtocolReversed>(); }
+	void SetUp() override { StartServer(); }
 
 	int AuthorizedClientCount()
 	{
@@ -188,36 +115,60 @@ protected:
 		                                                                    { ++authorized; });
 		return count == authorized ? authorized : -1;
 	}
-
-	flecs::entity ClientEntityOnServer(size_t index)
-	{
-		const PeerGuid guid = ToPeerGuid(clients[index].peer->GetMyGUID());
-		flecs::entity found;
-		server.each([&](flecs::entity entity, const ecs::ConnectedClient &connected)
-		            {
-			if (connected.guid == guid)
-				found = entity; });
-		return found;
-	}
 };
 }
 
 TEST_F(EcsReplication, ProtocolHashIgnoresRegistrationOrder)
 {
 	flecs::world a, b;
-	RegisterProtocol(a);
-	RegisterProtocolReversed(b);
+	a.import <Protocol>();
+	b.import <ProtocolReversed>();
 	EXPECT_NE(0u, ecs::ProtocolHash(a));
 	EXPECT_EQ(ecs::ProtocolHash(a), ecs::ProtocolHash(b));
 }
 
-TEST_F(EcsReplication, RegistrationRejectsDuplicatesAndLateRules)
+TEST_F(EcsReplication, ProtocolHashFollowsTheReflectedLayout)
 {
+	flecs::world a, b;
+	a.import <ecs::Replication>();
+	b.import <ecs::Replication>();
+	a.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>();
+	b.component<Position>().member<float>("x").member<float>("z").add<ecs::Replicate>();
+	EXPECT_NE(ecs::ProtocolHash(a), ecs::ProtocolHash(b));
+}
+
+TEST_F(EcsReplication, TraitsAddedAfterTheStartAreNotPartOfTheProtocol)
+{
+	struct Late
+	{
+		int32_t value;
+	};
+	const uint64_t before = ecs::ProtocolHash(server);
+	server.component<Late>().member<int32_t>("value").add<ecs::Replicate>();
+	EXPECT_EQ(before, ecs::ProtocolHash(server));
+}
+
+TEST_F(EcsReplication, ATypeWithoutReflectionOrCodecIsAProtocolError)
+{
+	struct Opaque
+	{
+		int32_t value;
+	};
 	flecs::world world;
-	ASSERT_TRUE(ecs::Replicate<Position>(world, "Position"));
-	EXPECT_FALSE(ecs::Replicate<Position>(world, "Other"));
-	EXPECT_FALSE(ecs::Replicate<Health>(world, "Position"));
-	EXPECT_FALSE(ecs::Replicate<Health>(server, "Late")); // server already started
+	world.import <ecs::Replication>();
+	world.component<Opaque>().add<ecs::Replicate>();
+	RakPeer *peer = net.AddPeer(1);
+	world.set(ecs::Client{peer});
+	ASSERT_TRUE(world.has<ecs::ProtocolError>());
+	EXPECT_NE(std::string::npos, world.get<ecs::ProtocolError>().message.find("reflection"));
+	world.progress();
+	EXPECT_FALSE(world.has<ecs::ClientStatus>() && world.get<ecs::ClientStatus>().state != ecs::ClientStatus::State::Disconnected);
+
+	// Fixed, and set again: replication starts.
+	world.component<Opaque>().set(ecs::Codec::Bytes<Opaque>());
+	world.set(ecs::Client{peer});
+	EXPECT_FALSE(world.has<ecs::ProtocolError>());
+	EXPECT_NE(0u, ecs::ProtocolHash(world));
 }
 
 TEST_F(EcsReplication, HandshakeCreatesAuthorizedClientEntity)
@@ -226,7 +177,7 @@ TEST_F(EcsReplication, HandshakeCreatesAuthorizedClientEntity)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(client); }));
 	EXPECT_EQ(1, AuthorizedClientCount());
-	flecs::entity entity = ClientEntityOnServer(0);
+	flecs::entity entity = ClientEntity(0);
 	ASSERT_TRUE(entity.is_alive());
 	EXPECT_TRUE(entity.has<ecs::AuthorizedClient>());
 }
@@ -257,8 +208,7 @@ TEST_F(EcsReplication, UnreplicatedEntitiesAndComponentsStayOnTheServer)
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(client, shown).is_valid(); }));
-	for (int i = 0; i < 10; ++i)
-		Frame();
+	Frames(10);
 	EXPECT_FALSE(Mirror(client, hidden).is_valid());
 	client.component<Secret>();
 	EXPECT_FALSE(Mirror(client, shown).has<Secret>());
@@ -274,7 +224,8 @@ TEST_F(EcsReplication, SetIsReplicatedAsAMutation)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(client, entity).get<Position>().x == 3.f; }));
 	EXPECT_FLOAT_EQ(4.f, Mirror(client, entity).get<Position>().y);
-	EXPECT_GT(ecs::GetStats(server, ClientEntityOnServer(0)).mutationMessages, 0u);
+	EXPECT_GT(ServerStats(0).mutationMessages, 0u);
+	EXPECT_GT(ClientStats(client).mutationMessages, 0u);
 }
 
 TEST_F(EcsReplication, RawWriteNeedsModified)
@@ -283,12 +234,10 @@ TEST_F(EcsReplication, RawWriteNeedsModified)
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(client, entity).is_valid(); }));
-	for (int i = 0; i < 10; ++i)
-		Frame();
+	Frames(10);
 
 	entity.get_mut<Position>().x = 9; // not reported to Flecs
-	for (int i = 0; i < 20; ++i)
-		Frame();
+	Frames(20);
 	EXPECT_FLOAT_EQ(0.f, Mirror(client, entity).get<Position>().x);
 
 	entity.modified<Position>();
@@ -406,15 +355,13 @@ TEST_F(EcsReplication, IdleEntitiesStopProducingMutations)
 	entity.set(Position{1, 1});
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(client, entity).get<Position>().x == 1.f; }));
-	for (int i = 0; i < 30; ++i) // let the acknowledgement arrive
-		Frame();
-	const uint64_t before = ecs::GetStats(server, ClientEntityOnServer(0)).mutationMessages;
-	for (int i = 0; i < 30; ++i)
-		Frame();
-	EXPECT_EQ(before, ecs::GetStats(server, ClientEntityOnServer(0)).mutationMessages);
+	Frames(30); // let the acknowledgement arrive
+	const uint64_t before = ServerStats(0).mutationMessages;
+	Frames(30);
+	EXPECT_EQ(before, ServerStats(0).mutationMessages);
 }
 
-TEST_F(EcsReplication, VisibilityHidesAndRevealsPerClient)
+TEST_F(EcsReplication, VisibilityRelationshipsHideAndRevealPerClient)
 {
 	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Position{1, 1});
 	flecs::world &a = AddClient();
@@ -422,16 +369,29 @@ TEST_F(EcsReplication, VisibilityHidesAndRevealsPerClient)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(a, entity).is_valid() && Mirror(b, entity).is_valid(); }));
 
-	ClientEntityOnServer(0).ensure<ecs::ClientVisibility>().Set(entity.id(), false);
+	entity.add<ecs::HiddenFrom>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return !Mirror(a, entity).is_valid(); }));
 	EXPECT_TRUE(Mirror(b, entity).is_valid());
 
 	entity.set(Position{7, 7}); // changed while hidden
-	ClientEntityOnServer(0).ensure<ecs::ClientVisibility>().Set(entity.id(), true);
+	entity.remove<ecs::HiddenFrom>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(a, entity).is_valid(); }));
 	EXPECT_FLOAT_EQ(7.f, Mirror(a, entity).get<Position>().x);
+}
+
+TEST_F(EcsReplication, VisibilityPairsGoAwayWithTheClient)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Position{1, 1});
+	AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(*clients[0].world, entity); }));
+	entity.add<ecs::HiddenFrom>(ClientEntity(0));
+	clients[0].peer->CloseConnection(net.AddressOf(serverPeer), true);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !ClientEntity(0).is_valid(); }));
+	EXPECT_FALSE(entity.has<ecs::HiddenFrom>(flecs::Wildcard));
 }
 
 TEST(EcsReplicationPolicy, WhitelistShowsOnlyRevealedEntities)
@@ -442,12 +402,12 @@ TEST(EcsReplicationPolicy, WhitelistShowsOnlyRevealedEntities)
 	net.SetReceiveEnabled(serverPeer, false);
 	net.SetReceiveEnabled(clientPeer, false);
 	flecs::world server, client;
-	ecs::Replicate<Position>(server, "Position");
-	ecs::Replicate<Position>(client, "Position");
+	server.import <Protocol>();
+	client.import <Protocol>();
 	ecs::ServerConfig config;
 	config.visibility = ecs::VisibilityPolicy::Whitelist;
-	ASSERT_TRUE(ecs::StartServer(server, *serverPeer, config));
-	ASSERT_TRUE(ecs::StartClient(client, *clientPeer));
+	server.set(ecs::Server{serverPeer, config});
+	client.set(ecs::Client{clientPeer});
 	flecs::entity shown = server.entity().add<ecs::Replicated>().set(Position{1, 0});
 	flecs::entity other = server.entity().add<ecs::Replicated>().set(Position{2, 0});
 	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(clientPeer, serverPeer));
@@ -465,23 +425,23 @@ TEST(EcsReplicationPolicy, WhitelistShowsOnlyRevealedEntities)
 		            { clientEntity = e; });
 	}
 	ASSERT_TRUE(clientEntity.is_valid());
-	clientEntity.ensure<ecs::ClientVisibility>().Set(shown.id(), true);
+	shown.add<ecs::VisibleTo>(clientEntity);
 	for (int i = 0; i < 100; ++i)
 		frame();
 	EXPECT_NE(0u, ecs::FindRemote(client, shown.id()));
 	EXPECT_EQ(0u, ecs::FindRemote(client, other.id()));
-	ecs::Stop(client);
-	ecs::Stop(server);
 }
 
 TEST_F(EcsReplication, EntityReferencesAreMappedToClientEntities)
 {
 	flecs::entity target = server.entity().add<ecs::Replicated>().set(Position{1, 1});
 	flecs::entity pointer = server.entity().add<ecs::Replicated>().set(Target{target.id()});
+	flecs::entity none = server.entity().add<ecs::Replicated>().set(Target{0});
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
-	                     { return Mirror(client, pointer).is_valid() && Mirror(client, target).is_valid(); }));
+	                     { return Spawned(client, pointer) && Spawned(client, target) && Spawned(client, none); }));
 	EXPECT_EQ(Mirror(client, target).id(), Mirror(client, pointer).get<Target>().entity);
+	EXPECT_EQ(0u, Mirror(client, none).get<Target>().entity);
 }
 
 TEST_F(EcsReplication, ReferenceToAnEntityNotYetSpawnedBecomesThatEntity)
@@ -499,44 +459,41 @@ TEST_F(EcsReplication, ReferenceToAnEntityNotYetSpawnedBecomesThatEntity)
 	EXPECT_EQ(placeholder, Mirror(client, target).id());
 }
 
-TEST_F(EcsReplication, ClientMessagesArriveWithTheSenderEntity)
+TEST_F(EcsReplication, ClientMessagesAreEventsOnTheSenderEntity)
 {
+	std::vector<std::pair<flecs::entity_t, std::string>> received;
+	server.observer<const ecs::ConnectedClient>().event<Chat>().each([&](flecs::iter &it, size_t row, const ecs::ConnectedClient &)
+	                                                                 { received.emplace_back(it.entity(row).id(), it.param<Chat>()->text); });
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(client); }));
 	ASSERT_TRUE(ecs::SendToServer(client, Chat{"hello"}));
-	std::vector<ecs::FromClient<Chat>> received;
 	ASSERT_TRUE(RunUntil([&]
-	                     {
-		if (const auto *messages = server.try_get<ecs::ClientMessages<Chat>>())
-			received.insert(received.end(), messages->received.begin(), messages->received.end());
-		return !received.empty(); }));
+	                     { return !received.empty(); }));
 	ASSERT_EQ(1u, received.size());
-	EXPECT_EQ("hello", received[0].message.text);
-	EXPECT_EQ(ClientEntityOnServer(0).id(), received[0].client);
+	EXPECT_EQ("hello", received[0].second);
+	EXPECT_EQ(ClientEntity(0).id(), received[0].first);
 }
 
 TEST_F(EcsReplication, ServerMessagesReachTheChosenClients)
 {
 	flecs::world &a = AddClient();
 	flecs::world &b = AddClient();
+	std::vector<uint32_t> gotA, gotB;
+	auto listen = [](flecs::world &world, std::vector<uint32_t> &into)
+	{
+		world.observer<const ecs::Client>().event<Announce>().each([&into](flecs::iter &it, size_t, const ecs::Client &)
+		                                                           { into.push_back(it.param<Announce>()->code); });
+	};
+	listen(a, gotA);
+	listen(b, gotB);
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(a) && Authorized(b); }));
-	std::vector<uint32_t> gotA, gotB;
-	auto collect = [](flecs::world &world, std::vector<uint32_t> &into)
-	{
-		if (const auto *messages = world.try_get<ecs::ServerMessages<Announce>>())
-			for (const auto &message : messages->received)
-				into.push_back(message.code);
-	};
 	ASSERT_TRUE(ecs::SendToClients(server, Announce{1}));
-	ASSERT_TRUE(ecs::SendToClients(server, Announce{2}, ecs::ToClients::Only(ClientEntityOnServer(1))));
-	ASSERT_TRUE(ecs::SendToClients(server, Announce{3}, ecs::ToClients::AllExcept(ClientEntityOnServer(1))));
+	ASSERT_TRUE(ecs::SendToClients(server, Announce{2}, ecs::ToClients::Only(ClientEntity(1))));
+	ASSERT_TRUE(ecs::SendToClients(server, Announce{3}, ecs::ToClients::AllExcept(ClientEntity(1))));
 	ASSERT_TRUE(RunUntil([&]
-	                     {
-		collect(a, gotA);
-		collect(b, gotB);
-		return gotA.size() == 2 && gotB.size() == 2; }));
+	                     { return gotA.size() == 2 && gotB.size() == 2; }));
 	EXPECT_EQ((std::vector<uint32_t>{1, 3}), gotA);
 	EXPECT_EQ((std::vector<uint32_t>{1, 2}), gotB);
 	EXPECT_FALSE(ecs::SendToClients(server, Chat{"wrong direction"}));
@@ -546,37 +503,36 @@ TEST_F(EcsReplication, ServerMessagesReachTheChosenClients)
 TEST_F(EcsReplication, OrderedMessageNeverPrecedesTheEntityItNames)
 {
 	flecs::world &client = AddClient();
+	bool checked = false;
+	flecs::entity entity;
+	client.observer<const ecs::Client>().event<Announce>().each([&](flecs::iter &, size_t, const ecs::Client &)
+	                                                            {
+		EXPECT_TRUE(Mirror(client, entity).is_valid());
+		checked = true; });
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(client); }));
-	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Position{1, 1});
+	entity = server.entity().add<ecs::Replicated>().set(Position{1, 1});
 	ASSERT_TRUE(ecs::SendToClients(server, Announce{static_cast<uint32_t>(entity.id() & 0xffffffffu)}));
-	bool checked = false;
 	ASSERT_TRUE(RunUntil([&]
-	                     {
-		const auto *messages = client.try_get<ecs::ServerMessages<Announce>>();
-		if (messages && !messages->received.empty())
-		{
-			EXPECT_TRUE(Mirror(client, entity).is_valid());
-			checked = true;
-		}
-		return checked; }));
+	                     { return checked; }));
 }
 
 TEST_F(EcsReplication, ProtocolMismatchRejectsTheClient)
 {
-	ClientNode node;
+	ecstest::ClientNode node;
 	node.peer = net.AddPeer(1);
 	net.SetReceiveEnabled(node.peer, false);
 	node.world = std::make_unique<flecs::world>();
-	ASSERT_TRUE(ecs::Replicate<Position>(*node.world, "Position"));
-	ASSERT_TRUE(ecs::StartClient(*node.world, *node.peer));
+	node.world->import <ecs::Replication>();
+	node.world->component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>();
+	node.world->set(ecs::Client{node.peer});
 	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(node.peer, serverPeer));
 	clients.push_back(std::move(node));
 	flecs::world &client = *clients.back().world;
 	ASSERT_TRUE(RunUntil([&]
 	                     { return client.get<ecs::ClientStatus>().state == ecs::ClientStatus::State::Rejected; }));
 	ASSERT_TRUE(RunUntil([&]
-	                     { return !ClientEntityOnServer(0).is_valid(); }));
+	                     { return !ClientEntity(0).is_valid(); }));
 	EXPECT_EQ(0, AuthorizedClientCount());
 }
 
@@ -589,8 +545,26 @@ TEST_F(EcsReplication, DisconnectCleansBothSides)
 	const flecs::entity_t mirror = Mirror(client, entity).id();
 	clients[0].peer->CloseConnection(net.AddressOf(serverPeer), true);
 	ASSERT_TRUE(RunUntil([&]
-	                     { return !ClientEntityOnServer(0).is_valid() && !client.is_alive(mirror); }));
+	                     { return !ClientEntity(0).is_valid() && !client.is_alive(mirror); }));
 	EXPECT_EQ(ecs::ClientStatus::State::Disconnected, client.get<ecs::ClientStatus>().state);
+}
+
+TEST_F(EcsReplication, RemovingTheRoleStopsReplication)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Position{1, 1});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, entity); }));
+	const flecs::entity_t mirror = Mirror(client, entity).id();
+	client.remove<ecs::Client>();
+	Frame();
+	EXPECT_FALSE(client.is_alive(mirror));
+	EXPECT_EQ(0u, ecs::FindRemote(client, entity.id()));
+
+	server.remove<ecs::Server>();
+	Frame();
+	EXPECT_FALSE(ClientEntity(0).is_valid());
+	EXPECT_EQ(nullptr, ecs::GetInterestGrid(server));
 }
 
 TEST_F(EcsReplication, UnconsumedPacketsAreSurfaced)
@@ -610,14 +584,14 @@ TEST_F(EcsReplication, UnconsumedPacketsAreSurfaced)
 				if (!packet.data.empty() && packet.data[0] == ID_USER_PACKET_ENUM + 3)
 				{
 					seen = true;
-					EXPECT_EQ(ClientEntityOnServer(0).id(), packet.client);
+					EXPECT_EQ(ClientEntity(0).id(), packet.client);
 				}
 		return seen; }));
 }
 
 TEST_F(EcsReplication, MalformedRecordsAreDroppedWithoutHarm)
 {
-	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Position{1, 1});
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Position{1, 1}).set(Health{1, "x"});
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(client, entity).is_valid(); }));
@@ -627,7 +601,7 @@ TEST_F(EcsReplication, MalformedRecordsAreDroppedWithoutHarm)
 	{
 		BitStream bits;
 		bits.Write(static_cast<MessageID>(ID_ECS_REPLICATION));
-		bits.Write(static_cast<uint8_t>(i % 8));
+		bits.Write(static_cast<uint8_t>(i % 12));
 		const int length = i % 23;
 		for (int b = 0; b < length; ++b)
 		{
@@ -639,8 +613,7 @@ TEST_F(EcsReplication, MalformedRecordsAreDroppedWithoutHarm)
 		if (i % 20 == 0)
 			Frame();
 	}
-	for (int i = 0; i < 50; ++i)
-		Frame();
+	Frames(50);
 	// The session still works.
 	entity.set(Position{8, 8});
 	EXPECT_TRUE(RunUntil([&]

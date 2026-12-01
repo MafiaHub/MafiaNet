@@ -23,7 +23,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace loopback_test
 {
 struct Position
 {
@@ -38,26 +38,28 @@ struct Move
 	int32_t dx = 0;
 };
 
-void Register(flecs::world &world)
+struct Protocol
 {
-	ASSERT_TRUE(ecs::Replicate<Position>(world, "Position"));
-	ASSERT_TRUE(ecs::Replicate<Steer>(world, "Steer", ecs::RuleOptions{ecs::Audience::All, ecs::Writer::Owner}));
-	ASSERT_TRUE(ecs::AddInput<Move>(world, "Move"));
+	Protocol(flecs::world &world)
+	{
+		world.module<Protocol>();
+		world.import <ecs::Replication>();
+		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>();
+		world.component<Steer>().member<int32_t>("value").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner});
+		world.component<Move>().member<int32_t>("dx").add<ecs::Input>();
+	}
+};
 }
-}
+
+using namespace loopback_test;
 
 class EcsLoopback : public ::testing::Test
 {
 protected:
+	// Declared first: the peers outlive the worlds that replicate over them.
 	Peer serverPeer;
 	Peer clientPeer;
 	flecs::world server, client;
-
-	void TearDown() override
-	{
-		ecs::Stop(client);
-		ecs::Stop(server);
-	}
 
 	// Runs both worlds at about 60 Hz until \a condition holds or \a timeoutMs passes.
 	bool Pump(const std::function<bool()> &condition, TimeMS timeoutMs = 10000)
@@ -85,16 +87,19 @@ protected:
 
 TEST_F(EcsLoopback, ReplicatesAWholeSessionOverUdp)
 {
-	Register(server);
-	Register(client);
+	server.import <Protocol>();
+	client.import <Protocol>();
 	const unsigned short port = TestHelpers::StartOnLoopback(serverPeer.get(), 4, 4);
 	ASSERT_NE(0, port);
 	SocketDescriptor clientSocket;
 	ASSERT_EQ(RAKNET_STARTED, clientPeer->Startup(1, &clientSocket, 1));
-	ASSERT_TRUE(ecs::StartServer(server, *serverPeer.get()));
-	ASSERT_TRUE(ecs::StartClient(client, *clientPeer.get()));
-	client.system("Input").kind(flecs::OnUpdate).run([](flecs::iter &it)
-	                                                 { ecs::SetInput(it.world(), Move{1}); });
+	server.set(ecs::Server{serverPeer.get()});
+	client.set(ecs::Client{clientPeer.get()});
+	ASSERT_FALSE(server.has<ecs::ProtocolError>());
+	ASSERT_FALSE(client.has<ecs::ProtocolError>());
+	// The client drives what it controls.
+	client.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
+	                                                                   { it.entity(row).set(Move{1}); });
 
 	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{1, 1}).set(Steer{});
 	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, clientPeer->Connect("127.0.0.1", port, nullptr, 0));
@@ -115,18 +120,18 @@ TEST_F(EcsLoopback, ReplicatesAWholeSessionOverUdp)
 	                 { return mirror().get<Position>().x == 40.0f; }));
 
 	// Owner writes go upstream.
-	avatar.set(ecs::Owner{ClientEntity().id()});
+	avatar.add<ecs::OwnedBy>(ClientEntity());
 	ASSERT_TRUE(Pump([&]
 	                 { return mirror().has<ecs::Controlled>(); }));
 	mirror().set(Steer{17});
 	ASSERT_TRUE(Pump([&]
 	                 { return avatar.get<Steer>().value == 17; }));
 
-	// Inputs reach the server for their ticks, and the timeline measures the real tick rate.
+	// Inputs reach the server entity for their ticks, and the timeline measures the real tick rate.
 	ASSERT_TRUE(Pump([&]
 	                 {
-		const auto *action = ClientEntity().try_get<ecs::ActionState<Move>>();
-		return action && action->fresh && action->value.dx == 1 && client.get<ecs::Timeline>().synced; }));
+		const auto *status = avatar.try_get<ecs::InputStatus>();
+		return status && status->fresh && avatar.get<Move>().dx == 1 && client.get<ecs::Timeline>().synced; }));
 	EXPECT_GT(client.get<ecs::Timeline>().tickMs, 1.0);
 
 	// Despawn and disconnect.

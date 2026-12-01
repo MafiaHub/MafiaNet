@@ -34,15 +34,18 @@ struct ClientNode
 class EcsNet : public ::testing::Test
 {
 protected:
+	// Declared first: the peers outlive the worlds that replicate over them.
 	SimulatedNetwork net;
 	RakPeer *serverPeer = nullptr;
 	flecs::world server;
 	std::vector<ClientNode> clients;
 	uint32_t frameMs = 10;
 
-	// The protocol every world registers (both peers must agree).
+	// Imports the protocol module (both peers must agree).
 	virtual void Register(flecs::world &world) = 0;
-	// Server-only setup before StartServer (validators, systems).
+	// What a client imports; the same protocol by default.
+	virtual void RegisterClient(flecs::world &world) { Register(world); }
+	// Server-only setup before the server starts (validators, systems).
 	virtual void SetUpServer(flecs::world &) {}
 
 	void StartServer(ecs::ServerConfig config = {})
@@ -51,27 +54,22 @@ protected:
 		net.SetReceiveEnabled(serverPeer, false);
 		Register(server);
 		SetUpServer(server);
-		ASSERT_TRUE(ecs::StartServer(server, *serverPeer, config));
+		server.set(ecs::Server{serverPeer, config});
+		ASSERT_FALSE(server.has<ecs::ProtocolError>()) << server.get<ecs::ProtocolError>().message;
 	}
 
-	void TearDown() override
-	{
-		for (auto &client : clients)
-			ecs::Stop(*client.world);
-		ecs::Stop(server);
-	}
-
-	// A client world whose peer is connecting; \a setUp runs before StartClient.
+	// A client world whose peer is connecting; \a setUp runs before the client starts.
 	flecs::world &AddClient(ecs::ClientConfig config = {}, const std::function<void(flecs::world &)> &setUp = {})
 	{
 		ClientNode node;
 		node.peer = net.AddPeer(1);
 		net.SetReceiveEnabled(node.peer, false);
 		node.world = std::make_unique<flecs::world>();
-		Register(*node.world);
+		RegisterClient(*node.world);
 		if (setUp)
 			setUp(*node.world);
-		EXPECT_TRUE(ecs::StartClient(*node.world, *node.peer, config));
+		node.world->set(ecs::Client{node.peer, config});
+		EXPECT_FALSE(node.world->has<ecs::ProtocolError>());
 		EXPECT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(node.peer, serverPeer));
 		clients.push_back(std::move(node));
 		return *clients.back().world;
@@ -137,6 +135,20 @@ protected:
 			if (connected.guid == guid)
 				found = entity; });
 		return found;
+	}
+
+	// The server's counters for client \a index (zero before its first pass).
+	ecs::ReplicationStats ServerStats(size_t index)
+	{
+		flecs::entity entity = ClientEntity(index);
+		const auto *stats = entity.is_valid() ? entity.try_get<ecs::ReplicationStats>() : nullptr;
+		return stats ? *stats : ecs::ReplicationStats{};
+	}
+
+	static ecs::ReplicationStats ClientStats(flecs::world &client)
+	{
+		const auto *stats = client.try_get<ecs::ReplicationStats>();
+		return stats ? *stats : ecs::ReplicationStats{};
 	}
 };
 }

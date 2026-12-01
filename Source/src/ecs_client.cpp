@@ -85,7 +85,6 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.outgoing.clear();
 	client.ownerPending.clear();
 	client.rollbackChecks.clear();
-	client.inputHistory.clear();
 	client.lastUpdateTick = 0;
 	client.receivedUpdate = false;
 	client.timelineSamples = 0;
@@ -214,13 +213,14 @@ bool SkipValues(BitStream &in, const State &state)
 	return true;
 }
 
-bool ApplyValues(flecs::world &world, State &state, flecs::entity_t local, BitStream &in, ReadContext &context, ApplyMode mode, uint64_t &applied)
+bool ApplyValues(flecs::world &world, State &state, uint64_t serverEntity, RemoteEntity &remote, BitStream &in, ReadContext &context, ApplyMode mode, uint64_t &applied)
 {
 	auto &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
 	uint64_t count;
 	if (!ReadVarUInt(in, count) || count > state.rules.size())
 		return false;
+	const flecs::entity_t local = remote.local;
 	flecs::entity entity(w, local);
 	const bool controlled = entity.has<Controlled>();
 	const bool predicted = entity.has<Predicted>();
@@ -231,29 +231,33 @@ bool ApplyValues(flecs::world &world, State &state, flecs::entity_t local, BitSt
 		if (!ReadVarUInt(in, ruleIndex) || ruleIndex >= state.rules.size() || !ReadFramed(in, payload))
 			return false;
 		const Rule &rule = state.rules[ruleIndex];
-		const bool has = ecs_has_id(w, local, rule.component);
+		const bool has = ecs_has_id(w, local, rule.value.id);
 		// A late mutation never brings back a component a newer update removed.
 		if (mode == ApplyMode::Mutation && !has)
 			continue;
 		// The owner is the authority on what it writes: only a correction overrides it.
 		if (controlled && rule.options.writer == Writer::Owner && mode != ApplyMode::Correction && has)
 			continue;
-		bool ok;
-		Applying guard(client, local, rule.component);
+		const bool history = rule.predicted || rule.interpolate.apply;
+		if (history)
+		{
+			remote.confirmed.resize(state.rules.size());
+			PushSample(remote.confirmed[ruleIndex], context.tick, Encoded::From(payload), client.config.historyCapacity);
+		}
 		if (predicted && rule.predicted && mode == ApplyMode::Mutation)
 		{
-			ok = rule.applyConfirmed(w, local, payload, context);
-			if (ok)
-				client.rollbackChecks.push_back({local, context.tick});
+			// The prediction keeps its value: the confirmed one is checked against it.
+			Scratch value(rule.value);
+			if (!rule.value.read(value.Get(), payload, context) || payload.GetNumberOfUnreadBits() != 0)
+				return false;
+			client.rollbackChecks.push_back({serverEntity, context.tick});
 		}
 		else
 		{
-			ok = rule.apply(w, local, payload, context);
-			if (ok && rule.pushConfirmed && (rule.predicted || rule.interpolated))
-				rule.pushConfirmed(w, local, context.tick, client.config.historyCapacity);
+			Applying guard(client, local, rule.value.id);
+			if (!ApplyComponent(w, local, rule.value, payload, context) || payload.GetNumberOfUnreadBits() != 0)
+				return false;
 		}
-		if (!ok || payload.GetNumberOfUnreadBits() != 0)
-			return false;
 		++applied;
 	}
 	return true;
@@ -305,6 +309,7 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, ReadContex
 		RemoteEntity &remote = found->second;
 		flecs::entity entity(world, remote.local);
 		remote.epoch = epoch;
+		remote.inputs.clear();
 		// A new epoch drops whatever this client wrote under the previous one.
 		remote.ownerChange.assign(state.rules.size(), 0);
 		remote.ownerAcked = 0;
@@ -315,7 +320,6 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, ReadContex
 			client.controlled.insert(serverEntity);
 		else
 			client.controlled.erase(serverEntity);
-		const flecs::entity_t local = remote.local;
 		if (owned && !wasControlled)
 		{
 			entity.add<Controlled>();
@@ -331,7 +335,7 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, ReadContex
 		if (correction)
 		{
 			uint64_t applied = 0;
-			if (!ApplyValues(world, state, local, in, context, ApplyMode::Correction, applied))
+			if (!ApplyValues(world, state, serverEntity, remote, in, context, ApplyMode::Correction, applied))
 				return false;
 		}
 	}
@@ -377,16 +381,17 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 				return false;
 			local = found->second.local;
 		}
+		RemoteEntity &remote = client.remote[serverEntity];
 		for (uint64_t r = 0; r < removals; ++r)
 		{
 			uint64_t ruleIndex;
 			if (!ReadVarUInt(in, ruleIndex) || ruleIndex >= state.rules.size())
 				return false;
-			ecs_remove_id(w, local, state.rules[ruleIndex].component);
+			ecs_remove_id(w, local, state.rules[ruleIndex].value.id);
 			++client.stats.removals;
 		}
 		uint64_t applied = 0;
-		if (!ApplyValues(world, state, local, in, context, spawn ? ApplyMode::Spawn : ApplyMode::Insert, applied))
+		if (!ApplyValues(world, state, serverEntity, remote, in, context, spawn ? ApplyMode::Spawn : ApplyMode::Insert, applied))
 			return false;
 		if (!spawn)
 			client.stats.insertions += applied;
@@ -424,7 +429,7 @@ bool ApplyMutation(flecs::world &world, State &state, BitStream &in, uint32_t ti
 			continue;
 		}
 		uint64_t applied = 0;
-		if (!ApplyValues(world, state, found->second.local, in, context, ApplyMode::Mutation, applied))
+		if (!ApplyValues(world, state, serverEntity, found->second, in, context, ApplyMode::Mutation, applied))
 			return false;
 		found->second.mutationTick = tick;
 		client.stats.mutations += applied;
@@ -520,8 +525,15 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		}
 		const MessageType &type = state.messages[index];
 		ReadContext context = State::MakeReadContext(world.c_ptr(), &client, client.lastUpdateTick);
-		if (type.direction != MessageDirection::ServerToClient || !type.deliver(world.c_ptr(), 0, in, context))
+		Scratch message(type.value);
+		if (type.options.direction != Direction::ServerToClient || !type.value.read(message.Get(), in, context))
+		{
 			++client.stats.rejected;
+			return;
+		}
+		const flecs::entity_t singleton = world.id<Client>();
+		if (ecs_has_id(world.c_ptr(), singleton, singleton))
+			EmitMessage(world, type, message.Get(), singleton, singleton);
 		return;
 	}
 	case Kind::OwnerAck:
@@ -595,23 +607,95 @@ void KeepPacket(flecs::world &world, const Packet &packet)
 // Prediction and interpolation
 // -------------------------------------------------------------------------------------------
 
-std::vector<flecs::entity_t> PredictedEntities(flecs::world &world)
+// The predicted remote entities, by server id.
+std::vector<std::pair<uint64_t, flecs::entity_t>> PredictedEntities(flecs::world &world, ClientSide &client)
 {
-	std::vector<flecs::entity_t> entities;
+	std::vector<std::pair<uint64_t, flecs::entity_t>> entities;
 	ForEachWith(world.c_ptr(), world.id<Predicted>(), [&](flecs::entity_t entity)
 	            {
-		if (flecs::entity(world, entity).has<Remote>())
-			entities.push_back(entity); });
+		auto server = client.serverOf.find(entity);
+		if (server != client.serverOf.end() && flecs::entity(world, entity).has<Remote>())
+			entities.emplace_back(server->second, entity); });
 	return entities;
 }
 
-void RecordPredictions(flecs::world &world, State &state, const std::vector<flecs::entity_t> &entities, uint32_t tick)
+void RecordPredictions(flecs::world &world, State &state, const std::vector<std::pair<uint64_t, flecs::entity_t>> &entities, uint32_t tick)
 {
-	const uint32_t capacity = state.client->config.maxRollbackTicks + 8;
-	for (flecs::entity_t entity : entities)
-		for (const Rule &rule : state.rules)
-			if (rule.predicted && ecs_has_id(world.c_ptr(), entity, rule.component))
-				rule.recordPrediction(world.c_ptr(), entity, tick, capacity);
+	auto &client = *state.client;
+	const uint32_t capacity = client.config.maxRollbackTicks + 8;
+	const WriteContext context{world.c_ptr(), tick};
+	for (const auto &[serverEntity, local] : entities)
+	{
+		RemoteEntity &remote = client.remote[serverEntity];
+		remote.predicted.resize(state.rules.size());
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
+			if (state.rules[i].predicted && ecs_has_id(world.c_ptr(), local, state.rules[i].value.id))
+				PushSample(remote.predicted[i], tick, EncodeComponent(world.c_ptr(), local, state.rules[i].value, context), capacity);
+	}
+}
+
+// The local inputs of every controlled entity for \a tick (recorded each frame by Send).
+void RecordInputs(flecs::world &world, State &state, uint32_t tick)
+{
+	auto &client = *state.client;
+	if (state.inputs.empty())
+		return;
+	const uint32_t capacity = client.config.maxRollbackTicks + std::max<uint32_t>(client.config.inputRedundancy, 1) + 8;
+	const WriteContext context{world.c_ptr(), tick};
+	for (uint64_t serverEntity : client.controlled)
+	{
+		auto found = client.remote.find(serverEntity);
+		if (found == client.remote.end() || !ecs_is_alive(world.c_ptr(), found->second.local))
+			continue;
+		RemoteEntity &remote = found->second;
+		remote.inputs.resize(state.inputs.size());
+		for (uint32_t i = 0; i < state.inputs.size(); ++i)
+			if (ecs_has_id(world.c_ptr(), remote.local, state.inputs[i].value.id))
+				PushSample(remote.inputs[i], tick, EncodeComponent(world.c_ptr(), remote.local, state.inputs[i].value, context), capacity);
+	}
+}
+
+// Sets every controlled entity's input components to their recorded values for \a tick.
+void RestoreInputs(flecs::world &world, State &state, uint32_t tick)
+{
+	auto &client = *state.client;
+	ReadContext context = State::MakeReadContext(world.c_ptr(), &client, tick);
+	for (uint64_t serverEntity : client.controlled)
+	{
+		auto found = client.remote.find(serverEntity);
+		if (found == client.remote.end() || !ecs_is_alive(world.c_ptr(), found->second.local))
+			continue;
+		const RemoteEntity &remote = found->second;
+		for (uint32_t i = 0; i < remote.inputs.size(); ++i)
+			if (const Encoded *input = SampleAtOrBefore(remote.inputs[i], tick))
+			{
+				EncodedReader in(*input);
+				ApplyComponent(world.c_ptr(), remote.local, state.inputs[i].value, in, context);
+			}
+	}
+}
+
+// The game's SimulatePhase systems, in declaration order.
+std::vector<flecs::entity_t> SimulateSystems(flecs::world &world)
+{
+	std::vector<flecs::entity_t> systems;
+	ForEachWith(world.c_ptr(), world.id<SimulatePhase>(), [&](flecs::entity_t entity)
+	            {
+		if (ecs_has_id(world.c_ptr(), entity, EcsSystem) && !ecs_has_id(world.c_ptr(), entity, EcsDisabled))
+			systems.push_back(entity); });
+	std::sort(systems.begin(), systems.end(), [](flecs::entity_t a, flecs::entity_t b)
+	          { return static_cast<uint32_t>(a) < static_cast<uint32_t>(b); });
+	return systems;
+}
+
+const Encoded *SampleAt(const std::vector<History> &histories, uint32_t rule, uint32_t tick)
+{
+	if (rule >= histories.size())
+		return nullptr;
+	for (const auto &sample : histories[rule])
+		if (sample.first == tick)
+			return &sample.second;
+	return nullptr;
 }
 
 void Rollback(flecs::world &world, State &state)
@@ -626,13 +710,17 @@ void Rollback(flecs::world &world, State &state)
 	uint32_t from = 0;
 	for (const RollbackCheck &check : client.rollbackChecks)
 	{
-		if (!ecs_is_alive(w, check.local))
+		auto found = client.remote.find(check.serverEntity);
+		if (found == client.remote.end() || !ecs_is_alive(w, found->second.local))
 			continue;
-		for (const Rule &rule : state.rules)
+		const RemoteEntity &remote = found->second;
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
 		{
-			if (!rule.predicted || !ecs_has_id(w, check.local, rule.component))
+			if (!state.rules[i].predicted || !ecs_has_id(w, remote.local, state.rules[i].value.id))
 				continue;
-			if (rule.checkPrediction(w, check.local, check.tick) != 1)
+			const Encoded *mine = SampleAt(remote.predicted, i, check.tick);
+			const Encoded *theirs = SampleAt(remote.confirmed, i, check.tick);
+			if (!mine || !theirs || !(*mine == *theirs))
 			{
 				if (!mismatch || TickNewer(from, check.tick))
 					from = check.tick;
@@ -644,15 +732,22 @@ void Rollback(flecs::world &world, State &state)
 	client.rollbackChecks.clear();
 	if (!mismatch)
 		return;
-	const std::vector<flecs::entity_t> entities = PredictedEntities(world);
+	const auto entities = PredictedEntities(world, client);
 	const uint32_t current = timeline.simulationTick;
-	const bool replay = client.rollbackStep && TickNewer(current, from) && current - from <= client.config.maxRollbackTicks;
+	const std::vector<flecs::entity_t> systems = SimulateSystems(world);
+	const bool replay = !systems.empty() && TickNewer(current, from) && current - from <= client.config.maxRollbackTicks;
 	const uint32_t restoreTick = replay ? from : timeline.latestServerTick;
+	for (const auto &[serverEntity, local] : entities)
 	{
-		for (flecs::entity_t entity : entities)
-			for (const Rule &rule : state.rules)
-				if (rule.predicted && ecs_has_id(w, entity, rule.component))
-					rule.restoreConfirmed(w, entity, restoreTick);
+		const RemoteEntity &remote = client.remote[serverEntity];
+		ReadContext context = State::MakeReadContext(w, &client, restoreTick);
+		for (uint32_t i = 0; i < state.rules.size() && i < remote.confirmed.size(); ++i)
+			if (state.rules[i].predicted && ecs_has_id(w, local, state.rules[i].value.id))
+				if (const Encoded *value = SampleAtOrBefore(remote.confirmed[i], restoreTick))
+				{
+					EncodedReader in(*value);
+					ApplyComponent(w, local, state.rules[i].value, in, context);
+				}
 	}
 	if (!replay)
 		return;
@@ -660,8 +755,10 @@ void Rollback(flecs::world &world, State &state)
 	timeline.rollingBack = true;
 	for (uint32_t tick = from + 1; tick != current; ++tick)
 	{
-		timeline.simulationTick = tick;
-		client.rollbackStep(world, tick);
+		world.ensure<Timeline>().simulationTick = tick;
+		RestoreInputs(world, state, tick);
+		for (flecs::entity_t system : systems)
+			ecs_run(w, system, 0, nullptr);
 		RecordPredictions(world, state, entities, tick);
 	}
 	auto &after = world.ensure<Timeline>();
@@ -675,7 +772,7 @@ void InterpolateRemote(flecs::world &world, State &state)
 	auto &client = *state.client;
 	bool any = false;
 	for (const Rule &rule : state.rules)
-		any = any || rule.interpolated;
+		any = any || rule.interpolate.apply;
 	if (!any)
 		return;
 	flecs::world_t *w = world.c_ptr();
@@ -687,9 +784,33 @@ void InterpolateRemote(flecs::world &world, State &state)
 		flecs::entity entity(w, remote.local);
 		if (entity.has<Controlled>() || entity.has<Predicted>())
 			continue;
-		for (const Rule &rule : state.rules)
-			if (rule.interpolated && ecs_has_id(w, remote.local, rule.component))
-				rule.sample(w, remote.local, tick);
+		for (uint32_t i = 0; i < state.rules.size() && i < remote.confirmed.size(); ++i)
+		{
+			const Rule &rule = state.rules[i];
+			const History &samples = remote.confirmed[i];
+			if (!rule.interpolate.apply || samples.empty() || !ecs_has_id(w, remote.local, rule.value.id))
+				continue;
+			const std::pair<uint32_t, Encoded> *a = &samples.front(), *b = &samples.front();
+			float fraction = 0;
+			if (tick >= static_cast<double>(samples.back().first))
+				a = b = &samples.back();
+			else if (tick > static_cast<double>(samples.front().first))
+			{
+				std::size_t upper = 1;
+				while (upper < samples.size() && static_cast<double>(samples[upper].first) < tick)
+					++upper;
+				a = &samples[upper - 1];
+				b = &samples[upper];
+				const double span = static_cast<double>(b->first - a->first);
+				fraction = span > 0 ? static_cast<float>((tick - static_cast<double>(a->first)) / span) : 1.0f;
+			}
+			Scratch from(rule.value), to(rule.value);
+			ReadContext contextA = State::MakeReadContext(w, &client, a->first);
+			ReadContext contextB = State::MakeReadContext(w, &client, b->first);
+			EncodedReader inA(a->second), inB(b->second);
+			if (rule.value.read(from.Get(), inA, contextA) && rule.value.read(to.Get(), inB, contextB))
+				rule.interpolate.apply(entity, from.Get(), to.Get(), fraction);
+		}
 	}
 }
 
@@ -718,7 +839,7 @@ void SendOwnerWrites(flecs::world &world, State &state)
 		uint64_t mask = 0;
 		for (uint32_t i = 0; i < state.rules.size(); ++i)
 			if (state.rules[i].options.writer == Writer::Owner && remote.ownerChange[i] && TickNewer(remote.ownerChange[i], remote.ownerAcked) &&
-			    ecs_has_id(w, remote.local, state.rules[i].component))
+			    ecs_has_id(w, remote.local, state.rules[i].value.id))
 				mask |= uint64_t(1) << i;
 		if (!mask)
 			continue;
@@ -731,7 +852,7 @@ void SendOwnerWrites(flecs::world &world, State &state)
 				continue;
 			WriteVarUInt(entries, i);
 			payload.Reset();
-			state.rules[i].write(w, remote.local, payload, context);
+			EncodeComponent(w, remote.local, state.rules[i].value, payload, context);
 			WriteFramed(entries, payload);
 			++client.stats.ownerWrites;
 		}
@@ -769,34 +890,38 @@ void SendInputs(flecs::world &world, State &state)
 		return;
 	const uint32_t newest = world.get<Timeline>().simulationTick;
 	const uint32_t count = std::max<uint32_t>(1, std::min<uint32_t>(client.config.inputRedundancy, static_cast<uint32_t>(MaxInputsPerMessage)));
-	client.inputHistory.resize(state.inputs.size());
 	BitStream value;
-	for (uint32_t i = 0; i < state.inputs.size(); ++i)
+	for (uint64_t serverEntity : client.controlled)
 	{
-		auto &history = client.inputHistory[i];
-		if (history.empty())
-			continue; // the game never set this input
-		BitStream message;
-		BeginRecord(message, Kind::Input);
-		WriteVarUInt(message, i);
-		message.Write(newest);
-		WriteVarUInt(message, count);
-		for (uint32_t back = 0; back < count; ++back)
+		auto found = client.remote.find(serverEntity);
+		if (found == client.remote.end())
+			continue;
+		RemoteEntity &remote = found->second;
+		for (uint32_t i = 0; i < remote.inputs.size(); ++i)
 		{
-			// A tick without its own input repeats the newest older one (or the oldest kept).
-			const BufferedInput *input = SampleAtOrBefore(history, newest - back);
-			if (!input)
-				input = &history.front().second;
-			value.Reset();
-			value.Write(reinterpret_cast<const char *>(input->bytes.data()), static_cast<unsigned int>(input->bytes.size()));
-			value.SetWriteOffset(input->bits);
-			WriteFramed(message, value);
+			auto &history = remote.inputs[i];
+			if (history.empty())
+				continue; // the game never set this input on this entity
+			BitStream message;
+			BeginRecord(message, Kind::Input);
+			WriteVarUInt(message, i);
+			WriteVarUInt(message, serverEntity);
+			message.Write(newest);
+			WriteVarUInt(message, count);
+			for (uint32_t back = 0; back < count; ++back)
+			{
+				// A tick without its own input repeats the newest older one (or the oldest kept).
+				const Encoded *input = SampleAtOrBefore(history, newest - back);
+				if (!input)
+					input = &history.front().second;
+				value.Reset();
+				value.Write(reinterpret_cast<const char *>(input->bytes.data()), static_cast<unsigned int>(input->bytes.size()));
+				value.SetWriteOffset(input->bits);
+				WriteFramed(message, value);
+			}
+			SendBits(state, message, Reliability::Unreliable, 0, client.server);
+			++client.stats.inputs;
 		}
-		SendBits(state, message, Reliability::Unreliable, 0, client.server);
-		++client.stats.inputs;
-		const uint32_t keepFrom = newest - client.config.maxRollbackTicks - count;
-		while (history.size() > 1 && static_cast<int32_t>(history[1].first - keepFrom) <= 0)
-			history.pop_front();
 	}
 }
 
@@ -808,15 +933,15 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		const Rule &rule = state->rules[ruleIndex];
 		if (rule.options.writer != Writer::Owner)
 			continue;
-		const flecs::entity_t event = rule.tag ? flecs::OnAdd : flecs::OnSet;
-		auto observer = world.observer().with(rule.component).event(event).each([weak, ruleIndex](flecs::iter &it, size_t row)
-		                                                                        {
+		const flecs::entity_t event = rule.value.empty ? flecs::OnAdd : flecs::OnSet;
+		auto observer = world.observer().with(rule.value.id).event(event).each([weak, ruleIndex](flecs::iter &it, size_t row)
+		                                                                       {
 			auto locked = weak.lock();
 			if (!locked || locked->role != Role::Client)
 				return;
 			auto &client = *locked->client;
 			const flecs::entity_t entity = it.entity(row).id();
-			if (client.applyingEntity == entity && client.applyingComponent == locked->rules[ruleIndex].component)
+			if (client.applyingEntity == entity && client.applyingComponent == locked->rules[ruleIndex].value.id)
 				return;
 			auto server = client.serverOf.find(it.entity(row).id());
 			if (server == client.serverOf.end())
@@ -913,7 +1038,8 @@ void ClientSend(flecs::world &world, State &state)
 	if (client.state != ClientStatus::State::Authorized)
 		return;
 	const uint32_t tick = world.get<Timeline>().simulationTick;
-	RecordPredictions(world, state, PredictedEntities(world), tick);
+	RecordPredictions(world, state, PredictedEntities(world, client), tick);
+	RecordInputs(world, state, tick);
 	if (!client.acks.empty())
 	{
 		BitStream ack;
@@ -934,6 +1060,7 @@ void ClientSend(flecs::world &world, State &state)
 	}
 	client.outgoing.clear();
 	world.ensure<Timeline>().simulationTick = tick + 1;
+	world.set(client.stats);
 }
 }
 }

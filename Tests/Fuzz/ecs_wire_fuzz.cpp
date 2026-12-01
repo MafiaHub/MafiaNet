@@ -30,7 +30,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace fuzz_protocol
 {
 struct Position
 {
@@ -39,11 +39,6 @@ struct Position
 struct Name
 {
 	std::string text;
-	template <class Ar>
-	void serialize(Ar &ar)
-	{
-		ar & text;
-	}
 };
 struct Link
 {
@@ -60,14 +55,28 @@ struct Secret
 struct Frozen
 {
 };
-struct Chat
+struct Bag
 {
-	std::string text;
+	std::vector<int32_t> items;
+	std::string label;
+};
+struct Score
+{
+	int32_t points = 0;
+	std::string holder;
 	template <class Ar>
 	void serialize(Ar &ar)
 	{
-		ar & text;
+		ar & points & holder;
 	}
+};
+struct Chat
+{
+	std::string text;
+};
+struct Notice
+{
+	uint32_t code = 0;
 };
 struct Move
 {
@@ -79,26 +88,30 @@ Position Lerp(const Position &a, const Position &b, float t)
 	return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
 }
 
-void Register(flecs::world &world)
+// Every kind of value and trait the wire carries.
+struct Protocol
 {
-	ecs::Codec<Link> link;
-	link.id = "link";
-	link.write = [](const Link &value, BitStream &out, const ecs::WriteContext &context)
-	{ ecs::WriteEntity(out, value.target, context); };
-	link.read = [](Link &value, BitStream &in, ecs::ReadContext &context)
-	{ return ecs::ReadEntity(in, context, value.target); };
-	ecs::Replicate<Position>(world, "Position");
-	ecs::Replicate<Name>(world, "Name");
-	ecs::Replicate<Link>(world, "Link", link);
-	ecs::Replicate<Steer>(world, "Steer", ecs::RuleOptions{ecs::Audience::All, ecs::Writer::Owner});
-	ecs::Replicate<Secret>(world, "Secret", ecs::RuleOptions{ecs::Audience::Owner, ecs::Writer::Server});
-	ecs::Replicate<Frozen>(world, "Frozen");
-	ecs::AddClientMessage<Chat>(world, "Chat");
-	ecs::AddServerMessage<Chat>(world, "Notice");
-	ecs::AddInput<Move>(world, "Move");
-	ecs::Interpolate<Position>(world, &Lerp);
+	Protocol(flecs::world &world)
+	{
+		world.module<Protocol>();
+		world.import <ecs::Replication>();
+		ecs::ReflectVector<int32_t>(world);
+		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp));
+		world.component<Name>().member<std::string>("text").add<ecs::Replicate>();
+		world.component<Link>().member(flecs::Entity, "target").add<ecs::Replicate>();
+		world.component<Steer>().member<int32_t>("value").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner});
+		world.component<Secret>().member<int32_t>("value").set(ecs::Replicate{ecs::Audience::Owner, ecs::Writer::Server});
+		world.component<Frozen>().add<ecs::Replicate>();
+		world.component<Bag>().member<std::vector<int32_t>>("items").member<std::string>("label").add<ecs::Replicate>();
+		world.component<Score>().set(ecs::Replicate{}).set(ecs::Codec::Archive<Score>());
+		world.component<Chat>().member<std::string>("text").set(ecs::Message{ecs::Direction::ClientToServer});
+		world.component<Notice>().member<uint32_t>("code").set(ecs::Message{ecs::Direction::ServerToClient, ecs::Channel::Unordered});
+		world.component<Move>().member<int32_t>("dx").add<ecs::Input>();
+	}
+};
 }
-}
+
+using namespace fuzz_protocol;
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
@@ -110,16 +123,22 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	net.SetReceiveEnabled(clientPeer, false);
 
 	flecs::world server, client;
-	Register(server);
-	Register(client);
+	server.import <Protocol>();
+	client.import <Protocol>();
+	// The client simulates what it predicts, so rollbacks replay a real system.
+	client.system<Position, const Move>("Simulate").kind<ecs::SimulatePhase>().each([](flecs::entity e, Position &p, const Move &move)
+	                                                                                {
+		p.x += static_cast<float>(move.dx);
+		e.modified<Position>(); });
+	client.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
+	                                                                   { it.entity(row).set(Move{1}); });
 	ecs::ServerConfig config;
 	config.interest = {{0, 0}, {1000, 1000}, 50};
 	ecs::ClientConfig clientConfig;
 	clientConfig.predictControlled = true;
-	ecs::Predict<Position>(client);
-	ecs::StartServer(server, *serverPeer, config);
-	ecs::StartClient(client, *clientPeer, clientConfig);
-	flecs::entity a = server.entity().add<ecs::Replicated>().set(Position{1, 2}).set(Name{"a"}).add<Frozen>();
+	server.set(ecs::Server{serverPeer, config});
+	client.set(ecs::Client{clientPeer, clientConfig});
+	flecs::entity a = server.entity().add<ecs::Replicated>().set(Position{1, 2}).set(Name{"a"}).add<Frozen>().set(Bag{{1, 2, 3}, "bag"}).set(Score{5, "x"});
 	flecs::entity b = server.entity().add<ecs::Replicated>().set(Position{3, 4}).set(Link{a.id()}).set(Steer{1}).set(Secret{9});
 	server.entity().add<ecs::Replicated>().set(Position{500, 500}).set(ecs::Spatial{{500, 500}});
 
@@ -142,7 +161,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	            { connected.push_back(e); });
 	for (flecs::entity e : connected)
 	{
-		b.set(ecs::Owner{e.id()});
+		b.add<ecs::OwnedBy>(e);
 		e.set(ecs::InterestObserver{{500, 500}, 100, 120});
 	}
 	for (int i = 0; i < 10; ++i)
@@ -174,7 +193,5 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	}
 	for (int i = 0; i < 20; ++i)
 		frame();
-	ecs::Stop(client);
-	ecs::Stop(server);
 	return 0;
 }

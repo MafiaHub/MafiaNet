@@ -22,6 +22,7 @@ set(MAFIANET_SOURCES
     src/ecs.cpp
     src/ecs_client.cpp
     src/ecs_server.cpp
+    src/ecs_values.cpp
     src/file_list.cpp
     src/file_list_transfer.cpp
     src/file_operations.cpp
@@ -136,6 +137,9 @@ set(MAFIANET_HEADERS
     include/mafianet/range_list.h
     include/mafianet/dyn_dns.h
     include/mafianet/ecs.h
+    include/mafianet/ecs_codec.h
+    include/mafianet/ecs_components.h
+    include/mafianet/ecs_traits.h
     include/mafianet/email_sender.h
     include/mafianet/empty_header.h
     include/mafianet/export.h

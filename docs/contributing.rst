@@ -124,8 +124,8 @@ or replication:
 
 When something only fails over the wire, instrument the message boundary rather
 than guessing: temporary, env-var-guarded prints where records are written
-(``ServeClient`` in ``Source/src/ecs.cpp``) and applied (``ClientApplyUpdate`` /
-``ClientApplyMutation``), keyed on the relevant entity, will show exactly which
+(``ServeClient`` in ``Source/src/ecs_server.cpp``) and applied (``ApplyUpdate`` /
+``ApplyMutation`` in ``Source/src/ecs_client.cpp``), keyed on the relevant entity, will show exactly which
 peer did what. Remove the instrumentation before committing.
 
 Gotchas when running several peers in one process

@@ -1,0 +1,402 @@
+// Copyright (c) 2026, MafiaHub. MIT license.
+
+/// \file ecs_components.h
+/// \brief ECS replication: the components, relationships, singletons and phases the game reads and
+/// writes. Part of mafianet/ecs.h.
+
+#pragma once
+
+#include "mafianet/delegation.h"
+#include "mafianet/interest_grid.h"
+#include "mafianet/parallel_executor.h"
+#include "mafianet/types.h"
+#include "mafianet/virtual_world.h"
+
+#include <flecs.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace MafiaNet
+{
+class RakPeerInterface;
+
+namespace ecs
+{
+/// Per-client component masks are one 64-bit word: at most this many replicated components.
+constexpr std::size_t MaxReplicatedComponents = 64;
+
+// -------------------------------------------------------------------------------------------
+// Phases
+// -------------------------------------------------------------------------------------------
+
+/// Replication drains the peer here (after flecs::OnLoad): connections, records, messages,
+/// inputs; on a client also the timeline, rollbacks and interpolation.
+struct ReceivePhase
+{
+};
+
+/// The game's fixed-tick simulation (after flecs::OnUpdate). On the server it simulates tick
+/// ReplicationTick + 1 with the inputs of that tick. On a client it simulates
+/// Timeline::simulationTick, and a rollback runs its systems again for every replayed tick: put
+/// here the systems that move predicted entities, and nothing that must run once per frame.
+struct SimulatePhase
+{
+};
+
+/// Replication sends here (after flecs::OnStore): what the frame changed.
+struct SendPhase
+{
+};
+
+// -------------------------------------------------------------------------------------------
+// Roles: set one of these singletons to start replicating, remove it to stop
+// -------------------------------------------------------------------------------------------
+
+/// Server: whether an entity starts visible to a client that has no VisibleTo / HiddenFrom pair.
+enum class VisibilityPolicy : uint8_t
+{
+	All,      ///< Every replicated entity is visible unless hidden with (HiddenFrom, client).
+	Whitelist ///< Non-spatial entities are invisible unless revealed with (VisibleTo, client).
+};
+
+struct ServerConfig
+{
+	VisibilityPolicy visibility = VisibilityPolicy::All;
+	/// Accept every session request (ID_SESSION_CONFIG_REQUEST) with an empty response. When
+	/// false, session requests are left in ReceivedPackets for the game to answer.
+	bool acceptSessions = true;
+	/// Enables interest management over this grid (Spatial, InterestObserver). Zero cellSize: off.
+	/// Read when the server starts.
+	InterestGridConfig interest{};
+	/// Rebuilds the observers' visible sets on these threads (not owned); null: on the caller.
+	ParallelExecutor *executor = nullptr;
+	/// Defaults of ClientBudget (0: unlimited).
+	uint32_t spawnsPerPass = 0;
+	uint32_t mutationBytesPerPass = 0;
+	/// Bytes of mutation data per unreliable message (one datagram). Zero derives it from the
+	/// connection's MTU.
+	uint32_t mutationMessageBytes = 0;
+	/// Unacknowledged mutation messages are forgotten after this long (their values are resent
+	/// anyway while unacknowledged; this only bounds the bookkeeping).
+	uint32_t mutationTimeoutMs = 5000;
+	/// Passes between two elections of a Delegated entity (staggered by entity).
+	uint32_t delegationInterval = 30;
+	/// Send every client the pass's tick when nothing else carried it, so its Timeline keeps time.
+	bool tickHeartbeat = true;
+	/// Inputs further ahead of the server than this many ticks are refused.
+	uint32_t maxInputLeadTicks = 128;
+	/// Ordering channel of the update stream (and of Ordered messages). Read when the server starts.
+	char updateChannel = 0;
+};
+
+struct ClientConfig
+{
+	/// Mutations waiting for their update are dropped beyond this many.
+	uint32_t maxBufferedMutations = 1024;
+	/// Remote entities are presented this many ticks (plus measured jitter) behind the server.
+	double interpolationDelayTicks = 2.0;
+	/// How early (in ticks) the client's inputs should reach the server at worst; the server
+	/// reports the actual lead and the simulation tick is steered to it. Each tick of margin
+	/// survives one more consecutive lost input datagram, at the cost of one tick of latency.
+	uint32_t inputMarginTicks = 2;
+	/// Each input message repeats this many past inputs (lost datagrams are covered by later ones).
+	uint32_t inputRedundancy = 8;
+	/// Predicted ticks kept for rollback; a correction older than this snaps without replay.
+	uint32_t maxRollbackTicks = 64;
+	/// Mark Controlled entities Predicted automatically.
+	bool predictControlled = false;
+	/// Confirmed and interpolation samples kept per component.
+	uint32_t historyCapacity = 64;
+	/// Read when the client starts.
+	char updateChannel = 0;
+};
+
+/// Singleton: replicate this world as a server over \a peer (started, accepting connections).
+/// Replication starts at the next ReceivePhase and freezes the protocol (the components and
+/// messages registered by then). Setting it again updates the configuration; removing it stops
+/// replication and destroys the client entities. The peer must outlive the world or the removal.
+struct Server
+{
+	Server() = default;
+	explicit Server(RakPeerInterface *serverPeer, ServerConfig serverConfig = {})
+	    : peer(serverPeer), config(serverConfig) {}
+	RakPeerInterface *peer = nullptr;
+	ServerConfig config;
+};
+
+/// Singleton: receive replication into this world as a client over \a peer. Connect the peer
+/// yourself; replication starts when the connection is accepted. Removing it stops replication
+/// and destroys the remote entities.
+struct Client
+{
+	Client() = default;
+	explicit Client(RakPeerInterface *clientPeer, ClientConfig clientConfig = {})
+	    : peer(clientPeer), config(clientConfig) {}
+	RakPeerInterface *peer = nullptr;
+	ClientConfig config;
+};
+
+/// Singleton, set when the protocol cannot be built (a replicated type with neither reflection
+/// nor a Codec, too many components...). Replication does not start until Server / Client is set
+/// again.
+struct ProtocolError
+{
+	std::string message;
+};
+
+// -------------------------------------------------------------------------------------------
+// Replicated entities and connections
+// -------------------------------------------------------------------------------------------
+
+/// Server: replicate this entity (and its replicated components) to authorized clients.
+/// Removing the tag despawns the entity on clients without deleting it on the server.
+struct Replicated
+{
+};
+
+/// Client: the entity was spawned by replication. \a serverEntity is its id on the server.
+struct Remote
+{
+	uint64_t serverEntity = 0;
+};
+
+/// Server: one entity per connected peer, from ID_NEW_INCOMING_CONNECTION to its disconnect.
+/// Client messages are emitted on it as events (see Message).
+struct ConnectedClient
+{
+	PeerGuid guid{};
+	SystemAddress address;
+};
+
+/// Server: the client's protocol hash matched; replication to it is active.
+struct AuthorizedClient
+{
+};
+
+/// Server relationship, (VisibleTo, client) on a replicated entity: always visible to that client,
+/// whatever interest and the policy say. Does not fragment tables; removed with the client.
+struct VisibleTo
+{
+};
+
+/// Server relationship, (HiddenFrom, client) on a replicated entity: never visible to that client
+/// (unless it owns the entity). Does not fragment tables; removed with the client.
+struct HiddenFrom
+{
+};
+
+/// Singleton. Server: the tick of the last replication pass (incremented by every SendPhase); the
+/// frame between two passes simulates tick value + 1. Client: the newest server tick received.
+struct ReplicationTick
+{
+	uint32_t value = 0;
+};
+
+/// Client singleton: the session as replication sees it.
+struct ClientStatus
+{
+	enum class State : uint8_t
+	{
+		Disconnected,
+		Connected, ///< Connected; waiting for the server to accept the protocol hash.
+		Authorized,
+		Rejected ///< The server's protocol hash differs; it closes the connection.
+	};
+	State state = State::Disconnected;
+	PeerGuid server{};
+};
+
+/// A packet replication did not consume (connection lifecycle and ID_ECS_REPLICATION are
+/// consumed), copied so it outlives the transport's buffer. \a client is the ConnectedClient
+/// entity of the sender on a server, 0 elsewhere.
+struct ReceivedPacket
+{
+	PeerGuid guid{};
+	SystemAddress address;
+	flecs::entity_t client = 0;
+	std::vector<unsigned char> data;
+};
+
+/// Singleton: the packets of the current frame that replication did not consume. Cleared at the
+/// start of every ReceivePhase.
+struct ReceivedPackets
+{
+	std::vector<ReceivedPacket> packets;
+};
+
+/// Replication counters. Server: on each ConnectedClient entity. Client: a singleton. Updated
+/// every SendPhase.
+struct ReplicationStats
+{
+	uint64_t updateMessages = 0, updateBytes = 0;
+	uint64_t mutationMessages = 0, mutationBytes = 0;
+	uint64_t spawns = 0, despawns = 0, insertions = 0, removals = 0, mutations = 0;
+	uint64_t acks = 0, rejected = 0;
+	/// Server: spawns and mutations held back by a budget, summed over passes.
+	uint64_t deferredSpawns = 0, deferredMutations = 0;
+	/// Owner writes: sent (client) or applied (server), and refused by validation or epoch (server).
+	uint64_t ownerWrites = 0, ownerWritesRefused = 0;
+	/// Inputs: sent (client) or received in time (server), and missed (server: kept the last).
+	uint64_t inputs = 0, inputsMissed = 0;
+};
+
+// -------------------------------------------------------------------------------------------
+// Interest management (server)
+// -------------------------------------------------------------------------------------------
+
+/// Server, on a replicated entity: its position on the interest grid. With interest enabled
+/// (ServerConfig::interest), a spatial entity reaches only the clients whose InterestObserver
+/// sees it. An entity without Spatial is not spatial and follows the visibility policy.
+struct Spatial
+{
+	SpatialPoint position;
+};
+
+/// Server, on a spatial entity: grid scope beyond its position.
+struct InterestScope
+{
+	VirtualWorldId dimension = VIRTUAL_WORLD_DEFAULT;
+	/// Budget category (InterestGrid::SetCategoryLimit); 0 is never limited.
+	uint16_t category = 0;
+	/// Own streaming range; above 0, seen within max(range, observer radius).
+	float range = 0;
+	/// Higher first when an observer's visible limit binds.
+	int priority = 0;
+};
+
+/// Server, on a spatial entity: visible to every observer of its dimension, at any distance.
+struct AlwaysRelevant
+{
+};
+
+/// Server relationship, (RelevantWith, parent) on a spatial entity: visible wherever the parent
+/// is visible (a passenger in a car). Exclusive; removed with the parent.
+struct RelevantWith
+{
+};
+
+/// Server, on a ConnectedClient entity: where the client looks from. Without it (and with
+/// interest enabled), the client sees no spatial entity.
+struct InterestObserver
+{
+	SpatialPoint position;
+	float enterRadius = 100.0f;
+	float leaveRadius = 120.0f;
+	VirtualWorldId dimension = VIRTUAL_WORLD_DEFAULT;
+	/// Most spatial entities visible at once (nearest and highest priority first); 0 unlimited.
+	unsigned visibleLimit = 0;
+};
+
+/// Server, on a ConnectedClient entity: per-pass limits for that client (0: the ServerConfig default).
+struct ClientBudget
+{
+	/// Entities spawned on the client per pass; the rest wait for later passes.
+	uint32_t spawnsPerPass = 0;
+	/// Bytes of mutation data per pass; entities over it wait, ranked by accumulated priority.
+	uint32_t mutationBytesPerPass = 0;
+};
+
+/// Server, on a replicated entity: how fast it gains priority when a byte budget defers it.
+/// An entity's priority accumulates every pass it waits and resets when sent.
+struct ReplicationPriority
+{
+	float value = 1.0f;
+};
+
+// -------------------------------------------------------------------------------------------
+// Authority (lightyear's ControlledBy / Controlled)
+// -------------------------------------------------------------------------------------------
+
+/// Server relationship, (OwnedBy, client) on a replicated entity: that ConnectedClient entity
+/// controls it. Add, change or remove it at any time; each change starts a new authority epoch,
+/// so writes the previous owner still has in flight are refused. The owner always sees the
+/// entity. Exclusive; removed when the client disconnects (the server takes the entity back).
+struct OwnedBy
+{
+};
+
+/// Server, on an owned entity: destroy it when its owner disconnects (an avatar), instead of
+/// giving it back to the server.
+struct DespawnWithOwner
+{
+};
+
+/// Server, on an owned entity: a command. The next pass starts a new authority epoch and sends the
+/// owner the server's values of its Writer::Owner components, which it adopts (a teleport, an
+/// anti-cheat correction); then the tag is removed.
+struct CorrectOwner
+{
+};
+
+/// Client: the local client owns this entity: it writes its Writer::Owner components and its
+/// inputs.
+struct Controlled
+{
+};
+
+/// Server, on a spatial replicated entity: the server elects its owner among the clients whose
+/// InterestObserver is near it (ElectSimulator), re-elected every ServerConfig::delegationInterval
+/// passes. Remove it to keep the current owner, and set OwnedBy yourself to choose.
+struct Delegated
+{
+	DelegationPolicy policy;
+};
+
+/// Server, on a ConnectedClient entity: the most Delegated weight it may simulate (0 unlimited).
+struct SimulationCapacity
+{
+	uint32_t maxWeight = 0;
+};
+
+// -------------------------------------------------------------------------------------------
+// Time, inputs, prediction and interpolation
+// -------------------------------------------------------------------------------------------
+
+/// Client singleton: the client's view of server time, updated every ReceivePhase.
+struct Timeline
+{
+	/// The newest server tick received.
+	uint32_t latestServerTick = 0;
+	/// Estimated server tick as received here now (it lags the server by the one-way latency).
+	double serverTick = 0;
+	/// Remote entities are presented at this tick (Interpolated<T>).
+	double interpolationTick = 0;
+	/// The tick this frame simulates locally: inputs set now are for it, predicted entities are
+	/// at it. Chosen ahead of the server so that inputs arrive before the server simulates them.
+	uint32_t simulationTick = 0;
+	/// Measured duration of a server tick, in milliseconds.
+	double tickMs = 0;
+	/// True once enough ticks were received to estimate the timeline.
+	bool synced = false;
+	/// True while a rollback replays past ticks (SimulatePhase systems run inside ReceivePhase).
+	bool rollingBack = false;
+	uint32_t rollbacks = 0;
+	uint32_t resyncs = 0;
+};
+
+/// Server, on an entity that receives inputs: the tick its input components hold, and whether
+/// every one of them arrived for it (false: a late or lost input, the previous value is kept).
+struct InputStatus
+{
+	uint32_t tick = 0;
+	bool fresh = false;
+};
+
+/// Client: this entity is predicted. Its components with the Predict trait keep the locally
+/// simulated value; a confirmed server value that differs from the prediction made for its tick
+/// rolls the entity back and replays SimulatePhase.
+struct Predicted
+{
+};
+
+/// Client: the value of T to present for a remote entity, interpolated at
+/// Timeline::interpolationTick (T has the Interpolate trait).
+template <class T>
+struct Interpolated
+{
+	T value{};
+};
+}
+}

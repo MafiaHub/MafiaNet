@@ -164,7 +164,7 @@ Every incoming connection requires an answer. Calling `accept_player()` assigns 
 - Peer-to-peer and client-server architectures
 - NAT punchthrough and traversal
 - Host migration
-- ECS-first replication of a Flecs world (`mafianet/ecs.h`): replicated components, connections as entities, acknowledged mutations, per-client visibility, typed messages
+- ECS-first replication of a Flecs world (`mafianet/ecs.h`), written as Flecs modules: replication traits on components, values from Flecs reflection, connections as entities, ownership and visibility as relationships, messages as events, interest management, inputs, prediction with rollback and interpolation
 - Built-in remote procedure calls through `peer->GetRPC()`
 
 </td>

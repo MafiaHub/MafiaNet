@@ -1,19 +1,24 @@
 // Copyright (c) 2026, MafiaHub. MIT license.
 //
-// Private state of ECS replication (mafianet/ecs.h), shared by ecs.cpp (registry, lifecycle,
-// dispatch), ecs_server.cpp and ecs_client.cpp.
+// Private state of ECS replication (mafianet/ecs.h), shared by ecs.cpp (protocol, lifecycle,
+// dispatch), ecs_values.cpp (type-erased values and reflection codecs), ecs_server.cpp and
+// ecs_client.cpp.
 
 #pragma once
 
 #include "mafianet/ecs.h"
+#include "mafianet/packet_priority.h"
 #include "mafianet/time.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace MafiaNet
@@ -33,7 +38,7 @@ enum class Kind : uint8_t
 	Message,     // either way: varuint message index, payload
 	OwnerUpdate, // client -> server, unreliable: u32 sequence, owned entities' Writer::Owner values
 	OwnerAck,    // server -> client, reliable: owner update sequences
-	Input,       // client -> server, unreliable: varuint input index, u32 newest tick, framed inputs
+	Input,       // client -> server, unreliable: varuint input index, varuint entity, u32 newest tick, framed inputs
 	Tick,        // server -> client, unreliable: u32 tick (heartbeat for the timeline)
 	InputLead,   // server -> client, unreliable: i32 smallest lead of the client's inputs lately
 };
@@ -45,6 +50,8 @@ constexpr uint32_t InputLeadInterval = 10;
 constexpr uint64_t MaxRecordBits = 8ull * 1024 * 1024;
 constexpr uint64_t MaxListLength = 1u << 20;
 constexpr uint64_t MaxInputsPerMessage = 64;
+constexpr uint64_t MaxCollectionLength = 1u << 16;
+constexpr uint64_t MaxStringLength = 1u << 20;
 // Header bytes (ID, kind, ticks, index) plus RakNet/crypto overhead kept out of a datagram.
 constexpr int MutationHeadroomBytes = 128;
 constexpr uint32_t MinMutationMessageBytes = 256;
@@ -64,6 +71,114 @@ inline uint64_t PopCount(uint64_t mask)
 	return count;
 }
 void BeginRecord(BitStream &out, Kind kind);
+
+// -------------------------------------------------------------------------------------------
+// Values (ecs_values.cpp)
+// -------------------------------------------------------------------------------------------
+
+// An encoded value, kept to compare, replay or resend it.
+struct Encoded
+{
+	std::vector<unsigned char> bytes;
+	BitSize_t bits = 0;
+	bool operator==(const Encoded &other) const { return bits == other.bits && bytes == other.bytes; }
+	static Encoded From(const BitStream &bits);
+};
+
+// A read-only stream over an Encoded value (valid while the value lives).
+class EncodedReader : public BitStream
+{
+public:
+	explicit EncodedReader(const Encoded &value)
+	    : BitStream(const_cast<unsigned char *>(value.bytes.data()), static_cast<unsigned int>(value.bytes.size()), false)
+	{
+		SetWriteOffset(value.bits);
+	}
+};
+
+template <class T>
+void PushSample(std::deque<std::pair<uint32_t, T>> &samples, uint32_t tick, T value, uint32_t capacity)
+{
+	while (!samples.empty() && static_cast<int32_t>(samples.back().first - tick) >= 0)
+		samples.pop_back(); // a sample for this tick (or a newer one, after a resync) is replaced
+	samples.emplace_back(tick, std::move(value));
+	while (samples.size() > (capacity ? capacity : 1))
+		samples.pop_front();
+}
+
+// The sample at \a tick, or the newest older one; null when there is none.
+template <class T>
+const T *SampleAtOrBefore(const std::deque<std::pair<uint32_t, T>> &samples, uint32_t tick)
+{
+	for (auto it = samples.rbegin(); it != samples.rend(); ++it)
+		if (static_cast<int32_t>(it->first - tick) <= 0)
+			return &it->second;
+	return nullptr;
+}
+
+// A type the protocol carries (a replicated component, an input or a message), with its codec.
+struct ValueType
+{
+	std::string name; // the wire name
+	flecs::entity_t id = 0;
+	const ecs_type_info_t *info = nullptr;
+	bool empty = false; // a tag: no value
+	std::function<void(const void *, BitStream &, const WriteContext &)> write;
+	std::function<bool(void *, BitStream &, ReadContext &)> read;
+	std::string codecId;
+	uint16_t codecVersion = 0;
+	uint64_t layout = 0; // hash of the reflected layout (0 for a hand-written codec)
+};
+
+// A default-constructed value of a type, destroyed with it.
+class Scratch
+{
+public:
+	explicit Scratch(const ValueType &type);
+	~Scratch();
+	Scratch(const Scratch &) = delete;
+	Scratch &operator=(const Scratch &) = delete;
+	void *Get() { return pointer; }
+
+private:
+	const ecs_type_info_t *info;
+	std::vector<std::max_align_t> storage;
+	void *pointer = nullptr;
+};
+
+// Resolves the codec of \a type: its Codec trait, else nothing for a tag, else its reflection.
+bool ResolveValueType(flecs::world_t *world, flecs::entity_t type, ValueType &out, std::string &error);
+// Encodes the entity's value of \a type (nothing for a tag).
+void EncodeComponent(flecs::world_t *world, flecs::entity_t entity, const ValueType &type, BitStream &out, const WriteContext &context);
+Encoded EncodeComponent(flecs::world_t *world, flecs::entity_t entity, const ValueType &type, const WriteContext &context);
+// Sets the entity's component from a decoded value (adds a tag).
+void SetComponent(flecs::world_t *world, flecs::entity_t entity, const ValueType &type, const void *value);
+// Decodes a value and sets it on the entity; false on malformed input, the entity untouched.
+bool ApplyComponent(flecs::world_t *world, flecs::entity_t entity, const ValueType &type, BitStream &in, ReadContext &context);
+
+// -------------------------------------------------------------------------------------------
+// Protocol
+// -------------------------------------------------------------------------------------------
+
+struct Rule
+{
+	ValueType value;
+	Replicate options;
+	bool predicted = false;
+	Interpolate interpolate;
+	Validate validate;
+};
+
+struct MessageType
+{
+	ValueType value;
+	Message options;
+};
+
+struct InputType
+{
+	ValueType value;
+};
 
 struct OutgoingMessage
 {
@@ -93,7 +208,6 @@ struct EntityRecord
 	uint32_t lastOwnerSeq = 0;
 	// Tracked in the interest grid.
 	bool spatial = false;
-	float priority = 1.0f;
 };
 
 // What one client knows about one entity.
@@ -113,10 +227,11 @@ struct PendingMutation
 	std::vector<flecs::entity_t> entities;
 };
 
-struct BufferedInput
+// Inputs of one type for one entity, by tick.
+struct InputBuffer
 {
-	std::vector<unsigned char> bytes;
-	BitSize_t bits = 0;
+	std::map<uint32_t, Encoded> ticks;
+	bool seen = false;
 };
 
 struct ClientRecord
@@ -131,9 +246,8 @@ struct ClientRecord
 	uint32_t lastUpdateTick = 0;
 	std::vector<std::unique_ptr<OutgoingMessage>> outgoing;
 	std::vector<uint32_t> ownerAcks;
-	// Per input type: buffered inputs by tick, and whether any input of that type arrived.
-	std::vector<std::map<uint32_t, BufferedInput>> inputs;
-	std::vector<bool> inputSeen;
+	// By (entity, input index).
+	std::map<std::pair<flecs::entity_t, uint32_t>, InputBuffer> inputs;
 	// Smallest (newest input tick - tick being simulated) seen since the last InputLead report.
 	int32_t minInputLead = INT32_MAX;
 	ReplicationStats stats;
@@ -160,6 +274,8 @@ struct ServerSide
 // Client
 // -------------------------------------------------------------------------------------------
 
+using History = std::deque<std::pair<uint32_t, Encoded>>;
+
 struct RemoteEntity
 {
 	flecs::entity_t local = 0;
@@ -170,6 +286,10 @@ struct RemoteEntity
 	// server acknowledged.
 	std::vector<uint32_t> ownerChange;
 	uint32_t ownerAcked = 0;
+	// Per rule: confirmed server values (predicted and interpolated rules) and predicted values.
+	std::vector<History> confirmed, predicted;
+	// Per input type: the local inputs by simulation tick (controlled entities).
+	std::vector<History> inputs;
 };
 
 struct BufferedMutation
@@ -188,7 +308,7 @@ struct PendingOwnerUpdate
 
 struct RollbackCheck
 {
-	flecs::entity_t local;
+	uint64_t serverEntity;
 	uint32_t tick;
 };
 
@@ -233,12 +353,8 @@ struct ClientSide
 	// Ticks added to the simulation target from the server's InputLead reports.
 	double leadCorrection = 0;
 
-	// Local inputs, per input type: encoded by simulation tick.
-	std::vector<std::deque<std::pair<uint32_t, BufferedInput>>> inputHistory;
-
 	// Prediction.
 	std::vector<RollbackCheck> rollbackChecks;
-	std::function<void(flecs::world &, uint32_t)> rollbackStep;
 };
 
 // -------------------------------------------------------------------------------------------
@@ -258,18 +374,17 @@ struct State
 	std::vector<MessageType> messages;
 	std::vector<InputType> inputs;
 	std::unordered_map<flecs::id_t, uint32_t> ruleByComponent;
-	std::unordered_map<std::type_index, uint32_t> messageByType;
-	std::unordered_map<std::type_index, uint32_t> inputByType;
-	bool frozen = false;
+	std::unordered_map<flecs::id_t, uint32_t> messageByComponent;
+	std::unordered_map<flecs::id_t, uint32_t> inputByComponent;
 	uint64_t hash = 0;
 
 	Role role = Role::None;
 	RakPeerInterface *peer = nullptr;
+	// The peer replication failed to start on (ProtocolError): not retried until the role changes.
+	RakPeerInterface *failedPeer = nullptr;
 	std::unique_ptr<ServerSide> server;
 	std::unique_ptr<ClientSide> client;
-	std::function<void(flecs::world &, uint32_t)> pendingRollbackStep;
 
-	void Freeze();
 	static ReadContext MakeReadContext(flecs::world_t *world, ClientSide *client, uint32_t tick)
 	{
 		ReadContext context;
@@ -284,9 +399,20 @@ struct State
 	static bool ScopeOf(const InterestGrid &grid, NetworkID id, SpatialScope &out) { return grid.ScopeOf(id, out); }
 };
 
+// Singleton holding the replication runtime of a world.
+struct Runtime
+{
+	std::shared_ptr<State> state;
+};
+
+// Builds the protocol from the traits registered in \a world: false (with a reason) when a type
+// cannot be carried.
+bool BuildProtocol(flecs::world &world, State &state, std::string &error);
 std::shared_ptr<State> StateOf(flecs::world &world);
 std::shared_ptr<State> FindState(const flecs::world &world);
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, PeerGuid to);
+// Emits a received message as a Flecs event of its type on \a entity (which has \a component).
+void EmitMessage(flecs::world &world, const MessageType &type, const void *message, flecs::entity_t entity, flecs::id_t component);
 template <class Fn>
 void ForEachWith(flecs::world_t *world, flecs::id_t id, Fn &&fn)
 {
@@ -295,6 +421,8 @@ void ForEachWith(flecs::world_t *world, flecs::id_t id, Fn &&fn)
 		for (int32_t i = 0; i < it.count; ++i)
 			fn(it.entities[i]);
 }
+// The entities with \a id, collected (safe to change them afterwards).
+std::vector<flecs::entity_t> CollectWith(flecs::world_t *world, flecs::id_t id);
 
 // Server (ecs_server.cpp).
 void ServerStart(flecs::world &world, const std::shared_ptr<State> &state);

@@ -5,7 +5,7 @@
  *  license.txt file in the root directory of this source tree.
  *
  *  ECS replication: interest management (Spatial, InterestObserver, scopes, dependencies,
- *  visibility overrides) and the spawn budget.
+ *  visibility relationships) and the spawn budget.
  */
 
 #include "EcsFixture.h"
@@ -13,17 +13,32 @@
 using namespace MafiaNet;
 using namespace MafiaNet::ecstest;
 
-namespace
+namespace interest_test
 {
 struct Tag
 {
-	int value = 0;
+	int32_t value = 0;
 };
 
+struct Protocol
+{
+	Protocol(flecs::world &world)
+	{
+		world.module<Protocol>();
+		world.import <ecs::Replication>();
+		world.component<Tag>().member<int32_t>("value").add<ecs::Replicate>();
+	}
+};
+}
+
+using namespace interest_test;
+
+namespace
+{
 class EcsInterest : public EcsNet
 {
 protected:
-	void Register(flecs::world &world) override { ASSERT_TRUE(ecs::Replicate<Tag>(world, "Tag")); }
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
 
 	void SetUp() override
 	{
@@ -138,14 +153,14 @@ TEST_F(EcsInterest, RelevantWithFollowsTheParent)
 {
 	flecs::entity car = At(100, 100);
 	flecs::entity passenger = At(900, 900);
-	passenger.set(ecs::RelevantWith{car.id()});
+	passenger.add<ecs::RelevantWith>(car);
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(client); }));
 	Observe(0, 100, 100);
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(client, car) && Spawned(client, passenger); }));
-	passenger.remove<ecs::RelevantWith>();
+	passenger.remove<ecs::RelevantWith>(flecs::Wildcard);
 	ASSERT_TRUE(RunUntil([&]
 	                     { return !Spawned(client, passenger); }));
 }
@@ -158,9 +173,8 @@ TEST_F(EcsInterest, OverridesBeatInterest)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(client); }));
 	Observe(0, 100, 100);
-	auto &overrides = ClientEntity(0).ensure<ecs::ClientVisibility>();
-	overrides.Set(nearby.id(), false);
-	overrides.Set(distant.id(), true);
+	nearby.add<ecs::HiddenFrom>(ClientEntity(0));
+	distant.add<ecs::VisibleTo>(ClientEntity(0));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(client, distant); }));
 	Frames(20);
@@ -187,7 +201,7 @@ TEST_F(EcsInterest, SpawnBudgetSpreadsSpawnsNearestFirst)
 			if (!Spawned(client, entity))
 				return false;
 		return true; }));
-	EXPECT_GT(ecs::GetStats(server, ClientEntity(0)).deferredSpawns, 0u);
+	EXPECT_GT(ServerStats(0).deferredSpawns, 0u);
 }
 
 TEST_F(EcsInterest, DistanceBandsSlowFarUpdates)

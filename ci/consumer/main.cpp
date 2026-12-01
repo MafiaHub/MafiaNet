@@ -8,10 +8,24 @@
 #include <cstdint>
 #include <cstdio>
 
+namespace consumer
+{
 struct Position
 {
 	float x{}, y{};
 };
+
+// The protocol: a Flecs module both peers import.
+struct Protocol
+{
+	Protocol(flecs::world &world)
+	{
+		world.module<Protocol>();
+		world.import <MafiaNet::ecs::Replication>();
+		world.component<Position>().member<float>("x").member<float>("y").add<MafiaNet::ecs::Replicate>();
+	}
+};
+}
 
 int main()
 {
@@ -31,11 +45,14 @@ int main()
 	bool replication = false;
 	{
 		flecs::world world;
-		replication = MafiaNet::ecs::Replicate<Position>(world, "Position") && MafiaNet::ecs::StartServer(world, *peer);
-		world.entity().add<MafiaNet::ecs::Replicated>().set(Position{1, 2});
+		world.import <consumer::Protocol>();
+		world.set(MafiaNet::ecs::Server{peer});
+		world.entity().add<MafiaNet::ecs::Replicated>().set(consumer::Position{1, 2});
 		world.progress();
-		replication = replication && world.get<MafiaNet::ecs::ReplicationTick>().value == 1;
-		MafiaNet::ecs::Stop(world);
+		replication = !world.has<MafiaNet::ecs::ProtocolError>() && MafiaNet::ecs::ProtocolHash(world) != 0 &&
+		              world.get<MafiaNet::ecs::ReplicationTick>().value == 1;
+		world.remove<MafiaNet::ecs::Server>();
+		world.progress();
 	}
 	peer->Shutdown(0);
 	MafiaNet::RakPeerInterface::DestroyInstance(peer);
