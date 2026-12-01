@@ -163,7 +163,7 @@ All tests are GoogleTest, built with `MAFIANET_BUILD_TESTS=ON` (requires `MAFIAN
 - **`UnitTests`** (`Tests/Unit/`, label `unit`): hermetic and deterministic — no loopback networking, no wall-clock timing. A started-but-unconnected peer with synchronous assertions is acceptable. New tests for pure logic go here.
 - **`IntegrationTests`** (`Tests/Integration/`, label `integration`): real UDP over loopback, real threads. Every test binds OS-assigned ports, so the suite runs in parallel (`ctest -j`); 600s per-test timeout. Shared polling/connect helpers live in `Tests/Support/`.
 - **`FuzzCorpus.*`** (label `unit`): replays the fuzz corpus through each harness (see Fuzzing above).
-- **`SoakTests`** (`Tests/Soak/`, label `soak`, opt-in via `-DMAFIANET_BUILD_SOAK_TESTS=ON`): a 200-client simulated soak plus a 64-client threaded loopback soak. `ctest --test-dir build -L soak` takes about 3 min in Release (`MAFIANET_SOAK_*` environment variables scale it). Never part of the default run.
+- **`SoakTests`** (`Tests/Soak/`, label `soak`, opt-in via `-DMAFIANET_BUILD_SOAK_TESTS=ON`): a 200-client simulated soak, a 64-client ECS replication soak (`EcsSoakTests.cpp`: churn, crashes and reconnects, convergence and allocation checks per wave) and a 64-client threaded loopback soak. `ctest --test-dir build -L soak` takes about 3 min in Release (`MAFIANET_SOAK_*` environment variables scale it). Never part of the default run.
 
 Under ctest, every `TEST()` runs in its own process — never write tests that depend on state from a previous `TEST()`. Long sequential networking scenarios belong in a single `TEST_F`.
 

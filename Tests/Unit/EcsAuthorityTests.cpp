@@ -232,6 +232,34 @@ TEST_F(EcsAuthority, OneChangeEncodesPerClientComponents)
 	EXPECT_NE(7, Mirror(a, car).get<Steer>().value);
 }
 
+TEST_F(EcsAuthority, ReorderedOwnerWritesAreSupersededNotRefused)
+{
+	flecs::entity car = Car();
+	flecs::world &a = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(a, car); }));
+	car.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Controls(a, car); }));
+	SimulatedNetwork::LinkRule reordering;
+	reordering.delayMs = 20;
+	reordering.jitterMs = 30;
+	reordering.reorderPerThousand = 300;
+	reordering.reorderDelayMs = 40;
+	net.SetLinkBothWays(clients[0].peer, serverPeer, reordering);
+	// Every write is valid; older updates overtaken by newer ones must not count as refusals.
+	for (int i = 1; i <= 200; ++i)
+	{
+		Mirror(a, car).set(Steer{i % 100});
+		Frame();
+	}
+	net.SetLinkBothWays(clients[0].peer, serverPeer, SimulatedNetwork::LinkRule{});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return car.get<Steer>().value == 0; }));
+	EXPECT_GT(ServerStats(0).ownerWrites, 0u);
+	EXPECT_EQ(0u, ServerStats(0).ownerWritesRefused);
+}
+
 TEST_F(EcsAuthority, CorrectionOverridesTheOwner)
 {
 	flecs::entity car = Car();

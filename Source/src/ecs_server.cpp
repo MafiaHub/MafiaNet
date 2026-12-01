@@ -205,8 +205,11 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			return;
 		}
 		auto record = server.entities.find(static_cast<flecs::entity_t>(id));
-		const bool accepted = record != server.entities.end() && record->second.owner == client.entity && record->second.epoch == epoch &&
-		                      (record->second.lastOwnerSeq == 0 || TickNewer(sequence, record->second.lastOwnerSeq)) && ecs_is_alive(world.c_ptr(), static_cast<flecs::entity_t>(id));
+		const bool authorized = record != server.entities.end() && record->second.owner == client.entity && record->second.epoch == epoch &&
+		                        ecs_is_alive(world.c_ptr(), static_cast<flecs::entity_t>(id));
+		// An update older than one already applied (reordered or resent) is superseded, not refused.
+		const bool superseded = authorized && record->second.lastOwnerSeq != 0 && !TickNewer(sequence, record->second.lastOwnerSeq);
+		const bool accepted = authorized && !superseded;
 		for (uint64_t v = 0; v < values; ++v)
 		{
 			uint64_t ruleIndex;
@@ -218,7 +221,8 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			const Rule &rule = state.rules[ruleIndex];
 			if (!accepted || rule.options.writer != Writer::Owner)
 			{
-				++client.stats.ownerWritesRefused;
+				if (!superseded)
+					++client.stats.ownerWritesRefused;
 				continue;
 			}
 			const flecs::entity_t entity = static_cast<flecs::entity_t>(id);
