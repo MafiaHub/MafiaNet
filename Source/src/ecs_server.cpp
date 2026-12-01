@@ -1034,7 +1034,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	}
 
 	// --- Mutations: values changed since the client's last acknowledged tick (unreliable) ---
-	const bool bands = server.grid && !server.grid->GetDistanceIntervals().empty();
+	const bool gridBands = server.grid && !server.grid->GetDistanceIntervals().empty();
+	const bool rateBands = !server.config.rateBands.empty() && observer;
 	struct Candidate
 	{
 		flecs::entity_t entity;
@@ -1075,12 +1076,24 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 				client.unacked.erase(entity);
 			continue;
 		}
-		if (bands && record->second.spatial)
-		{
-			const unsigned interval = server.grid->GetUpdateInterval(client.guid, entity);
-			if (interval > 1 && (tick + static_cast<uint32_t>(entity)) % interval != 0)
-				continue;
-		}
+		// Send rate: the slowest of the grid's distance band, the server's rate band and the
+		// entity's own interval; due ticks are staggered by network id.
+		uint32_t interval = 1;
+		if (gridBands && record->second.spatial)
+			interval = std::max<uint32_t>(interval, server.grid->GetUpdateInterval(client.guid, entity));
+		flecs::entity e(w, entity);
+		if (rateBands)
+			if (const auto *spatial = e.try_get<Spatial>())
+			{
+				const float d2 = DistanceSquared(spatial->position, observer->position);
+				for (const RateBand &band : server.config.rateBands)
+					if (d2 >= band.distance * band.distance)
+						interval = std::max<uint32_t>(interval, band.everyTicks);
+			}
+		if (const auto *own = e.try_get<SendInterval>())
+			interval = std::max<uint32_t>(interval, own->ticks);
+		if (interval > 1 && (tick + record->second.netId) % interval != 0)
+			continue;
 		float priority = 1.0f;
 		if (const auto *p = flecs::entity(w, entity).try_get<ReplicationPriority>())
 			priority = p->value;

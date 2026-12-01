@@ -626,6 +626,7 @@ Replication::Replication(flecs::world &world)
 	world.component<InterestObserver>("InterestObserver");
 	world.component<ClientBudget>("ClientBudget");
 	world.component<ReplicationPriority>("ReplicationPriority");
+	world.component<SendInterval>("SendInterval");
 
 	// Authority.
 	world.component<OwnedBy>("OwnedBy").add(flecs::Exclusive).add(flecs::OnDeleteTarget, flecs::Remove);

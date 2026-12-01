@@ -564,6 +564,10 @@ void MeasureGameServer(benchmark::State &state)
 	const int players = static_cast<int>(state.range(0));
 	ecs::ServerConfig config;
 	config.deltaHistoryTicks = static_cast<uint32_t>(state.range(2));
+	// encoding 4: distance bands from each player's avatar (full rate within 50 m).
+	const bool bands = state.range(1) == 4;
+	if (bands)
+		config.rateBands = {{50, 1}, {150, 2}, {400, 3}, {800, 6}};
 	Rig rig(config);
 	auto transform = [](float x, float y, float yaw)
 	{
@@ -597,12 +601,37 @@ void MeasureGameServer(benchmark::State &state)
 		state.SkipWithError("clients never mirrored the world");
 		return;
 	}
-	// Each player owns its avatar.
+	// Each player owns its avatar (and looks from it, for the bands).
 	std::vector<flecs::entity> clientEntities;
 	rig.server.each([&](flecs::entity e, const ecs::ConnectedClient &)
 	                { clientEntities.push_back(e); });
 	for (size_t i = 0; i < clientEntities.size() && i < avatars.size(); ++i)
 		avatars[i].add<ecs::OwnedBy>(clientEntities[i]);
+	auto place = [&](flecs::entity e)
+	{
+		if (bands)
+		{
+			const auto &t = e.get<TransformT>();
+			e.set(ecs::Spatial{{t.x, t.y}});
+		}
+	};
+	auto look = [&]()
+	{
+		if (bands)
+			for (size_t i = 0; i < clientEntities.size() && i < avatars.size(); ++i)
+			{
+				const auto &t = avatars[i].get<TransformT>();
+				clientEntities[i].set(ecs::InterestObserver{{t.x, t.y}, 100000, 100000});
+			}
+	};
+	{
+		std::vector<flecs::entity> all;
+		rig.server.each([&](flecs::entity e, const TransformT &)
+		                { all.push_back(e); });
+		for (auto &e : all)
+			place(e);
+	}
+	look();
 	for (int i = 0; i < 20; ++i)
 	{
 		rig.StepClients();
@@ -628,14 +657,21 @@ void MeasureGameServer(benchmark::State &state)
 		{
 			const float a = t + static_cast<float>(i);
 			avatars[i].set(transform(static_cast<float>(i) + std::cos(a) * 5, std::sin(a) * 5, a)).set(velocity(-std::sin(a) * 5, std::cos(a) * 5));
+			place(avatars[i]);
 		}
 		for (size_t i = tick % 3; i < vehicles.size(); i += 3)
 		{
 			const float a = t + static_cast<float>(i);
 			vehicles[i].set(transform(static_cast<float>(i) * 10 + t * 20, 50, a)).set(velocity(20, 0));
+			place(vehicles[i]);
 		}
 		for (size_t i = 0; i < npcs.size(); ++i)
+		{
 			npcs[i].set(transform(static_cast<float>(i) * 5 + std::sin(t + static_cast<float>(i)), 100, t));
+			place(npcs[i]);
+		}
+		if (tick % 10 == 0)
+			look();
 		rig.server.progress();
 		const double elapsed = Seconds(start);
 		serverTotal += elapsed;
@@ -670,7 +706,7 @@ void MeasureGameServer(benchmark::State &state)
 }
 
 // encoding: 0 plain floats (reflection), 1 a hand-written quantizing codec, 2 the quantization
-// traits, 3 the traits with ecs::Extrapolate. delta: ServerConfig::deltaHistoryTicks (0: every
+// traits, 3 the traits with ecs::Extrapolate, 4 that with distance bands (ServerConfig::rateBands). delta: ServerConfig::deltaHistoryTicks (0: every
 // mutation against defaults, no acknowledged baselines).
 void Ecs_GameServer(benchmark::State &state)
 {
@@ -685,7 +721,7 @@ void Ecs_GameServer(benchmark::State &state)
 	case 2:
 		MeasureGameServer<ecs_bench::LTransform, ecs_bench::LVelocity>(state);
 		break;
-	default:
+	default: // 3, and 4 with distance bands
 		MeasureGameServer<ecs_bench::XTransform, ecs_bench::XVelocity>(state);
 		break;
 	}
@@ -697,6 +733,7 @@ BENCHMARK(Ecs_GameServer)
     ->Args({300, 0, 32})
     ->Args({300, 2, 32})
     ->Args({300, 3, 32})
+    ->Args({300, 4, 32})
     ->ArgNames({"players", "encoding", "delta"})
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)

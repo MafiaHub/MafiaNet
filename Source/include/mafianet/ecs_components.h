@@ -61,6 +61,14 @@ enum class VisibilityPolicy : uint8_t
 	Whitelist ///< Non-spatial entities are invisible unless revealed with (VisibleTo, client).
 };
 
+/// A distance band of ServerConfig::rateBands: entities at \a distance or farther from a client's
+/// InterestObserver send their changes to it once every \a everyTicks ticks.
+struct RateBand
+{
+	float distance = 0;
+	uint32_t everyTicks = 1;
+};
+
 struct ServerConfig
 {
 	VisibilityPolicy visibility = VisibilityPolicy::All;
@@ -93,6 +101,11 @@ struct ServerConfig
 	/// when that is at most this many ticks old; older (or 0: always) they are encoded in full.
 	/// Clients keep this many ticks of received values per component. Read when the server starts.
 	uint32_t deltaHistoryTicks = 32;
+	/// Send rates by distance (sorted by distance), for entities with Spatial and clients with an
+	/// InterestObserver, with or without the interest grid: far entities change less often on the
+	/// client, which interpolates between updates. Empty: every tick. Changes keep accumulating and
+	/// the latest value goes when the entity is due, staggered by network id.
+	std::vector<RateBand> rateBands;
 };
 
 struct ClientConfig
@@ -308,6 +321,13 @@ struct ClientBudget
 	uint32_t spawnsPerPass = 0;
 	/// Bytes of mutation data per pass; entities over it wait, ranked by accumulated priority.
 	uint32_t mutationBytesPerPass = 0;
+};
+
+/// Server, on a replicated entity: its changes go to each client at most once every \a ticks ticks
+/// (Unity Netcode's MaxSendRate), on top of any distance band.
+struct SendInterval
+{
+	uint32_t ticks = 1;
 };
 
 /// Server, on a replicated entity: how fast it gains priority when a byte budget defers it.

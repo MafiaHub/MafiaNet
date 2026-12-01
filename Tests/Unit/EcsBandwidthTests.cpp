@@ -10,6 +10,7 @@
 #include "EcsFixture.h"
 
 #include <map>
+#include <memory>
 
 using namespace MafiaNet;
 using namespace MafiaNet::ecstest;
@@ -154,4 +155,83 @@ TEST_F(EcsBandwidth, ConvergesOnceChangesStop)
 			if (!Spawned(client, e) || Mirror(client, e).get<Sample>().value != 30)
 				return false;
 		return true; }));
+}
+
+namespace
+{
+class EcsRates : public EcsNet
+{
+protected:
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
+	void SetUp() override
+	{
+		ecs::ServerConfig config;
+		config.rateBands = {{100, 2}, {300, 5}};
+		StartServer(config);
+	}
+
+	flecs::entity At(float x)
+	{
+		return server.entity().add<ecs::Replicated>().set(Sample{}).set(ecs::Spatial{{x, 0}});
+	}
+
+	// Value changes per mirror while every entity changes every frame for \a frames frames.
+	std::map<flecs::entity_t, int> Run(flecs::world &client, const std::vector<flecs::entity> &entities, int frames)
+	{
+		auto counts = std::make_shared<std::map<flecs::entity_t, int>>();
+		auto observer = client.observer<Sample>().event(flecs::OnSet).each([counts](flecs::entity e, Sample &)
+		                                                                   { ++(*counts)[e.id()]; });
+		for (int frame = 1; frame <= frames; ++frame)
+		{
+			for (auto &e : entities)
+				e.set(Sample{static_cast<uint32_t>(frame)});
+			Frame();
+		}
+		observer.destruct();
+		std::map<flecs::entity_t, int> byServer;
+		for (auto &e : entities)
+			byServer[e.id()] = (*counts)[Mirror(client, e).id()];
+		return byServer;
+	}
+};
+}
+
+TEST_F(EcsRates, FarEntitiesChangeLessOften)
+{
+	flecs::entity near = At(10), middle = At(150), far = At(600);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, near) && Spawned(client, middle) && Spawned(client, far); }));
+	ClientEntity(0).set(ecs::InterestObserver{{0, 0}, 1000, 1100});
+	Frames(5);
+	auto counts = Run(client, {near, middle, far}, 100);
+	EXPECT_GE(counts[near.id()], 90);
+	EXPECT_NEAR(50, counts[middle.id()], 6);
+	EXPECT_NEAR(20, counts[far.id()], 4);
+	// The newest value arrives once changes stop.
+	Frames(10);
+	EXPECT_EQ(100u, Mirror(client, far).get<Sample>().value);
+}
+
+TEST_F(EcsRates, WithoutAnObserverEveryTickGoes)
+{
+	flecs::entity far = At(600);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, far); }));
+	auto counts = Run(client, {far}, 50);
+	EXPECT_GE(counts[far.id()], 45);
+}
+
+TEST_F(EcsRates, SendIntervalCapsAnEntity)
+{
+	flecs::entity capped = server.entity().add<ecs::Replicated>().set(Sample{}).set(ecs::SendInterval{4});
+	flecs::entity free = server.entity().add<ecs::Replicated>().set(Sample{});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, capped) && Spawned(client, free); }));
+	auto counts = Run(client, {capped, free}, 100);
+	EXPECT_NEAR(25, counts[capped.id()], 4);
+	EXPECT_GE(counts[free.id()], 90);
 }
