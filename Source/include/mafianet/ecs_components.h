@@ -327,6 +327,14 @@ struct ClientBudget
 	uint32_t mutationBytesPerPass = 0;
 };
 
+/// Server, on a replicated entity: when it leaves a client's view (interest, the visibility policy,
+/// VisibleTo going away), the client keeps it, paused, instead of despawning it; it resumes from
+/// what the client holds when it comes back (replicon's AlwaysPresent lifetime). Worth it for
+/// entities that come and go often, or whose spawn is large. HiddenFrom still despawns it.
+struct RetainOnClients
+{
+};
+
 /// Server, on a replicated entity: its changes go to each client at most once every \a ticks ticks
 /// (Unity Netcode's MaxSendRate), on top of any distance band.
 struct SendInterval

@@ -310,20 +310,25 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 	const uint32_t first = server.tick + 1; // the tick the next frame simulates
 	client.minInputLead = std::min(client.minInputLead, static_cast<int32_t>(newest - first));
 	BitStream payload;
+	Encoded current;
 	auto &buffer = client.inputs[{entity, static_cast<uint32_t>(index)}];
 	for (uint64_t i = 0; i < count; ++i)
 	{
-		if (!ReadFramed(in, payload))
+		// Newest first; "same" repeats the input of the newer tick.
+		bool same;
+		if (!in.Read(same) || (same && i == 0) || (!same && !ReadFramed(in, payload)))
 		{
 			++client.stats.rejected;
 			return;
 		}
+		if (!same)
+			current = Encoded::From(payload);
 		const uint32_t tick = newest - static_cast<uint32_t>(i);
 		if (TickNewer(first, tick) || TickNewer(tick, first + server.config.maxInputLeadTicks))
 			continue; // too late, or implausibly early
 		if (buffer.ticks.count(tick))
 			continue;
-		buffer.ticks.emplace(tick, Encoded::From(payload));
+		buffer.ticks.emplace(tick, current);
 	}
 	buffer.seen = true;
 }
@@ -880,15 +885,28 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	const std::vector<flecs::entity_t> &changedVisibility = client.fullScan ? *pass.all : pass.visibility;
 	recheck.insert(recheck.end(), changedVisibility.begin(), changedVisibility.end());
 	client.fullScan = false;
+	const flecs::id_t retain = world.id<RetainOnClients>();
 	for (flecs::entity_t entity : recheck)
 	{
 		auto record = server.entities.find(entity);
 		if (record == server.entities.end())
 			continue; // despawned above
+		auto known = client.known.find(entity);
 		if (!visible(entity, record->second))
-			forget(entity, record->second.netId);
-		else if (!client.known.count(entity))
+		{
+			// Retained: kept on the client, paused (an explicit HiddenFrom still despawns).
+			if (known != client.known.end() && ecs_has_id(w, entity, retain) && !(clientAlive && ecs_has_id(w, entity, hiddenFrom)))
+				known->second.paused = true;
+			else
+				forget(entity, record->second.netId);
+		}
+		else if (known == client.known.end())
 			client.pendingSpawns.insert(entity);
+		else if (known->second.paused)
+		{
+			known->second.paused = false;
+			client.unacked.insert(entity); // catch up from what the client holds
+		}
 	}
 
 	// Spawns wait for the spawn budget: owned entities first, then the nearest.
@@ -1076,6 +1094,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			client.unacked.erase(entity); // acknowledged: back when it changes again
 			continue;
 		}
+		if (known->second.paused)
+			continue; // out of view: resumes when it comes back
 		uint64_t eligible = known->second.mask & ~neverMutated;
 		if (record->second.owner == client.entity)
 			eligible &= ~server.ownerWriterMask; // the owner wrote them: no echo

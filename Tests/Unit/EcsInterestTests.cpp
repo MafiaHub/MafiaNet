@@ -246,3 +246,45 @@ TEST_F(EcsInterest, DistanceBandsSlowFarUpdates)
 	EXPECT_GT(nearUpdates, 2 * farUpdates);
 	EXPECT_GT(farUpdates, 0);
 }
+
+TEST_F(EcsInterest, RetainedEntitiesPauseOutOfViewAndResume)
+{
+	flecs::entity entity = At(100, 100, 1).add<ecs::RetainOnClients>();
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 100, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, entity); }));
+	const flecs::entity_t mirror = Mirror(client, entity).id();
+
+	// Out of view: kept, and no longer updated.
+	Observe(0, 900, 900);
+	Frames(30);
+	entity.set(Tag{2});
+	Frames(30);
+	ASSERT_TRUE(Spawned(client, entity));
+	EXPECT_EQ(1, Mirror(client, entity).get<Tag>().value);
+
+	// Back in view: the same entity catches up, without a new spawn.
+	const uint64_t spawns = ClientStats(client).spawns;
+	Observe(0, 100, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Mirror(client, entity).get<Tag>().value == 2; }));
+	EXPECT_EQ(mirror, Mirror(client, entity).id());
+	EXPECT_EQ(spawns, ClientStats(client).spawns);
+}
+
+TEST_F(EcsInterest, HidingStillDespawnsARetainedEntity)
+{
+	flecs::entity entity = At(100, 100).add<ecs::RetainOnClients>();
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 100, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, entity); }));
+	entity.add<ecs::HiddenFrom>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !Mirror(client, entity).is_valid(); }));
+}

@@ -82,6 +82,18 @@ struct Move
 {
 	int32_t dx = 0;
 };
+// Quantized lanes: ranged floats and ints, smallest-three, unbounded quantization, extrapolation.
+struct Rotation
+{
+	float x = 0, y = 0, z = 0, w = 1;
+};
+struct Body
+{
+	float x = 0, y = 0;
+	int32_t health = 0;
+	Rotation rotation;
+	double altitude = 0;
+};
 
 Position Lerp(const Position &a, const Position &b, float t)
 {
@@ -107,6 +119,19 @@ struct Protocol
 		world.component<Chat>().member<std::string>("text").set(ecs::Message{ecs::Direction::ClientToServer});
 		world.component<Notice>().member<uint32_t>("code").set(ecs::Message{ecs::Direction::ServerToClient, ecs::Channel::Unordered});
 		world.component<Move>().member<int32_t>("dx").add<ecs::Input>();
+		world.component<Rotation>().member<float>("x").member<float>("y").member<float>("z").member<float>("w").set(ecs::SmallestThree{9});
+		world.component<Body>()
+		    .member<float>("x")
+		    .range(-1000, 1000)
+		    .member<float>("y")
+		    .range(-1000, 1000)
+		    .member<int32_t>("health")
+		    .range(0, 100)
+		    .member<Rotation>("rotation")
+		    .member<double>("altitude")
+		    .set(ecs::Quantize{0.01})
+		    .add<ecs::Replicate>()
+		    .add<ecs::Extrapolate>();
 	}
 };
 }
@@ -134,6 +159,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	                                                                   { it.entity(row).set(Move{1}); });
 	ecs::ServerConfig config;
 	config.interest = {{0, 0}, {1000, 1000}, 50};
+	config.compressMessages = true; // compressed and plain records both reach the client
+	config.rateBands = {{300, 2}};
 	ecs::ClientConfig clientConfig;
 	clientConfig.predictControlled = true;
 	server.set(ecs::Server{serverPeer, config});
@@ -141,9 +168,20 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	flecs::entity a = server.entity().add<ecs::Replicated>().set(Position{1, 2}).set(Name{"a"}).add<Frozen>().set(Bag{{1, 2, 3}, "bag"}).set(Score{5, "x"});
 	flecs::entity b = server.entity().add<ecs::Replicated>().set(Position{3, 4}).set(Link{a.id()}).set(Steer{1}).set(Secret{9});
 	server.entity().add<ecs::Replicated>().set(Position{500, 500}).set(ecs::Spatial{{500, 500}});
+	flecs::entity body = server.entity().add<ecs::Replicated>().set(Body{});
 
+	// Every frame the body moves, so mutations carry deltas against acknowledged (and
+	// extrapolated) baselines, and messages get compressed.
+	uint32_t frames = 0;
 	auto frame = [&]
 	{
+		++frames;
+		Body moved;
+		moved.x = static_cast<float>(frames % 200) * 1.5f;
+		moved.health = static_cast<int32_t>(frames % 100);
+		moved.rotation = {0, 0, 0.6f, 0.8f};
+		moved.altitude = frames * 0.25;
+		body.set(moved);
 		net.Step(10);
 		server.progress();
 		client.progress();

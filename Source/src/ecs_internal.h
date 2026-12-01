@@ -393,6 +393,7 @@ struct KnownEntity
 	uint32_t baseFloor = 0;
 	uint32_t epochSent = 0; // the authority epoch the client was told about
 	bool owned = false;     // the client was told it owns the entity
+	bool paused = false;    // out of view but kept by the client (RetainOnClients)
 	float accumulated = 0;  // priority accumulated while a budget deferred it
 };
 

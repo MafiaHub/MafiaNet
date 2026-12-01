@@ -1052,16 +1052,24 @@ void SendInputs(flecs::world &world, State &state)
 			WriteVarUInt(message, serverEntity);
 			message.Write(newest);
 			WriteVarUInt(message, count);
+			// Newest first; an input equal to the one after it (the newer tick) is a single bit
+			// (lightyear's SameAsPrecedent): held inputs cost almost nothing to repeat.
+			const Encoded *newer = nullptr;
 			for (uint32_t back = 0; back < count; ++back)
 			{
 				// A tick without its own input repeats the newest older one (or the oldest kept).
 				const Encoded *input = SampleAtOrBefore(history, newest - back);
 				if (!input)
 					input = &history.front().second;
-				value.Reset();
-				value.Write(reinterpret_cast<const char *>(input->bytes.data()), static_cast<unsigned int>(input->bytes.size()));
-				value.SetWriteOffset(input->bits);
-				WriteFramed(message, value);
+				const bool same = newer && *newer == *input;
+				message.Write(same);
+				if (!same)
+				{
+					value.Reset();
+					AppendEncoded(value, *input);
+					WriteFramed(message, value);
+				}
+				newer = input;
 			}
 			SendBits(state, message, Reliability::Unreliable, 0, client.server);
 			++client.stats.inputs;
