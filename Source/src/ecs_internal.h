@@ -246,6 +246,15 @@ struct ClientRecord
 	uint32_t lastUpdateTick = 0;
 	std::vector<std::unique_ptr<OutgoingMessage>> outgoing;
 	std::vector<uint32_t> ownerAcks;
+	// The pass visits only what changed. The first pass after authorization (or a change of the
+	// visibility policy) checks every entity instead.
+	bool fullScan = true;
+	// Spatial entities the client's observer saw at the last pass (diffed against the grid).
+	std::unordered_set<flecs::entity_t> inView;
+	// Visible entities waiting for the spawn budget.
+	std::unordered_set<flecs::entity_t> pendingSpawns;
+	// Known entities that may have values the client has not acknowledged.
+	std::unordered_set<flecs::entity_t> unacked;
 	// By (entity, input index).
 	std::map<std::pair<flecs::entity_t, uint32_t>, InputBuffer> inputs;
 	// Smallest (newest input tick - tick being simulated) seen since the last InputLead report.
@@ -266,6 +275,13 @@ struct ServerSide
 	std::unordered_set<flecs::entity_t> interestDirty;
 	std::unordered_set<flecs::entity_t> observerDirty;
 	std::unordered_set<flecs::entity_t> ownerDirty;
+	// Since the last pass, filled by observers so a pass never walks the whole world: entities
+	// whose replicated components were added or removed, whose values were set, whose visibility
+	// may have changed (new, spatial or not, VisibleTo / HiddenFrom), and pending corrections.
+	std::unordered_set<flecs::entity_t> structureDirty;
+	std::unordered_set<flecs::entity_t> valueDirty;
+	std::unordered_set<flecs::entity_t> visibilityDirty;
+	std::unordered_set<flecs::entity_t> corrections;
 	// Rule masks by option.
 	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0;
 };

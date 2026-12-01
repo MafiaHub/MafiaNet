@@ -450,6 +450,9 @@ void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
 		ServerConfig config = server->config;
 		config.interest = state->server->config.interest;
 		config.updateChannel = state->server->config.updateChannel;
+		if (config.visibility != state->server->config.visibility)
+			for (auto &entry : state->server->clients)
+				entry.second.fullScan = true;
 		state->server->config = config;
 	}
 	else if (state->role == Role::Client)

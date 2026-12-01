@@ -394,6 +394,28 @@ TEST_F(EcsReplication, VisibilityPairsGoAwayWithTheClient)
 	EXPECT_FALSE(entity.has<ecs::HiddenFrom>(flecs::Wildcard));
 }
 
+TEST_F(EcsReplication, ChangingThePolicyLiveReevaluatesEveryEntity)
+{
+	flecs::entity shown = server.entity().add<ecs::Replicated>().set(Position{1, 0});
+	flecs::entity other = server.entity().add<ecs::Replicated>().set(Position{2, 0});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, shown) && Spawned(client, other); }));
+	shown.add<ecs::VisibleTo>(ClientEntity(0));
+
+	// Nothing about the entities changed: only the policy did.
+	ecs::ServerConfig whitelist;
+	whitelist.visibility = ecs::VisibilityPolicy::Whitelist;
+	server.set(ecs::Server{serverPeer, whitelist});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !Mirror(client, other).is_valid(); }));
+	EXPECT_TRUE(Spawned(client, shown));
+
+	server.set(ecs::Server{serverPeer, ecs::ServerConfig{}});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, other); }));
+}
+
 TEST(EcsReplicationPolicy, WhitelistShowsOnlyRevealedEntities)
 {
 	SimulatedNetwork net;

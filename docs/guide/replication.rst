@@ -394,8 +394,11 @@ Limits
 
 * ``ecs::Receive`` drains a raw ``RakPeerInterface`` and does not run beside ``MafiaNet::Server``
   / ``MafiaNet::Client``, which poll the same peer.
-* Change tracking is per entity and component; the server visits every replicated entity per
-  client per pass (no archetype skipping yet).
+* A server pass costs what changed since the last one: observers collect the entities whose
+  values, components, owner or visibility changed, and each client's pass visits only those,
+  what entered or left its view, and what it has not acknowledged yet. A value is encoded once
+  per client that receives it; encodings are not shared between clients yet
+  (``Benchmarks/ecs_replication_bench.cpp`` measures the passes).
 * A held simulation tick (when the client must slow down) simulates that tick again; lightyear
   stretches time instead.
 * Replication is server-authoritative with owner writes; there is no peer-to-peer replication.

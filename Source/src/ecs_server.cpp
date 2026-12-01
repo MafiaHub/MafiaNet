@@ -43,10 +43,18 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 	auto keep = [&](flecs::entity_t id)
 	{ server.observers.push_back(id); };
 
+	auto markStructure = [](State &, ServerSide &side, flecs::entity_t entity)
+	{
+		if (side.entities.count(entity))
+			side.structureDirty.insert(entity);
+	};
 	for (uint32_t ruleIndex = 0; ruleIndex < state->rules.size(); ++ruleIndex)
 	{
 		const Rule &rule = state->rules[ruleIndex];
-		// A tag has no value: only its addition matters, and that is seen from the entity's type.
+		// Additions and removals change the entity's component mask (read at the next pass).
+		keep(Observe(world, rule.value.id, flecs::OnAdd, weak, markStructure));
+		keep(Observe(world, rule.value.id, flecs::OnRemove, weak, markStructure));
+		// A tag has no value: only its addition matters.
 		if (rule.value.empty)
 			continue;
 		keep(Observe(world, rule.value.id, flecs::OnSet, weak, [ruleIndex](State &, ServerSide &side, flecs::entity_t entity)
@@ -56,7 +64,8 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 				return;
 			const uint32_t tick = side.tick + 1;
 			record->second.changeTick[ruleIndex] = tick;
-			record->second.lastChange = tick; }));
+			record->second.lastChange = tick;
+			side.valueDirty.insert(entity); }));
 	}
 	// Tracking starts when the tag is added; values set before count as changed then.
 	keep(Observe(world, world.id<Replicated>(), flecs::OnAdd, weak, [](State &s, ServerSide &side, flecs::entity_t entity)
@@ -66,15 +75,31 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		record.lastChange = side.tick + 1;
 		side.entities[entity] = std::move(record);
 		side.interestDirty.insert(entity);
-		side.ownerDirty.insert(entity); }));
+		side.ownerDirty.insert(entity);
+		side.structureDirty.insert(entity);
+		side.visibilityDirty.insert(entity); }));
 	keep(Observe(world, world.id<Replicated>(), flecs::OnRemove, weak, [](State &, ServerSide &side, flecs::entity_t entity)
 	             {
 		if (side.entities.erase(entity))
 			side.despawned.push_back(entity);
 		side.interestDirty.erase(entity);
 		side.ownerDirty.erase(entity);
+		side.structureDirty.erase(entity);
+		side.valueDirty.erase(entity);
+		side.visibilityDirty.erase(entity);
+		side.corrections.erase(entity);
 		if (side.grid)
 			side.grid->Remove(entity); }));
+	auto markVisibility = [](State &, ServerSide &side, flecs::entity_t entity)
+	{
+		if (side.entities.count(entity))
+			side.visibilityDirty.insert(entity);
+	};
+	for (flecs::id_t id : {ecs_pair(world.id<VisibleTo>(), EcsWildcard), ecs_pair(world.id<HiddenFrom>(), EcsWildcard)})
+	{
+		keep(Observe(world, id, flecs::OnAdd, weak, markVisibility));
+		keep(Observe(world, id, flecs::OnRemove, weak, markVisibility));
+	}
 
 	auto markInterest = [](State &, ServerSide &side, flecs::entity_t entity)
 	{
@@ -107,7 +132,8 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			return;
 		++record->second.epoch;
 		record->second.correction = true;
-		record->second.lastOwnerSeq = 0; }));
+		record->second.lastOwnerSeq = 0;
+		side.corrections.insert(entity); }));
 	const flecs::id_t ownedBy = ecs_pair(world.id<OwnedBy>(), EcsWildcard);
 	keep(Observe(world, ownedBy, flecs::OnAdd, weak, markOwner));
 	keep(Observe(world, ownedBy, flecs::OnRemove, weak, markOwner));
@@ -388,8 +414,11 @@ void SyncInterest(flecs::world &world, ServerSide &server)
 		if (record == server.entities.end() || !spatial)
 		{
 			grid.Remove(entity);
-			if (record != server.entities.end())
+			if (record != server.entities.end() && record->second.spatial)
+			{
 				record->second.spatial = false;
+				server.visibilityDirty.insert(entity);
+			}
 			continue;
 		}
 		flecs::entity e(w, entity);
@@ -403,6 +432,8 @@ void SyncInterest(flecs::world &world, ServerSide &server)
 			scope.priority = interest->priority;
 		}
 		const bool tracked = grid.Contains(entity) ? grid.SetScope(entity, scope) : grid.Track(entity, scope);
+		if (record->second.spatial != tracked)
+			server.visibilityDirty.insert(entity);
 		record->second.spatial = tracked;
 		if (!tracked)
 			continue;
@@ -459,9 +490,10 @@ std::unordered_set<flecs::entity_t> SyncOwners(flecs::world &world, ServerSide &
 		changed.insert(entity);
 	}
 	server.ownerDirty.clear();
-	for (auto &[entity, record] : server.entities)
-		if (record.correction)
+	for (flecs::entity_t entity : server.corrections)
+		if (server.entities.count(entity))
 			changed.insert(entity);
+	server.corrections.clear();
 	return changed;
 }
 
@@ -570,11 +602,29 @@ float DistanceSquared(SpatialPoint a, SpatialPoint b)
 	return dx * dx + dy * dy;
 }
 
+// What changed since the last pass, each sorted by entity (a stable order on the wire).
 struct PassContext
 {
-	const std::vector<flecs::entity_t> &order;
+	// Replicated components added or removed, or the owner changed.
+	const std::vector<flecs::entity_t> &structure;
+	// Visibility may have changed (also new entities and owner changes).
+	const std::vector<flecs::entity_t> &visibility;
+	// Values set.
+	const std::vector<flecs::entity_t> &values;
+	// Every replicated entity, for a client's full scan (null when no client needs one).
+	const std::vector<flecs::entity_t> *all;
 	const std::unordered_set<flecs::entity_t> &authorityChanged;
 };
+
+std::vector<flecs::entity_t> Sorted(const std::unordered_set<flecs::entity_t> &a, const std::unordered_set<flecs::entity_t> &b)
+{
+	std::vector<flecs::entity_t> out(a.begin(), a.end());
+	for (flecs::entity_t entity : b)
+		if (!a.count(entity))
+			out.push_back(entity);
+	std::sort(out.begin(), out.end());
+	return out;
+}
 
 void ServeClient(flecs::world &world, State &state, ClientRecord &client, const PassContext &pass)
 {
@@ -591,13 +641,28 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	const uint32_t spawnBudget = budget && budget->spawnsPerPass ? budget->spawnsPerPass : server.config.spawnsPerPass;
 	const uint32_t byteBudget = budget && budget->mutationBytesPerPass ? budget->mutationBytesPerPass : server.config.mutationBytesPerPass;
 
-	// Spatial entities this client's observer sees.
-	std::unordered_set<flecs::entity_t> inView;
-	if (server.grid && observer)
+	// Spatial entities this client's observer sees, diffed against the last pass: what entered or
+	// left the view is rechecked.
+	std::vector<flecs::entity_t> recheck;
+	if (server.grid)
 	{
-		std::vector<NetworkID> visibleIds;
-		server.grid->GetVisible(client.guid, visibleIds);
-		inView.insert(visibleIds.begin(), visibleIds.end());
+		std::unordered_set<flecs::entity_t> nowInView;
+		if (observer)
+		{
+			std::vector<NetworkID> visibleIds;
+			server.grid->GetVisible(client.guid, visibleIds);
+			nowInView.reserve(visibleIds.size());
+			for (NetworkID id : visibleIds)
+			{
+				nowInView.insert(static_cast<flecs::entity_t>(id));
+				if (!client.inView.count(static_cast<flecs::entity_t>(id)))
+					recheck.push_back(static_cast<flecs::entity_t>(id));
+			}
+		}
+		for (flecs::entity_t entity : client.inView)
+			if (!nowInView.count(entity))
+				recheck.push_back(entity);
+		client.inView = std::move(nowInView);
 	}
 	auto visible = [&](flecs::entity_t entity, const EntityRecord &record)
 	{
@@ -608,7 +673,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		if (clientAlive && ecs_has_id(w, entity, visibleTo))
 			return true;
 		if (record.spatial && server.grid)
-			return inView.count(entity) != 0;
+			return client.inView.count(entity) != 0;
 		return server.config.visibility == VisibilityPolicy::All;
 	};
 	auto effectiveMask = [&](const EntityRecord &record)
@@ -617,33 +682,37 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	// --- Update: despawns, spawns, insertions, removals and authority (reliable, ordered) ---
 	BitStream despawns;
 	uint64_t despawnCount = 0;
-	for (flecs::entity_t entity : server.despawned)
-		if (client.known.erase(entity))
-		{
-			WriteVarUInt(despawns, entity);
-			++despawnCount;
-		}
-	for (auto it = client.known.begin(); it != client.known.end();)
+	auto forget = [&](flecs::entity_t entity)
 	{
-		auto record = server.entities.find(it->first);
-		if (record == server.entities.end() || !visible(it->first, record->second))
-		{
-			WriteVarUInt(despawns, it->first);
-			++despawnCount;
-			it = client.known.erase(it);
-		}
-		else
-			++it;
+		client.pendingSpawns.erase(entity);
+		client.unacked.erase(entity);
+		if (!client.known.erase(entity))
+			return;
+		WriteVarUInt(despawns, entity);
+		++despawnCount;
+	};
+	for (flecs::entity_t entity : server.despawned)
+	{
+		client.inView.erase(entity);
+		forget(entity);
+	}
+	const std::vector<flecs::entity_t> &changedVisibility = client.fullScan ? *pass.all : pass.visibility;
+	recheck.insert(recheck.end(), changedVisibility.begin(), changedVisibility.end());
+	client.fullScan = false;
+	for (flecs::entity_t entity : recheck)
+	{
+		auto record = server.entities.find(entity);
+		if (record == server.entities.end())
+			continue; // despawned above
+		if (!visible(entity, record->second))
+			forget(entity);
+		else if (!client.known.count(entity))
+			client.pendingSpawns.insert(entity);
 	}
 
 	// Spawns wait for the spawn budget: owned entities first, then the nearest.
-	std::vector<flecs::entity_t> spawns;
-	for (flecs::entity_t entity : pass.order)
-	{
-		const EntityRecord &record = server.entities[entity];
-		if (!client.known.count(entity) && visible(entity, record))
-			spawns.push_back(entity);
-	}
+	std::vector<flecs::entity_t> spawns(client.pendingSpawns.begin(), client.pendingSpawns.end());
+	std::sort(spawns.begin(), spawns.end());
 	if (spawnBudget && spawns.size() > spawnBudget)
 	{
 		auto rank = [&](flecs::entity_t entity)
@@ -668,6 +737,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	std::vector<flecs::entity_t> authorityCheck;
 	for (flecs::entity_t entity : spawns)
 	{
+		client.pendingSpawns.erase(entity);
 		const EntityRecord &record = server.entities[entity];
 		const uint64_t mask = effectiveMask(record);
 		changes.Write(true); // spawn
@@ -682,11 +752,12 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		++changeCount;
 		++client.stats.spawns;
 	}
-	for (flecs::entity_t entity : pass.order)
+	for (flecs::entity_t entity : pass.structure)
 	{
 		auto known = client.known.find(entity);
 		if (known == client.known.end() || insertedNow.count(entity))
 			continue;
+		client.unacked.insert(entity); // what the client may be sent can change with its mask or owner
 		const EntityRecord &record = server.entities[entity];
 		const uint64_t mask = effectiveMask(record);
 		const uint64_t inserted = mask & ~known->second.mask;
@@ -783,24 +854,39 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	};
 	std::vector<Candidate> candidates;
 	const uint64_t neverMutated = server.tagMask | server.onceMask;
-	for (auto &[entity, known] : client.known)
+	for (flecs::entity_t entity : pass.values)
+		if (client.known.count(entity))
+			client.unacked.insert(entity);
+	std::vector<flecs::entity_t> unacked(client.unacked.begin(), client.unacked.end());
+	std::sort(unacked.begin(), unacked.end());
+	for (flecs::entity_t entity : unacked)
 	{
-		const EntityRecord &record = server.entities[entity];
-		if (!TickNewer(record.lastChange, known.ackedTick))
+		auto known = client.known.find(entity);
+		auto record = server.entities.find(entity);
+		if (known == client.known.end() || record == server.entities.end() || !TickNewer(record->second.lastChange, known->second.ackedTick))
+		{
+			client.unacked.erase(entity); // acknowledged: back when it changes again
 			continue;
-		uint64_t eligible = known.mask & ~neverMutated;
-		if (record.owner == client.entity)
+		}
+		uint64_t eligible = known->second.mask & ~neverMutated;
+		if (record->second.owner == client.entity)
 			eligible &= ~server.ownerWriterMask; // the owner wrote them: no echo
 		auto inserted = insertedNow.find(entity);
 		if (inserted != insertedNow.end())
 			eligible &= ~inserted->second;
 		uint64_t changed = 0;
 		for (uint32_t i = 0; i < state.rules.size(); ++i)
-			if ((eligible & (uint64_t(1) << i)) && TickNewer(record.changeTick[i], known.ackedTick))
+			if ((eligible & (uint64_t(1) << i)) && TickNewer(record->second.changeTick[i], known->second.ackedTick))
 				changed |= uint64_t(1) << i;
 		if (!changed)
+		{
+			// Nothing this client may be sent; a new value, mask or owner brings it back. Values
+			// inserted this pass become mutations from the next.
+			if (inserted == insertedNow.end())
+				client.unacked.erase(entity);
 			continue;
-		if (bands && record.spatial)
+		}
+		if (bands && record->second.spatial)
 		{
 			const unsigned interval = server.grid->GetUpdateInterval(client.guid, entity);
 			if (interval > 1 && (tick + static_cast<uint32_t>(entity)) % interval != 0)
@@ -809,8 +895,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		float priority = 1.0f;
 		if (const auto *p = flecs::entity(w, entity).try_get<ReplicationPriority>())
 			priority = p->value;
-		known.accumulated += priority;
-		candidates.push_back({entity, changed, known.accumulated});
+		known->second.accumulated += priority;
+		candidates.push_back({entity, changed, known->second.accumulated});
 	}
 	if (byteBudget)
 		std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b)
@@ -928,7 +1014,9 @@ void ServerStart(flecs::world &world, const std::shared_ptr<State> &state)
 		record.lastChange = 1;
 		server.entities[entity] = std::move(record);
 		server.interestDirty.insert(entity);
-		server.ownerDirty.insert(entity); });
+		server.ownerDirty.insert(entity);
+		server.structureDirty.insert(entity);
+		server.visibilityDirty.insert(entity); });
 }
 
 void ServerStop(flecs::world &world, State &state)
@@ -1046,20 +1134,35 @@ void ServerSend(flecs::world &world, State &state)
 		flecs::entity(w, entity).remove<CorrectOwner>();
 	const std::unordered_set<flecs::entity_t> authorityChanged = SyncOwners(world, server);
 
-	// One pass over the replicated entities: current component masks, a stable order.
-	std::vector<flecs::entity_t> order;
-	order.reserve(server.entities.size());
-	ForEachWith(w, world.id<Replicated>(), [&](flecs::entity_t entity)
-	            {
+	// Component masks of the entities whose replicated components changed.
+	for (flecs::entity_t entity : server.structureDirty)
+	{
 		auto record = server.entities.find(entity);
-		if (record == server.entities.end())
-			return;
+		if (record == server.entities.end() || !ecs_is_alive(w, entity))
+			continue;
 		uint64_t mask = 0;
 		for (uint32_t i = 0; i < state.rules.size(); ++i)
 			if (ecs_has_id(w, entity, state.rules[i].value.id))
 				mask |= uint64_t(1) << i;
 		record->second.mask = mask;
-		order.push_back(entity); });
+	}
+	const std::vector<flecs::entity_t> structure = Sorted(server.structureDirty, authorityChanged);
+	const std::vector<flecs::entity_t> visibility = Sorted(server.visibilityDirty, authorityChanged);
+	const std::vector<flecs::entity_t> values = Sorted(server.valueDirty, {});
+	server.structureDirty.clear();
+	server.visibilityDirty.clear();
+	server.valueDirty.clear();
+	std::vector<flecs::entity_t> all;
+	bool fullScan = false;
+	for (auto &entry : server.clients)
+		fullScan = fullScan || (entry.second.authorized && entry.second.fullScan);
+	if (fullScan)
+	{
+		all.reserve(server.entities.size());
+		for (auto &entry : server.entities)
+			all.push_back(entry.first);
+		std::sort(all.begin(), all.end());
+	}
 
 	if (server.grid && server.config.executor)
 	{
@@ -1070,7 +1173,7 @@ void ServerSend(flecs::world &world, State &state)
 		State::RefreshObservers(*server.grid, guids, *server.config.executor);
 	}
 
-	const PassContext pass{order, authorityChanged};
+	const PassContext pass{structure, visibility, values, fullScan ? &all : nullptr, authorityChanged};
 	for (auto &[guid, client] : server.clients)
 	{
 		if (client.authorized)

@@ -122,6 +122,21 @@ TEST_F(EcsInterest, WithoutAnObserverOnlyNonSpatialEntitiesArrive)
 	EXPECT_FALSE(Spawned(client, spatial));
 }
 
+TEST_F(EcsInterest, GainingOrLosingSpatialReevaluatesVisibility)
+{
+	// No observer: a non-spatial entity is visible, a spatial one is not.
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Tag{5});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, entity); }));
+	entity.set(ecs::Spatial{{100, 100}});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !Mirror(client, entity).is_valid(); }));
+	entity.remove<ecs::Spatial>();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, entity); }));
+}
+
 TEST_F(EcsInterest, DimensionsSeparateObservers)
 {
 	flecs::entity inside = At(100, 100);
