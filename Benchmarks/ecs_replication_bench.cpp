@@ -1047,6 +1047,7 @@ void Ecs_CityServer(benchmark::State &state)
 
 BENCHMARK(Ecs_CityServer)
     ->Args({1000, 0, 0})
+    ->Args({1000, 0, 3})
     ->Args({5000, 0, 0})
     ->Args({5000, 0, 1})
     ->Args({5000, 0, 2})
