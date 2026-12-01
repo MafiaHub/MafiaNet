@@ -59,7 +59,7 @@ public:
 		// The rectangles cells was built from for a radius observer (count 0 for explicit cells), so an update can tell
 		// that the cell set is unchanged without building it.
 		CellSpans spans;
-		std::set<NetworkID> visible;
+		std::unordered_set<NetworkID> visible; // membership only (the order is in ordered)
 		std::vector<NetworkID> ordered;
 		std::set<NetworkID> required;
 		// The cell holding a radius observer's position, filed in observersAt; -1 when not filed.
@@ -154,7 +154,7 @@ public:
 		std::vector<Ranked> ranked;
 		std::vector<void *> hits;
 		// The membership a rebuild is building, published into the observer only once it is complete.
-		std::set<NetworkID> stagedVisible;
+		std::unordered_set<NetworkID> stagedVisible;
 		std::vector<NetworkID> stagedOrdered;
 		std::unordered_map<NetworkID, unsigned> stagedIntervals;
 		// Objects of each limited category counted so far, by CategoryLimit::slot.

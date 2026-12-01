@@ -358,3 +358,85 @@ TEST_F(EcsParallel, MutationPassesOnTheExecutorConverge)
 					return false;
 		return true; }));
 }
+
+TEST_F(EcsParallel, ClientPassesOnTheExecutorFollowChurnAndViews)
+{
+	// Each client's whole pass (views, spawns, despawns, updates) runs on the executor; the
+	// records learn who knows them afterwards. Entities come and go and observers move, so every
+	// client sees spawns, despawns and re-spawns, and the values still converge.
+	ecs::ServerConfig config;
+	config.interest = {{0, 0}, {1000, 1000}, 50};
+	config.executor = &pool;
+	config.rankTiers = {{8, 1}, {0, 2}};
+	StartServer(config);
+	std::vector<flecs::entity> entities;
+	for (int i = 0; i < 60; ++i)
+		entities.push_back(At(100 + static_cast<float>(i % 10) * 20, 100 + static_cast<float>(i / 10) * 20, i));
+	for (int c = 0; c < 6; ++c)
+		AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return AllAuthorized(); }));
+	for (int frame = 1; frame <= 90; ++frame)
+	{
+		for (size_t c = 0; c < clients.size(); ++c)
+			Observe(c, 100 + static_cast<float>((frame * 3 + static_cast<int>(c) * 40) % 200), 150);
+		if (frame % 10 == 0)
+		{
+			// Replace a few entities: despawns everywhere, spawns where visible.
+			for (int k = 0; k < 3; ++k)
+			{
+				const size_t index = static_cast<size_t>((frame / 10 * 7 + k * 13) % static_cast<int>(entities.size()));
+				const auto position = entities[index].get<ecs::Spatial>().position;
+				entities[index].destruct();
+				entities[index] = At(position.x, position.y, 0);
+			}
+		}
+		for (size_t i = 0; i < entities.size(); ++i)
+			entities[i].set(Tag{frame * 100 + static_cast<int>(i)});
+		Frame();
+	}
+	for (size_t c = 0; c < clients.size(); ++c)
+		Observe(c, 200, 150);
+	ASSERT_TRUE(RunUntil([&]
+	                     {
+		for (auto &client : clients)
+			for (size_t i = 0; i < entities.size(); ++i)
+			{
+				const auto position = entities[i].get<ecs::Spatial>().position;
+				const float dx = position.x - 200, dy = position.y - 150;
+				const bool inView = dx * dx + dy * dy <= 120.0f * 120.0f;
+				if (inView != Spawned(*client.world, entities[i]))
+					return false;
+				if (inView && Mirror(*client.world, entities[i]).get<Tag>().value != 9000 + static_cast<int>(i))
+					return false;
+			}
+		return true; }));
+}
+
+TEST_F(EcsParallel, ManyChangedValuesAreRecordedOnTheExecutor)
+{
+	// More changed entities than one chunk: their values are quantized on the executor's threads.
+	ecs::ServerConfig config;
+	config.executor = &pool;
+	StartServer(config);
+	std::vector<flecs::entity> entities;
+	for (int i = 0; i < 400; ++i)
+		entities.push_back(server.entity().add<ecs::Replicated>().set(Tag{i}));
+	AddClient();
+	AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return AllAuthorized(); }));
+	for (int frame = 1; frame <= 20; ++frame)
+	{
+		for (size_t i = 0; i < entities.size(); ++i)
+			entities[i].set(Tag{frame * 1000 + static_cast<int>(i)});
+		Frame();
+	}
+	ASSERT_TRUE(RunUntil([&]
+	                     {
+		for (auto &client : clients)
+			for (size_t i = 0; i < entities.size(); ++i)
+				if (!Spawned(*client.world, entities[i]) || Mirror(*client.world, entities[i]).get<Tag>().value != 20000 + static_cast<int>(i))
+					return false;
+		return true; }));
+}

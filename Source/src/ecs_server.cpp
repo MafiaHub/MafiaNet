@@ -10,6 +10,7 @@
 #include "mafianet/peer_interface.h"
 
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 
 namespace MafiaNet
@@ -203,6 +204,36 @@ void Accept(flecs::world &world, State &state, const Packet &packet)
 	}
 	server.clientByEntity[entity.id()] = guid;
 	server.clients.emplace(guid, std::move(record));
+}
+
+// The first tick at or after \a from when an entity with this network id is due at this interval
+// (due ticks are staggered by network id).
+uint32_t NextDue(uint32_t from, uint32_t netId, uint32_t interval)
+{
+	if (interval <= 1)
+		return from;
+	const uint32_t rest = (from + netId) % interval;
+	return rest == 0 ? from : from + (interval - rest);
+}
+
+// Queues a known entity in the client's send wheel for \a due, unless it is already queued for
+// an earlier tick.
+void Queue(ClientRecord &client, flecs::entity_t entity, KnownEntity &known, uint32_t due)
+{
+	if (known.queued && !TickNewer(known.dueTick, due))
+		return;
+	known.queued = true;
+	known.dueTick = due;
+	client.wheel[due % ClientRecord::WheelSlots].push_back(entity);
+}
+
+// The record of a tracked entity, read without inserting (client passes run in parallel). Every
+// entity a client pass looks up is tracked; an empty record stands in otherwise.
+const EntityRecord &RecordOf(const ServerSide &server, flecs::entity_t entity)
+{
+	static const EntityRecord none;
+	auto found = server.entities.find(entity);
+	return found != server.entities.end() ? found->second : none;
 }
 
 void Unknow(EntityRecord &record, ClientRecord &client)
@@ -909,18 +940,12 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		if (viewChanged)
 		{
 			client.viewFingerprint = fingerprint;
-			std::unordered_set<flecs::entity_t> nowInView;
-			nowInView.reserve(visibleIds->size());
-			for (NetworkID id : *visibleIds)
-			{
-				nowInView.insert(static_cast<flecs::entity_t>(id));
-				if (!client.inView.count(static_cast<flecs::entity_t>(id)))
-					recheck.push_back(static_cast<flecs::entity_t>(id));
-			}
-			for (flecs::entity_t entity : client.inView)
-				if (!nowInView.count(entity))
-					recheck.push_back(entity);
-			client.inView = std::move(nowInView);
+			// Sorted, then merged with the last view: what is in only one of them is rechecked.
+			thread_local std::vector<flecs::entity_t> nowInView;
+			nowInView.assign(visibleIds->begin(), visibleIds->end());
+			std::sort(nowInView.begin(), nowInView.end());
+			std::set_symmetric_difference(nowInView.begin(), nowInView.end(), client.inView.begin(), client.inView.end(), std::back_inserter(recheck));
+			client.inView.swap(nowInView);
 		}
 		// Proximity tiers: the view is ordered nearest first; each known entity takes its tier's
 		// interval, again whenever the view changes or entities were spawned since (an entity
@@ -937,8 +962,13 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 					for (; rank < last; ++rank)
 					{
 						auto known = client.known.find(static_cast<flecs::entity_t>((*visibleIds)[rank]));
-						if (known != client.known.end())
+						if (known != client.known.end() && known->second.tierInterval != interval)
+						{
 							known->second.tierInterval = interval;
+							// Moved to a faster tier: due sooner.
+							if (known->second.queued)
+								Queue(client, known->first, known->second, NextDue(tick, known->second.netId, interval));
+						}
 					}
 					if (rank >= visibleIds->size())
 						break;
@@ -955,7 +985,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		if (clientAlive && ecs_has_id(w, entity, visibleTo))
 			return true;
 		if (record.spatial && server.grid)
-			return client.inView.count(entity) != 0;
+			return std::binary_search(client.inView.begin(), client.inView.end(), entity);
 		return server.config.visibility == VisibilityPolicy::All;
 	};
 	auto effectiveMask = [&](const EntityRecord &record)
@@ -966,17 +996,15 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	auto forget = [&](flecs::entity_t entity, uint32_t netId)
 	{
 		client.pendingSpawns.erase(entity);
-		client.unacked.erase(entity);
 		if (!client.known.erase(entity))
 			return;
-		auto record = server.entities.find(entity);
-		if (record != server.entities.end())
-			Unknow(record->second, client);
+		client.knownRemoved.push_back(entity);
 		despawnIds.push_back(netId);
 	};
 	for (const auto &[entity, netId] : server.despawned)
 	{
-		client.inView.erase(entity);
+		if (auto at = std::lower_bound(client.inView.begin(), client.inView.end(), entity); at != client.inView.end() && *at == entity)
+			client.inView.erase(at);
 		forget(entity, netId);
 	}
 	const std::vector<flecs::entity_t> &changedVisibility = client.fullScan ? *pass.all : pass.visibility;
@@ -1002,7 +1030,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		else if (known->second.paused)
 		{
 			known->second.paused = false;
-			client.unacked.insert(entity); // catch up from what the client holds
+			Queue(client, entity, known->second, tick); // catch up from what the client holds
 		}
 	}
 
@@ -1013,7 +1041,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	{
 		auto rank = [&](flecs::entity_t entity)
 		{
-			const EntityRecord &record = server.entities[entity];
+			const EntityRecord &record = RecordOf(server, entity);
 			if (record.owner == client.entity)
 				return -1.0f;
 			if (observer && record.spatial)
@@ -1042,8 +1070,10 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	for (flecs::entity_t entity : spawns)
 	{
 		client.pendingSpawns.erase(entity);
+		if (!server.entities.count(entity))
+			continue;
 		client.tiersStale = true;
-		const EntityRecord &record = server.entities[entity];
+		const EntityRecord &record = RecordOf(server, entity);
 		const uint64_t mask = effectiveMask(record);
 		changes.push_back({record.netId, true, entity, 0, mask});
 		KnownEntity fresh;
@@ -1052,7 +1082,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		fresh.baseFloor = tick;
 		fresh.netId = record.netId;
 		client.known.emplace(entity, fresh);
-		server.entities[entity].knownBy.push_back(&client);
+		client.knownAdded.push_back(entity);
 		authorityCheck.push_back(entity);
 		++client.stats.spawns;
 	}
@@ -1061,8 +1091,9 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		auto known = client.known.find(entity);
 		if (known == client.known.end() || insertedNow.count(entity))
 			continue;
-		client.unacked.insert(entity); // what the client may be sent can change with its mask or owner
-		const EntityRecord &record = server.entities[entity];
+		if (!known->second.paused) // what the client may be sent can change with its mask or owner
+			Queue(client, entity, known->second, NextDue(tick, known->second.netId, known->second.tierInterval));
+		const EntityRecord &record = RecordOf(server, entity);
 		const uint64_t mask = effectiveMask(record);
 		const uint64_t inserted = mask & ~known->second.mask;
 		const uint64_t removed = known->second.mask & ~mask;
@@ -1096,7 +1127,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		auto known = client.known.find(entity);
 		if (known == client.known.end())
 			continue;
-		const EntityRecord &record = server.entities[entity];
+		const EntityRecord &record = RecordOf(server, entity);
 		const bool owned = record.owner == client.entity;
 		const bool correction = owned && record.correction;
 		if (owned == known->second.owned && (!owned || known->second.epochSent == record.epoch) && !correction)
@@ -1131,13 +1162,13 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			update.Write(change.spawn);
 			if (!change.spawn)
 				WriteRuleSet(update, change.removed, ruleCount);
-			WriteInserted(update, state, server.entities[change.entity], change.inserted);
+			WriteInserted(update, state, RecordOf(server, change.entity), change.inserted);
 		}
 		WriteVarBits(update, authorities.size());
 		GapWriter authorityGaps;
 		for (const AuthorityEntry &entry : authorities)
 		{
-			const EntityRecord &record = server.entities[entry.entity];
+			const EntityRecord &record = RecordOf(server, entry.entity);
 			authorityGaps.Write(update, entry.netId);
 			WriteVarBits(update, record.epoch);
 			update.Write(entry.owned);
@@ -1187,8 +1218,13 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	const uint32_t byteBudget = budget && budget->mutationBytesPerPass ? budget->mutationBytesPerPass : server.config.mutationBytesPerPass;
 	const auto &insertedNow = client.insertedNow;
 	bool &sentSomething = client.sentThisPass;
+	// Changed values: each entity queued at its next due tick for its tier (once).
 	for (flecs::entity_t entity : client.offered)
-		client.unacked.insert(entity);
+	{
+		auto known = client.known.find(entity);
+		if (known != client.known.end() && !known->second.paused)
+			Queue(client, entity, known->second, NextDue(tick, known->second.netId, known->second.tierInterval));
+	}
 	client.offered.clear();
 
 	// --- Mutations: values changed since the client's last acknowledged tick (unreliable) ---
@@ -1206,30 +1242,29 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		float rank;
 	};
 	std::vector<Candidate> candidates;
-	candidates.reserve(client.unacked.size());
+	// Only the entities due this tick: the wheel's slot for it (entries for another tick are stale
+	// or a lap later).
+	std::vector<flecs::entity_t> due;
+	due.swap(client.wheel[tick % ClientRecord::WheelSlots]);
+	candidates.reserve(due.size());
 	const uint64_t neverMutated = server.tagMask | server.onceMask;
-	for (auto it = client.unacked.begin(); it != client.unacked.end();)
+	for (flecs::entity_t entity : due)
 	{
-		const flecs::entity_t entity = *it;
 		auto known = client.known.find(entity);
-		// Not due this tick for its proximity tier: nothing else is looked at (it stays unacked and
-		// goes, with its latest value, on a due tick).
-		if (known != client.known.end() && known->second.tierInterval > 1 && (tick + known->second.netId) % known->second.tierInterval != 0)
+		if (known == client.known.end() || !known->second.queued)
+			continue; // forgotten, or already handled through another entry
+		if (known->second.dueTick != tick)
 		{
-			++it;
+			if (known->second.dueTick % ClientRecord::WheelSlots == tick % ClientRecord::WheelSlots)
+				client.wheel[tick % ClientRecord::WheelSlots].push_back(entity); // a lap later
 			continue;
 		}
+		known->second.queued = false;
 		auto record = server.entities.find(entity);
-		if (known == client.known.end() || record == server.entities.end() || !TickNewer(record->second.lastChange, known->second.ackedTick))
-		{
-			it = client.unacked.erase(it); // acknowledged: back when it changes again
-			continue;
-		}
+		if (record == server.entities.end() || !TickNewer(record->second.lastChange, known->second.ackedTick))
+			continue; // acknowledged: queued again when it changes
 		if (known->second.paused)
-		{
-			++it;
-			continue; // out of view: resumes when it comes back
-		}
+			continue; // out of view: queued again when it comes back
 		uint64_t eligible = known->second.mask & ~neverMutated;
 		if (record->second.owner == client.entity)
 			eligible &= ~server.ownerWriterMask; // the owner wrote them: no echo
@@ -1242,17 +1277,14 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 				changed |= uint64_t(1) << i;
 		if (!changed)
 		{
-			// Nothing this client may be sent; a new value, mask or owner brings it back. Values
+			// Nothing this client may be sent; a new value, mask or owner queues it again. Values
 			// inserted this pass become mutations from the next.
-			if (inserted == insertedNow.end())
-				it = client.unacked.erase(it);
-			else
-				++it;
+			if (inserted != insertedNow.end())
+				Queue(client, entity, known->second, tick + 1);
 			continue;
 		}
-		++it;
-		// Send rate: the slowest of the grid's distance band, the server's rate band and the
-		// entity's own interval; due ticks are staggered by network id.
+		// Send rate: the slowest of the grid's distance band, the server's rate band, the entity's
+		// own interval and its proximity tier; due ticks are staggered by network id.
 		uint32_t interval = 1;
 		if (gridBands && record->second.spatial)
 			interval = std::max<uint32_t>(interval, server.grid->GetUpdateInterval(client.guid, entity));
@@ -1269,7 +1301,12 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 				interval = std::max<uint32_t>(interval, own->ticks);
 		interval = std::max<uint32_t>(interval, known->second.tierInterval);
 		if (interval > 1 && (tick + record->second.netId) % interval != 0)
+		{
+			Queue(client, entity, known->second, NextDue(tick, record->second.netId, interval));
 			continue;
+		}
+		// Sent (or deferred) now; until acknowledged it goes again at its next due tick.
+		Queue(client, entity, known->second, NextDue(tick + 1, record->second.netId, interval));
 		float priority = 1.0f;
 		if (anyPriority)
 			if (const auto *p = static_cast<const ReplicationPriority *>(ecs_get_id(w, entity, priorityId)))
@@ -1581,7 +1618,9 @@ void ServerSend(flecs::world &world, State &state)
 	{
 		const WriteContext context{w, server.tick};
 		const uint32_t window = server.config.deltaHistoryTicks;
-		auto recordValues = [&](flecs::entity_t entity)
+		// pure: the rules whose values may be quantized on several threads at once (numbers
+		// only), else the others. The second call, serial, ends the entity's pass.
+		auto recordValues = [&state, &server, w, &context, window](flecs::entity_t entity, bool pure)
 		{
 			auto found = server.entities.find(entity);
 			if (found == server.entities.end() || !ecs_is_alive(w, entity))
@@ -1589,6 +1628,8 @@ void ServerSend(flecs::world &world, State &state)
 			EntityRecord &record = found->second;
 			for (uint32_t i = 0; i < state.rules.size(); ++i)
 			{
+				if (state.rules[i].value.pure != pure)
+					continue;
 				const uint64_t bit = uint64_t(1) << i;
 				auto &history = record.history[i];
 				if (!(record.mask & bit) || state.rules[i].value.empty)
@@ -1621,13 +1662,35 @@ void ServerSend(flecs::world &world, State &state)
 				QuantizeValue(state.rules[i].value, value, entry.second, context);
 				history.push_back(std::move(entry));
 			}
-			record.addedSincePass = 0;
+			if (!pure)
+				record.addedSincePass = 0;
 		};
-		for (flecs::entity_t entity : server.structureDirty)
-			recordValues(entity);
+		std::vector<flecs::entity_t> dirty(server.structureDirty.begin(), server.structureDirty.end());
 		for (flecs::entity_t entity : server.valueDirty)
 			if (!server.structureDirty.count(entity))
-				recordValues(entity);
+				dirty.push_back(entity);
+		// Numbers on the executor's threads (each entity's own record; chunks of entities), then
+		// the rest in order.
+		constexpr unsigned Chunk = 128;
+		if (server.config.executor && dirty.size() > Chunk)
+		{
+			struct Job
+			{
+				decltype(recordValues) *record;
+				const std::vector<flecs::entity_t> *dirty;
+			} job{&recordValues, &dirty};
+			server.config.executor->ParallelFor(static_cast<unsigned int>((dirty.size() + Chunk - 1) / Chunk), [](void *context, unsigned int index)
+			                                    {
+				auto &j = *static_cast<Job *>(context);
+				const std::size_t end = std::min<std::size_t>(j.dirty->size(), (index + 1) * std::size_t(Chunk));
+				for (std::size_t i = index * std::size_t(Chunk); i < end; ++i)
+					(*j.record)((*j.dirty)[i], true); }, &job);
+		}
+		else
+			for (flecs::entity_t entity : dirty)
+				recordValues(entity, true);
+		for (flecs::entity_t entity : dirty)
+			recordValues(entity, false);
 	}
 	const std::vector<flecs::entity_t> structure = Sorted(server.structureDirty, authorityChanged);
 	const std::vector<flecs::entity_t> visibility = Sorted(server.visibilityDirty, authorityChanged);
@@ -1676,25 +1739,48 @@ void ServerSend(flecs::world &world, State &state)
 	std::vector<ClientRecord *> serving;
 	for (auto &[guid, client] : server.clients)
 		if (client.authorized)
-		{
-			ServeClient(world, state, client, pass);
 			serving.push_back(&client);
-		}
-	// Mutations: on the executor's threads when there is one (and more than one client).
+	// Each client's pass (its update, then its mutations) on the executor's threads when there is
+	// one (and more than one client): a pass reads the shared records and the world and writes only
+	// its client's state (the Replication Graph and the sharded replicon fork plan per connection
+	// the same way).
 	struct Job
 	{
 		flecs::world *world;
 		State *state;
+		const PassContext *pass;
 		std::vector<ClientRecord *> *clients;
-	} job{&world, &state, &serving};
+	} job{&world, &state, &pass, &serving};
+	auto serve = [](void *context, unsigned int index)
+	{
+		auto &j = *static_cast<Job *>(context);
+		ClientRecord &client = *(*j.clients)[index];
+		ServeClient(*j.world, *j.state, client, *j.pass);
+		ServeMutations(*j.world, *j.state, client);
+	};
 	if (server.config.executor && serving.size() > 1)
-		server.config.executor->ParallelFor(static_cast<unsigned int>(serving.size()), [](void *context, unsigned int index)
-		                                    {
-			auto &j = *static_cast<Job *>(context);
-			ServeMutations(*j.world, *j.state, *(*j.clients)[index]); }, &job);
+		server.config.executor->ParallelFor(static_cast<unsigned int>(serving.size()), serve, &job);
 	else
-		for (ClientRecord *client : serving)
-			ServeMutations(world, state, *client);
+		for (unsigned int i = 0; i < serving.size(); ++i)
+			serve(&job, i);
+	// Then the records learn which clients know them (offers of the next passes).
+	for (ClientRecord *client : serving)
+	{
+		for (flecs::entity_t entity : client->knownRemoved)
+		{
+			auto record = server.entities.find(entity);
+			if (record != server.entities.end())
+				Unknow(record->second, *client);
+		}
+		for (flecs::entity_t entity : client->knownAdded)
+		{
+			auto record = server.entities.find(entity);
+			if (record != server.entities.end())
+				record->second.knownBy.push_back(client);
+		}
+		client->knownRemoved.clear();
+		client->knownAdded.clear();
+	}
 	for (auto &[guid, client] : server.clients)
 		if (ecs_is_alive(w, client.entity))
 			flecs::entity(w, client.entity).set(client.stats);

@@ -285,3 +285,25 @@ TEST_F(EcsTiers, ProximityRanksSetTheRates)
 	Frames(10);
 	EXPECT_EQ(120u, Mirror(client, fourth).get<Sample>().value);
 }
+
+TEST_F(EcsTiers, IntervalsLongerThanTheWheelStillSend)
+{
+	// The send wheel has 64 slots: an entity due in 100 ticks waits a lap in its slot.
+	flecs::entity slow = server.entity().add<ecs::Replicated>().set(Sample{}).set(ecs::SendInterval{100});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client) && Spawned(client, slow); }));
+	auto counts = std::make_shared<int>(0);
+	auto observer = client.observer<Sample>().event(flecs::OnSet).each([counts](flecs::entity, Sample &)
+	                                                                   { ++*counts; });
+	for (uint32_t frame = 1; frame <= 300; ++frame)
+	{
+		slow.set(Sample{frame});
+		Frame();
+	}
+	observer.destruct();
+	EXPECT_GE(*counts, 2);
+	EXPECT_LE(*counts, 4);
+	Frames(110);
+	EXPECT_EQ(300u, Mirror(client, slow).get<Sample>().value);
+}

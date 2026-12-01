@@ -679,6 +679,8 @@ bool BuildLanes(flecs::world_t *world, ValueType &type, std::string &error)
 			return false;
 	}
 	type.layout = hash;
+	type.pure = std::none_of(type.lanes.begin(), type.lanes.end(), [](const Lane &lane)
+	                         { return lane.kind == LaneKind::Entity || lane.kind == LaneKind::Blob; });
 	// The defaults: what a spawn is encoded against.
 	Scratch defaults(type);
 	const WriteContext context{world, 0};

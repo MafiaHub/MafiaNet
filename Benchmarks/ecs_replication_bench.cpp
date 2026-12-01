@@ -556,6 +556,91 @@ void Ecs_ClientApply(benchmark::State &state)
 }
 BENCHMARK(Ecs_ClientApply)->ArgName("changed_of_50000")->Arg(500)->Arg(50000)->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
 
+namespace
+{
+// A small persistent pool for ServerConfig::executor (the interest grid's observer rebuilds).
+class Pool final : public ParallelExecutor
+{
+public:
+	explicit Pool(unsigned threads)
+	{
+		for (unsigned i = 0; i < threads; ++i)
+			workers.emplace_back([this]
+			                     { Work(); });
+	}
+	~Pool() override
+	{
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			stop = true;
+		}
+		wake.notify_all();
+		for (auto &t : workers)
+			t.join();
+	}
+	void ParallelFor(unsigned int count, void (*fn)(void *, unsigned int), void *ctx) override
+	{
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			job = fn;
+			context = ctx;
+			next = 0;
+			total = count;
+			done.store(0);
+			++generation;
+		}
+		wake.notify_all();
+		Run();
+		std::unique_lock<std::mutex> lock(mutex);
+		finished.wait(lock, [this]
+		              { return done.load() == total; });
+	}
+
+private:
+	void Run()
+	{
+		for (;;)
+		{
+			const unsigned i = next.fetch_add(1);
+			if (i >= total)
+				return;
+			job(context, i);
+			if (done.fetch_add(1) + 1 == total)
+			{
+				std::lock_guard<std::mutex> lock(mutex);
+				finished.notify_all();
+			}
+		}
+	}
+	void Work()
+	{
+		uint64_t seen = 0;
+		for (;;)
+		{
+			{
+				std::unique_lock<std::mutex> lock(mutex);
+				wake.wait(lock, [&]
+				          { return stop || generation != seen; });
+				if (stop)
+					return;
+				seen = generation;
+			}
+			Run();
+		}
+	}
+	std::vector<std::thread> workers;
+	std::mutex mutex;
+	std::condition_variable wake, finished;
+	void (*job)(void *, unsigned int) = nullptr;
+	void *context = nullptr;
+	std::atomic<unsigned> next{0};
+	unsigned total = 0;
+	std::atomic<unsigned> done{0};
+	uint64_t generation = 0;
+	bool stop = false;
+};
+
+
 // A game server as it is today: 300 players who all see each other, each with an avatar; 100
 // vehicles, 500 static map objects and 200 NPCs, all visible to everyone (no interest grid). Every
 // tick every avatar moves (transform and velocity), a third of the vehicles drive and every NPC
@@ -575,6 +660,13 @@ void MeasureGameServer(benchmark::State &state)
 		config.rateBands = {{50, 1}, {150, 2}, {400, 3}, {800, 6}};
 	// encoding 5: and entropy-coded messages.
 	config.compressMessages = state.range(1) == 5;
+	// threads: every client's pass and the value recording on a pool (ServerConfig::executor).
+	std::unique_ptr<Pool> pool;
+	if (state.range(3) > 1)
+	{
+		pool = std::make_unique<Pool>(static_cast<unsigned>(state.range(3)));
+		config.executor = pool.get();
+	}
 	Rig rig(config);
 	auto transform = [](float x, float y, float yaw)
 	{
@@ -735,103 +827,20 @@ void Ecs_GameServer(benchmark::State &state)
 	}
 }
 BENCHMARK(Ecs_GameServer)
-    ->Args({300, 0, 0})
-    ->Args({300, 1, 0})
-    ->Args({300, 2, 0})
-    ->Args({300, 0, 32})
-    ->Args({300, 2, 32})
-    ->Args({300, 3, 32})
-    ->Args({300, 4, 32})
-    ->Args({300, 5, 32})
-    ->ArgNames({"players", "encoding", "delta"})
+    ->Args({300, 0, 0, 1})
+    ->Args({300, 1, 0, 1})
+    ->Args({300, 2, 0, 1})
+    ->Args({300, 0, 32, 1})
+    ->Args({300, 2, 32, 1})
+    ->Args({300, 3, 32, 1})
+    ->Args({300, 4, 32, 1})
+    ->Args({300, 5, 32, 1})
+    ->Args({300, 3, 32, 8})
+    ->Args({300, 5, 32, 8})
+    ->ArgNames({"players", "encoding", "delta", "threads"})
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)
     ->Iterations(200);
-}
-
-namespace
-{
-// A small persistent pool for ServerConfig::executor (the interest grid's observer rebuilds).
-class Pool final : public ParallelExecutor
-{
-public:
-	explicit Pool(unsigned threads)
-	{
-		for (unsigned i = 0; i < threads; ++i)
-			workers.emplace_back([this]
-			                     { Work(); });
-	}
-	~Pool() override
-	{
-		{
-			std::lock_guard<std::mutex> lock(mutex);
-			stop = true;
-		}
-		wake.notify_all();
-		for (auto &t : workers)
-			t.join();
-	}
-	void ParallelFor(unsigned int count, void (*fn)(void *, unsigned int), void *ctx) override
-	{
-		{
-			std::lock_guard<std::mutex> lock(mutex);
-			job = fn;
-			context = ctx;
-			next = 0;
-			total = count;
-			done.store(0);
-			++generation;
-		}
-		wake.notify_all();
-		Run();
-		std::unique_lock<std::mutex> lock(mutex);
-		finished.wait(lock, [this]
-		              { return done.load() == total; });
-	}
-
-private:
-	void Run()
-	{
-		for (;;)
-		{
-			const unsigned i = next.fetch_add(1);
-			if (i >= total)
-				return;
-			job(context, i);
-			if (done.fetch_add(1) + 1 == total)
-			{
-				std::lock_guard<std::mutex> lock(mutex);
-				finished.notify_all();
-			}
-		}
-	}
-	void Work()
-	{
-		uint64_t seen = 0;
-		for (;;)
-		{
-			{
-				std::unique_lock<std::mutex> lock(mutex);
-				wake.wait(lock, [&]
-				          { return stop || generation != seen; });
-				if (stop)
-					return;
-				seen = generation;
-			}
-			Run();
-		}
-	}
-	std::vector<std::thread> workers;
-	std::mutex mutex;
-	std::condition_variable wake, finished;
-	void (*job)(void *, unsigned int) = nullptr;
-	void *context = nullptr;
-	std::atomic<unsigned> next{0};
-	unsigned total = 0;
-	std::atomic<unsigned> done{0};
-	uint64_t generation = 0;
-	bool stop = false;
-};
 
 // A city server: \a players clients on an 8 x 8 km map with the interest grid (300 m view),
 // 500 vehicles (a third driving), 1,000 static meshes, and short-lived particle effects (10
@@ -1008,6 +1017,8 @@ void Ecs_CityServer(benchmark::State &state)
 	state.counters["server_mbit_s_30hz"] = static_cast<double>(rig.wireBytes) / ticks * 8 * 30 / 1e6;
 	state.counters["client_apply_us"] = clientTotal / ticks / players * 1e6;
 }
+}
+
 BENCHMARK(Ecs_CityServer)
     ->Args({1000, 0, 0})
     ->Args({5000, 0, 0})

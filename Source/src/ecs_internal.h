@@ -335,6 +335,9 @@ struct ValueType
 	std::string codecId;
 	uint16_t codecVersion = 0;
 	uint64_t layout = 0; // hash of the lanes and the reflected layout
+	// Numbers only (no entity reference, no blob): quantizing it touches nothing shared, so
+	// different entities' values may be quantized at once.
+	bool pure = false;
 	flecs::world_t *world = nullptr;
 	std::vector<Lane> lanes;
 	Lanes defaults; // a default-constructed value's lanes: the baseline of spawns
@@ -496,7 +499,10 @@ struct KnownEntity
 	bool paused = false;      // out of view but kept by the client (RetainOnClients)
 	uint8_t tierInterval = 1; // its proximity tier's send interval for this client (rankTiers)
 	uint32_t netId = 0;       // the entity's network id (staggers due ticks without a lookup)
-	float accumulated = 0;    // priority accumulated while a budget deferred it
+	// Queued in the client's send wheel for dueTick (values it has not acknowledged).
+	bool queued = false;
+	uint32_t dueTick = 0;
+	float accumulated = 0; // priority accumulated while a budget deferred it
 };
 
 struct PendingMutation
@@ -541,13 +547,20 @@ struct ClientRecord
 	uint64_t viewFingerprint = 0;
 	bool tiersStale = false; // entities were spawned since the tiers were last assigned
 	// Spatial entities the client's observer saw at the last pass (diffed against the grid).
-	std::unordered_set<flecs::entity_t> inView;
+	std::vector<flecs::entity_t> inView; // sorted
 	// Visible entities waiting for the spawn budget.
 	std::unordered_set<flecs::entity_t> pendingSpawns;
-	// Known entities that may have values the client has not acknowledged.
-	std::unordered_set<flecs::entity_t> unacked;
+	// Known entities that may have values the client has not acknowledged, by the tick they are
+	// next due (slot dueTick % WheelSlots; an entry whose KnownEntity has another dueTick is stale
+	// and skipped). A pass reads only its own slot: entities not due cost nothing (the Replication
+	// Graph's frequency buckets).
+	static constexpr uint32_t WheelSlots = 64;
+	std::array<std::vector<flecs::entity_t>, WheelSlots> wheel;
 	// Entities whose values changed this pass, queued for this client's pass.
 	std::vector<flecs::entity_t> offered;
+	// Entities this pass made known or unknown to the client: their records' knownBy lists are
+	// updated after the (parallel) client passes.
+	std::vector<flecs::entity_t> knownAdded, knownRemoved;
 	// By (entity, input index).
 	std::map<std::pair<flecs::entity_t, uint32_t>, InputBuffer> inputs;
 	// Smallest (newest input tick - tick being simulated) seen since the last InputLead report.
