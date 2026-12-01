@@ -11,7 +11,9 @@
 #include "SimulatedNetwork.h"
 #include <benchmark/benchmark.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -83,7 +85,10 @@ struct Rig
 
 	explicit Rig(const ecs::ServerConfig &config = {})
 	{
-		serverPeer = static_cast<TimedPeer *>(net.AddCustomPeer(std::make_unique<TimedPeer>(), 64, 64));
+		// Room for every client connected and pending at once: they all connect in the same frame,
+		// past the default 32 concurrent handshakes.
+		serverPeer = static_cast<TimedPeer *>(net.AddCustomPeer(std::make_unique<TimedPeer>(), 512, 256));
+		serverPeer->SetMaximumPendingSessions(256, 0);
 		net.SetReceiveEnabled(serverPeer, false);
 		server.import <ecs_bench::Protocol>();
 		server.set(ecs::Server{serverPeer, config});
@@ -130,6 +135,16 @@ struct Rig
 			if (done)
 				return true;
 		}
+		int authorized = 0;
+		int64_t fewest = INT64_MAX;
+		for (auto &client : clients)
+		{
+			const auto *status = client->try_get<ecs::ClientStatus>();
+			authorized += status && status->state == ecs::ClientStatus::State::Authorized;
+			fewest = std::min<int64_t>(fewest, client->count<ecs::Remote>());
+		}
+		std::fprintf(stderr, "settle: %d/%zu authorized, fewest mirrored %lld of %d, server clients %lld\n", authorized, clients.size(), static_cast<long long>(fewest), entities,
+		             static_cast<long long>(server.count<ecs::ConnectedClient>()));
 		return false;
 	}
 
@@ -204,14 +219,14 @@ void Ecs_ServerTick(benchmark::State &state)
 {
 	MeasureSteadyState<ecs_bench::Counter>(state, 100);
 }
-BENCHMARK(Ecs_ServerTick)->ArgsProduct({{1, 8}, {0, 1, 100}})->ArgNames({"clients", "changed_of_100"})->UseManualTime()->Unit(benchmark::kMicrosecond);
+BENCHMARK(Ecs_ServerTick)->ArgsProduct({{1, 8, 100, 200}, {0, 1, 100}})->ArgNames({"clients", "changed_of_100"})->UseManualTime()->Unit(benchmark::kMicrosecond);
 
 // Same shape as the removed ReplicaManager3_LargeWorld: 50000 entities with three floats.
 void Ecs_LargeWorld(benchmark::State &state)
 {
 	MeasureSteadyState<ecs_bench::Position>(state, 50000);
 }
-BENCHMARK(Ecs_LargeWorld)->ArgsProduct({{1, 20}, {0, 500, 50000}})->ArgNames({"clients", "changed_of_50000"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
+BENCHMARK(Ecs_LargeWorld)->ArgsProduct({{1, 20, 100, 200}, {0, 500, 50000}})->ArgNames({"clients", "changed_of_50000"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
 
 // Changed entities scattered over the world (7919 is coprime to 50000).
 void Ecs_ScatteredChanges(benchmark::State &state)
@@ -244,10 +259,10 @@ void Ecs_Join1000(benchmark::State &state)
 	}
 	state.counters["bytes_per_join"] = benchmark::Counter(static_cast<double>(bytes), benchmark::Counter::kAvgIterations);
 }
-BENCHMARK(Ecs_Join1000)->ArgName("clients")->Arg(1)->Arg(8)->UseManualTime()->Unit(benchmark::kMicrosecond)->Iterations(16);
+BENCHMARK(Ecs_Join1000)->ArgName("clients")->Arg(1)->Arg(8)->Arg(100)->Arg(200)->UseManualTime()->Unit(benchmark::kMicrosecond)->Iterations(8);
 
-// Interest management: 50000 entities on a 10 km square, 20 clients each seeing a 500 m radius
-// (about 400 entities). Every entity moves (Position and Spatial set) before each pass.
+// Interest management: 50000 entities on a 10 km square, N clients each seeing a 500 m radius
+// (about 400 entities), the observers spread evenly. Every entity moves (Position and Spatial set) before each pass.
 void Ecs_InterestWorld(benchmark::State &state)
 {
 	const int clientCount = static_cast<int>(state.range(0));
@@ -268,10 +283,15 @@ void Ecs_InterestWorld(benchmark::State &state)
 		state.SkipWithError("clients never connected");
 		return;
 	}
+	// Observers on a square lattice over the map (5 x 4 at 2 km for 20 clients).
+	int columns = 1;
+	while (columns * columns < clientCount)
+		++columns;
+	const float spacing = 10000.0f / static_cast<float>(columns);
 	int index = 0;
 	rig.server.each([&](flecs::entity client, const ecs::ConnectedClient &)
 	                {
-		const float x = 1000.0f + static_cast<float>(index % 5) * 2000, y = 1000.0f + static_cast<float>(index / 5) * 2000;
+		const float x = spacing / 2 + static_cast<float>(index % columns) * spacing, y = spacing / 2 + static_cast<float>(index / columns) * spacing;
 		client.set(ecs::InterestObserver{{x, y}, 500, 550});
 		++index; });
 	for (int frame = 0; frame < 200; ++frame)
@@ -304,7 +324,7 @@ void Ecs_InterestWorld(benchmark::State &state)
 	state.counters["visible_per_client"] = static_cast<double>(visible) / clientCount;
 	Report(state, *rig.serverPeer, total);
 }
-BENCHMARK(Ecs_InterestWorld)->ArgsProduct({{1, 20}, {500, 50000}})->ArgNames({"clients", "changed_of_50000"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
+BENCHMARK(Ecs_InterestWorld)->ArgsProduct({{1, 20, 100, 200}, {500, 50000}})->ArgNames({"clients", "changed_of_50000"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
 
 // The client side: one client applying \a changed mutations of a 50000-entity world per frame
 // (client.progress(): receive, decode, set, acknowledge).
