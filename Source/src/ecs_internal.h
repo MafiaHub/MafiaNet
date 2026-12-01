@@ -284,7 +284,9 @@ enum class LaneSource : uint8_t
 	EntityRef,
 	BlobReflect, // the subtree at `offset` of reflected type `type`
 	BlobCodec,   // the whole value through its Codec trait
-	TokenString  // a std::string member with ecs::Token
+	TokenString, // a std::string member with ecs::Token
+	BlobVector   // a reflected std::vector (ecs::ReflectVector) at `offset` of opaque type `type`:
+	             // its elements framed one by one, so changes travel per element
 };
 
 // ecs::Token strings by id. The server gives every distinct string an id (0: the empty string);

@@ -131,7 +131,11 @@ Quantization
    precision + 1))`` bits, clamped; without bounds as a signed integer. An integer member with a
    Flecs range takes the bits that range needs. A struct type of four floats with
    ``ecs::SmallestThree{bits}`` (a quaternion) travels as the index of its largest component and
-   the other three in ``bits`` each. Strings, collections and opaque types travel whole, except
+   the other three in ``bits`` each. A ``std::vector`` registered with ``ecs::ReflectVector``
+   travels element by element: a change sends, per element, whether it is the one the client
+   acknowledged at that index, and the elements that are not (or the whole list when that is
+   smaller), as Unreal's fast arrays do; an inventory of a hundred items costs a few elements per
+   change, not the list. Other strings, collections and opaque types travel whole, except
    the ``std::string`` members of a component with ``ecs::Token``: each string gets an id on the
    server and travels as that id, the string itself going to each client once, reliably, before
    the first value that uses it (Unreal Iris's NetTokens). Worth it for model and asset paths,

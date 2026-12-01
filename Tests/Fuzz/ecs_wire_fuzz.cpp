@@ -184,6 +184,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		body.set(moved);
 		if (frames % 16 == 0)
 			a.set(Name{"name " + std::to_string(frames / 16)}); // new token definitions
+		if (frames % 5 == 0)
+			a.set(Bag{{1, static_cast<int32_t>(frames), 3, static_cast<int32_t>(frames % 3)}, "bag"}); // vector element deltas
 		net.Step(10);
 		server.progress();
 		client.progress();

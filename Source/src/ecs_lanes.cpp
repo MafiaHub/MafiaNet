@@ -187,6 +187,20 @@ const Quantize *QuantizeOf(flecs::world_t *world, flecs::entity_t entity)
 	return entity && ecs_is_alive(world, entity) ? flecs::entity(world, entity).try_get<Quantize>() : nullptr;
 }
 
+// The element type of an opaque collection that can be framed element by element (a
+// std::vector registered with ecs::ReflectVector), else 0.
+flecs::entity_t VectorElementOf(flecs::world_t *world, flecs::entity_t type)
+{
+	const EcsType *meta = MetaOf(world, type);
+	if (!meta || meta->kind != EcsOpaqueType)
+		return 0;
+	const EcsOpaque *opaque = ecs_get(world, type, EcsOpaque);
+	const EcsType *as = opaque ? MetaOf(world, opaque->as_type) : nullptr;
+	if (!as || as->kind != EcsVectorType || !opaque->serialize || !opaque->ensure_element || !opaque->resize)
+		return 0;
+	return ecs_get(world, opaque->as_type, EcsVector)->type;
+}
+
 struct Builder
 {
 	flecs::world_t *world;
@@ -253,7 +267,7 @@ struct Builder
 				return false;
 			Lane lane;
 			lane.kind = LaneKind::Blob;
-			lane.source = LaneSource::BlobReflect;
+			lane.source = VectorElementOf(world, type) ? LaneSource::BlobVector : LaneSource::BlobReflect;
 			lane.offset = offset;
 			lane.type = type;
 			Push(lane);
@@ -633,6 +647,97 @@ void DequantizeQuat(unsigned char *p, const Lane &part, const uint64_t in[4])
 		Store(p + i * sizeof(float), q[i]);
 }
 
+// One framed element: its bit length, then its bits, which must decode as one \a element.
+bool ReadFramedElement(flecs::world_t *world, flecs::entity_t element, BitStream &in, Encoded &out, ReadContext &context)
+{
+	uint64_t bits;
+	if (!ReadVarBits(in, bits) || bits > MaxRecordBits || bits > in.GetNumberOfUnreadBits() || !ReadEncoded(in, static_cast<BitSize_t>(bits), out))
+		return false;
+	EncodedReader check(out);
+	TypedScratch scratch(ecs_get_type_info(world, element));
+	return scratch.Get() && DecodeReflected(world, element, scratch.Get(), check, context) && check.GetNumberOfUnreadBits() == 0;
+}
+
+// A framed vector: the element count, then each element as its bit length and its reflected
+// encoding. Elements can be skipped, copied or compared one by one.
+struct VectorWriter
+{
+	flecs::world_t *world;
+	const WriteContext *context;
+	std::vector<Encoded> *elements;
+	bool ok = true;
+};
+
+int VectorElementValue(const ecs_serializer_t *ser, ecs_entity_t type, const void *value)
+{
+	auto &writer = *static_cast<VectorWriter *>(ser->ctx);
+	BitStream bits;
+	if (!EncodeReflected(writer.world, type, value, bits, *writer.context))
+	{
+		writer.ok = false;
+		return -1;
+	}
+	writer.elements->push_back(Encoded::From(bits));
+	return 0;
+}
+
+int VectorElementMember(const ecs_serializer_t *, const char *)
+{
+	return -1;
+}
+
+void WriteFramedVector(BitStream &out, const std::vector<Encoded> &elements)
+{
+	WriteVarUInt(out, elements.size());
+	for (const Encoded &element : elements)
+	{
+		WriteVarBits(out, element.bits);
+		AppendEncoded(out, element);
+	}
+}
+
+// The elements of a framed vector, each decoded into a scratch element to validate it.
+bool ReadFramedVector(flecs::world_t *world, flecs::entity_t element, BitStream &in, std::vector<Encoded> &out, ReadContext &context)
+{
+	uint64_t count;
+	if (!ReadVarUInt(in, count) || count > MaxCollectionLength)
+		return false;
+	out.clear();
+	for (uint64_t i = 0; i < count; ++i)
+	{
+		Encoded bits;
+		if (!ReadFramedElement(world, element, in, bits, context))
+			return false;
+		out.push_back(std::move(bits));
+	}
+	return true;
+}
+
+// The elements of a framed vector this peer encoded or validated before (no checks).
+std::vector<Encoded> SplitFramedVector(const Encoded &blob)
+{
+	std::vector<Encoded> elements;
+	EncodedReader in(blob);
+	uint64_t count, bits;
+	if (!ReadVarUInt(in, count))
+		return elements;
+	for (uint64_t i = 0; i < count && ReadVarBits(in, bits); ++i)
+	{
+		Encoded element;
+		if (!ReadEncoded(in, static_cast<BitSize_t>(bits), element))
+			break;
+		elements.push_back(std::move(element));
+	}
+	return elements;
+}
+
+Encoded JoinFramedVector(const std::vector<Encoded> &elements)
+{
+	BitStream out;
+	WriteFramedVector(out, elements);
+	return Encoded::From(out);
+}
+
 // A blob lane read in full from \a in: decoded into a scratch value (which validates it), and its
 // bits kept. A hand-written codec's bits travel with their length and are decoded from a stream of
 // their own, so its aligned reads and writes line up wherever the blob sits in a message.
@@ -648,6 +753,14 @@ bool ReadBlob(const ValueType &type, const Lane &lane, BitStream &in, Encoded &o
 		EncodedReader check(out);
 		Scratch scratch(type);
 		return type.codecRead(scratch.Get(), check, context) && check.GetNumberOfUnreadBits() == 0;
+	}
+	if (lane.source == LaneSource::BlobVector)
+	{
+		std::vector<Encoded> elements;
+		if (!ReadFramedVector(type.world, VectorElementOf(type.world, lane.type), in, elements, context))
+			return false;
+		out = JoinFramedVector(elements);
+		return true;
 	}
 	const BitSize_t start = in.GetReadOffset();
 	TypedScratch scratch(ecs_get_type_info(type.world, lane.type));
@@ -799,6 +912,22 @@ void QuantizeValue(const ValueType &type, const void *value, Lanes &out, const W
 			out.v[i] = context.tokens ? context.tokens->Id(text) : (text.empty() ? 0 : UINT32_MAX);
 			break;
 		}
+		case LaneSource::BlobVector:
+		{
+			std::vector<Encoded> elements;
+			VectorWriter writer{type.world, &context, &elements};
+			ecs_serializer_t ser{};
+			ser.value_ = &VectorElementValue;
+			ser.member_ = &VectorElementMember;
+			ser.world = type.world;
+			ser.ctx = &writer;
+			const EcsOpaque *opaque = ecs_get(type.world, lane.type, EcsOpaque);
+			if (opaque->serialize(&ser, p) != 0 || !writer.ok)
+				elements.clear();
+			out.v[i] = out.blobs.size();
+			out.blobs.push_back(JoinFramedVector(elements));
+			break;
+		}
 		case LaneSource::BlobReflect:
 		case LaneSource::BlobCodec:
 		{
@@ -886,6 +1015,23 @@ bool DequantizeValue(const ValueType &type, const Lanes &lanes, void *value, Rea
 			if (!text)
 				return false; // an id this peer has no definition of
 			*reinterpret_cast<std::string *>(p) = *text;
+			break;
+		}
+		case LaneSource::BlobVector:
+		{
+			if (v >= lanes.blobs.size())
+				return false;
+			const flecs::entity_t element = VectorElementOf(type.world, lane.type);
+			const EcsOpaque *opaque = ecs_get(type.world, lane.type, EcsOpaque);
+			const std::vector<Encoded> elements = SplitFramedVector(lanes.blobs[v]);
+			opaque->resize(p, elements.size());
+			for (std::size_t e = 0; e < elements.size(); ++e)
+			{
+				void *slot = opaque->ensure_element(p, e);
+				EncodedReader in(elements[e]);
+				if (!slot || !DecodeReflected(type.world, element, slot, in, context))
+					return false;
+			}
 			break;
 		}
 		case LaneSource::BlobReflect:
@@ -987,6 +1133,7 @@ struct StreamOut
 	void Value(uint64_t value, unsigned bits) { WriteBitsU(s, value, bits); }
 	void Var(uint64_t value) { WriteVarBits(s, value); }
 	void Blob(const Lane &lane, const Encoded &blob) { WriteBlob(s, lane, blob); }
+	void Raw(const Encoded &bits) { AppendEncoded(s, bits); }
 };
 
 struct FastOut
@@ -1017,7 +1164,38 @@ struct FastOut
 			Var(blob.bits);
 		w.Append(blob);
 	}
+	void Raw(const Encoded &bits) { w.Append(bits); }
 };
+
+// A changed vector: in full (0), or (1) its count and, per element, whether it is the baseline's
+// element at the same index, else its framed bits; whichever is smaller (Unreal's fast arrays and
+// replicon's diffable collections send what changed, not the collection).
+template <class Out>
+void VectorDelta(const Encoded &value, const Encoded &base, Out &out)
+{
+	const std::vector<Encoded> now = SplitFramedVector(value), before = SplitFramedVector(base);
+	uint64_t deltaBits = 0;
+	for (std::size_t e = 0; e < now.size(); ++e)
+		deltaBits += 1 + (e < before.size() && now[e] == before[e] ? 0 : 8 + now[e].bits);
+	if (deltaBits >= value.bits)
+	{
+		out.Bit(false);
+		out.Raw(value);
+		return;
+	}
+	out.Bit(true);
+	out.Var(now.size());
+	for (std::size_t e = 0; e < now.size(); ++e)
+	{
+		const bool same = e < before.size() && now[e] == before[e];
+		out.Bit(same);
+		if (!same)
+		{
+			out.Var(now[e].bits);
+			out.Raw(now[e]);
+		}
+	}
+}
 
 template <class Out>
 void DeltaInto(const ValueType &type, const Lanes &lanes, const Lanes &base, Out &&out)
@@ -1078,7 +1256,10 @@ void DeltaInto(const ValueType &type, const Lanes &lanes, const Lanes &base, Out
 			out.Var(v);
 			break;
 		case LaneKind::Blob:
-			out.Blob(lane, lanes.blobs[v]);
+			if (lane.source == LaneSource::BlobVector)
+				VectorDelta(lanes.blobs[v], base.blobs[b], out);
+			else
+				out.Blob(lane, lanes.blobs[v]);
 			break;
 		}
 	}
@@ -1098,6 +1279,40 @@ void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, Fa
 void WriteVarBits(FastBitWriter &out, uint64_t value)
 {
 	FastOut{out}.Var(value);
+}
+
+namespace
+{
+// VectorDelta's elements against \a base (null: parsed only, the result is meaningless).
+bool ReadVectorDelta(const ValueType &type, const Lane &lane, BitStream &in, const Encoded *base, Lanes &out, uint64_t &v, ReadContext &context)
+{
+	const flecs::entity_t element = VectorElementOf(type.world, lane.type);
+	uint64_t count;
+	if (!ReadVarBits(in, count) || count > MaxCollectionLength)
+		return false;
+	const std::vector<Encoded> before = base ? SplitFramedVector(*base) : std::vector<Encoded>();
+	std::vector<Encoded> now;
+	for (uint64_t e = 0; e < count; ++e)
+	{
+		bool same;
+		if (!in.Read(same))
+			return false;
+		Encoded bits;
+		if (same)
+		{
+			if (base && e >= before.size())
+				return false; // the baseline has no such element
+			if (base)
+				bits = before[static_cast<std::size_t>(e)];
+		}
+		else if (!ReadFramedElement(type.world, element, in, bits, context))
+			return false;
+		now.push_back(std::move(bits));
+	}
+	v = out.blobs.size();
+	out.blobs.push_back(JoinFramedVector(now));
+	return true;
+}
 }
 
 bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &out, ReadContext &context)
@@ -1181,6 +1396,18 @@ bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &o
 				return false;
 			break;
 		case LaneKind::Blob:
+			if (lane.source == LaneSource::BlobVector)
+			{
+				bool delta;
+				if (!in.Read(delta))
+					return false;
+				if (delta)
+				{
+					if (!ReadVectorDelta(type, lane, in, base ? &base->blobs[b] : nullptr, out, v, context))
+						return false;
+					break;
+				}
+			}
 			if (!ReadLaneAbsolute(type, lane, in, v, out, context))
 				return false;
 			break;
