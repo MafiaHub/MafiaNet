@@ -377,7 +377,7 @@ private:
 		// Avatars follow their owner's steering; owners look from them.
 		std::vector<std::pair<flecs::entity, flecs::entity>> avatars;
 		w.query_builder().with<ecs::DespawnWithOwner>().with<ecs::OwnedBy>(flecs::Wildcard).build().each([&](flecs::entity e)
-		                                                                                                  { avatars.emplace_back(e, e.target<ecs::OwnedBy>()); });
+		                                                                                                 { avatars.emplace_back(e, e.target<ecs::OwnedBy>()); });
 		for (auto &[avatar, client] : avatars)
 		{
 			Position p = avatar.get<Position>();
@@ -679,7 +679,7 @@ private:
 	{
 		std::vector<std::pair<flecs::entity, flecs::entity>> out;
 		server->query_builder().with<ecs::DespawnWithOwner>().with<ecs::OwnedBy>(client).build().each([&](flecs::entity e)
-		                                                                                               { out.emplace_back(e, client); });
+		                                                                                              { out.emplace_back(e, client); });
 		return out;
 	}
 
