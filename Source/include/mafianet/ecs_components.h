@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <string>
+#include <optional>
 #include <vector>
 
 namespace MafiaNet
@@ -365,6 +366,9 @@ struct InterestObserver
 	unsigned visibleLimit = 0;
 	/// Where the client looks (any length; zero: everywhere), for ServerConfig::rankFacing.
 	SpatialPoint facing{};
+	/// A second place the client sees from, with the same radii, while set (a free, spectator,
+	/// drone or scope camera); distances for rates and tiers are to the nearer of the two.
+	std::optional<SpatialPoint> camera{};
 };
 
 /// Server, on a ConnectedClient entity: per-pass limits for that client (0: the ServerConfig default).

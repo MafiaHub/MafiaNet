@@ -2436,3 +2436,36 @@ TEST(InterestGrid, StampedMovesMatchAVisitPerMove)
 		EXPECT_GT(stamped.GetStatistics().categoryCapped, 0u);
 	}
 }
+
+TEST(InterestGrid, ACameraIsASecondFocus)
+{
+	InterestGrid grid;
+	ASSERT_TRUE(grid.Configure({{0, 0}, {1000, 1000}, 50}));
+	const PeerGuid player{1};
+	ASSERT_TRUE(grid.SetObserverRadius(player, {100, 100}, 50, 60));
+	ASSERT_TRUE(grid.Track(1, {{110, 100}}));
+	ASSERT_TRUE(grid.Track(2, {{700, 700}}));
+	std::vector<NetworkID> visible;
+	grid.GetVisible(player, visible);
+	EXPECT_EQ(visible, std::vector<NetworkID>{1});
+	// The camera sees around itself, with the observer's radii; the body still sees its own.
+	ASSERT_TRUE(grid.SetObserverCamera(player, {690, 700}));
+	grid.GetVisible(player, visible);
+	std::sort(visible.begin(), visible.end());
+	EXPECT_EQ(visible, (std::vector<NetworkID>{1, 2}));
+	// Moving the camera and clearing it update the view.
+	ASSERT_TRUE(grid.SetObserverCamera(player, {400, 400}));
+	grid.GetVisible(player, visible);
+	EXPECT_EQ(visible, std::vector<NetworkID>{1});
+	ASSERT_TRUE(grid.SetObserverCamera(player, {700, 690}));
+	grid.GetVisible(player, visible);
+	EXPECT_EQ(visible.size(), 2u);
+	ASSERT_TRUE(grid.ClearObserverCamera(player));
+	grid.GetVisible(player, visible);
+	EXPECT_EQ(visible, std::vector<NetworkID>{1});
+	// Only radius observers have one; an invalid point is refused.
+	ASSERT_TRUE(grid.SetObserverCells(PeerGuid{2}, {{0, 0}}));
+	EXPECT_FALSE(grid.SetObserverCamera(PeerGuid{2}, {10, 10}));
+	EXPECT_FALSE(grid.SetObserverCamera(PeerGuid{3}, {10, 10}));
+	EXPECT_FALSE(grid.SetObserverCamera(player, {std::numeric_limits<float>::quiet_NaN(), 0}));
+}

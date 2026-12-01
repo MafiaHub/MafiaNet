@@ -45,7 +45,12 @@ enum class Kind : uint8_t
 	Tick,        // server -> client, unreliable: u32 tick (heartbeat for the timeline)
 	InputLead,   // server -> client, unreliable: i32 smallest lead of the client's inputs lately
 	Tokens,      // server -> client, reliable ordered (update channel): u32 tick, (id, string) definitions
+	Alive,       // client -> server, unreliable, every AliveIntervalMs: its replication loop runs
 };
+
+// How often a client tells the server its replication loop runs (Kind::Alive), so a client
+// that froze can be told from one with nothing to say.
+constexpr TimeMS AliveIntervalMs = 1000;
 
 // Passes between two InputLead reports to a client that sends inputs.
 constexpr uint32_t InputLeadInterval = 10;
@@ -618,6 +623,9 @@ struct ClientRecord
 	std::vector<flecs::entity_t> knownAdded, knownRemoved;
 	// Per rule, with ServerConfig::componentStats (published as ComponentTraffic).
 	std::vector<ComponentBytes> traffic;
+	// When the server last received a record from the client (a stalled client's Delegated
+	// entities go to others; DelegationPolicy::graceMs).
+	TimeMS lastHeardMs = 0;
 	// The token ids the client was sent definitions of.
 	std::vector<bool> tokensKnown;
 	// By (entity, input index).
@@ -710,6 +718,7 @@ struct ClientSide
 {
 	ClientConfig config;
 	TokenTable tokens;
+	TimeMS lastAliveMs = 0; // when the last Kind::Alive went
 	// The server's delta window (ServerConfig::deltaHistoryTicks), from its HelloResult.
 	uint32_t deltaWindow = 0;
 	ClientStatus::State state = ClientStatus::State::Disconnected;

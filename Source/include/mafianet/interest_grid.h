@@ -85,6 +85,11 @@ public:
 	bool SetObserverVelocity(PeerGuid guid, SpatialPoint velocity);
 	/// How far ahead (seconds of velocity) radius observers also look. Negative or NaN is 0 (off). A look-ahead displacement shorter than 5 units is ignored (5 or more is used).
 	void SetLookaheadSeconds(float seconds);
+	/// A second place a radius observer sees from, with the same radii (a free, spectator or
+	/// offset camera: FiveM's camera focus). False for an unknown or explicit-cell observer or an
+	/// invalid point. ClearObserverCamera removes it.
+	bool SetObserverCamera(PeerGuid guid, SpatialPoint camera);
+	bool ClearObserverCamera(PeerGuid guid);
 	void SetObserverDimension(PeerGuid guid, VirtualWorldId dimension);
 	void SetObserverWorld(PeerGuid guid, uint8_t world, VirtualWorldId dimension);
 	void SetObserverLimits(PeerGuid guid, unsigned visibleLimit, unsigned constructionBudget);

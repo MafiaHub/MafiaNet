@@ -326,6 +326,68 @@ TEST_F(EcsAuthority, DelegationElectsTheNearestObserverAndMigrates)
 	                     { return !car.has<ecs::OwnedBy>(flecs::Wildcard); }));
 }
 
+TEST_F(EcsAuthority, AStalledSimulatorLosesItsEntities)
+{
+	// A client whose replication loop froze (connected, but sending nothing) keeps nothing it
+	// simulates past graceMs: the entity goes to the next nearest client, and the frozen one is
+	// elected again only once it is heard from.
+	flecs::entity car = Car();
+	car.set(ecs::Spatial{{100, 100}});
+	ecs::Delegated delegated;
+	delegated.policy.acquireRange = 150;
+	delegated.policy.releaseRange = 200;
+	delegated.policy.graceMs = 1000;
+	car.set(delegated);
+	flecs::world &a = AddClient();
+	flecs::world &b = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return AllAuthorized(); }));
+	ClientEntity(0).set(ecs::InterestObserver{{105, 100}, 300, 350});
+	ClientEntity(1).set(ecs::InterestObserver{{140, 100}, 300, 350});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Controls(a, car); }));
+
+	// a freezes: the network and the others go on.
+	bool movedToB = false;
+	for (uint32_t ms = 0; ms < 4000 && !movedToB; ms += frameMs)
+	{
+		net.Step(frameMs);
+		server.progress();
+		b.progress();
+		movedToB = car.target<ecs::OwnedBy>() == ClientEntity(1);
+	}
+	ASSERT_TRUE(movedToB);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Controls(b, car); }));
+
+	// a runs again (and is nearer): it may win it back.
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Controls(a, car) && !Controls(b, car); }, 10000));
+}
+
+TEST_F(EcsAuthority, AStalledSoleSimulatorHandsTheEntityBack)
+{
+	flecs::entity car = Car();
+	car.set(ecs::Spatial{{100, 100}});
+	ecs::Delegated delegated;
+	delegated.policy.graceMs = 1000;
+	car.set(delegated);
+	flecs::world &a = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(a); }));
+	ClientEntity(0).set(ecs::InterestObserver{{100, 100}, 300, 350});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return car.has<ecs::OwnedBy>(flecs::Wildcard); }));
+	bool back = false;
+	for (uint32_t ms = 0; ms < 4000 && !back; ms += frameMs)
+	{
+		net.Step(frameMs);
+		server.progress();
+		back = !car.has<ecs::OwnedBy>(flecs::Wildcard);
+	}
+	EXPECT_TRUE(back) << "the server takes back what a frozen client simulated";
+}
+
 TEST_F(EcsAuthority, CapacityLimitsDelegation)
 {
 	flecs::entity car = Car();

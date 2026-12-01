@@ -1290,6 +1290,13 @@ void ClientSend(flecs::world &world, State &state)
 	if (client.state != ClientStatus::State::Authorized)
 		return;
 	const uint32_t tick = world.get<Timeline>().simulationTick;
+	if (const TimeMS now = GetTimeMS(); now - client.lastAliveMs >= AliveIntervalMs)
+	{
+		client.lastAliveMs = now;
+		BitStream alive;
+		BeginRecord(alive, Kind::Alive);
+		SendBits(state, alive, Reliability::Unreliable, 0, client.server);
+	}
 	RecordPredictions(world, state, PredictedEntities(world, client), tick);
 	RecordInputs(world, state, tick);
 	if (!client.acks.empty())

@@ -43,7 +43,7 @@ public:
 	};
 	struct CellSpans
 	{
-		CellSpan spans[2];
+		CellSpan spans[3];
 		int count = 0;
 		bool operator==(const CellSpans &other) const { return count == other.count && std::equal(spans, spans + count, other.spans); }
 	};
@@ -51,6 +51,9 @@ public:
 	{
 		bool radius = false, dirty = true;
 		SpatialPoint position, velocity;
+		// A second place the observer sees from (a free or offset camera), while hasCamera.
+		SpatialPoint camera;
+		bool hasCamera = false;
 		float enter = 0, leave = 0;
 		uint8_t world = 0;
 		VirtualWorldId dimension = VIRTUAL_WORLD_DEFAULT;
@@ -69,7 +72,7 @@ public:
 		// GetVisible calls for this observer, which place its refresh slots.
 		uint64_t calls = 0;
 		// The foci of the last rebuild, which the move fraction is measured from.
-		SpatialPoint evaluated[2];
+		SpatialPoint evaluated[3];
 		int evaluatedCount = 0;
 		// The distance-band intervals above 1 of the visible set, from the same rebuild.
 		std::unordered_map<NetworkID, unsigned> intervals;
@@ -231,7 +234,7 @@ public:
 	// The points an observer looks at: its position, plus one ahead of it when look-ahead moves it far enough.
 	struct Foci
 	{
-		SpatialPoint points[2];
+		SpatialPoint points[3];
 		int count = 1;
 	};
 	Foci FociOf(const Observer &observer) const
@@ -246,10 +249,11 @@ public:
 			{
 				// Clamped so a huge velocity cannot overflow the float conversion.
 				constexpr double kLimit = std::numeric_limits<float>::max();
-				foci.points[1] = {static_cast<float>(std::clamp(observer.position.x + dx, -kLimit, kLimit)), static_cast<float>(std::clamp(observer.position.y + dy, -kLimit, kLimit))};
-				foci.count = 2;
+				foci.points[foci.count++] = {static_cast<float>(std::clamp(observer.position.x + dx, -kLimit, kLimit)), static_cast<float>(std::clamp(observer.position.y + dy, -kLimit, kLimit))};
 			}
 		}
+		if (observer.radius && observer.hasCamera)
+			foci.points[foci.count++] = observer.camera;
 		return foci;
 	}
 	static double NearestDistSq(const Foci &foci, SpatialPoint p)
@@ -1054,7 +1058,8 @@ bool InterestGrid::Configure(InterestGridConfig config)
 	{
 		if (observer.radius)
 		{
-			if (!replacement.SetObserverRadius(guid, observer.position, observer.enter, observer.leave) || !replacement.SetObserverVelocity(guid, observer.velocity))
+			if (!replacement.SetObserverRadius(guid, observer.position, observer.enter, observer.leave) || !replacement.SetObserverVelocity(guid, observer.velocity) ||
+			    (observer.hasCamera && !replacement.SetObserverCamera(guid, observer.camera)))
 				return false;
 		}
 		else
@@ -1236,6 +1241,33 @@ bool InterestGrid::SetObserverPosition(PeerGuid guid, SpatialPoint p)
 {
 	auto it = impl->observers.find(guid);
 	return it != impl->observers.end() && it->second.radius && SetObserverRadius(guid, p, it->second.enter, it->second.leave);
+}
+bool InterestGrid::SetObserverCamera(PeerGuid guid, SpatialPoint camera)
+{
+	impl->CheckWritable();
+	auto it = impl->observers.find(guid);
+	if (it == impl->observers.end() || !it->second.radius || !impl->Valid(camera))
+		return false;
+	const bool moved = !it->second.hasCamera || it->second.camera.x != camera.x || it->second.camera.y != camera.y;
+	it->second.camera = camera;
+	it->second.hasCamera = true;
+	if (moved)
+		impl->SubscribeRadius(it->second, true);
+	return true;
+}
+bool InterestGrid::ClearObserverCamera(PeerGuid guid)
+{
+	impl->CheckWritable();
+	auto it = impl->observers.find(guid);
+	if (it == impl->observers.end())
+		return false;
+	if (it->second.hasCamera)
+	{
+		it->second.hasCamera = false;
+		if (it->second.radius)
+			impl->SubscribeRadius(it->second, false);
+	}
+	return true;
 }
 bool InterestGrid::SetObserverVelocity(PeerGuid guid, SpatialPoint velocity)
 {

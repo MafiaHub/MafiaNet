@@ -11,6 +11,8 @@ namespace MafiaNet
 struct DelegationPolicy
 {
 	float acquireRange = 100.0f, releaseRange = 140.0f;
+	/// graceMs: a simulator the server has not heard from for this long (its loop froze) loses the
+	/// entity at the next election and is not elected until it is heard again; 0 never.
 	uint32_t weight = 1, graceMs = 5000;
 	bool proximitySteal = true;
 	/// Clamped copy: release is never nearer than acquire, and neither is negative.

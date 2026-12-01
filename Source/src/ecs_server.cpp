@@ -196,6 +196,7 @@ void Accept(flecs::world &world, State &state, const Packet &packet)
 	record.guid = guid;
 	record.address = packet.systemAddress;
 	record.rakGuid = packet.guid;
+	record.lastHeardMs = GetTimeMS();
 	const int index = state.peer->GetIndexFromSystemAddress(packet.systemAddress);
 	if (index >= 0)
 	{
@@ -401,8 +402,11 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		++client.stats.rejected;
 		return;
 	}
+	client.lastHeardMs = GetTimeMS();
 	switch (kind)
 	{
+	case Kind::Alive:
+		return;
 	case Kind::Hello:
 	{
 		uint64_t hash;
@@ -576,6 +580,10 @@ void SyncInterest(flecs::world &world, ServerSide &server)
 			continue;
 		}
 		grid.SetObserverRadius(guid->second, observer->position, observer->enterRadius, observer->leaveRadius);
+		if (observer->camera)
+			grid.SetObserverCamera(guid->second, *observer->camera);
+		else
+			grid.ClearObserverCamera(guid->second);
 		grid.SetObserverDimension(guid->second, observer->dimension);
 		grid.SetObserverLimits(guid->second, observer->visibleLimit, 0);
 	}
@@ -617,6 +625,7 @@ void Delegate(flecs::world &world, ServerSide &server)
 		return;
 	flecs::world_t *w = world.c_ptr();
 	const uint32_t interval = server.config.delegationInterval ? server.config.delegationInterval : 1;
+	const TimeMS now = GetTimeMS();
 	// Collected first: electing changes Owner, which must not happen while iterating tables.
 	std::vector<flecs::entity_t> delegated;
 	ForEachWith(w, world.id<Delegated>(), [&](flecs::entity_t entity)
@@ -642,6 +651,10 @@ void Delegate(flecs::world &world, ServerSide &server)
 			continue;
 		const DelegationPolicy &policy = flecs::entity(w, entity).get<Delegated>().policy;
 		std::vector<DelegationCandidate> candidates;
+		// Clients the server has not heard from for graceMs (their replication loop froze) are
+		// passed over, the owner included: its entities go to others or back to the server
+		// (FiveM force-migrates an entity whose owner went silent).
+		std::vector<PeerGuid> stalled;
 		PeerGuid current = UNASSIGNED_PEER_GUID;
 		for (auto &[guid, client] : server.clients)
 		{
@@ -649,6 +662,11 @@ void Delegate(flecs::world &world, ServerSide &server)
 				continue;
 			if (client.entity == record->second.owner)
 				current = guid;
+			if (policy.graceMs && now - client.lastHeardMs > policy.graceMs)
+			{
+				stalled.push_back(guid);
+				continue;
+			}
 			const auto *observer = flecs::entity(w, client.entity).try_get<InterestObserver>();
 			if (!observer)
 				continue;
@@ -665,7 +683,7 @@ void Delegate(flecs::world &world, ServerSide &server)
 				candidate.capacity = capacity->maxWeight;
 			candidates.push_back(candidate);
 		}
-		const PeerGuid winner = ElectSimulator(policy, scope.position, current, candidates, {});
+		const PeerGuid winner = ElectSimulator(policy, scope.position, current, candidates, stalled);
 		if (winner == current)
 			continue;
 		flecs::entity e(w, entity);
@@ -933,10 +951,20 @@ void SendTokens(State &state, ClientRecord &client, const std::vector<uint32_t> 
 	client.lastUpdateTick = tick;
 }
 
+// The point an observer sees \a p from: its position or its camera, whichever is nearer.
+SpatialPoint FocusFor(const InterestObserver &observer, SpatialPoint p);
+
 float DistanceSquared(SpatialPoint a, SpatialPoint b)
 {
 	const float dx = a.x - b.x, dy = a.y - b.y;
 	return dx * dx + dy * dy;
+}
+
+SpatialPoint FocusFor(const InterestObserver &observer, SpatialPoint p)
+{
+	if (observer.camera && DistanceSquared(p, *observer.camera) < DistanceSquared(p, observer.position))
+		return *observer.camera;
+	return observer.position;
 }
 
 // What changed since the last pass, each sorted by entity (a stable order on the wire).
@@ -1052,7 +1080,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 						score = -1;
 					else if (const auto *spatial = static_cast<const Spatial *>(ecs_get_id(w, entity, spatialId)))
 					{
-						const float dx = spatial->position.x - observer->position.x, dy = spatial->position.y - observer->position.y;
+						const SpatialPoint focus = FocusFor(*observer, spatial->position);
+						const float dx = spatial->position.x - focus.x, dy = spatial->position.y - focus.y;
 						const float distance = std::sqrt(dx * dx + dy * dy);
 						score = distance;
 						if (faces && distance > 0)
@@ -1158,7 +1187,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 				return -1.0f;
 			if (observer && record.spatial)
 				if (const auto *spatial = flecs::entity(w, entity).try_get<Spatial>())
-					return DistanceSquared(spatial->position, observer->position);
+					return DistanceSquared(spatial->position, FocusFor(*observer, spatial->position));
 			return 0.0f;
 		};
 		std::stable_sort(spawns.begin(), spawns.end(), [&](flecs::entity_t a, flecs::entity_t b)
@@ -1414,7 +1443,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		if (rateBands)
 			if (const auto *spatial = static_cast<const Spatial *>(ecs_get_id(w, entity, spatialId)))
 			{
-				const float d2 = DistanceSquared(spatial->position, observer->position);
+				const float d2 = DistanceSquared(spatial->position, FocusFor(*observer, spatial->position));
 				for (const RateBand &band : server.config.rateBands)
 					if (d2 >= band.distance * band.distance)
 						interval = std::max<uint32_t>(interval, band.everyTicks);

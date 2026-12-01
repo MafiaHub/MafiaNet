@@ -308,6 +308,9 @@ on each client entity; entities without ``Spatial`` follow the visibility policy
    passenger.add<ecs::RelevantWith>(car);                      // visible wherever the car is
    clientEntity.set(ecs::InterestObserver{{x, y}, 150, 180});  // enter / leave radius
 
+* ``InterestObserver::camera`` (optional) is a second place the client sees from, with the same
+  radii: a spectator, drone, free or scope camera away from the avatar (FiveM's camera focus).
+  Rates and tiers measure distances from the nearer of the two.
 * A client without ``InterestObserver`` sees no spatial entity. ``InterestObserver::dimension``
   and ``InterestScope::dimension`` separate virtual worlds (``VIRTUAL_WORLD_GLOBAL`` sees all).
 * ``VisibleTo`` / ``HiddenFrom`` still win, and a client always sees what it owns.
@@ -355,7 +358,10 @@ The ``Replicate`` trait decides who writes and who receives a component:
 * ``ecs::Delegated{policy}`` on a spatial entity lets the server elect its owner among nearby
   observers with ``ElectSimulator`` (acquire and release ranges, stickiness, weights), re-elected
   every ``ServerConfig::delegationInterval`` passes; ``ecs::SimulationCapacity`` on a client entity
-  caps the weight it may simulate.
+  caps the weight it may simulate. A client the server has not heard from for
+  ``DelegationPolicy::graceMs`` (its replication loop froze: clients send a keepalive every second)
+  loses what it simulates at the next election and is not elected until it is heard again, as
+  FiveM force-migrates entities whose owner went silent.
 
 Time and inputs
 ---------------
