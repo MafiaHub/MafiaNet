@@ -554,6 +554,24 @@ void WriteRuleSet(BitStream &out, uint64_t mask, uint32_t ruleCount)
 			WriteBitsU(out, i, width);
 }
 
+void WriteRuleSet(FastBitWriter &out, uint64_t mask, uint32_t ruleCount)
+{
+	const unsigned width = BitsFor(ruleCount > 0 ? ruleCount - 1 : 0);
+	const uint64_t count = PopCount(mask);
+	const uint64_t listBits = BitsFor(ruleCount) + count * width;
+	if (ruleCount <= listBits)
+	{
+		out.Bit(false);
+		out.Value(mask, ruleCount);
+		return;
+	}
+	out.Bit(true);
+	out.Value(count, BitsFor(ruleCount));
+	for (uint32_t i = 0; i < ruleCount; ++i)
+		if (mask & (uint64_t(1) << i))
+			out.Value(i, width);
+}
+
 bool ReadRuleSet(BitStream &in, uint64_t &mask, uint32_t ruleCount)
 {
 	mask = 0;

@@ -233,41 +233,43 @@ void InsertSample(std::deque<std::pair<uint32_t, T>> &history, uint32_t tick, T 
 		history.pop_front();
 }
 
-// A decoded value: recorded as received at \a tick, and set on the entity unless the mode or
-// the entity's state says otherwise.
-bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntity &remote, uint32_t ruleIndex, const Lanes &lanes, uint32_t tick, ReadContext &context,
+// A decoded value: set on the entity unless the mode or the entity's state says otherwise, then
+// recorded as received at \a tick (moved into the history).
+bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntity &remote, uint32_t ruleIndex, Lanes &&lanes, uint32_t tick, ReadContext &context,
               ApplyMode mode, bool live)
 {
 	auto &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
 	const Rule &rule = state.rules[ruleIndex];
-	if (mode != ApplyMode::Correction)
+	bool ok = true;
+	if (live)
+	{
+		const flecs::entity_t local = remote.local;
+		const bool has = ecs_has_id(w, local, rule.value.id);
+		const bool skip = (mode == ApplyMode::Mutation && !has) ||                                                             // a late mutation never brings back a removed component
+		                  (remote.controlled && rule.options.writer == Writer::Owner && mode != ApplyMode::Correction && has); // the owner's own
+		if (skip)
+		{
+		}
+		else if (mode == ApplyMode::Mutation && rule.predicted && ecs_has_id(w, local, world.id<Predicted>()))
+			client.rollbackChecks.push_back({networkId, tick}); // the prediction keeps its value: checked against it
+		else
+		{
+			Scratch value(rule.value);
+			ok = DequantizeValue(rule.value, lanes, value.Get(), context);
+			if (ok)
+			{
+				Applying guard(client, local, rule.value.id);
+				SetComponent(w, local, rule.value, value.Get());
+			}
+		}
+	}
+	if (ok && mode != ApplyMode::Correction)
 	{
 		remote.received.resize(state.rules.size());
-		InsertSample(remote.received[ruleIndex], tick, lanes, KeepTicks(client, rule));
+		InsertSample(remote.received[ruleIndex], tick, std::move(lanes), KeepTicks(client, rule));
 	}
-	if (!live)
-		return true;
-	const flecs::entity_t local = remote.local;
-	const bool has = ecs_has_id(w, local, rule.value.id);
-	// A late mutation never brings back a component a newer update removed.
-	if (mode == ApplyMode::Mutation && !has)
-		return true;
-	// The owner is the authority on what it writes: only a correction overrides it.
-	if (remote.controlled && rule.options.writer == Writer::Owner && mode != ApplyMode::Correction && has)
-		return true;
-	if (mode == ApplyMode::Mutation && rule.predicted && ecs_has_id(w, local, world.id<Predicted>()))
-	{
-		// The prediction keeps its value: the confirmed one is checked against it.
-		client.rollbackChecks.push_back({networkId, tick});
-		return true;
-	}
-	Scratch value(rule.value);
-	if (!DequantizeValue(rule.value, lanes, value.Get(), context))
-		return false;
-	Applying guard(client, local, rule.value.id);
-	SetComponent(w, local, rule.value, value.Get());
-	return true;
+	return ok;
 }
 
 // Values in full (against each type's defaults): a rule set, then each value. \a remote null:
@@ -298,7 +300,7 @@ bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, Remote
 			return false;
 		if (!remote)
 			continue;
-		if (!UseValue(world, state, networkId, *remote, i, lanes, tick, context, mode, true))
+		if (!UseValue(world, state, networkId, *remote, i, std::move(lanes), tick, context, mode, true))
 			return false;
 		++applied;
 	}
@@ -547,7 +549,7 @@ bool ApplyMutation(flecs::world &world, State &state, BitStream &in, uint32_t ti
 				return false;
 			if (!remote)
 				continue;
-			if (!UseValue(world, state, networkId, *remote, r, lanes, tick, context, ApplyMode::Mutation, live))
+			if (!UseValue(world, state, networkId, *remote, r, std::move(lanes), tick, context, ApplyMode::Mutation, live))
 				return false;
 			++applied;
 		}

@@ -31,8 +31,13 @@ Scratch::Scratch(const ValueType &type)
 {
 	if (!info || info->size <= 0)
 		return;
-	storage.resize((static_cast<std::size_t>(info->size) + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
-	pointer = storage.data();
+	if (static_cast<std::size_t>(info->size) <= sizeof(inlined) && static_cast<std::size_t>(info->alignment) <= alignof(std::max_align_t))
+		pointer = inlined;
+	else
+	{
+		storage.resize((static_cast<std::size_t>(info->size) + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
+		pointer = storage.data();
+	}
 	if (info->hooks.ctor)
 		info->hooks.ctor(pointer, 1, info);
 	else

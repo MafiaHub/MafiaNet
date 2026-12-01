@@ -122,6 +122,24 @@ bool ReadGap(BitStream &in, uint64_t &gap)
 	return ReadTiered(in, gap, GapWidths);
 }
 
+void FastBitWriter::Gap(uint64_t gap)
+{
+	const unsigned count = sizeof(GapWidths) / sizeof(GapWidths[0]);
+	for (unsigned i = 0; i < count; ++i)
+	{
+		const bool last = i + 1 == count;
+		if (last || gap < (uint64_t(1) << GapWidths[i]))
+		{
+			for (unsigned p = 0; p < i; ++p)
+				Bit(true);
+			if (!last)
+				Bit(false);
+			Value(gap, GapWidths[i]);
+			return;
+		}
+	}
+}
+
 unsigned BitsFor(uint64_t maxValue)
 {
 	unsigned bits = 0;
@@ -903,67 +921,126 @@ bool ReadAbsolute(const ValueType &type, BitStream &in, Lanes &out, ReadContext 
 	return true;
 }
 
-void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, BitStream &out)
+namespace
+{
+// The writers the delta encoder runs on: a BitStream, or the fast accumulator (same bits).
+struct StreamOut
+{
+	BitStream &s;
+	void Bit(bool bit) { bit ? s.Write1() : s.Write0(); }
+	void Value(uint64_t value, unsigned bits) { WriteBitsU(s, value, bits); }
+	void Var(uint64_t value) { WriteVarBits(s, value); }
+	void Blob(const Lane &lane, const Encoded &blob) { WriteBlob(s, lane, blob); }
+};
+
+struct FastOut
+{
+	FastBitWriter &w;
+	void Bit(bool bit) { w.Bit(bit); }
+	void Value(uint64_t value, unsigned bits) { w.Value(value, bits); }
+	void Var(uint64_t value)
+	{
+		const unsigned count = sizeof(VarWidths) / sizeof(VarWidths[0]);
+		for (unsigned i = 0; i < count; ++i)
+		{
+			const bool last = i + 1 == count;
+			if (last || value < (uint64_t(1) << VarWidths[i]))
+			{
+				for (unsigned p = 0; p < i; ++p)
+					w.Bit(true);
+				if (!last)
+					w.Bit(false);
+				w.Value(value, VarWidths[i]);
+				return;
+			}
+		}
+	}
+	void Blob(const Lane &lane, const Encoded &blob)
+	{
+		if (lane.source == LaneSource::BlobCodec)
+			Var(blob.bits);
+		w.Append(blob);
+	}
+};
+
+template <class Out>
+void DeltaInto(const ValueType &type, const Lanes &lanes, const Lanes &base, Out &&out)
 {
 	for (std::size_t i = 0; i < type.lanes.size(); ++i)
 	{
 		const Lane &lane = type.lanes[i];
 		const uint64_t v = lanes.v[i], b = base.v[i];
 		const bool changed = lane.kind == LaneKind::Blob ? !(lanes.blobs[v] == base.blobs[b]) : v != b;
-		out.Write(changed);
+		out.Bit(changed);
 		if (!changed)
 			continue;
 		switch (lane.kind)
 		{
 		case LaneKind::Fixed:
 			if (lane.bits <= 8)
-				WriteBitsU(out, v, lane.bits);
+				out.Value(v, lane.bits);
 			else
 			{
 				const uint64_t d = ZigZag(static_cast<int64_t>(v) - static_cast<int64_t>(b)) - 1;
 				// The last tier carries the value itself, in the lane's width.
 				if (d < 16 && lane.bits > 4)
 				{
-					out.Write0();
-					WriteBitsU(out, d, 4);
+					out.Bit(false);
+					out.Value(d, 4);
 				}
 				else if (d < 256 && lane.bits > 8)
 				{
-					out.Write1();
-					out.Write0();
-					WriteBitsU(out, d, 8);
+					out.Bit(true);
+					out.Bit(false);
+					out.Value(d, 8);
 				}
 				else if (d < 4096 && lane.bits > 12)
 				{
-					out.Write1();
-					out.Write1();
-					out.Write0();
-					WriteBitsU(out, d, 12);
+					out.Bit(true);
+					out.Bit(true);
+					out.Bit(false);
+					out.Value(d, 12);
 				}
 				else
 				{
-					out.Write1();
-					out.Write1();
-					out.Write1();
-					WriteBitsU(out, v, lane.bits);
+					out.Bit(true);
+					out.Bit(true);
+					out.Bit(true);
+					out.Value(v, lane.bits);
 				}
 			}
 			break;
 		case LaneKind::Signed:
-			WriteVarBits(out, ZigZag(static_cast<int64_t>(v - b)) - 1);
+			out.Var(ZigZag(static_cast<int64_t>(v - b)) - 1);
 			break;
 		case LaneKind::Float32:
 		case LaneKind::Float64:
-			WriteBitsU(out, v, lane.bits);
+			out.Value(v, lane.bits);
 			break;
 		case LaneKind::Entity:
-			WriteVarBits(out, v);
+			out.Var(v);
 			break;
 		case LaneKind::Blob:
-			WriteBlob(out, lane, lanes.blobs[v]);
+			out.Blob(lane, lanes.blobs[v]);
 			break;
 		}
 	}
+}
+} // namespace
+
+void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, BitStream &out)
+{
+	DeltaInto(type, lanes, base, StreamOut{out});
+}
+
+void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, FastBitWriter &out)
+{
+	DeltaInto(type, lanes, base, FastOut{out});
+}
+
+void WriteVarBits(FastBitWriter &out, uint64_t value)
+{
+	FastOut{out}.Var(value);
 }
 
 bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &out, ReadContext &context)

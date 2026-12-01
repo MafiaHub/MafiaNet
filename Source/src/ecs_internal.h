@@ -145,6 +145,77 @@ inline void AppendEncoded(BitStream &out, const Encoded &bits)
 }
 // Reads \a bits bits at the read offset into \a out.
 bool ReadEncoded(BitStream &in, BitSize_t bits, Encoded &out);
+
+// A bit writer for hot assembly loops: bits accumulate in a word and leave a byte at a time. It
+// writes the same bits, in the same order, as the BitStream helpers (WriteBitsU, WriteGap,
+// AppendEncoded), without BitStream's per-call checks.
+class FastBitWriter
+{
+public:
+	void Clear()
+	{
+		bytes.clear();
+		acc = 0;
+		accBits = 0;
+	}
+	BitSize_t Bits() const { return static_cast<BitSize_t>(bytes.size() * 8 + accBits); }
+	void Bit(bool bit) { Put(bit ? 1u : 0u, 1); }
+	// As WriteBitsU: little-endian bytes, the last one's low bits.
+	void Value(uint64_t value, unsigned bits)
+	{
+		unsigned k = 0;
+		for (; k + 8 <= bits; k += 8)
+			Put((value >> k) & 0xff, 8);
+		if (bits > k)
+			Put((value >> k) & ((1u << (bits - k)) - 1), bits - k);
+	}
+	// As WriteGap.
+	void Gap(uint64_t gap);
+	// As AppendEncoded.
+	void Append(const Encoded &bits)
+	{
+		const std::size_t full = bits.bits / 8;
+		for (std::size_t i = 0; i < full; ++i)
+			Put(bits.bytes[i], 8);
+		const unsigned rest = static_cast<unsigned>(bits.bits % 8);
+		if (rest)
+			Put(static_cast<uint64_t>(bits.bytes[full]) >> (8 - rest), rest);
+	}
+	// What was written, as an Encoded value.
+	void Into(Encoded &out) const
+	{
+		out.bits = Bits();
+		out.bytes.assign(bytes.begin(), bytes.end());
+		if (accBits)
+			out.bytes.push_back(static_cast<unsigned char>(acc << (8 - accBits)));
+	}
+	// Appends what was written to \a out.
+	void Into(BitStream &out)
+	{
+		const BitSize_t total = Bits();
+		if (accBits)
+			bytes.push_back(static_cast<unsigned char>(acc << (8 - accBits)));
+		AppendBits(out, bytes.data(), total);
+		if (accBits)
+			bytes.pop_back();
+	}
+
+private:
+	void Put(uint64_t value, unsigned bits) // at most 8 at a time from the callers above
+	{
+		acc = (acc << bits) | value;
+		accBits += bits;
+		while (accBits >= 8)
+		{
+			accBits -= 8;
+			bytes.push_back(static_cast<unsigned char>(acc >> accBits));
+		}
+		acc &= (uint64_t(1) << accBits) - 1;
+	}
+	std::vector<unsigned char> bytes;
+	uint64_t acc = 0;
+	unsigned accBits = 0;
+};
 // Entropy coding of a record's payload (ServerConfig::compressMessages): the bit count, the
 // coded size, the range-coded bytes. Decompressing refuses malformed input.
 void CompressBits(const unsigned char *data, BitSize_t bits, BitStream &out);
@@ -240,6 +311,9 @@ void WriteAbsolute(const ValueType &type, const Lanes &lanes, BitStream &out);
 bool ReadAbsolute(const ValueType &type, BitStream &in, Lanes &out, ReadContext &context);
 // Each lane against \a base: a changed bit, then a short delta (or the value).
 void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, BitStream &out);
+void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, FastBitWriter &out);
+void WriteVarBits(FastBitWriter &out, uint64_t value);
+void WriteRuleSet(FastBitWriter &out, uint64_t mask, uint32_t ruleCount);
 // \a base null: parsed only (the values are meaningless; nothing is validated but the shape).
 bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &out, ReadContext &context);
 // \a base extrapolated linearly from \a older (at tick \a olderTick) through \a newer (at
@@ -283,6 +357,7 @@ public:
 
 private:
 	const ecs_type_info_t *info;
+	alignas(std::max_align_t) unsigned char inlined[64]; // small values: no allocation
 	std::vector<std::max_align_t> storage;
 	void *pointer = nullptr;
 };
@@ -377,6 +452,16 @@ struct EntityRecord
 	uint32_t netId = 0;
 	// Rules added since the last pass (their histories start afresh).
 	uint64_t addedSincePass = 0;
+	// Mutation bodies encoded during the pass of \a encodedTick, by component mask and baseline
+	// ticks: clients that acknowledged the same ticks get the same bytes.
+	struct EncodedBody
+	{
+		uint64_t mask;
+		uint32_t base, prev;
+		Encoded bits;
+	};
+	std::vector<EncodedBody> encoded;
+	uint32_t encodedTick = 0;
 	// Per rule: the quantized values by the tick they were set (the newest is the current one);
 	// ticks within the delta window, plus the newest older one. Cleared when the component goes.
 	std::vector<std::deque<std::pair<uint32_t, Lanes>>> history;
@@ -467,17 +552,10 @@ struct ServerSide
 	std::unordered_set<flecs::entity_t> valueDirty;
 	std::unordered_set<flecs::entity_t> visibilityDirty;
 	std::unordered_set<flecs::entity_t> corrections;
-	// Entries encoded during the current pass, by entity, component mask and baseline ticks:
-	// clients that acknowledged the same tick get the same bytes (encoding does not depend on the
-	// client). Cleared at each pass.
-	struct EncodedKey
-	{
-		uint64_t mask;
-		uint32_t base, prev;
-		bool operator==(const EncodedKey &o) const { return mask == o.mask && base == o.base && prev == o.prev; }
-	};
-	std::unordered_map<flecs::entity_t, std::vector<std::pair<EncodedKey, Encoded>>> encoded;
-	bool shareEncodings = false; // more than one authorized client this pass
+	bool shareEncodings = false;                       // more than one authorized client this pass
+	bool anySendInterval = false, anyPriority = false; // this pass
+	FastBitWriter mutationBody;                        // reused by every client's pass
+	FastBitWriter entryBody;                           // reused for every encoded entry
 	// Rule masks by option.
 	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0;
 };
