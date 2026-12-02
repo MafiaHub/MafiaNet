@@ -505,10 +505,20 @@ Both are client-side, opt-in per component, as traits on the same replicated com
                    Game::Idle(e);                       // nothing heard for a while: at rest, or gone quiet
            });
 
+    ``snapped`` also covers a teleport passed within one long frame.
+
     ``tick`` is the server time presented, ``delayTicks`` the entity's own delay,
     ``extrapolatedTicks`` how much of what is shown is a guess, ``blending`` whether a blend is
     running. ``ReplicationStats`` counts extrapolated entity-frames, placed values and handoffs
     (``presentedExtrapolated``, ``presentedSnaps``, ``presentedHandoffs``).
+  * **Clock resyncs.** When the server's tick is far from where the client has it (the 32-bit
+    tick wrapped, or the client stalled for long), the interpolation clock is set to it
+    (``Timeline::interpolationResyncs``). The times of the values kept mean nothing on the new
+    clock: every entity keeps its newest value, is placed on it (``snapped``), and its delay is
+    measured afresh.
+  * **Cost.** Presenting is client work only: about 0.2 microseconds per interpolated entity per
+    frame, 0.3 with a curve and extrapolation (``Ecs_ClientPresent``: 2,000 entities moving every
+    tick add 0.4 to 0.6 ms to a frame).
 * **Prediction.** On a ``Predicted`` entity, ``T`` is the client's own simulation: the
   ``SimulatePhase`` systems run on it every frame at ``Timeline::simulationTick``. Confirmed
   server values are kept aside, and the value predicted for each tick is recorded. When a

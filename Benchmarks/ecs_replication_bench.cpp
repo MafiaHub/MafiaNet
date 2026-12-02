@@ -255,6 +255,69 @@ struct OwnedProtocol
 	}
 };
 
+// Presented on the client: not at all, interpolated, and interpolated along a curve with
+// extrapolation.
+struct NTransform : LTransform
+{
+};
+struct ITransform : LTransform
+{
+};
+struct STransform : LTransform
+{
+};
+
+// Position lerped, rotation nlerped; any fraction.
+template <class T>
+T LerpTransform(const T &a, const T &b, float t)
+{
+	T out;
+	out.x = a.x + (b.x - a.x) * t;
+	out.y = a.y + (b.y - a.y) * t;
+	out.z = a.z + (b.z - a.z) * t;
+	const float dot = a.rot.qx * b.rot.qx + a.rot.qy * b.rot.qy + a.rot.qz * b.rot.qz + a.rot.qw * b.rot.qw;
+	const float sign = dot < 0 ? -1.0f : 1.0f;
+	out.rot.qx = a.rot.qx + (sign * b.rot.qx - a.rot.qx) * t;
+	out.rot.qy = a.rot.qy + (sign * b.rot.qy - a.rot.qy) * t;
+	out.rot.qz = a.rot.qz + (sign * b.rot.qz - a.rot.qz) * t;
+	out.rot.qw = a.rot.qw + (sign * b.rot.qw - a.rot.qw) * t;
+	const float length = std::sqrt(out.rot.qx * out.rot.qx + out.rot.qy * out.rot.qy + out.rot.qz * out.rot.qz + out.rot.qw * out.rot.qw);
+	if (length > 0)
+	{
+		out.rot.qx /= length;
+		out.rot.qy /= length;
+		out.rot.qz /= length;
+		out.rot.qw /= length;
+	}
+	return out;
+}
+
+// Its own module, like OwnedProtocol.
+struct PresentedProtocol
+{
+	PresentedProtocol(flecs::world &world)
+	{
+		world.module<PresentedProtocol>();
+		world.import <ecs::Replication>();
+		world.component<Rotation>().member<float>("qx").member<float>("qy").member<float>("qz").member<float>("qw").set(ecs::SmallestThree{10});
+		auto transform = [](auto component)
+		{
+			return component.template member<float>("x")
+			    .range(-8192, 8192)
+			    .template member<float>("y")
+			    .range(-8192, 8192)
+			    .template member<float>("z")
+			    .range(-512, 1536)
+			    .template member<Rotation>("rot")
+			    .set(ecs::Quantize{0.01})
+			    .template add<ecs::Replicate>();
+		};
+		transform(world.component<NTransform>());
+		transform(world.component<ITransform>()).set(ecs::Interpolate::With(&LerpTransform<ITransform>));
+		transform(world.component<STransform>()).set(ecs::Interpolate::With(&LerpTransform<STransform>).Smooth().ExtrapolateFor(4));
+	}
+};
+
 template <class ProtocolT>
 void Import(flecs::world &world)
 {
@@ -899,6 +962,79 @@ BENCHMARK(Ecs_GameServer)
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)
     ->Iterations(200);
+
+// What presenting costs a client: 2,000 remote entities, all moving every tick, their transform
+// not presented, interpolated, or interpolated along a curve with extrapolation. The time is the
+// client's whole frame (receiving, applying, presenting).
+template <class TransformT>
+void MeasureClientPresent(benchmark::State &state)
+{
+	const int count = 2000;
+	Rig rig({}, 512, &ecs_bench::Import<ecs_bench::PresentedProtocol>);
+	auto transform = [](float x, float y, float yaw)
+	{
+		TransformT t;
+		t.x = x;
+		t.y = y;
+		t.z = 10;
+		ecs_bench::SetYaw(t, yaw);
+		return t;
+	};
+	std::vector<flecs::entity> entities;
+	for (int i = 0; i < count; ++i)
+		entities.push_back(rig.server.entity().add<ecs::Replicated>().set(transform(static_cast<float>(i), 0, 0)));
+	rig.AddClients(1);
+	if (!rig.Settle(count))
+	{
+		state.SkipWithError("client never mirrored the world");
+		return;
+	}
+	flecs::world &client = *rig.clients[0];
+	uint32_t tick = 0;
+	auto move = [&]()
+	{
+		++tick;
+		const float t = static_cast<float>(tick) * 0.016f;
+		for (size_t i = 0; i < entities.size(); ++i)
+		{
+			const float a = t + static_cast<float>(i);
+			entities[i].set(transform(static_cast<float>(i) + std::cos(a) * 5, std::sin(a) * 5, a));
+		}
+		rig.server.progress();
+		rig.net.Step(10);
+	};
+	for (int i = 0; i < 60; ++i)
+	{
+		move();
+		client.progress();
+	}
+	for (auto _ : state)
+	{
+		move();
+		const Clock::time_point start = Clock::now();
+		client.progress();
+		state.SetIterationTime(Seconds(start));
+	}
+	state.counters["presented"] = static_cast<double>(client.count<ecs::Presentation>());
+}
+
+// presentation: 0 none, 1 interpolated, 2 a curve with extrapolation.
+void Ecs_ClientPresent(benchmark::State &state)
+{
+	switch (state.range(0))
+	{
+	case 0:
+		MeasureClientPresent<ecs_bench::NTransform>(state);
+		break;
+	case 1:
+		MeasureClientPresent<ecs_bench::ITransform>(state);
+		break;
+	default:
+		MeasureClientPresent<ecs_bench::STransform>(state);
+		break;
+	}
+}
+BENCHMARK(Ecs_ClientPresent)->ArgName("presentation")->Arg(0)->Arg(1)->Arg(2)->UseManualTime()->Unit(benchmark::kMicrosecond)->Iterations(300);
 
 // Owner-written state, the way a multiplayer mod replicates: every player's game moves its own
 // avatar and writes its transform each tick, and the server relays it to the others with its

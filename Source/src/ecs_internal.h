@@ -831,7 +831,10 @@ struct PresentState
 	// A blend from what was shown (quantized) to the values, over [start, end] in presented ticks.
 	// asked: to start at the next presentation, wanted by a new owner's time base (always) or by
 	// a value that arrived past the newest one (rules that extrapolate).
-	Lanes from, target; // what was shown at the start, and what the values said to show then
+	// What was shown at the start, and what the values said to show then: as they were (plain
+	// data), or quantized (types with constructors: kept as the wire keeps them).
+	std::vector<unsigned char> fromBytes, targetBytes;
+	Lanes from, target;
 	double start = 0, end = 0;
 	bool blending = false, askedByHandoff = false, askedByArrival = false;
 	// The origin of the value presented from last (to tell when a new one is reached).
@@ -956,6 +959,8 @@ struct ClientSide
 	// The interpolation clock (Timeline::interpolationTick) and the origin clock (the server time
 	// owner updates are stamped with: now, as the server would date it), both advanced by the time
 	// elapsed since lastClockMs.
+	// The interpolation clock was set, not advanced: what entities presented was on another time.
+	bool presentationRebase = false;
 	flecs::entity_t presenting = 0; // the entity being presented (hand-written traits apply to it)
 	SlewedClock interpolationClock, originClock;
 	double lastClockMs = 0, frameTicks = 0;

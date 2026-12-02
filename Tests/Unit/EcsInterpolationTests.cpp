@@ -58,7 +58,7 @@ struct Curve
 {
 	float x = 0, y = 0;
 };
-struct Chord
+struct Straight
 {
 	float x = 0, y = 0;
 };
@@ -79,7 +79,7 @@ Curve LerpCurve(const Curve &a, const Curve &b, float t)
 	return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
 }
 
-Chord LerpChord(const Chord &a, const Chord &b, float t)
+Straight LerpStraight(const Straight &a, const Straight &b, float t)
 {
 	return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
 }
@@ -121,9 +121,9 @@ struct Protocol
 			entity.set<ecs::Interpolated<Manual>>({{a + (b - a) * fraction}});
 		};
 		world.component<Manual>().member<float>("x").add<ecs::Replicate>().set(manual);
-		world.component<Coast>().member<float>("x").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner}).set(ecs::Interpolate::With(&LerpCoast).ExtrapolateFor(4));
+		world.component<Coast>().member<float>("x").range(0, 1000).set(ecs::Quantize{0.01}).set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner}).set(ecs::Interpolate::With(&LerpCoast).ExtrapolateFor(4));
 		world.component<Curve>().member<float>("x").member<float>("y").add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpCurve).Smooth());
-		world.component<Chord>().member<float>("x").member<float>("y").add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpChord));
+		world.component<Straight>().member<float>("x").member<float>("y").add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpStraight));
 	}
 };
 }
@@ -854,7 +854,7 @@ TEST_F(EcsExtrapolation, ValuesTooCloseInTimeGiveNoDirection)
 	Begin();
 	const double stopped = Internal(*clients[0].world).originClock.value + 6;
 	clients[0].world->system("Stopped").kind(flecs::OnUpdate).run([stopped](flecs::iter &it)
-	                                                               {
+	                                                              {
 		flecs::world w = it.world();
 		ecs::detail::FindState(w)->client->originClock.value = stopped; });
 	const uint64_t adjusted = ServerStats(0).originAdjusted;
@@ -873,14 +873,108 @@ TEST_F(EcsExtrapolation, ValuesTooCloseInTimeGiveNoDirection)
 	EXPECT_LE(furthest, newest + 4.5f);
 }
 
+// What is shown past a component's range (extrapolated there) is where its blend starts from.
+TEST_F(EcsExtrapolation, ABlendStartsFromWhatWasShownEvenOutOfRange)
+{
+	now = 900;
+	Begin(); // 100 frames: at 1000, where the range ends
+	Uplink(false);
+	float furthest = 0;
+	for (int i = 0; i < 4; ++i)
+	{
+		Step();
+		furthest = std::max(furthest, Shown());
+	}
+	ASSERT_GT(furthest, 1000.5f); // shown out of the range, and going further
+	Uplink(true);
+	bool blended = false;
+	for (int i = 0; i < 20 && !blended; ++i)
+	{
+		Step();
+		blended = How().blending;
+		if (blended)
+			EXPECT_GT(Shown(), 1001.2f); // most of the way out still, not cut to the range
+	}
+	EXPECT_TRUE(blended);
+}
+
+// The server's tick wraps: the interpolation clock is set to it, and entities go on from their
+// newest values, placed.
+TEST_F(EcsPresentation, TheTickWrappingRestartsThePresentation)
+{
+	ecs::detail::FindState(server)->server->tick = 0xffffffffu - 250;
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Track{}).set(ecs::SendInterval{4});
+	float value = 0;
+	server.system("Advance").kind<ecs::SimulatePhase>().run([entity, &value](flecs::iter &)
+	                                                        { entity.set(Track{value += 1}); });
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity); }));
+	flecs::entity mirror = Mirror(client, entity);
+	// Across the wrap.
+	ASSERT_TRUE(RunUntil([&]
+	                     { return server.get<ecs::ReplicationTick>().value < 1000 && server.get<ecs::ReplicationTick>().value > 100; }));
+	ASSERT_TRUE(Authorized(client));
+	EXPECT_EQ(1u, client.get<ecs::Timeline>().interpolationResyncs);
+	EXPECT_EQ(2u, ClientStats(client).presentedSnaps); // its first value, and the one after the wrap
+	float previous = mirror.get<ecs::Interpolated<Track>>().value.x;
+	for (int i = 0; i < 40; ++i)
+	{
+		Frame();
+		const float shown = mirror.get<ecs::Interpolated<Track>>().value.x;
+		EXPECT_NEAR(1.0f, shown - previous, 0.25f) << "frame " << i;
+		previous = shown;
+	}
+	EXPECT_NEAR(value - 7.0f, previous, 4.0f);
+	EXPECT_GT(mirror.get<ecs::Presentation>().delayTicks, 1.0f); // its delay is measured again
+}
+
+// A long frame passes several values at once, a teleport among them.
+TEST_F(EcsPresentation, ATeleportPassedInALongFrameIsStillPlaced)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Warp{0});
+	server.system("Creep").kind<ecs::SimulatePhase>().run([entity](flecs::iter &)
+	                                                      { entity.set(Warp{entity.get<Warp>().x + 0.5f}); });
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity); }));
+	Frames(100);
+	flecs::entity mirror = Mirror(client, entity);
+	const float before = entity.get<Warp>().x;
+	// The client's game hitches for 6 ticks; the teleport happens early in them.
+	for (int i = 0; i < 6; ++i)
+	{
+		if (i == 1)
+			entity.set(Warp{before + 1000});
+		net.Step(frameMs);
+		server.progress();
+	}
+	const uint64_t snaps = ClientStats(client).presentedSnaps;
+	int placed = 0;
+	for (int i = 0; i < 10; ++i)
+	{
+		Frame();
+		const bool across = mirror.get<ecs::Interpolated<Warp>>().value.x > before + 990;
+		if (mirror.get<ecs::Presentation>().snapped)
+		{
+			++placed;
+			EXPECT_TRUE(across);
+		}
+		else if (placed == 0)
+			EXPECT_FALSE(across) << "frame " << i; // never across without being told
+	}
+	EXPECT_EQ(1, placed);
+	EXPECT_EQ(snaps + 1, ClientStats(client).presentedSnaps);
+}
+
 TEST_F(EcsPresentation, ASmoothPathBendsThroughItsValues)
 {
 	// A circle of radius 100, a value every fourth tick 0.4 rad apart: chords cut 2 units inside.
-	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Curve{100, 0}).set(Chord{100, 0}).set(ecs::SendInterval{4});
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Curve{100, 0}).set(Straight{100, 0}).set(ecs::SendInterval{4});
 	server.system("Turn").kind<ecs::SimulatePhase>().run([entity](flecs::iter &it)
 	                                                     {
 		const float angle = static_cast<float>(it.world().get<ecs::ReplicationTick>().value + 1) * 0.1f;
-		entity.set(Curve{100 * std::cos(angle), 100 * std::sin(angle)}).set(Chord{100 * std::cos(angle), 100 * std::sin(angle)}); });
+		entity.set(Curve{100 * std::cos(angle), 100 * std::sin(angle)}).set(Straight{100 * std::cos(angle), 100 * std::sin(angle)}); });
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Synced() && Spawned(client, entity); }));
@@ -891,7 +985,7 @@ TEST_F(EcsPresentation, ASmoothPathBendsThroughItsValues)
 	{
 		Frame();
 		const Curve curve = mirror.get<ecs::Interpolated<Curve>>().value;
-		const Chord chord = mirror.get<ecs::Interpolated<Chord>>().value;
+		const Straight chord = mirror.get<ecs::Interpolated<Straight>>().value;
 		curveError = std::max(curveError, std::fabs(std::hypot(curve.x, curve.y) - 100.0f));
 		chordError = std::max(chordError, std::fabs(std::hypot(chord.x, chord.y) - 100.0f));
 	}

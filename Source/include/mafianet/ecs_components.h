@@ -510,7 +510,7 @@ struct Timeline
 	double serverTick = 0;
 	/// Remote entities are presented at this tick (Interpolated<T>), or earlier for those whose
 	/// values arrive late or seldom. A clock of its own: once synced it advances with time and never
-	/// goes back, short of a resync (counted in resyncs).
+	/// goes back, short of a resync (counted in interpolationResyncs).
 	double interpolationTick = 0;
 	/// The rate the interpolation clock ran at this frame (1 on target, within
 	/// ClientConfig::interpolationSlew).
@@ -528,7 +528,12 @@ struct Timeline
 	/// True while a rollback replays past ticks (SimulatePhase systems run inside ReceivePhase).
 	bool rollingBack = false;
 	uint32_t rollbacks = 0;
+	/// Times the simulation tick was set to its target instead of steered there.
 	uint32_t resyncs = 0;
+	/// Times the interpolation clock was set to its target (the server's tick jumped or wrapped,
+	/// or the client stalled for long). Remote entities then start again from their newest
+	/// values, which are placed (Presentation::snapped).
+	uint32_t interpolationResyncs = 0;
 	/// Ticks repeated or skipped to stay on target (rarely with stretchTime).
 	uint32_t adjustedTicks = 0;
 };
