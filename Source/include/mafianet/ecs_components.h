@@ -151,6 +151,11 @@ struct ClientConfig
 	uint32_t maxRollbackTicks = 64;
 	/// Mark Controlled entities Predicted automatically.
 	bool predictControlled = false;
+	/// Keep the simulation tick on target by stretching time instead of repeating or skipping a
+	/// tick: Timeline::tickScale says how much longer (above 1) or shorter (below 1) the game should
+	/// make its next fixed steps, within 10% (lightyear and Unity Netcode do the same). A tick is
+	/// still repeated or skipped past a 6-tick drift. Only for games that apply tickScale.
+	bool stretchTime = false;
 	/// Confirmed and interpolation samples kept per component.
 	uint32_t historyCapacity = 64;
 	/// Read when the client starts.
@@ -465,12 +470,17 @@ struct Timeline
 	uint32_t simulationTick = 0;
 	/// Measured duration of a server tick, in milliseconds.
 	double tickMs = 0;
+	/// With ClientConfig::stretchTime: multiply the game's fixed step by this (1 on target; up to
+	/// 1.1 to let the server catch up, down to 0.9 to catch up with it).
+	double tickScale = 1.0;
 	/// True once enough ticks were received to estimate the timeline.
 	bool synced = false;
 	/// True while a rollback replays past ticks (SimulatePhase systems run inside ReceivePhase).
 	bool rollingBack = false;
 	uint32_t rollbacks = 0;
 	uint32_t resyncs = 0;
+	/// Ticks repeated or skipped to stay on target (rarely with stretchTime).
+	uint32_t adjustedTicks = 0;
 };
 
 /// Server, on an entity that receives inputs: the tick its input components hold, and whether

@@ -1171,16 +1171,105 @@ struct FastOut
 	void Raw(const Encoded &bits) { w.Append(bits); }
 };
 
-// A changed vector: in full (0), or (1) its count and, per element, whether it is the baseline's
-// element at the same index, else its framed bits; whichever is smaller (Unreal's fast arrays and
-// replicon's diffable collections send what changed, not the collection).
+// A changed vector: in full (0), or (1) an edit of the client's copy, whichever is smaller
+// (Unreal's fast arrays and replicon's diffable collections send what changed, not the
+// collection). Elements are matched by content, so insertions, removals and moves cost a few
+// bits instead of resending what follows them. A cursor walks the client's copy; per element:
+//   1           the element at the cursor (cursor + 1)
+//   01 k        the client's element k (a move or after a removal; cursor = k + 1)
+//   001 bits    a changed element, in place of the one at the cursor (cursor + 1)
+//   000 bits    an inserted element (cursor unchanged)
+uint64_t ElementHash(const Encoded &element)
+{
+	uint64_t hash = 1469598103934665603ull ^ element.bits;
+	for (unsigned char byte : element.bytes)
+		hash = (hash ^ byte) * 1099511628211ull;
+	return hash;
+}
+
+uint64_t VarBitsCost(uint64_t value)
+{
+	unsigned tier = 0;
+	while (tier + 1 < sizeof(VarWidths) / sizeof(VarWidths[0]) && value >= (uint64_t(1) << VarWidths[tier]))
+		++tier;
+	return tier + (tier + 1 < sizeof(VarWidths) / sizeof(VarWidths[0]) ? 1 : 0) + VarWidths[tier];
+}
+
 template <class Out>
 void VectorDelta(const Encoded &value, const Encoded &base, Out &out)
 {
 	const std::vector<Encoded> now = SplitFramedVector(value), before = SplitFramedVector(base);
-	uint64_t deltaBits = 0;
+	// Where each of the client's elements is, by content; and which of its elements are still in
+	// the new list (one that is not was changed or removed).
+	std::unordered_multimap<uint64_t, std::size_t> positions;
+	positions.reserve(before.size());
+	for (std::size_t k = 0; k < before.size(); ++k)
+		positions.emplace(ElementHash(before[k]), k);
+	std::unordered_multimap<uint64_t, std::size_t> kept;
+	kept.reserve(now.size());
 	for (std::size_t e = 0; e < now.size(); ++e)
-		deltaBits += 1 + (e < before.size() && now[e] == before[e] ? 0 : 8 + now[e].bits);
+		kept.emplace(ElementHash(now[e]), e);
+	auto stillThere = [&](std::size_t k)
+	{
+		auto range = kept.equal_range(ElementHash(before[k]));
+		for (auto it = range.first; it != range.second; ++it)
+			if (now[it->second] == before[k])
+				return true;
+		return false;
+	};
+	enum class Op : uint8_t
+	{
+		Next,
+		Copy,
+		Replace,
+		Insert
+	};
+	struct Step
+	{
+		Op op;
+		std::size_t k;
+	};
+	std::vector<Step> steps;
+	steps.reserve(now.size());
+	uint64_t deltaBits = VarBitsCost(now.size());
+	std::size_t cursor = 0;
+	for (std::size_t e = 0; e < now.size(); ++e)
+	{
+		if (cursor < before.size() && now[e] == before[cursor])
+		{
+			steps.push_back({Op::Next, cursor});
+			++cursor;
+			deltaBits += 1;
+			continue;
+		}
+		// Copied from elsewhere: the first match at or after the cursor, else the first match.
+		std::size_t ahead = before.size(), behind = before.size();
+		auto range = positions.equal_range(ElementHash(now[e]));
+		for (auto it = range.first; it != range.second; ++it)
+		{
+			const std::size_t k = it->second;
+			if (!(now[e] == before[k]))
+				continue;
+			if (k >= cursor)
+				ahead = std::min(ahead, k);
+			else
+				behind = std::min(behind, k);
+		}
+		const std::size_t found = ahead < before.size() ? ahead : behind;
+		if (found < before.size())
+		{
+			steps.push_back({Op::Copy, found});
+			cursor = found + 1;
+			deltaBits += 2 + VarBitsCost(found);
+			continue;
+		}
+		// New: in place of the element at the cursor when that one is gone, else inserted.
+		const bool replaces = cursor < before.size() && !stillThere(cursor);
+		steps.push_back({replaces ? Op::Replace : Op::Insert, 0});
+		if (replaces)
+			++cursor;
+		deltaBits += 3 + VarBitsCost(now[e].bits) + now[e].bits;
+	}
 	if (deltaBits >= value.bits)
 	{
 		out.Bit(false);
@@ -1191,12 +1280,24 @@ void VectorDelta(const Encoded &value, const Encoded &base, Out &out)
 	out.Var(now.size());
 	for (std::size_t e = 0; e < now.size(); ++e)
 	{
-		const bool same = e < before.size() && now[e] == before[e];
-		out.Bit(same);
-		if (!same)
+		switch (steps[e].op)
 		{
+		case Op::Next:
+			out.Bit(true);
+			break;
+		case Op::Copy:
+			out.Bit(false);
+			out.Bit(true);
+			out.Var(steps[e].k);
+			break;
+		case Op::Replace:
+		case Op::Insert:
+			out.Bit(false);
+			out.Bit(false);
+			out.Bit(steps[e].op == Op::Replace);
 			out.Var(now[e].bits);
 			out.Raw(now[e]);
+			break;
 		}
 	}
 }
@@ -1288,7 +1389,7 @@ void WriteVarBits(FastBitWriter &out, uint64_t value)
 
 namespace ecs_lanes_detail
 {
-// VectorDelta's elements against \a base (null: parsed only, the result is meaningless).
+// VectorDelta's edit against \a base (null: parsed only, the result is meaningless).
 bool ReadVectorDelta(const ValueType &type, const Lane &lane, BitStream &in, const Encoded *base, Lanes &out, uint64_t &v, ReadContext &context)
 {
 	const flecs::entity_t element = VectorElementOf(type.world, lane.type);
@@ -1297,21 +1398,31 @@ bool ReadVectorDelta(const ValueType &type, const Lane &lane, BitStream &in, con
 		return false;
 	const std::vector<Encoded> before = base ? SplitFramedVector(*base) : std::vector<Encoded>();
 	std::vector<Encoded> now;
+	uint64_t cursor = 0;
 	for (uint64_t e = 0; e < count; ++e)
 	{
-		bool same;
-		if (!in.Read(same))
+		bool next, copy = false, replace = false;
+		if (!in.Read(next) || (!next && !in.Read(copy)) || (!next && !copy && !in.Read(replace)))
 			return false;
 		Encoded bits;
-		if (same)
+		if (next || copy)
 		{
-			if (base && e >= before.size())
-				return false; // the baseline has no such element
+			uint64_t k = cursor;
+			if (copy && (!ReadVarBits(in, k) || k >= MaxCollectionLength))
+				return false;
+			if (base && k >= before.size())
+				return false; // the client has no such element
 			if (base)
-				bits = before[static_cast<std::size_t>(e)];
+				bits = before[static_cast<std::size_t>(k)];
+			cursor = k + 1;
 		}
-		else if (!ReadFramedElement(type.world, element, in, bits, context))
-			return false;
+		else
+		{
+			if (!ReadFramedElement(type.world, element, in, bits, context))
+				return false;
+			if (replace)
+				++cursor;
+		}
 		now.push_back(std::move(bits));
 	}
 	v = out.blobs.size();

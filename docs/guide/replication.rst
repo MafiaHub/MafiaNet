@@ -132,10 +132,11 @@ Quantization
    Flecs range takes the bits that range needs. A struct type of four floats with
    ``ecs::SmallestThree{bits}`` (a quaternion) travels as the index of its largest component and
    the other three in ``bits`` each. A ``std::vector`` registered with ``ecs::ReflectVector``
-   travels element by element: a change sends, per element, whether it is the one the client
-   acknowledged at that index, and the elements that are not (or the whole list when that is
-   smaller), as Unreal's fast arrays do; an inventory of a hundred items costs a few elements per
-   change, not the list. Other strings, collections and opaque types travel whole, except
+   travels element by element: a change is an edit of the list the client acknowledged, its
+   elements matched by content (the next one, one copied from elsewhere, a changed one, an
+   inserted one), or the whole list when that is smaller. An inventory of a hundred items costs
+   its new or changed elements and a bit per kept one, whether items change, move, are inserted
+   at the front or removed from the middle (Unreal's fast arrays, without element ids). Other strings, collections and opaque types travel whole, except
    the ``std::string`` members of a component with ``ecs::Token``: each string gets an id on the
    server and travels as that id, the string itself going to each client once, reliably, before
    the first value that uses it (Unreal Iris's NetTokens). Worth it for model and asset paths,
@@ -375,7 +376,18 @@ The client keeps an ``ecs::Timeline`` singleton, updated every ``ReceivePhase``:
 * ``simulationTick``: the tick the client simulates this frame, ahead of the server by the round
   trip plus ``ClientConfig::inputMarginTicks``. The server reports how early inputs actually
   arrive and the client steers this tick to keep that margin (skipping or holding a tick, or
-  snapping on a large error).
+  snapping on a large error). With ``ClientConfig::stretchTime`` it stretches time instead:
+  ``Timeline::tickScale`` (0.9 to 1.1) says how much longer or shorter the game should make its
+  next fixed steps, and a tick is repeated or skipped only past a 6-tick drift
+  (``Timeline::adjustedTicks`` counts them), as lightyear and Unity Netcode do::
+
+     accumulator += frameSeconds;
+     while (accumulator >= step * timeline.tickScale)
+     {
+         accumulator -= step * timeline.tickScale;
+         world.progress();
+     }
+
 
 Inputs are lightyear's ``ActionState``: a component type with the ``ecs::Input`` trait, set by the
 client on an entity it controls and set by the server on the same entity for the tick it was
@@ -522,6 +534,4 @@ Limits
   by every client that acknowledged the same ticks.
 * Delta baselines cost memory: the server keeps each changing component's quantized values for
   ``deltaHistoryTicks`` ticks, a client those it received for twice that.
-* A held simulation tick (when the client must slow down) simulates that tick again; lightyear
-  stretches time instead.
 * Replication is server-authoritative with owner writes; there is no peer-to-peer replication.

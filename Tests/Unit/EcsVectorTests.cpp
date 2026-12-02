@@ -174,3 +174,35 @@ TEST_F(EcsVectors, EmptyAndNewListsArrive)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(client, e).get<Inventory>().items.empty(); }));
 }
+
+TEST_F(EcsVectors, InsertionsRemovalsAndMovesCostTheirElements)
+{
+	// Elements are matched by content: inserting at the front, removing from the middle or
+	// swapping two items sends the new elements and a few bits per kept one, not the list.
+	Inventory inventory = Stock(100);
+	flecs::entity e = server.entity().add<ecs::Replicated>().set(inventory);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, e); }));
+	auto changeCost = [&](const std::function<void()> &edit)
+	{
+		const ecs::ComponentTraffic before = ClientEntity(0).get<ecs::ComponentTraffic>();
+		edit();
+		e.set(inventory);
+		EXPECT_TRUE(RunUntil([&]
+		                     { return Same(Mirror(client, e).get<Inventory>(), inventory); }));
+		const ecs::ComponentTraffic after = ClientEntity(0).get<ecs::ComponentTraffic>();
+		return after.Find(server.id<Inventory>())->mutationBits - before.Find(server.id<Inventory>())->mutationBits;
+	};
+	const uint64_t list = ClientEntity(0).get<ecs::ComponentTraffic>().Find(server.id<Inventory>())->insertionBits;
+	const uint64_t front = changeCost([&]
+	                                  { inventory.items.insert(inventory.items.begin(), Item{"new/front", 7}); });
+	const uint64_t middle = changeCost([&]
+	                                   { inventory.items.erase(inventory.items.begin() + 50); });
+	const uint64_t swap = changeCost([&]
+	                                 { std::swap(inventory.items[10], inventory.items[90]); });
+	EXPECT_LT(front * 5, list) << front << " vs " << list;
+	EXPECT_LT(middle * 5, list) << middle << " vs " << list;
+	EXPECT_LT(swap * 5, list) << swap << " vs " << list;
+	EXPECT_EQ(0u, client.get<ecs::ReplicationStats>().rejected);
+}

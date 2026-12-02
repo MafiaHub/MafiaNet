@@ -354,3 +354,84 @@ TEST_F(EcsPrediction, ReplayRunsWithThePastInputs)
 	Frames(60);
 	EXPECT_EQ(settled, client.get<ecs::Timeline>().rollbacks);
 }
+
+namespace ecs_prediction_tests_detail
+{
+// Latency rises mid-session, so the client must simulate ~5 ticks further ahead. Returns the
+// ticks it repeated or skipped, its resyncs, and its final tick scale. With honorScale the game
+// loop applies Timeline::tickScale to its fixed step, as a game using stretchTime does.
+struct Drift
+{
+	uint32_t adjusted = 0, resyncs = 0;
+	double scale = 1.0, lowestScale = 1.0;
+	bool steady = false;
+};
+
+class EcsTimeStretch : public EcsTime
+{
+protected:
+	Drift RunLatencyRise(flecs::world &client, bool honorScale);
+};
+
+Drift EcsTimeStretch::RunLatencyRise(flecs::world &client, bool honorScale)
+{
+	double nextServer = 0, nextClient = 0, now = 0, lowest = 1.0;
+	auto run = [&](double ms)
+	{
+		for (const double end = now + ms; now < end; now += 1)
+		{
+			net.Step(1);
+			if (now >= nextServer)
+			{
+				server.progress();
+				nextServer += 10;
+			}
+			if (now >= nextClient)
+			{
+				client.progress();
+				lowest = std::min(lowest, client.get<ecs::Timeline>().tickScale);
+				nextClient += 10 * (honorScale ? client.get<ecs::Timeline>().tickScale : 1.0);
+			}
+		}
+	};
+	run(2000);
+	const ecs::Timeline before = client.get<ecs::Timeline>();
+	SimulatedNetwork::LinkRule slower;
+	slower.delayMs = 25;
+	net.SetLinkBothWays(clients[0].peer, serverPeer, slower);
+	run(6000);
+	const ecs::Timeline after = client.get<ecs::Timeline>();
+	Drift drift;
+	drift.adjusted = after.adjustedTicks - before.adjustedTicks;
+	drift.resyncs = after.resyncs - before.resyncs;
+	drift.scale = after.tickScale;
+	drift.steady = std::abs(after.tickScale - 1.0) < 1e-9;
+	drift.lowestScale = lowest;
+	return drift;
+}
+}
+using namespace ecs_prediction_tests_detail;
+
+TEST_F(EcsTimeStretch, StretchingTimeFollowsALatencyRiseWithoutRepeatingTicks)
+{
+	ecs::ClientConfig config;
+	config.stretchTime = true;
+	flecs::world &client = AddClient(config);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced; }));
+	const Drift drift = RunLatencyRise(client, true);
+	EXPECT_LT(drift.lowestScale, 0.99) << "the client sped up to get further ahead";
+	EXPECT_EQ(0u, drift.adjusted) << "stretching should absorb the drift";
+	EXPECT_EQ(0u, drift.resyncs);
+	EXPECT_TRUE(drift.steady) << "back on target, tick scale " << drift.scale;
+}
+
+TEST_F(EcsTimeStretch, WithoutStretchingTheClientRepeatsOrSkipsTicks)
+{
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced; }));
+	const Drift drift = RunLatencyRise(client, false);
+	EXPECT_GT(drift.adjusted, 0u);
+	EXPECT_EQ(1.0, client.get<ecs::Timeline>().tickScale);
+}

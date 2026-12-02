@@ -24,6 +24,8 @@ namespace ecs_client_detail
 constexpr TimeMS OwnerPendingTimeoutMs = 5000;
 // A simulation tick further than this from its target is snapped to it.
 constexpr int32_t ResyncTicks = 8;
+// With ClientConfig::stretchTime, a tick is repeated or skipped only past this drift.
+constexpr int32_t StretchLimitTicks = 6;
 // Received ticks needed before the timeline is trusted.
 constexpr uint32_t SyncSamples = 4;
 
@@ -167,9 +169,24 @@ void UpdateTimeline(flecs::world &world, State &state)
 	int ping = state.peer->GetAveragePing(ToGuid(client.server));
 	if (ping < 0)
 		ping = 0;
-	const double target = std::ceil(timeline.serverTick + ping / client.tickMs + client.leadCorrection) + client.config.inputMarginTicks;
+	const double exact = timeline.serverTick + ping / client.tickMs + client.leadCorrection;
+	const double target = std::ceil(exact) + client.config.inputMarginTicks;
 	const uint32_t targetTick = WrapTick(target);
 	const int32_t drift = static_cast<int32_t>(targetTick - timeline.simulationTick);
+	// Stretching time: the fractional distance to the target (0.5 ticks ahead of the exact
+	// target is centred), with a dead band, steers the game's step length within 10%.
+	const bool stretch = client.config.stretchTime;
+	if (stretch && client.simulationStarted)
+	{
+		// Ticks behind the centre of the target tick (wrap-safe: the integer drift plus where the
+		// exact target falls within its tick).
+		const double error = static_cast<double>(drift) + (exact - std::ceil(exact) + 0.5);
+		const double behind = std::fabs(error) < 0.5 ? 0.0 : error;
+		timeline.tickScale = std::clamp(1.0 - behind * 0.05, 0.9, 1.1);
+	}
+	else
+		timeline.tickScale = 1.0;
+	const int32_t limit = stretch ? StretchLimitTicks : 2;
 	if (!client.simulationStarted)
 	{
 		timeline.simulationTick = targetTick;
@@ -180,10 +197,16 @@ void UpdateTimeline(flecs::world &world, State &state)
 		timeline.simulationTick = targetTick;
 		++timeline.resyncs;
 	}
-	else if (drift >= 2)
+	else if (drift >= limit)
+	{
 		++timeline.simulationTick; // catch up: this frame skips a tick
-	else if (drift <= -2)
+		++timeline.adjustedTicks;
+	}
+	else if (drift <= -limit)
+	{
 		--timeline.simulationTick; // slow down: this frame repeats the last tick
+		++timeline.adjustedTicks;
+	}
 }
 
 // -------------------------------------------------------------------------------------------
