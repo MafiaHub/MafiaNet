@@ -136,7 +136,7 @@ void SampleTick(flecs::world &world, ClientSide &client, uint32_t tick)
 	}
 	client.frameShift = 0;
 	const double error = client.tickMs > 0 ? static_cast<double>(tick) - (client.anchorTick + (now - client.anchorMs) / client.tickMs) : 0.0;
-	const bool far = client.timelineSamples > 2 && std::fabs(error) > 4 * ResyncTicks;
+	const bool astray = client.timelineSamples > 2 && std::fabs(error) > 4 * ResyncTicks;
 	// The server's ticks do not always follow its time: its game hitches and goes on from the
 	// tick it was at, or runs the ticks it missed at once. This tick is then off the line of the
 	// ticks received before, which say nothing wrong of the rate: they are moved onto the line
@@ -156,7 +156,7 @@ void SampleTick(flecs::world &world, ClientSide &client, uint32_t tick)
 		}
 		else
 			client.lateFrames = 0;
-		jumped = off > ResyncTicks || (late && (far || client.lateFrames >= SyncSamples));
+		jumped = off > ResyncTicks || (late && (astray || client.lateFrames >= SyncSamples));
 		if (jumped)
 		{
 			const uint32_t shift = static_cast<uint32_t>(static_cast<int32_t>(std::lround(off)));
@@ -167,7 +167,7 @@ void SampleTick(flecs::world &world, ClientSide &client, uint32_t tick)
 			late = false;
 		}
 	}
-	else if (far)
+	else if (astray)
 	{
 		client.tickSamples.clear();
 		jumped = true;
@@ -201,7 +201,7 @@ void SampleTick(flecs::world &world, ClientSide &client, uint32_t tick)
 		return;
 	const double predicted = client.anchorTick + (now - client.anchorMs) / client.tickMs;
 	const double behind = static_cast<double>(tick) - predicted;
-	if (client.timelineSamples <= 2 || jumped || far)
+	if (client.timelineSamples <= 2 || jumped || astray)
 	{
 		client.anchorTick = tick; // first estimate, or the server's tick jumped
 		client.jitterTicks = 0;
