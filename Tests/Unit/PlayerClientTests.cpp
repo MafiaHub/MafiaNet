@@ -10,7 +10,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace player_client_tests_detail
 {
 struct Greeting
 {
@@ -63,6 +63,7 @@ ConnectionFailure FailureOf(SimulatedNetwork &net, Client &client)
 	return log.failed.empty() ? ConnectionFailure::NoResponse : log.failed.front().reason;
 }
 }
+using namespace player_client_tests_detail;
 
 TEST(PlayerClient, AcceptedSessionCarriesPayloadStatusResponseAndTypedMessages)
 {

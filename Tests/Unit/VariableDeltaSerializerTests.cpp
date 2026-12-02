@@ -11,7 +11,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace variable_delta_serializer_tests_detail
 {
 const RakNetGUID kRemote(1234);
 
@@ -27,6 +27,7 @@ BitSize_t SerializeAcked(VariableDeltaSerializer &vds, uint32_t receipt, int val
 	return bs.GetNumberOfBitsUsed();
 }
 }
+using namespace variable_delta_serializer_tests_detail;
 
 TEST(VariableDeltaSerializer, AckedSerializeWritesOnlyChangedValues)
 {

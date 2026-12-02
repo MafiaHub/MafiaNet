@@ -29,7 +29,7 @@
 #endif
 #endif
 
-namespace
+namespace soak_support_detail
 {
 std::atomic<int64_t> g_newBlocks{0};
 std::atomic<int64_t> g_newBytes{0};
@@ -46,14 +46,15 @@ size_t BlockSize(void *p)
 #endif
 }
 #endif
-} // namespace
+} // namespace soak_support_detail
+using namespace soak_support_detail;
 
 // Replaces the global allocation functions for the whole SoakTests binary: every non-aligned form (the
 // aligned forms keep the library's, and pair among themselves). Not under a sanitizer: its runtime defines
 // operator new itself (TSan's cannot be replaced at all), and it tracks every allocation anyway (LSan
 // reports what leaks).
 #ifndef SOAK_SANITIZER
-namespace
+namespace soak_support_detail
 {
 void *CountedNew(size_t size) noexcept
 {
@@ -82,7 +83,8 @@ void *CountedNewOrThrow(size_t size)
 		throw std::bad_alloc();
 	return p;
 }
-} // namespace
+} // namespace soak_support_detail
+using namespace soak_support_detail;
 
 void *operator new(size_t size)
 {
@@ -128,7 +130,7 @@ void operator delete[](void *p, const std::nothrow_t &) noexcept
 
 namespace Soak
 {
-namespace
+namespace soak_support_detail
 {
 void WriteNumbered(MafiaNet::BitStream &out, MafiaNet::MessageID id, uint64_t session, uint32_t sequence, uint16_t extraBytes)
 {
@@ -157,7 +159,8 @@ std::string ReadNumbered(const unsigned char *data, size_t length, uint64_t *ses
 	}
 	return std::string();
 }
-} // namespace
+} // namespace soak_support_detail
+using namespace soak_support_detail;
 
 void WriteOrdered(MafiaNet::BitStream &out, uint64_t session, uint32_t sequence, uint16_t extraBytes)
 {

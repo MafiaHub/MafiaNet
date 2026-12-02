@@ -7,7 +7,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace voice_bench_detail
 {
 class EncodeProbe : public RakVoice
 {
@@ -61,3 +61,4 @@ void VoiceEncodeFrame(benchmark::State &state)
 }
 BENCHMARK(VoiceEncodeFrame)->ArgName("complexity")->Arg(-1)->Arg(10)->Arg(0)->Unit(benchmark::kMicrosecond);
 }
+using namespace voice_bench_detail;

@@ -3,7 +3,6 @@
 
 #include "SimulatedNetwork.h"
 #include "mafianet/message_identifiers.h"
-#include "mafianet/snapshot_replica.h"
 #include <gtest/gtest.h>
 #include <type_traits>
 #include <vector>
@@ -50,58 +49,6 @@ TEST(PeerPlayers, DeferredSessionCannotJoinBeforeAdmission)
 	ASSERT_TRUE(net.RunUntilReceived(server, ID_NEW_INCOMING_CONNECTION, 5000));
 	EXPECT_FALSE(server->GetPlayerId(guid));
 	EXPECT_EQ(server->AcceptPlayer(guid), PlayerId{1});
-}
-
-namespace
-{
-struct PropState
-{
-	void Write(BitStream &out) const { out.Write(true); }
-	bool Read(BitStream &in)
-	{
-		bool present;
-		return in.Read(present) && present;
-	}
-};
-using Prop = SnapshotReplica<PropState>;
-
-}
-
-TEST(PeerPlayers, AcceptedGameJoinOwnsTheNumberAcrossAvatarChanges)
-{
-	std::vector<Prop> scenery(4005);
-	Prop avatar, replacement;
-	SimulatedNetwork net;
-	auto *server = net.AddPeer(2, 2);
-	auto *client = net.AddPeer(1);
-	auto *pending = net.AddPeer(1);
-	const auto guid = ToPeerGuid(client->GetMyGUID());
-	const auto pendingGuid = ToPeerGuid(pending->GetMyGUID());
-	auto &world = server->GetReplication();
-	ASSERT_TRUE(world.SetRole(ReplicationRole::Server));
-	world.SetAutomaticAdmission(false);
-	ASSERT_TRUE(world.RegisterReplica<Prop>(ReplicaTypeId{1}, 1));
-	for (auto &prop : scenery)
-		ASSERT_TRUE(world.Reference(&prop));
-
-	EXPECT_FALSE(server->AcceptPlayer(guid));
-	ASSERT_TRUE(net.Connect(pending, server));
-	pending->CloseConnection(net.AddressOf(server), true);
-	ASSERT_TRUE(net.RunUntilReceived(server, ID_DISCONNECTION_NOTIFICATION, 5000));
-	EXPECT_EQ(net.Find(server, ID_DISCONNECTION_NOTIFICATION)->playerId, PlayerId{});
-	EXPECT_FALSE(server->AcceptPlayer(pendingGuid));
-	ASSERT_TRUE(net.Connect(client, server));
-	EXPECT_FALSE(client->AcceptPlayer(ToPeerGuid(server->GetMyGUID())));
-	EXPECT_FALSE(server->GetPlayerId(guid));
-	EXPECT_EQ(server->AcceptPlayer(guid), PlayerId{1});
-	EXPECT_EQ(server->AcceptPlayer(guid), PlayerId{1});
-	ASSERT_TRUE(world.Reference(&avatar));
-	const auto oldEntity = avatar.GetNetworkID();
-	ASSERT_TRUE(world.Destroy(&avatar));
-	ASSERT_TRUE(world.Reference(&replacement));
-	EXPECT_NE(replacement.GetNetworkID(), oldEntity);
-	EXPECT_EQ(server->GetPlayerId(guid), PlayerId{1});
-	EXPECT_EQ(server->GetPlayerGuid(PlayerId{1}), guid);
 }
 
 TEST(PeerPlayers, QueuedKickNotificationKeepsOldIdAfterSameGuidReconnects)

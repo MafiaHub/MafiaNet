@@ -45,7 +45,7 @@ negative assertion therefore covers the entire scenario, not a window after a wa
 read between every pair of update cycles rather than whenever the poll happened to come round.
 */
 
-namespace
+namespace session_config_simulated_tests_detail
 {
 typedef SimulatedNetwork::Message Message;
 
@@ -345,7 +345,8 @@ bool CarriesText(const Message *message, const char *text)
 	const size_t n = std::strlen(text);
 	return message && message->data.size() == 1 + n && std::memcmp(message->data.data() + 1, text, n) == 0;
 }
-} // namespace
+} // namespace session_config_simulated_tests_detail
+using namespace session_config_simulated_tests_detail;
 
 // Both peers can read the remote payload as soon as the connection is reported.
 TEST_F(SessionConfigSim, AcceptanceDeliversBothPayloads)
@@ -1256,7 +1257,7 @@ TEST_F(SessionConfigSim, CancelAfterTheApplicationReadTheAcceptanceKeepsTheConne
 // MAXIMUM_HELD_SESSION_MESSAGES and MAXIMUM_HELD_SESSION_BYTES.
 // =========================================================================================================
 
-namespace
+namespace session_config_simulated_tests_detail
 {
 const MessageID kReliableStreamId = ID_USER_PACKET_ENUM + 10;
 const MessageID kUnreliableStreamId = ID_USER_PACKET_ENUM + 11;
@@ -1315,7 +1316,8 @@ size_t CountUserMessages(const std::vector<Message> &inbox)
 		n += message.id >= ID_USER_PACKET_ENUM ? 1 : 0;
 	return n;
 }
-} // namespace
+} // namespace session_config_simulated_tests_detail
+using namespace session_config_simulated_tests_detail;
 
 class SessionHeldMessagesSim : public SessionConfigSim
 {
@@ -1703,7 +1705,7 @@ TEST_F(SessionHeldMessagesSim, TimedOutHandshakeNeverDeliversHeldMessages)
 	ExpectAttemptFailedWithNothingDelivered(server, client);
 }
 
-namespace
+namespace session_config_simulated_tests_detail
 {
 // Records what a network-thread plugin (#88) sees, and whether the connection had been reported to the
 // application by then.
@@ -1735,7 +1737,8 @@ public:
 	std::vector<Seen> networkThread;
 	std::vector<MessageID> userThread;
 };
-} // namespace
+} // namespace session_config_simulated_tests_detail
+using namespace session_config_simulated_tests_detail;
 
 // Network-thread plugins see a held message when it is released, on a connection already reported, like any
 // later message -- never when it arrived -- and user-thread plugins see it after the connection packet.

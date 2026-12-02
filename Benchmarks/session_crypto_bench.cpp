@@ -16,11 +16,12 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace session_crypto_bench_detail
 {
 const RakNetGUID kInitiatorGuid(0x1111222233334444ull);
 const RakNetGUID kResponderGuid(0x5555666677778888ull);
-} // namespace
+} // namespace session_crypto_bench_detail
+using namespace session_crypto_bench_detail;
 
 // Seal one datagram on the sender, then open it on the receiver. Each iteration
 // seals a fresh sequence number, so the receiver's replay window always accepts it.

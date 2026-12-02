@@ -36,7 +36,7 @@ TEST(SlidingWindow, IsolatedRetryKeepsTheWindowWhileAckBlackoutRestartsSlowStart
 	EXPECT_EQ(window.GetCWNDLimit(), 1000u);
 }
 
-namespace
+namespace sliding_window_pacing_tests_detail
 {
 void ReportFrequentGaps(MafiaNet::CCRakNetSlidingWindow &window)
 {
@@ -48,6 +48,7 @@ void ReportFrequentGaps(MafiaNet::CCRakNetSlidingWindow &window)
 	window.OnAck(130000, 100000, false, 0, 0, 0, true, window.GetAndIncrementNextDatagramSequenceNumber());
 }
 }
+using namespace sliding_window_pacing_tests_detail;
 
 TEST(SlidingWindow, FrequentGapsWithRecentAcksHalveTheWindowOncePerFlight)
 {

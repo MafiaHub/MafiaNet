@@ -42,7 +42,7 @@ Failure conditions: a second OnDereference, a later plugin seeing the packet, a 
 change across Shutdown(), or a crash.
 */
 
-namespace
+namespace shutdown_during_dispatch_live_tests_detail
 {
 const int kConnectTimeoutMs = 15000;
 const int kWaitTimeoutMs = 15000;
@@ -240,7 +240,8 @@ void SendProbe(PeerPair &peers)
 	out.Write((uint32_t) 0x5AFEC0DE);
 	peers.client->Send(&out, Priority::High, Reliability::ReliableOrdered, 0, peers.serverAddress, false);
 }
-} // namespace
+} // namespace shutdown_during_dispatch_live_tests_detail
+using namespace shutdown_during_dispatch_live_tests_detail;
 
 TEST(ShutdownDuringDispatch, EmptySetReceiverShutsThePeerDown)
 {

@@ -15,7 +15,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace connect_candidates_tests_detail
 {
 SystemAddress A(const char *literal, unsigned short port = 7000)
 {
@@ -37,7 +37,8 @@ void ExpectSame(const std::vector<SystemAddress> &actual, const std::vector<Syst
 	for (size_t i = 0; i < actual.size(); ++i)
 		EXPECT_TRUE(actual[i] == expected[i]) << "index " << i << ": " << MafiaNet::to_string(actual[i]) << " != " << MafiaNet::to_string(expected[i]);
 }
-} // namespace
+} // namespace connect_candidates_tests_detail
+using namespace connect_candidates_tests_detail;
 
 TEST(ConnectCandidates, InterleavesFamiliesStartingWithFirst)
 {

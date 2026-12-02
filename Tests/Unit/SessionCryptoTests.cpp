@@ -24,7 +24,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace session_crypto_tests_detail
 {
 
 std::vector<uint8_t> FromHex(const char *hex)
@@ -124,7 +124,8 @@ std::vector<uint8_t> HandSeal(const uint8_t key[32], uint64_t sequence, const st
 	return out;
 }
 
-} // namespace
+} // namespace session_crypto_tests_detail
+using namespace session_crypto_tests_detail;
 
 TEST(SessionCrypto, SodiumIsInitializedAfterPeerStartup)
 {

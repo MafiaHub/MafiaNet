@@ -64,7 +64,7 @@ Available generators (run `cmake --help` for full list):
 | `MAFIANET_BUILD_TESTS` | OFF | Build test suite |
 | `MAFIANET_BUILD_EXTRAS` | OFF | Build `MafiaNetExtras` (EmailSender, HTTPConnection*, Telnet/RakNet transports, ConsoleServer, command parsers, PacketConsoleLogger); forced ON by `MAFIANET_BUILD_SAMPLES` |
 | `MAFIANET_DISABLED_FEATURES` | (empty) | Semicolon list of plugins to compile out (`_RAKNET_SUPPORT_<Name>=0`); names validated against `MAFIANET_OPTIONAL_FEATURES` in `Source/CMakeLists.txt` |
-| `MAFIANET_MINIMAL` | OFF | Compile out every optional plugin (core transport, RPC and replication); built by the `linux-minimal` CI job |
+| `MAFIANET_MINIMAL` | OFF | Compile out every optional plugin (core transport, RPC and ECS replication); built by the `linux-minimal` CI job |
 | `MAFIANET_SANITIZER` | (empty) | `address+undefined` or `thread`; applied to every target. Prefer the `asan` / `tsan` presets |
 | `MAFIANET_USE_COMPILER_CACHE` | ON | Use sccache/ccache as compiler launcher when found on `PATH` |
 | `MAFIANET_WARNINGS_AS_ERRORS` | OFF | `-Werror` / `/WX` on MafiaNet's own targets (on in every CI job except the oldest-toolchain Docker one) |
@@ -112,6 +112,19 @@ their historical spelling. Inside `Source/include/mafianet/`, include sibling he
 as `"mafianet/<name>.h"`, never as a bare `"<name>.h"`: several library headers share a name
 with a C header (`string.h`, `time.h`, `assert.h`) and a bare quoted include would shadow
 it. CI greps for this. Do not add PascalCase or shim headers.
+
+**HARD RULE: no anonymous namespaces.** Never write `namespace { ... }`, in any file under
+`Source`, `Tests`, `Samples`, `Benchmarks` or `DependentExtensions`. They hide what code belongs
+to, make protocol wire names compiler-dependent (the ECS refuses replicated types declared in
+one) and are not allowed in this codebase. Use instead:
+- a named namespace: `detail` for library internals, or one named after the file
+  (`ecs_server_detail`, `ecs_bandwidth_tests_detail`) followed by
+  `using namespace <name>;` after its closing brace when the rest of the file uses it;
+- `static` for a file-local function or variable.
+
+The only exception is a case where nothing else works, which is almost never. It must say why on
+the namespace line itself, `namespace // anonymous namespace required: <reason>`, so it is
+visible in review. CI fails on any other anonymous namespace.
 
 Dead platforms (Xbox 360, PS3, PS4, Vita, Native Client) were removed on purpose.
 Do not reintroduce `__native_client__`, `_PS3`, `_PS4`, `SN_TARGET_*` or Xbox
@@ -163,7 +176,7 @@ All tests are GoogleTest, built with `MAFIANET_BUILD_TESTS=ON` (requires `MAFIAN
 - **`UnitTests`** (`Tests/Unit/`, label `unit`): hermetic and deterministic — no loopback networking, no wall-clock timing. A started-but-unconnected peer with synchronous assertions is acceptable. New tests for pure logic go here.
 - **`IntegrationTests`** (`Tests/Integration/`, label `integration`): real UDP over loopback, real threads. Every test binds OS-assigned ports, so the suite runs in parallel (`ctest -j`); 600s per-test timeout. Shared polling/connect helpers live in `Tests/Support/`.
 - **`FuzzCorpus.*`** (label `unit`): replays the fuzz corpus through each harness (see Fuzzing above).
-- **`SoakTests`** (`Tests/Soak/`, label `soak`, opt-in via `-DMAFIANET_BUILD_SOAK_TESTS=ON`): a 200-client simulated soak plus a 64-client threaded loopback soak. `ctest --test-dir build -L soak` takes about 3 min in Release (`MAFIANET_SOAK_*` environment variables scale it). Never part of the default run.
+- **`SoakTests`** (`Tests/Soak/`, label `soak`, opt-in via `-DMAFIANET_BUILD_SOAK_TESTS=ON`): a 200-client simulated soak, a 64-client ECS replication soak (`EcsSoakTests.cpp`: churn, crashes and reconnects, convergence and allocation checks per wave) and a 64-client threaded loopback soak. `ctest --test-dir build -L soak` takes about 3 min in Release (`MAFIANET_SOAK_*` environment variables scale it). Never part of the default run.
 
 Under ctest, every `TEST()` runs in its own process — never write tests that depend on state from a previous `TEST()`. Long sequential networking scenarios belong in a single `TEST_F`.
 
@@ -224,6 +237,40 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
 - Extend functionality by attaching plugins to RakPeerInterface
 - Examples: `FileListTransfer`, `FullyConnectedMesh2`, `NatPunchthroughClient`
 
+**Replication is ECS-first** (`mafianet/ecs.h` umbrella over `ecs_components.h`, `ecs_traits.h`, `ecs_codec.h`;
+`Source/src/ecs.cpp` module/protocol/lifecycle/dispatch, `ecs_values.cpp` type-erased values and the reflection codec,
+`ecs_lanes.cpp` lanes (quantization, absolute and delta encoding, bit codes, entropy coding), `ecs_server.cpp`,
+`ecs_client.cpp`, private state in `ecs_internal.h`; guide `docs/guide/replication.rst`; sample
+`Samples/EcsReplication`):
+- The game's `flecs::world` is the replicated state, modelled on bevy_replicon / lightyear and written the Flecs way:
+  the library is the `ecs::Replication` module and a protocol is a module both peers import; rules are traits on
+  component entities (`Replicate`, `Predict`, `Interpolate`, `Validate`, `Input`, `Message`, `Codec`, `Quantize`,
+  `SmallestThree`, `Extrapolate`); values travel through Flecs reflection (`.member<>()`, `.range()`, `std::string`
+  built in, `ecs::ReflectVector<T>`) as bit-packed lanes, delta-encoded against the value the client acknowledged;
+  entities travel as dense network ids (`ecs::NetworkId`, `Remote{networkId}`); wire names are the
+  components' Flecs symbols; ownership and visibility are relationships (`OwnedBy`, `RelevantWith`, `VisibleTo`,
+  `HiddenFrom`); the role is the `ecs::Server` / `ecs::Client` singleton; received messages are Flecs events; the
+  simulation is `ecs::SimulatePhase`, which rollbacks replay with `ecs_run`. Never add free-function registration
+  (`Replicate<T>(world, "name")`-style) or replica classes back; `ReplicaManager3`, `ReplicationManager`,
+  `SnapshotReplica` and `NetworkIDManager` were removed on purpose.
+- The wire is bit-packed: never append one `BitStream` to another with `Write(BitStream&, bits)` in hot paths (it copies
+  bit by bit when either side is unaligned); use `AppendBits` / `AppendEncoded` (`WriteBits`, a byte at a time). A
+  baseline a client acknowledged must be one it holds: every value it decodes is recorded by tick, even when not
+  applied, and the server never uses baselines older than `deltaHistoryTicks` or before a client's base floor
+  (spawn, insertion, ownership change). Measure with `Ecs_GameServer` before and after encoding changes.
+- Flecs is a public dependency (`cmake/FetchFlecs.cmake`): `MafiaNetStatic` links `flecs::flecs_static`, the shared
+  `MafiaNet` links the shared `flecs::flecs`. Never link a second static Flecs into the shared library: a process must
+  have one Flecs runtime.
+- Change detection is Flecs `OnSet`: writes must go through `set<T>()` or be followed by `modified<T>()`.
+- Flecs rules that bite: never pass a tag as a typed `each`/observer argument (iterate by id or use `.with<T>()`);
+  never change a component while iterating its tables (collect first); do not create entities inside a module
+  constructor (they land in the module scope); running a pipeline from inside a system crashes, run systems with
+  `ecs_run` instead; Flecs 4.2 has no `ecs_is_deferred` (use `ecs_stage_is_readonly`).
+- Tests: `Tests/Unit/Ecs*Tests.cpp` on the simulated network via `Tests/Unit/EcsFixture.h` (each world drains its
+  own peer: `SetReceiveEnabled(peer, false)`; peers are declared before worlds so they outlive them),
+  `Tests/Integration/EcsLoopbackTests.cpp` over UDP, and the `ecs_wire` fuzz harness (`ecs::detail::HandlePacket`
+  is the seam).
+
 **Data Structures**:
 - The library uses `std::` containers (`std::vector`, `std::deque`, `std::map`, `std::unordered_map`) and smart pointers; list-returning APIs fill a `std::vector<T>&` out-parameter. There is no `DataStructures` namespace, no `DS_*`/`ds_*` header and no `_FILE_AND_LINE_` macro; do not reintroduce them.
 - Remaining helpers in `MafiaNet::`: `vector_util.h` (`SwapRemove`), `instance_ptr.h` (`InstancePtr<T>` for `GetInstance`/`DestroyInstance` types), `locked_queue.h` (`LockedQueue<T>`), `object_pool.h` (`ObjectPool<T>`), `range_list.h` (`RangeList<T>`, ACK/NAK wire codec), `table.h` (`Table`)
@@ -239,7 +286,7 @@ Samples/                # 80+ examples demonstrating features
 cmake/                  # CMake modules including FetchDependencies.cmake
 ```
 
-Dependencies (jansson, miniupnpc, Opus, RNNoise) are automatically fetched via CMake FetchContent at configure time.
+Dependencies (Flecs, jansson, miniupnpc, Opus, RNNoise) are automatically fetched via CMake FetchContent at configure time (Flecs can come from the parent project instead).
 
 ### Basic Usage Pattern
 
@@ -282,7 +329,6 @@ MafiaNet::RakPeerInterface::DestroyInstance(peer);
 
 - `Samples/Ping/` - Basic UDP ping (beginner)
 - `Samples/ChatExample/` - Simple chat application
-- `Samples/ReplicaManager3/` - Object replication system
 - `Samples/NATCompleteServer/` - NAT traversal demonstration
 - `Tests/` - GoogleTest suites (`Unit/`, `Integration/`, shared helpers in `Support/`)
 

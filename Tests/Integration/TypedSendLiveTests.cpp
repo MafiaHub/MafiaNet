@@ -16,7 +16,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace typed_send_live_tests_detail
 {
 // One typed message, registered identically on both ends so encode()/dispatch()
 // agree on its auto-assigned id (ID_USER_PACKET_ENUM).
@@ -41,6 +41,7 @@ void Pump(Peer &server, Dispatcher &serverD, Peer &client, Dispatcher &clientD)
 		clientD.dispatch(pkt);
 }
 }
+using namespace typed_send_live_tests_detail;
 
 class TypedSendLive : public ::testing::Test
 {

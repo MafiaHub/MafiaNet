@@ -25,7 +25,7 @@ TEST(FormatText, ReturnsTheWholeMessageBeyondTheFormerBufferLimit)
 #ifndef _WIN32
 // The shims are only compiled on Linux and macOS; MSVC provides the real functions.
 
-namespace
+namespace safe_string_shim_tests_detail
 {
 int CallVsnprintfS(char *buffer, size_t sizeOfBuffer, size_t count, const char *format, ...)
 {
@@ -35,7 +35,8 @@ int CallVsnprintfS(char *buffer, size_t sizeOfBuffer, size_t count, const char *
 	va_end(ap);
 	return result;
 }
-} // namespace
+} // namespace safe_string_shim_tests_detail
+using namespace safe_string_shim_tests_detail;
 
 TEST(VsnprintfSShim, TruncateKeepsTheTerminatorInsideTheBuffer)
 {

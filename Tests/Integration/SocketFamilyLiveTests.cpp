@@ -25,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace socket_family_live_tests_detail
 {
 // Owns a peer: shuts it down and destroys it on scope exit, so a failed ASSERT_ does not leak it.
 struct PeerGuard
@@ -70,7 +70,8 @@ RakNetSocket2 *StartWildcard(RakPeerInterface *peer, unsigned short family)
 	peer->GetSockets(sockets);
 	return sockets.size() == 1 ? sockets[0] : nullptr;
 }
-} // namespace
+} // namespace socket_family_live_tests_detail
+using namespace socket_family_live_tests_detail;
 
 // ...while a port a socket holds is reported in use.
 TEST(IsPortInUseLive, BoundPortIsInUse)

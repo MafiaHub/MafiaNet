@@ -22,7 +22,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace wait_for_packets_live_tests_detail
 {
 const MessageID ID_WAIT_TEST = ID_USER_PACKET_ENUM + 31;
 
@@ -107,6 +107,7 @@ struct WaitPair
 	}
 };
 }
+using namespace wait_for_packets_live_tests_detail;
 
 TEST(WaitForPackets, ReturnsFalseAfterTimeoutWithNothingToReceive)
 {

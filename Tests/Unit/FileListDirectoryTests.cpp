@@ -27,7 +27,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace file_list_directory_tests_detail
 {
 struct TempTree
 {
@@ -61,7 +61,8 @@ std::set<std::string> Names(const FileList &list)
 		names.insert(list.fileList[i].filename.c_str());
 	return names;
 }
-} // namespace
+} // namespace file_list_directory_tests_detail
+using namespace file_list_directory_tests_detail;
 
 TEST(FileOperations, WritesBinaryFileAndCreatesMissingParents)
 {
@@ -260,7 +261,7 @@ TEST(FileListDirectory, PopulateDataFromDiskWithoutDataOrHashTerminates)
 	}
 }
 
-namespace
+namespace file_list_directory_tests_detail
 {
 struct RecordingProgress : FileListProgress
 {
@@ -272,7 +273,8 @@ struct RecordingProgress : FileListProgress
 		remaining.push_back(directoriesRemaining);
 	}
 };
-} // namespace
+} // namespace file_list_directory_tests_detail
+using namespace file_list_directory_tests_detail;
 
 TEST(FileListDirectory, GetCallbacksFillsAStdVectorWithoutDuplicates)
 {

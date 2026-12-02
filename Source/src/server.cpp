@@ -252,7 +252,7 @@ std::optional<ClientConnection> Server::connection(const Sender &sender) const
 	return ClientConnection(state_, key);
 }
 
-namespace
+namespace server_detail
 {
 // How many packets a budgeted poll may park, as a multiple of maxPackets.
 constexpr uint64_t kParkFactor = 8;
@@ -275,6 +275,7 @@ bool IsLifecycle(const Packet &packet)
 	}
 }
 }
+using namespace server_detail;
 
 void Server::poll()
 {

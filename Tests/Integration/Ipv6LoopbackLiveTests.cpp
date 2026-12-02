@@ -27,7 +27,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace ipv6_loopback_live_tests_detail
 {
 const unsigned char ID_V6_TEST = ID_USER_PACKET_ENUM + 1;
 const unsigned MESSAGE_COUNT = MMSG_BATCH_MAX * 2;
@@ -43,6 +43,7 @@ void BuildMessage(std::vector<char> &out, uint32_t sequence)
 		out[i] = (char) ((sequence + i) & 0xFF);
 }
 }
+using namespace ipv6_loopback_live_tests_detail;
 
 class Ipv6LoopbackLive : public ::testing::Test
 {

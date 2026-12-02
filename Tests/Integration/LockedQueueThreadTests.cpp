@@ -17,7 +17,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace locked_queue_thread_tests_detail
 {
 constexpr int kProducers = 4;
 constexpr int kPushesPerProducer = 10000;
@@ -46,6 +46,7 @@ protected:
 	std::vector<std::thread> producers;
 };
 }
+using namespace locked_queue_thread_tests_detail;
 
 TEST_F(LockedQueueThreads, FourProducersOneConsumerLoseNothing)
 {

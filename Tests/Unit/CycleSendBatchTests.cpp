@@ -24,7 +24,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace cycle_send_batch_tests_detail
 {
 const MessageID ID_BATCH_PAYLOAD = ID_USER_PACKET_ENUM + 11;
 
@@ -73,6 +73,7 @@ uint64_t BytesResent(RakPeer *peer, const SystemAddress &to)
 	return peer->GetStatistics(to, &stats) != nullptr ? stats.runningTotal[USER_MESSAGE_BYTES_RESENT] : 0;
 }
 }
+using namespace cycle_send_batch_tests_detail;
 
 TEST(CycleSendBatch, EachConnectionReceivesItsOwnDatagramsInOrderUnderLoss)
 {

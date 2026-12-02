@@ -20,7 +20,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace huffman_encoding_tree_detail
 {
 // Inserts node before the first entry whose weight is not less than its own, so among equal
 // weights the newest node comes first. This is the order the original linked-list insertion
@@ -31,7 +31,8 @@ void InsertNodeIntoSortedList(HuffmanEncodingTreeNode *node, std::vector<Huffman
 	                                       { return entry->weight < weight; });
 	sortedList.insert(position, node);
 }
-} // namespace
+} // namespace huffman_encoding_tree_detail
+using namespace huffman_encoding_tree_detail;
 
 HuffmanEncodingTree::HuffmanEncodingTree()
 {

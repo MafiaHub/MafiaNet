@@ -31,7 +31,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace message_filter_detail
 {
 // First filter set whose id is not less than filterSetID.
 std::vector<std::unique_ptr<FilterSet>>::iterator LowerBoundFilterSet(std::vector<std::unique_ptr<FilterSet>> &filterList, int filterSetID)
@@ -39,7 +39,8 @@ std::vector<std::unique_ptr<FilterSet>>::iterator LowerBoundFilterSet(std::vecto
 	return std::lower_bound(filterList.begin(), filterList.end(), filterSetID, [](const std::unique_ptr<FilterSet> &entry, int id)
 	                        { return FilterSetComp(id, entry.get()) > 0; });
 }
-} // namespace
+} // namespace message_filter_detail
+using namespace message_filter_detail;
 
 int MafiaNet::MessageFilterStrComp(char *const &key, char *const &data)
 {

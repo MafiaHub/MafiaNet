@@ -15,7 +15,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace fully_connected_mesh2_vjc_tests_detail
 {
 void WriteEntry(BitStream &bs, uint64_t guid, const char *address)
 {
@@ -26,6 +26,7 @@ void WriteEntry(BitStream &bs, uint64_t guid, const char *address)
 	bs.Write((unsigned char) 1);
 }
 }
+using namespace fully_connected_mesh2_vjc_tests_detail;
 
 TEST(FullyConnectedMesh2VJC, SkipToUserDataWithMixedFamilies)
 {

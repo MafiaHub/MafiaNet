@@ -145,7 +145,7 @@ Minimal builds
 Every optional plugin in the core library (``FileListTransfer``, the NAT traversal plugins, ``TCPInterface`` and its
 users, and so on) is guarded by a ``_RAKNET_SUPPORT_<Name>`` flag declared in
 ``mafianet/native_feature_includes.h``. The transport itself, ``BitStream``,
-``RakPeer``, the reliability layer, ``RPC``, object replication and ``RakVoice`` are always built.
+``RakPeer``, the reliability layer, ``RPC``, ECS replication (``mafianet/ecs.h``) and ``RakVoice`` are always built.
 
 The supported way to compile plugins out is through CMake, not by editing the
 header:
@@ -418,17 +418,6 @@ suite covers the following workloads.
   low-priority reliable traffic on a separate ordering channel. Percentiles use
   simulated milliseconds. Bulk goodput counts application bytes delivered during
   the two-second send window. The CPU column measures the work of the simulation.
-* **Replication.** The construction case measures the first server tick for
-  100 replicas. Steady-state cases change zero, one or all 100 replicas per
-  tick, with one or eight clients. ``ReplicaManager3_LargeWorld`` measures a
-  warmed world of 50,000 three-float positions, with one or 20 clients and
-  zero, 500, or all 50,000 positions changed per tick. ``ReplicaManager3_LargeWorldDirtyList``
-  measures the same writes with an application-supplied candidate list. Its time
-  includes adding changed positions and copying the list for each connection.
-  ``ReplicaManager3_LargeWorldBulkFallback`` measures a known bulk rewrite that
-  uses the ordinary scan for that tick. Each case checks one position message
-  per changed replica per observer. Bytes per tick count serialized
-  RM3 messages at the peer send boundary, before transport framing.
 * **Finite path capacity.** ``RakPeer_FiniteBottleneck`` runs the same application
   workload with reliable ordered channels, no sender cap, and a shared FIFO on
   the downstream path. Propagation is 50 ms each way from the handshake. The
@@ -500,9 +489,6 @@ suite covers the following workloads.
   continues for four seconds after reopening, followed by a ten-second drain.
   Every reliable control must arrive in sequence. ``peak_peer_assembly_B``
   counts concurrent reassembly payload across streams, including output copies.
-* **Construction bandwidth.** ``ReplicaManager3_Construct1000`` compares
-  unconditional scalar serialization with a full construction snapshot and
-  subsequent dirty updates. See :doc:`../guide/replication`.
 * **Real UDP loopback.** A threaded peer sends bursts of 128 reliable 900-byte
   messages at 10, 50 or 100 bursts per second. Compare offered bytes/s with
   delivered bytes/s over the send and drain interval. The CPU column covers the

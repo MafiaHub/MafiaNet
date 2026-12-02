@@ -23,7 +23,7 @@ static_assert(!std::is_copy_assignable_v<Table::Row>, "Table::Row owns its cells
 static_assert(std::is_copy_constructible_v<Table>, "Table copies deeply");
 static_assert(std::is_copy_assignable_v<Table>, "Table copies deeply");
 
-namespace
+namespace table_tests_detail
 {
 const char kUnicodeName[] = "\xC3\xBCn\xC3\xAF"
                             "code";
@@ -78,7 +78,8 @@ std::vector<unsigned> SortedIds(Table &t, Table::SortQuery *queries, unsigned nu
 	}
 	return ids;
 }
-} // namespace
+} // namespace table_tests_detail
+using namespace table_tests_detail;
 
 TEST(Table, RowsIterateInAscendingKeyOrder)
 {

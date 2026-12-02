@@ -16,7 +16,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace peer_connect_disconnect_tests_detail
 {
 const int kPeerNum = 8;
 const unsigned short kMaxConnections = kPeerNum * 3; // generous, to rule out the limit
@@ -80,6 +80,7 @@ protected:
 	RakPeer *peers[kPeerNum] = {};
 };
 }
+using namespace peer_connect_disconnect_tests_detail;
 
 TEST_F(PeerConnectDisconnectSim, MeshReconnectsAfterRepeatedDisconnects)
 {

@@ -45,7 +45,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace dual_stack_default_live_tests_detail
 {
 bool IsDualStackPeer(RakPeerInterface *peer)
 {
@@ -213,7 +213,8 @@ private:
 const unsigned char SEND_TTL_FIRST_BYTE = 0;
 const int PROBE_TTL = 3;
 #endif // _WIN32
-} // namespace
+} // namespace dual_stack_default_live_tests_detail
+using namespace dual_stack_default_live_tests_detail;
 
 class DualStackDefaultLive : public ::testing::Test
 {

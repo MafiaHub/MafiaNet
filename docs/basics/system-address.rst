@@ -135,10 +135,10 @@ PeerGuid: type-safe peer identity
 ---------------------------------
 
 A ``RakNetGUID`` carries its value in a bare ``uint64_t`` (``RakNetGUID::g``), and
-``NetworkID`` (used by :doc:`network-id-object`) is itself a ``uint64_t``. Because
-both collapse to the same primitive, the compiler lets you pass an object id where
-a peer guid is expected, or vice-versa — a common source of silent bugs in
-ReplicaManager3 glue and ``void(uint64_t)`` callbacks.
+``NetworkID`` and a Flecs entity id are ``uint64_t`` values too. Because they all
+collapse to the same primitive, the compiler lets you pass an object id where a
+peer guid is expected, or vice-versa — a common source of silent bugs in
+replication glue and ``void(uint64_t)`` callbacks.
 
 ``PeerGuid`` is a strong type that names a peer's guid value distinctly:
 

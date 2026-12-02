@@ -15,7 +15,7 @@
 namespace FragmentSnapshotStudy
 {
 using namespace MafiaNet;
-namespace
+namespace fragment_snapshot_study_detail
 {
 using Bytes = std::vector<unsigned char>;
 constexpr unsigned stateBytes = 1800;
@@ -248,6 +248,7 @@ private:
 	unsigned newest = 0, began = 0, warmPublications = 0;
 };
 }
+using namespace fragment_snapshot_study_detail;
 
 Result Run(Policy policy, unsigned hz, unsigned lossPercent, unsigned seed, unsigned durationMs, Drop drop, unsigned deadlineMs, unsigned warmupMs)
 {

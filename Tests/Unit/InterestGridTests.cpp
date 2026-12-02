@@ -1,7 +1,7 @@
 // Copyright (c) 2026, MafiaHub. MIT license.
 #include <gtest/gtest.h>
 #include "mafianet/interest_grid.h"
-#include "mafianet/replica_manager3.h"
+#include "mafianet/parallel_executor.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -173,7 +173,7 @@ struct InterestGridTestAccess
 {
 	static void Require(InterestGrid &grid, NetworkID id, PeerGuid guid) { grid.Require(id, guid); }
 	static void Listen(InterestGrid &grid, std::function<void(NetworkID, bool)> listener) { grid.SetTrackingListener(std::move(listener)); }
-	static void RefreshObservers(InterestGrid &grid, const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor) { grid.RefreshObservers(guids, executor); }
+	static void RefreshObservers(InterestGrid &grid, const std::vector<PeerGuid> &guids, ParallelExecutor &executor) { grid.RefreshObservers(guids, executor); }
 	static void VisitEveryMove(InterestGrid &grid) { grid.VisitEveryMove(); }
 	static std::vector<NetworkID> VisibleOf(const InterestGrid &grid, PeerGuid guid)
 	{
@@ -192,7 +192,7 @@ struct InterestGridTestAccess
 };
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 std::vector<NetworkID> Visible(InterestGrid &grid, PeerGuid guid)
 {
@@ -201,6 +201,7 @@ std::vector<NetworkID> Visible(InterestGrid &grid, PeerGuid guid)
 	return out;
 }
 }
+using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, CategoryLimitKeepsTheNearest)
 {
@@ -776,7 +777,7 @@ TEST(InterestGrid, DependenciesSurviveReconfigure)
 	EXPECT_EQ(grid.GetDependency(2), UNASSIGNED_NETWORK_ID);
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 // One seeded scene (priorities, category limits, observer limits, hysteresis, a required object, an explicit-cell observer), run with an optional
 // change that forces rebuilds off the plain path. Returns every GetVisible result in order and the statistics deltas of the moving phase.
@@ -839,6 +840,7 @@ PathRun RunPathScene(const std::function<void(InterestGrid &)> &force)
 	return run;
 }
 }
+using namespace interest_grid_tests_detail;
 
 // Rebuilds without parity features take a separate plain path; forcing the general path must not change any result.
 TEST(InterestGrid, PlainPathMatchesTheGeneralPath)
@@ -1161,7 +1163,7 @@ TEST(InterestGrid, MovingWithinACellRebuildsOnlyObserversItCanReach)
 	EXPECT_EQ(grid.GetStatistics().observersRebuilt, rebuilt + 2);
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 // The cells an observer is subscribed to, read through the grid: a priority change of an object dirties the
 // subscribers of its cell. Tracks one probe object at the centre of every cell of a 10 x 10 grid of 50-unit cells.
@@ -1196,6 +1198,7 @@ std::set<NetworkID> VisibleSet(InterestGrid &grid, PeerGuid guid)
 	return {visible.begin(), visible.end()};
 }
 }
+using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, ObserverMoveKeepingItsCellsKeepsSubscriptionsAndRebuilds)
 {
@@ -1313,7 +1316,7 @@ TEST(InterestGrid, ObserverRefreshSettingsAreSanitised)
 	EXPECT_EQ(grid.GetObserverRefresh().moveFraction, 0.5f);
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 // One radius observer (enter 40, leave 50: a 10-unit margin, so moves under 5 units can wait with fraction 0.5) at
 // (112.5, 112.5) in 25-unit cells. Its leave rectangle edges sit mid-cell, so moves of a few units keep its cells.
@@ -1356,6 +1359,7 @@ struct RefreshedObserver
 	}
 };
 }
+using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, ObserverRefreshRebuildsSmallOwnMovesOnceEveryMaxStaleCalls)
 {
@@ -1709,7 +1713,7 @@ TEST(InterestGrid, DistanceIntervalsUseTheNearerLookaheadFocus)
 	EXPECT_EQ(grid.GetUpdateInterval(camera, 1), 1u);
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 // A radius observer at (500, 500), enter 100 and leave 120, holding two objects: A at 30 and B at 60 along x.
 struct HeldObjects
@@ -1766,6 +1770,7 @@ struct HeldObjects
 	}
 };
 }
+using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, HeldObjectsMovingInsideLeaveWaitForTheRefreshSlot)
 {
@@ -2026,10 +2031,10 @@ TEST(InterestGrid, DeferredMovesMatchAFreshEvaluationAfterEachRebuild)
 	}
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 // Spreads the iterations over real threads, the way an application's pool would.
-class GridThreadExecutor final : public RM3SerializeExecutor
+class GridThreadExecutor final : public ParallelExecutor
 {
 public:
 	void ParallelFor(unsigned int count, void (*fn)(void *context, unsigned int index), void *context) override
@@ -2055,7 +2060,8 @@ public:
 		}
 	}
 };
-} // namespace
+} // namespace interest_grid_tests_detail
+using namespace interest_grid_tests_detail;
 
 // RefreshObservers on an executor then VisibleOf leaves every observer, and the statistics, exactly as one GetVisible
 // each in the same order does: the same visible sets in the same order, the same distance bands, the same rebuilds and
@@ -2435,4 +2441,66 @@ TEST(InterestGrid, StampedMovesMatchAVisitPerMove)
 		EXPECT_GT(stamped.GetStatistics().observersDeferred, 500u);
 		EXPECT_GT(stamped.GetStatistics().categoryCapped, 0u);
 	}
+}
+
+TEST(InterestGrid, ACameraIsASecondFocus)
+{
+	InterestGrid grid;
+	ASSERT_TRUE(grid.Configure({{0, 0}, {1000, 1000}, 50}));
+	const PeerGuid player{1};
+	ASSERT_TRUE(grid.SetObserverRadius(player, {100, 100}, 50, 60));
+	ASSERT_TRUE(grid.Track(1, {{110, 100}}));
+	ASSERT_TRUE(grid.Track(2, {{700, 700}}));
+	std::vector<NetworkID> visible;
+	grid.GetVisible(player, visible);
+	EXPECT_EQ(visible, std::vector<NetworkID>{1});
+	// The camera sees around itself, with the observer's radii; the body still sees its own.
+	ASSERT_TRUE(grid.SetObserverCamera(player, {690, 700}));
+	grid.GetVisible(player, visible);
+	std::sort(visible.begin(), visible.end());
+	EXPECT_EQ(visible, (std::vector<NetworkID>{1, 2}));
+	// Moving the camera and clearing it update the view.
+	ASSERT_TRUE(grid.SetObserverCamera(player, {400, 400}));
+	grid.GetVisible(player, visible);
+	EXPECT_EQ(visible, std::vector<NetworkID>{1});
+	ASSERT_TRUE(grid.SetObserverCamera(player, {700, 690}));
+	grid.GetVisible(player, visible);
+	EXPECT_EQ(visible.size(), 2u);
+	ASSERT_TRUE(grid.ClearObserverCamera(player));
+	grid.GetVisible(player, visible);
+	EXPECT_EQ(visible, std::vector<NetworkID>{1});
+	// Only radius observers have one; an invalid point is refused.
+	ASSERT_TRUE(grid.SetObserverCells(PeerGuid{2}, {{0, 0}}));
+	EXPECT_FALSE(grid.SetObserverCamera(PeerGuid{2}, {10, 10}));
+	EXPECT_FALSE(grid.SetObserverCamera(PeerGuid{3}, {10, 10}));
+	EXPECT_FALSE(grid.SetObserverCamera(player, {std::numeric_limits<float>::quiet_NaN(), 0}));
+}
+
+TEST(InterestGrid, UnorderedViewsKeepTheirMembersAndLimits)
+{
+	// SetOrdered(false) only drops the order: the same objects are visible, a limit still keeps
+	// the nearest, and Configure keeps the setting.
+	InterestGrid ordered, unordered;
+	unordered.SetOrdered(false);
+	for (InterestGrid *grid : {&ordered, &unordered})
+	{
+		ASSERT_TRUE(grid->Configure({{0, 0}, {1000, 1000}, 50}));
+		ASSERT_TRUE(grid->SetObserverRadius(PeerGuid{1}, {500, 500}, 200, 220));
+		ASSERT_TRUE(grid->SetObserverRadius(PeerGuid{2}, {500, 500}, 200, 220));
+		grid->SetObserverLimits(PeerGuid{2}, 5, 0);
+		for (NetworkID id = 1; id <= 60; ++id)
+			ASSERT_TRUE(grid->Track(id, {{500.0f + static_cast<float>(id) * 3, 500}}));
+	}
+	ASSERT_TRUE(unordered.Configure({{0, 0}, {1000, 1000}, 50}));
+	std::vector<NetworkID> a, b;
+	ordered.GetVisible(PeerGuid{1}, a);
+	unordered.GetVisible(PeerGuid{1}, b);
+	std::sort(b.begin(), b.end());
+	EXPECT_EQ(a, b);
+	ordered.GetVisible(PeerGuid{2}, a);
+	unordered.GetVisible(PeerGuid{2}, b);
+	std::sort(a.begin(), a.end());
+	std::sort(b.begin(), b.end());
+	EXPECT_EQ((std::vector<NetworkID>{1, 2, 3, 4, 5}), b);
+	EXPECT_EQ(a, b);
 }

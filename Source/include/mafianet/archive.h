@@ -44,6 +44,7 @@
 
 #include "mafianet/bit_stream.h"
 
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -61,6 +62,15 @@ template <class T, class Ar>
 struct HasSerialize<T, Ar,
                     std::void_t<decltype(std::declval<T &>().serialize(std::declval<Ar &>()))>>
     : std::true_type
+{
+};
+
+/// Field types ReadArchive reads with BitStream::Read and its result, so that
+/// malformed input marks the archive failed instead of asserting: arithmetic
+/// types, enums and std::string.
+template <class T>
+struct IsCheckedArchiveField
+    : std::bool_constant<std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_same_v<T, std::string>>
 {
 };
 
@@ -121,6 +131,13 @@ public:
 		{
 			value.serialize(*this);
 		}
+		else if constexpr (IsCheckedArchiveField<T>::value)
+		{
+			// A field read past the end leaves the value untouched and marks
+			// the archive failed: input from a remote peer must never assert.
+			if (failed || !bs.Read(value))
+				failed = true;
+		}
 		else
 		{
 			bs >> value;
@@ -128,8 +145,16 @@ public:
 		return *this;
 	}
 
+	/// False once an arithmetic, enum or string field could not be read
+	/// (truncated input). A type read through its own operator>> is not
+	/// checked; decode it from a length-bounded stream if it comes from a peer.
+	bool Good() const { return !failed; }
+
 	/// Access the underlying stream (e.g. to read a header before the body).
 	BitStream &stream() { return bs; }
+
+private:
+	bool failed = false;
 };
 }
 

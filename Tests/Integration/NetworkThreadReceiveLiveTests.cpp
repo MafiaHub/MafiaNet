@@ -25,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace network_thread_receive_live_tests_detail
 {
 const MessageID ID_LIVE_NT = ID_USER_PACKET_ENUM + 30;
 
@@ -105,6 +105,7 @@ struct LivePair
 	}
 };
 }
+using namespace network_thread_receive_live_tests_detail;
 
 class NetworkThreadReceiveLive : public ::testing::Test
 {

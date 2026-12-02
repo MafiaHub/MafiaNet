@@ -164,7 +164,7 @@ Every incoming connection requires an answer. Calling `accept_player()` assigns 
 - Peer-to-peer and client-server architectures
 - NAT punchthrough and traversal
 - Host migration
-- Built-in object replication through `peer->GetReplication()`, with cell streaming and client authority
+- ECS-first replication of a Flecs world (`mafianet/ecs.h`), written as Flecs modules: replication traits on components, values from Flecs reflection, connections as entities, ownership and visibility as relationships, messages as events, interest management, inputs, prediction with rollback and interpolation
 - Built-in remote procedure calls through `peer->GetRPC()`
 
 </td>
@@ -244,7 +244,6 @@ MafiaNet/
 ├── Samples/                # 80 example applications
 │   ├── ChatExample/        # Simple chat application
 │   ├── Ping/               # Basic UDP communication
-│   ├── Replication/        # Streaming and driver handoff
 │   ├── NATCompleteClient/  # NAT traversal client
 │   ├── NATCompleteServer/  # NAT traversal server
 │   ├── RakVoice/           # Voice chat examples

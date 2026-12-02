@@ -13,7 +13,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace range_list_tests_detail
 {
 typedef RangeList<unsigned int> Ranges;
 
@@ -24,6 +24,7 @@ void ExpectRange(const Ranges &list, size_t i, unsigned min, unsigned max)
 	EXPECT_EQ(list.ranges[i].maxIndex, max);
 }
 }
+using namespace range_list_tests_detail;
 
 TEST(RangeList, InsertMergesAdjacentIndices)
 {

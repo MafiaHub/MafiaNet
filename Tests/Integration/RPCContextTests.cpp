@@ -44,7 +44,7 @@ the caller's Receive() while it waits, so the server is driven from another
 thread; each RakPeerInterface is still only ever touched by one thread.
 */
 
-namespace
+namespace rpc_context_tests_detail
 {
 // Observation state for the C-style handlers. The feature under test is what
 // lets production code AVOID globals; the test itself may use file-static
@@ -100,6 +100,7 @@ void BlockingHandler(MafiaNet::BitStream *userData, MafiaNet::BitStream *returnD
 	returnData->Write((unsigned char) 1); // CallBlocking requires a reply to unblock the caller
 }
 }
+using namespace rpc_context_tests_detail;
 
 class RPCContext : public ::testing::Test
 {

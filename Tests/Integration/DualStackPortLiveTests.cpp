@@ -29,7 +29,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace dual_stack_port_live_tests_detail
 {
 struct SocketDeleter
 {
@@ -70,7 +70,8 @@ struct PeerGuard
 		RakPeerInterface::DestroyInstance(peer);
 	}
 };
-} // namespace
+} // namespace dual_stack_port_live_tests_detail
+using namespace dual_stack_port_live_tests_detail;
 
 // A default descriptor on a port an IPv4 socket holds fails as "in use" on
 // every platform, as it always did on Linux; it used to start on macOS, deaf

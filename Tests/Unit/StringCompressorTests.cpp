@@ -19,7 +19,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace string_compressor_tests_detail
 {
 const uint8_t kUnregisteredLanguage = 200;
 
@@ -29,6 +29,7 @@ struct CompressorRef
 	~CompressorRef() { StringCompressor::RemoveReference(); }
 };
 }
+using namespace string_compressor_tests_detail;
 
 TEST(StringCompressor, DecodeWithUnknownLanguageIdTerminatesCharBuffer)
 {

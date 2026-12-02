@@ -5,7 +5,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace player_server_tests_detail
 {
 // Move a real command out of the simulated network thread's queue and restore it after reconnect.
 struct CommandQueueAccess : RakPeer
@@ -13,6 +13,7 @@ struct CommandQueueAccess : RakPeer
 	static auto &queue(RakPeer &peer) { return peer.*&CommandQueueAccess::bufferedCommands; }
 };
 }
+using namespace player_server_tests_detail;
 
 TEST(PlayerServer, SimulatedRestartLeavesServerOwnedPeerRunning)
 {
@@ -147,7 +148,7 @@ TEST(PlayerServer, RequestCanDeferAndAbandonWithoutAllocatingAPlayer)
 	EXPECT_EQ(joined.front(), PlayerId{1});
 }
 
-namespace
+namespace player_server_tests_detail
 {
 struct Greeting
 {
@@ -158,6 +159,7 @@ struct Greeting
 constexpr MessageID greetingId = ID_USER_PACKET_ENUM;
 
 }
+using namespace player_server_tests_detail;
 
 TEST(PlayerServer, QueuedSendAndKickAreDroppedAtExecutionAfterReconnect)
 {

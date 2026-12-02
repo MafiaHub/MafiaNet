@@ -17,7 +17,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace eight_peer_tests_detail
 {
 const int kPeerNum = 8;
 const int kNumPackets = 100;
@@ -84,6 +84,7 @@ protected:
 	RakPeer *peers[kPeerNum] = {};
 };
 }
+using namespace eight_peer_tests_detail;
 
 TEST_F(EightPeerSim, FullMeshConnectsWithoutFailures)
 {

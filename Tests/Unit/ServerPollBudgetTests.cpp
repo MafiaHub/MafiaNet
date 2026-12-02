@@ -7,7 +7,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace server_poll_budget_tests_detail
 {
 struct Numbered
 {
@@ -73,6 +73,7 @@ struct Rig
 	}
 };
 }
+using namespace server_poll_budget_tests_detail;
 
 TEST(ServerPollBudget, DefaultPollHandlesEverythingAndLeavesNoBacklog)
 {

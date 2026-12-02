@@ -39,7 +39,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace loopback_soak_tests_detail
 {
 const int kClients = 64;
 const int kCrossPairs = 16; // clients 1..32
@@ -123,7 +123,8 @@ struct Counters
 	uint64_t failuresWhileConnected = 0;
 	uint64_t staleDrops = 0;
 };
-} // namespace
+} // namespace loopback_soak_tests_detail
+using namespace loopback_soak_tests_detail;
 
 TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 {

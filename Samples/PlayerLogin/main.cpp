@@ -7,7 +7,7 @@
 using namespace MafiaNet;
 using namespace std::chrono_literals;
 
-namespace
+namespace main_detail
 {
 // Fixed tickets for this loopback example. A game would verify an account ticket here.
 void admit(const ConnectionRequest &request)
@@ -37,6 +37,7 @@ void admit(const ConnectionRequest &request)
 	}
 }
 }
+using namespace main_detail;
 
 int main()
 {

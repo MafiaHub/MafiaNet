@@ -1,0 +1,437 @@
+/*
+ *  Copyright (c) 2026, MafiaHub
+ *
+ *  This source code is licensed under the MIT-style license found in the
+ *  license.txt file in the root directory of this source tree.
+ *
+ *  ECS replication, lightyear's half: the client timeline, tick-stamped inputs on controlled
+ *  entities, interpolation of remote entities, and prediction with rollback through SimulatePhase.
+ */
+
+#include "EcsFixture.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+using namespace MafiaNet;
+using namespace MafiaNet::ecstest;
+
+namespace prediction_test
+{
+struct Position
+{
+	float x = 0, y = 0;
+};
+
+// An input: what the owner wants this tick.
+struct Move
+{
+	int32_t dx = 0;
+	uint32_t stamp = 0; // the tick the client meant it for
+};
+
+// Quantized (centimetres) and predicted: the simulation moves it by steps that are not a whole
+// number of centimetres, so a restored state rounds.
+struct Glide
+{
+	float x = 0;
+};
+
+Position Lerp(const Position &a, const Position &b, float t)
+{
+	return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
+}
+
+struct Protocol
+{
+	Protocol(flecs::world &world)
+	{
+		world.module<Protocol>();
+		world.import <ecs::Replication>();
+		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp));
+		world.component<Move>().member<int32_t>("dx").member<uint32_t>("stamp").add<ecs::Input>();
+		world.component<Glide>().member<float>("x").range(-100000, 100000).set(ecs::Quantize{0.01}).add<ecs::Replicate>().add<ecs::Predict>();
+	}
+};
+
+// The game simulation, the same system on server and client: an entity moves by its input.
+void AddSimulation(flecs::world &world)
+{
+	world.system<Position, const Move>("Simulate").kind<ecs::SimulatePhase>().each([](flecs::entity e, Position &p, const Move &move)
+	                                                                               {
+		p.x += static_cast<float>(move.dx);
+		e.modified<Position>(); });
+	world.system<Glide, const Move>("SimulateGlide").kind<ecs::SimulatePhase>().each([](flecs::entity e, Glide &g, const Move &move)
+	                                                                                 {
+		g.x += static_cast<float>(move.dx) * 0.337f;
+		e.modified<Glide>(); });
+}
+
+// A client that drives every entity it controls with Move{1}: it gives the entity the input when
+// it gains control, then writes it in place every frame.
+void AddDriver(flecs::world &world)
+{
+	world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
+	                                                                  { it.entity(row).set(Move{}); });
+	world.system<Move>("Drive").with<ecs::Controlled>().kind(flecs::OnUpdate).each([](flecs::iter &it, size_t, Move &move)
+	                                                                               { move = Move{1, it.world().get<ecs::Timeline>().simulationTick}; });
+}
+}
+
+using namespace prediction_test;
+
+namespace ecs_prediction_tests_detail
+{
+class EcsTime : public EcsNet
+{
+protected:
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
+	void SetUp() override { StartServer(); }
+};
+}
+using namespace ecs_prediction_tests_detail;
+
+TEST_F(EcsTime, TimelineSyncsToTheServerTick)
+{
+	server.entity().add<ecs::Replicated>().set(Position{});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced; }));
+	Frames(100);
+	const auto &timeline = client.get<ecs::Timeline>();
+	EXPECT_NEAR(10.0, timeline.tickMs, 1.0);
+	const double serverTick = server.get<ecs::ReplicationTick>().value;
+	// Received ticks lag the server by about the one-way latency (a few milliseconds here).
+	EXPECT_NEAR(serverTick, timeline.serverTick, 3.0);
+	EXPECT_LT(timeline.interpolationTick, timeline.serverTick);
+	EXPECT_GT(timeline.simulationTick, static_cast<uint32_t>(timeline.serverTick));
+	// Simulation ticks advance one per frame.
+	const uint32_t before = timeline.simulationTick;
+	Frame();
+	EXPECT_EQ(before + 1, client.get<ecs::Timeline>().simulationTick);
+}
+
+TEST_F(EcsTime, HeartbeatKeepsAnIdleTimelineSynced)
+{
+	flecs::world &client = AddClient(); // nothing replicated at all
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced; }));
+	EXPECT_NEAR(10.0, client.get<ecs::Timeline>().tickMs, 1.0);
+}
+
+TEST_F(EcsTime, InputsArriveOnTheEntityForTheTickTheyWereStampedWith)
+{
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	flecs::world &client = AddClient({}, &AddDriver);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, avatar); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return avatar.has<ecs::InputStatus>(); }));
+	Frames(100); // the server's input-lead reports settle the simulation tick
+	int fresh = 0, matching = 0;
+	for (int i = 0; i < 100; ++i)
+	{
+		Frame();
+		const auto &status = avatar.get<ecs::InputStatus>();
+		EXPECT_EQ(server.get<ecs::ReplicationTick>().value, status.tick);
+		if (status.fresh)
+		{
+			++fresh;
+			matching += avatar.get<Move>().stamp == status.tick ? 1 : 0;
+		}
+	}
+	EXPECT_GE(fresh, 98);
+	EXPECT_EQ(fresh, matching);
+}
+
+TEST_F(EcsTime, InputsForAnEntityTheClientDoesNotOwnAreIgnored)
+{
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	flecs::world &client = AddClient({}, &AddDriver);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, avatar); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return avatar.has<Move>(); }));
+	avatar.remove<ecs::OwnedBy>(flecs::Wildcard);
+	Frames(10);
+	const uint32_t tick = avatar.get<ecs::InputStatus>().tick;
+	Mirror(client, avatar).set(Move{5}); // no longer controlled: not sent
+	Frames(30);
+	EXPECT_EQ(tick, avatar.get<ecs::InputStatus>().tick);
+	EXPECT_EQ(1, avatar.get<Move>().dx);
+}
+
+TEST_F(EcsTime, RedundancyCoversLostInputs)
+{
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	flecs::world &client = AddClient({}, &AddDriver);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, avatar); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return avatar.has<ecs::InputStatus>(); }));
+	SimulatedNetwork::LinkRule lossy;
+	lossy.lossPercent = 25;
+	lossy.delayMs = 15;
+	lossy.jitterMs = 10;
+	net.SetLinkBothWays(serverPeer, clients[0].peer, lossy);
+	for (int i = 0; i < 60; ++i)
+	{
+		Frame();
+		if (getenv("ECS_DEBUG"))
+		{
+			const auto &t = client.get<ecs::Timeline>();
+			const auto &s = avatar.get<ecs::InputStatus>();
+			printf("srv=%u sim=%u est=%.2f tickMs=%.2f input=%u fresh=%d stamp=%u\n", server.get<ecs::ReplicationTick>().value, t.simulationTick, t.serverTick, t.tickMs, s.tick, s.fresh,
+			       avatar.get<Move>().stamp);
+		}
+	}
+	const auto before = ServerStats(0);
+	Frames(200);
+	const auto after = ServerStats(0);
+	const uint64_t received = after.inputs - before.inputs, missed = after.inputsMissed - before.inputsMissed;
+	EXPECT_GT(received, 0u);
+	EXPECT_LE(missed * 20, received + missed); // at most 5% repeated despite 25% loss
+}
+
+TEST_F(EcsTime, RemoteEntitiesAreInterpolatedBehindTheServer)
+{
+	flecs::entity mover = server.entity().add<ecs::Replicated>().set(Position{});
+	server.system("Move").kind<ecs::SimulatePhase>().run([mover](flecs::iter &it)
+	                                                     {
+		flecs::world world = it.world();
+		// Position x is the tick being simulated: the interpolated x is then the presented tick.
+		mover.set(Position{static_cast<float>(world.get<ecs::ReplicationTick>().value + 1), 0}); });
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, mover); }));
+	Frames(50);
+	float previous = -1;
+	for (int i = 0; i < 100; ++i)
+	{
+		Frame();
+		flecs::entity mirror = Mirror(client, mover);
+		ASSERT_TRUE(mirror.has<ecs::Interpolated<Position>>());
+		const float presented = mirror.get<ecs::Interpolated<Position>>().value.x;
+		const auto &timeline = client.get<ecs::Timeline>();
+		EXPECT_NEAR(timeline.interpolationTick, presented, 1.0);
+		EXPECT_LT(presented, mirror.get<Position>().x); // behind the newest received value
+		EXPECT_GE(presented, previous);                 // smooth: never goes back
+		previous = presented;
+	}
+}
+
+namespace ecs_prediction_tests_detail
+{
+// Server and client run the same simulation; the client predicts the avatar it controls.
+class EcsPrediction : public EcsTime
+{
+protected:
+	flecs::entity avatar;
+	bool bump = false; // the server alone adds an impulse (a collision the client cannot predict)
+
+	void SetUp() override
+	{
+		StartServer();
+		AddSimulation(server);
+		server.system("Bump").kind<ecs::SimulatePhase>().run([this](flecs::iter &)
+		                                                     {
+			if (!bump)
+				return;
+			Position p = avatar.get<Position>();
+			p.x += 100;
+			avatar.set(p);
+			bump = false; });
+		avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	}
+
+	flecs::world &AddPredictingClient()
+	{
+		ecs::ClientConfig config;
+		config.predictControlled = true;
+		return AddClient(config, [](flecs::world &world)
+		                 {
+			AddDriver(world);
+			AddSimulation(world); });
+	}
+
+	void Control(flecs::world &client)
+	{
+		ASSERT_TRUE(RunUntil([&]
+		                     { return Spawned(client, avatar) && client.get<ecs::Timeline>().synced; }));
+		avatar.add<ecs::OwnedBy>(ClientEntity(0));
+		ASSERT_TRUE(RunUntil([&]
+		                     { return Mirror(client, avatar).has<ecs::Predicted>(); }));
+		Frames(60);
+	}
+
+	// The prediction is ahead of the confirmed state by the ticks in flight, one unit per tick.
+	void ExpectAheadByTheTicksInFlight(flecs::world &client)
+	{
+		const auto &timeline = client.get<ecs::Timeline>();
+		const float predicted = Mirror(client, avatar).get<Position>().x;
+		const float confirmed = avatar.get<Position>().x;
+		const float ahead = static_cast<float>(timeline.simulationTick) - static_cast<float>(server.get<ecs::ReplicationTick>().value);
+		EXPECT_NEAR(confirmed + ahead, predicted, 2.0f);
+	}
+};
+}
+using namespace ecs_prediction_tests_detail;
+
+TEST_F(EcsPrediction, CorrectPredictionsNeverRollBack)
+{
+	flecs::world &client = AddPredictingClient();
+	Control(client);
+	const uint32_t settled = client.get<ecs::Timeline>().rollbacks;
+	Frames(200);
+	EXPECT_EQ(settled, client.get<ecs::Timeline>().rollbacks);
+	ExpectAheadByTheTicksInFlight(client);
+}
+
+TEST_F(EcsPrediction, QuantizedPredictionsDoNotRollBackOnRounding)
+{
+	// After any restore the client simulates from a value rounded to the centimetre while the
+	// server keeps its exact float: a prediction a rounding away is still a correct one.
+	avatar.set(Glide{0.123f});
+	flecs::world &client = AddPredictingClient();
+	Control(client);
+	const uint32_t settled = client.get<ecs::Timeline>().rollbacks;
+	Frames(200);
+	EXPECT_LE(client.get<ecs::Timeline>().rollbacks, settled + 1);
+	const auto &timeline = client.get<ecs::Timeline>();
+	const float ahead = static_cast<float>(timeline.simulationTick) - static_cast<float>(server.get<ecs::ReplicationTick>().value);
+	EXPECT_NEAR(avatar.get<Glide>().x + ahead * 0.337f, Mirror(client, avatar).get<Glide>().x, 0.7f);
+}
+
+TEST_F(EcsPrediction, MispredictionRollsBackAndReplaysSimulatePhase)
+{
+	flecs::world &client = AddPredictingClient();
+	Control(client);
+	const uint32_t before = client.get<ecs::Timeline>().rollbacks;
+	bump = true;
+	Frames(60);
+	EXPECT_GT(client.get<ecs::Timeline>().rollbacks, before);
+	// After the replay the prediction includes the impulse and is ahead again.
+	ExpectAheadByTheTicksInFlight(client);
+	// And it is stable again.
+	const uint32_t settled = client.get<ecs::Timeline>().rollbacks;
+	Frames(60);
+	EXPECT_EQ(settled, client.get<ecs::Timeline>().rollbacks);
+}
+
+TEST_F(EcsPrediction, ConfirmedValuesDoNotOverwriteThePrediction)
+{
+	flecs::world &client = AddPredictingClient();
+	Control(client);
+	// The live value runs ahead of every value the server has confirmed.
+	EXPECT_GT(Mirror(client, avatar).get<Position>().x, avatar.get<Position>().x);
+}
+
+TEST_F(EcsPrediction, ReplayRunsWithThePastInputs)
+{
+	// The client's input changes every tick: a replay that used the newest input instead of
+	// each tick's own would never converge.
+	ecs::ClientConfig config;
+	config.predictControlled = true;
+	flecs::world &client = AddClient(config, [](flecs::world &world)
+	                                 {
+		world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
+		                                                                  { it.entity(row).set(Move{}); });
+		world.system<Move>("Drive").with<ecs::Controlled>().kind(flecs::OnUpdate).each([](flecs::iter &it, size_t, Move &move)
+		                                                                                 {
+			const uint32_t tick = it.world().get<ecs::Timeline>().simulationTick;
+			move = Move{static_cast<int32_t>(tick % 3), tick}; });
+		AddSimulation(world); });
+	Control(client);
+	const uint32_t before = client.get<ecs::Timeline>().rollbacks;
+	bump = true;
+	Frames(60);
+	EXPECT_GT(client.get<ecs::Timeline>().rollbacks, before);
+	const uint32_t settled = client.get<ecs::Timeline>().rollbacks;
+	Frames(60);
+	EXPECT_EQ(settled, client.get<ecs::Timeline>().rollbacks);
+}
+
+namespace ecs_prediction_tests_detail
+{
+// Latency rises mid-session, so the client must simulate ~5 ticks further ahead. Returns the
+// ticks it repeated or skipped, its resyncs, and its final tick scale. With honorScale the game
+// loop applies Timeline::tickScale to its fixed step, as a game using stretchTime does.
+struct Drift
+{
+	uint32_t adjusted = 0, resyncs = 0;
+	double scale = 1.0, lowestScale = 1.0;
+	bool steady = false;
+};
+
+class EcsTimeStretch : public EcsTime
+{
+protected:
+	Drift RunLatencyRise(flecs::world &client, bool honorScale);
+};
+
+Drift EcsTimeStretch::RunLatencyRise(flecs::world &client, bool honorScale)
+{
+	double nextServer = 0, nextClient = 0, now = 0, lowest = 1.0;
+	auto run = [&](double ms)
+	{
+		for (const double end = now + ms; now < end; now += 1)
+		{
+			net.Step(1);
+			if (now >= nextServer)
+			{
+				server.progress();
+				nextServer += 10;
+			}
+			if (now >= nextClient)
+			{
+				client.progress();
+				lowest = std::min(lowest, client.get<ecs::Timeline>().tickScale);
+				nextClient += 10 * (honorScale ? client.get<ecs::Timeline>().tickScale : 1.0);
+			}
+		}
+	};
+	run(2000);
+	const ecs::Timeline before = client.get<ecs::Timeline>();
+	SimulatedNetwork::LinkRule slower;
+	slower.delayMs = 25;
+	net.SetLinkBothWays(clients[0].peer, serverPeer, slower);
+	run(6000);
+	const ecs::Timeline after = client.get<ecs::Timeline>();
+	Drift drift;
+	drift.adjusted = after.adjustedTicks - before.adjustedTicks;
+	drift.resyncs = after.resyncs - before.resyncs;
+	drift.scale = after.tickScale;
+	drift.steady = std::abs(after.tickScale - 1.0) < 1e-9;
+	drift.lowestScale = lowest;
+	return drift;
+}
+}
+using namespace ecs_prediction_tests_detail;
+
+TEST_F(EcsTimeStretch, StretchingTimeFollowsALatencyRiseWithoutRepeatingTicks)
+{
+	ecs::ClientConfig config;
+	config.stretchTime = true;
+	flecs::world &client = AddClient(config);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced; }));
+	const Drift drift = RunLatencyRise(client, true);
+	EXPECT_LT(drift.lowestScale, 0.99) << "the client sped up to get further ahead";
+	EXPECT_EQ(0u, drift.adjusted) << "stretching should absorb the drift";
+	EXPECT_EQ(0u, drift.resyncs);
+	EXPECT_TRUE(drift.steady) << "back on target, tick scale " << drift.scale;
+}
+
+TEST_F(EcsTimeStretch, WithoutStretchingTheClientRepeatsOrSkipsTicks)
+{
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced; }));
+	const Drift drift = RunLatencyRise(client, false);
+	EXPECT_GT(drift.adjusted, 0u);
+	EXPECT_EQ(1.0, client.get<ecs::Timeline>().tickScale);
+}

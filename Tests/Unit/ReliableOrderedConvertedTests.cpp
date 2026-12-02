@@ -26,7 +26,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace reliable_ordered_converted_tests_detail
 {
 const MessageID kStreamId = ID_USER_PACKET_ENUM + 1;
 const unsigned char kStreamNumber = 0;
@@ -108,6 +108,7 @@ void StreamAndVerify(SimulatedNetwork &net, RakPeer *sender, RakPeer *receiver, 
 	EXPECT_EQ(sent.size(), expected);
 }
 }
+using namespace reliable_ordered_converted_tests_detail;
 
 // The original scenario: a clean link, every message in order and intact.
 TEST(ReliableOrderedConverted, AllPacketsReceivedInOrder)

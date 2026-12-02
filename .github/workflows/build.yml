@@ -131,6 +131,14 @@ jobs:
           bad=$(git grep -nE 'DataStructures::|ds_[a-z_]+\.h|rakMalloc|rakFree|OP_NEW|OP_DELETE|memory_override\.h|\balloca\(|RakNetSmartPtr|_FILE_AND_LINE_|MAX_UNSIGNED_LONG' -- Source Tests Samples DependentExtensions Benchmarks || true)
           if [ -n "$bad" ]; then echo "Removed containers/allocators are back (use std:: containers, new/delete, smart pointers):"; echo "$bad"; exit 1; fi
 
+      # Anonymous namespaces are forbidden (AGENTS.md): use a named namespace (detail, or one
+      # named after the file plus a using-directive) or static. The only exception carries a
+      # justification on the namespace line: `namespace // anonymous namespace required: <why>`.
+      - name: Check there are no anonymous namespaces
+        run: |
+          bad=$(git grep -nE '^[[:space:]]*namespace[[:space:]]*(\{.*|//.*)?[[:space:]]*$' -- Source Tests Samples Benchmarks DependentExtensions | grep -v 'anonymous namespace required:' || true)
+          if [ -n "$bad" ]; then echo "Anonymous namespaces are forbidden (see AGENTS.md):"; echo "$bad"; exit 1; fi
+
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 

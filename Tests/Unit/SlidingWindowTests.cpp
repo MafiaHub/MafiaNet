@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-namespace
+namespace sliding_window_tests_detail
 {
 // RakNet's classic default datagram payload size.
 constexpr uint32_t kMtu = 1347;
@@ -24,7 +24,8 @@ void Ack(MafiaNet::CCRakNetSlidingWindow &window, DatagramSequenceNumberType seq
 		seq = seq + (DatagramSequenceNumberType) 1;
 	}
 }
-} // namespace
+} // namespace sliding_window_tests_detail
+using namespace sliding_window_tests_detail;
 
 TEST(SlidingWindow, CongestionAvoidanceRestoresOneDatagramPerAcknowledgedFlight)
 {

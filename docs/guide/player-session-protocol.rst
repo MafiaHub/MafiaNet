@@ -205,7 +205,4 @@ in order. Launch the third while the first is still holding its slot.
 
 Use ``Player`` handles for delayed sends or kicks. Retaining the original handle
 binds the operation to that join, even if the peer reconnects before the network
-thread executes it. For a replicated world, register matching replica types on
-both endpoints. To begin streaming at game join, configure manual replication
-admission before polling and call ``Admit(player.key().guid)`` from
-``PlayerJoined``. See :doc:`replication` for the replication setup.
+thread executes it. For a replicated world, see :doc:`replication`.

@@ -37,7 +37,7 @@ static_assert(!std::is_copy_assignable_v<MessageFilter>, "MessageFilter owns its
 static_assert(!std::is_copy_constructible_v<RelayPlugin>, "RelayPlugin owns its participants");
 static_assert(!std::is_copy_assignable_v<RelayPlugin>, "RelayPlugin owns its participants");
 
-namespace
+namespace messaging_plugins_tests_detail
 {
 std::vector<int> FilterSetIds(MessageFilter &filter)
 {
@@ -51,7 +51,8 @@ void CountingFunction(BitStream *, Packet *, void *context)
 {
 	++*static_cast<int *>(context);
 }
-} // namespace
+} // namespace messaging_plugins_tests_detail
+using namespace messaging_plugins_tests_detail;
 
 TEST(MessageFilter, FilterSetsAreIndexedInIdOrder)
 {

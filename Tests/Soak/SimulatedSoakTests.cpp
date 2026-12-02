@@ -59,7 +59,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace simulated_soak_tests_detail
 {
 const int kServer = 0;
 const uint32_t kTickMs = 100;
@@ -882,7 +882,8 @@ void SimulatedSoak::Run()
 			std::printf("[soak] sanitizer build: operator new is not counted (LSan reports leaks)\n");
 	}
 }
-} // namespace
+} // namespace simulated_soak_tests_detail
+using namespace simulated_soak_tests_detail;
 
 TEST(SimulatedSoak, ManyClientsUnderLossChurnAndCrossConnects)
 {

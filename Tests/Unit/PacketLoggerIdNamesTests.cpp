@@ -36,7 +36,7 @@ historical break are pinned so any future off-by-one fails here.
 Failure conditions: any id reports a name other than its own.
 */
 
-namespace
+namespace packet_logger_id_names_tests_detail
 {
 class CapturingLogger : public PacketLogger
 {
@@ -172,7 +172,7 @@ TEST(PacketLoggerIdNames, SessionConfigIdsAreNamed)
 
 TEST(PacketLoggerIdNames, Protocol12WireIdsMatchLoggerNames)
 {
-	EXPECT_STREQ(PacketLogger::BaseIDTOString(39), "ID_REPLICATION");
+	EXPECT_STREQ(PacketLogger::BaseIDTOString(39), "ID_ECS_REPLICATION");
 	EXPECT_STREQ(PacketLogger::BaseIDTOString(44), "ID_RAKVOICE_RELAY_DATA");
 	EXPECT_STREQ(PacketLogger::BaseIDTOString(45), "ID_NAT_PUNCHTHROUGH_REQUEST");
 	EXPECT_STREQ(PacketLogger::BaseIDTOString(59), "ID_RPC_REMOTE_ERROR");
@@ -208,6 +208,7 @@ TEST(PacketLoggerIdNames, EveryEnumIdReportsANonEmptyName)
 		EXPECT_EQ(strncmp(name, "ID_", 3), 0) << "id " << id << " reports '" << name << "'";
 	}
 }
-} // namespace
+} // namespace packet_logger_id_names_tests_detail
+using namespace packet_logger_id_names_tests_detail;
 
 #endif // _RAKNET_SUPPORT_PacketLogger

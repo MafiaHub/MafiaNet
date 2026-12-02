@@ -1,0 +1,2127 @@
+// Copyright (c) 2026, MafiaHub. MIT license.
+//
+// ECS replication, server half: change tracking, interest, authority and delegation, inputs,
+// and the per-client replication pass.
+
+#include "ecs_internal.h"
+
+#include "mafianet/get_time.h"
+#include "mafianet/message_identifiers.h"
+#include "mafianet/peer_interface.h"
+
+#include <algorithm>
+#include <iterator>
+#include <cmath>
+
+namespace MafiaNet
+{
+namespace ecs
+{
+namespace detail
+{
+namespace ecs_server_detail
+{
+// -------------------------------------------------------------------------------------------
+// Observers
+// -------------------------------------------------------------------------------------------
+
+template <class Fn>
+flecs::entity_t Observe(flecs::world &world, flecs::id_t id, flecs::entity_t event, const std::weak_ptr<State> &weak, Fn fn)
+{
+	auto observer = world.observer().with(id).event(event).each([weak, fn](flecs::iter &it, size_t row)
+	                                                            {
+		auto locked = weak.lock();
+		if (!locked || locked->role != Role::Server)
+			return;
+		fn(*locked, *locked->server, it.entity(row).id()); });
+	return observer.id();
+}
+
+// A freed network id is reused only after this many ticks (late datagrams naming it are long gone).
+uint32_t NetIdQuarantine(const ServerSide &side)
+{
+	return std::max<uint32_t>(256, side.config.deltaHistoryTicks * 4);
+}
+
+void TrackEntity(flecs::world_t *w, State &s, ServerSide &side, flecs::entity_t entity, uint32_t changeTick)
+{
+	EntityRecord record;
+	record.changeTick.assign(s.rules.size(), changeTick);
+	record.lastChange = changeTick;
+	record.history.resize(s.rules.size());
+	auto reserved = side.reservedNetIds.find(entity);
+	if (reserved != side.reservedNetIds.end())
+	{
+		record.netId = reserved->second;
+		side.reservedNetIds.erase(reserved);
+	}
+	else
+		record.netId = AllocateNetId(side);
+	side.entityByNetId[record.netId] = entity;
+	(void) w;
+	// The NetworkId component is set at the next pass (not from inside an observer).
+	side.unnamed.push_back(entity);
+	side.entities[entity] = std::move(record);
+	side.interestDirty.insert(entity);
+	side.ownerDirty.insert(entity);
+	side.structureDirty.insert(entity);
+	side.visibilityDirty.insert(entity);
+}
+
+void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
+{
+	auto &server = *state->server;
+	std::weak_ptr<State> weak = state;
+	auto keep = [&](flecs::entity_t id)
+	{ server.observers.push_back(id); };
+
+	auto markStructure = [](State &, ServerSide &side, flecs::entity_t entity)
+	{
+		if (side.entities.count(entity))
+			side.structureDirty.insert(entity);
+	};
+	for (uint32_t ruleIndex = 0; ruleIndex < state->rules.size(); ++ruleIndex)
+	{
+		const Rule &rule = state->rules[ruleIndex];
+		// Additions and removals change the entity's component mask (read at the next pass); an
+		// addition starts the component's value history afresh.
+		keep(Observe(world, rule.value.id, flecs::OnAdd, weak, [ruleIndex](State &, ServerSide &side, flecs::entity_t entity)
+		             {
+			auto record = side.entities.find(entity);
+			if (record == side.entities.end())
+				return;
+			record->second.addedSincePass |= uint64_t(1) << ruleIndex;
+			side.structureDirty.insert(entity); }));
+		keep(Observe(world, rule.value.id, flecs::OnRemove, weak, markStructure));
+		// A tag has no value: only its addition matters.
+		if (rule.value.empty)
+			continue;
+		keep(Observe(world, rule.value.id, flecs::OnSet, weak, [ruleIndex](State &, ServerSide &side, flecs::entity_t entity)
+		             {
+			auto record = side.entities.find(entity);
+			if (record == side.entities.end())
+				return;
+			const uint32_t tick = side.tick + 1;
+			record->second.changeTick[ruleIndex] = tick;
+			record->second.lastChange = tick;
+			side.valueDirty.insert(entity); }));
+	}
+	// Tracking starts when the tag is added; values set before count as changed then.
+	flecs::world_t *wptr = world.c_ptr();
+	keep(Observe(world, world.id<Replicated>(), flecs::OnAdd, weak, [wptr](State &s, ServerSide &side, flecs::entity_t entity)
+	             { TrackEntity(wptr, s, side, entity, side.tick + 1); }));
+	// The NetworkId stays on an entity that stops being Replicated (removing it from an OnRemove
+	// observer during a delete is not allowed); without Replicated it names nothing.
+	keep(Observe(world, world.id<Replicated>(), flecs::OnRemove, weak, [](State &, ServerSide &side, flecs::entity_t entity)
+	             {
+		auto record = side.entities.find(entity);
+		if (record != side.entities.end())
+		{
+			const uint32_t netId = record->second.netId;
+			side.despawned.emplace_back(entity, netId);
+			side.entityByNetId.erase(netId);
+			side.freedNetIds.emplace_back(side.tick + NetIdQuarantine(side), netId);
+			side.entities.erase(record);
+		}
+		side.interestDirty.erase(entity);
+		side.ownerDirty.erase(entity);
+		side.structureDirty.erase(entity);
+		side.valueDirty.erase(entity);
+		side.visibilityDirty.erase(entity);
+		side.corrections.erase(entity);
+		if (side.grid)
+			side.grid->Remove(entity); }));
+	auto markVisibility = [](State &, ServerSide &side, flecs::entity_t entity)
+	{
+		if (side.entities.count(entity))
+			side.visibilityDirty.insert(entity);
+	};
+	for (flecs::id_t id : {ecs_pair(world.id<VisibleTo>(), EcsWildcard), ecs_pair(world.id<HiddenFrom>(), EcsWildcard)})
+	{
+		keep(Observe(world, id, flecs::OnAdd, weak, markVisibility));
+		keep(Observe(world, id, flecs::OnRemove, weak, markVisibility));
+	}
+
+	auto markInterest = [](State &, ServerSide &side, flecs::entity_t entity)
+	{
+		if (side.grid)
+			side.interestDirty.insert(entity);
+	};
+	for (flecs::id_t id : {world.id<Spatial>(), world.id<InterestScope>()})
+	{
+		keep(Observe(world, id, flecs::OnSet, weak, markInterest));
+		keep(Observe(world, id, flecs::OnRemove, weak, markInterest));
+	}
+	for (flecs::id_t id : {static_cast<flecs::id_t>(world.id<AlwaysRelevant>()), ecs_pair(world.id<RelevantWith>(), EcsWildcard)})
+	{
+		keep(Observe(world, id, flecs::OnAdd, weak, markInterest));
+		keep(Observe(world, id, flecs::OnRemove, weak, markInterest));
+	}
+
+	auto markObserver = [](State &, ServerSide &side, flecs::entity_t entity)
+	{ side.observerDirty.insert(entity); };
+	keep(Observe(world, world.id<InterestObserver>(), flecs::OnSet, weak, markObserver));
+	keep(Observe(world, world.id<InterestObserver>(), flecs::OnRemove, weak, markObserver));
+
+	auto markOwner = [](State &, ServerSide &side, flecs::entity_t entity)
+	{ side.ownerDirty.insert(entity); };
+	// A correction starts its epoch at once, so owner writes already in flight are refused.
+	keep(Observe(world, world.id<CorrectOwner>(), flecs::OnAdd, weak, [](State &, ServerSide &side, flecs::entity_t entity)
+	             {
+		auto record = side.entities.find(entity);
+		if (record == side.entities.end() || !record->second.owner)
+			return;
+		++record->second.epoch;
+		record->second.correction = true;
+		record->second.lastOwnerSeq = 0;
+		side.corrections.insert(entity); }));
+	const flecs::id_t ownedBy = ecs_pair(world.id<OwnedBy>(), EcsWildcard);
+	keep(Observe(world, ownedBy, flecs::OnAdd, weak, markOwner));
+	keep(Observe(world, ownedBy, flecs::OnRemove, weak, markOwner));
+}
+
+// -------------------------------------------------------------------------------------------
+// Connections
+// -------------------------------------------------------------------------------------------
+
+void Accept(flecs::world &world, State &state, const Packet &packet)
+{
+	auto &server = *state.server;
+	const PeerGuid guid = ToPeerGuid(packet.guid);
+	if (server.clients.count(guid))
+		return;
+	flecs::entity entity = world.entity().set<ConnectedClient>({guid, packet.systemAddress});
+	ClientRecord record;
+	record.entity = entity.id();
+	record.guid = guid;
+	record.address = packet.systemAddress;
+	record.rakGuid = packet.guid;
+	record.lastHeardMs = GetTimeMS();
+	record.shard = server.nextShard++ % OfferShards;
+	const int index = state.peer->GetIndexFromSystemAddress(packet.systemAddress);
+	if (index >= 0)
+	{
+		record.rakGuid.systemIndex = static_cast<SystemIndex>(index);
+		record.address.systemIndex = static_cast<SystemIndex>(index);
+	}
+	server.clientByEntity[entity.id()] = guid;
+	server.clients.emplace(guid, std::move(record));
+}
+
+// The first tick at or after \a from when an entity with this network id is due at this interval
+// (due ticks are staggered by network id).
+uint32_t NextDue(uint32_t from, uint32_t netId, uint32_t interval)
+{
+	if (interval <= 1)
+		return from;
+	const uint32_t rest = (from + netId) % interval;
+	return rest == 0 ? from : from + (interval - rest);
+}
+
+// Queues a known entity in the client's send wheel for \a due, unless it is already queued for
+// an earlier tick.
+void Queue(ClientRecord &client, flecs::entity_t entity, KnownEntity &known, uint32_t due)
+{
+	if (known.queued && !TickNewer(known.dueTick, due))
+		return;
+	known.queued = true;
+	known.dueTick = due;
+	client.wheel[due % ClientRecord::WheelSlots].push_back(entity);
+}
+
+// The record of a tracked entity, read without inserting (client passes run in parallel). Every
+// entity a client pass looks up is tracked; an empty record stands in otherwise.
+const EntityRecord &RecordOf(const ServerSide &server, flecs::entity_t entity)
+{
+	static const EntityRecord none;
+	auto found = server.entities.find(entity);
+	return found != server.entities.end() ? found->second : none;
+}
+
+void Unknow(EntityRecord &record, ClientRecord &client)
+{
+	auto &by = record.knownBy;
+	for (std::size_t i = 0; i < by.size(); ++i)
+		if (by[i].client == &client)
+		{
+			by[i] = by.back();
+			by.pop_back();
+			return;
+		}
+}
+
+void Drop(flecs::world &world, State &state, PeerGuid guid)
+{
+	auto &server = *state.server;
+	auto found = server.clients.find(guid);
+	if (found == server.clients.end())
+		return;
+	const flecs::entity_t entity = found->second.entity;
+	// What the client owned goes back to the server (Flecs removes the (OwnedBy, client) pairs
+	// with the client entity), unless it goes with its owner.
+	for (flecs::entity_t owned : CollectWith(world.c_ptr(), ecs_pair(world.id<OwnedBy>(), entity)))
+		if (flecs::entity(world, owned).has<DespawnWithOwner>())
+			ecs_delete(world.c_ptr(), owned);
+	if (server.grid)
+		server.grid->RemoveObserver(guid);
+	for (const auto &known : found->second.known)
+	{
+		auto record = server.entities.find(known.first);
+		if (record != server.entities.end())
+			Unknow(record->second, found->second);
+	}
+	server.observerDirty.erase(entity);
+	server.clientByEntity.erase(entity);
+	server.clients.erase(found);
+	if (ecs_is_alive(world.c_ptr(), entity))
+		ecs_delete(world.c_ptr(), entity);
+}
+
+// -------------------------------------------------------------------------------------------
+// Records from clients
+// -------------------------------------------------------------------------------------------
+
+void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, BitStream &in)
+{
+	auto &server = *state.server;
+	uint32_t sequence = 0;
+	uint64_t count;
+	if (!in.Read(sequence) || !ReadVarUInt(in, count) || count > MaxListLength)
+	{
+		++client.stats.rejected;
+		return;
+	}
+	ReadContext context = State::MakeReadContext(world.c_ptr(), nullptr, server.tick, &server);
+	BitStream payload;
+	for (uint64_t i = 0; i < count; ++i)
+	{
+		uint64_t id, values;
+		uint32_t epoch = 0;
+		if (!ReadVarUInt(in, id) || !in.Read(epoch) || !ReadVarUInt(in, values) || values > state.rules.size())
+		{
+			++client.stats.rejected;
+			return;
+		}
+		auto byId = server.entityByNetId.find(static_cast<uint32_t>(id));
+		const flecs::entity_t target = id <= 0xffffffffull && byId != server.entityByNetId.end() ? byId->second : 0;
+		auto record = server.entities.find(target);
+		const bool authorized = target && record != server.entities.end() && record->second.owner == client.entity && record->second.epoch == epoch &&
+		                        ecs_is_alive(world.c_ptr(), target);
+		// An update older than one already applied (reordered or resent) is superseded, not refused.
+		const bool superseded = authorized && record->second.lastOwnerSeq != 0 && !TickNewer(sequence, record->second.lastOwnerSeq);
+		const bool accepted = authorized && !superseded;
+		for (uint64_t v = 0; v < values; ++v)
+		{
+			uint64_t ruleIndex;
+			if (!ReadVarUInt(in, ruleIndex) || ruleIndex >= state.rules.size() || !ReadFramed(in, payload))
+			{
+				++client.stats.rejected;
+				return;
+			}
+			const Rule &rule = state.rules[ruleIndex];
+			if (!accepted || rule.options.writer != Writer::Owner)
+			{
+				if (!superseded)
+					++client.stats.ownerWritesRefused;
+				continue;
+			}
+			const flecs::entity_t entity = target;
+			Scratch value(rule.value);
+			if ((!rule.value.empty && !ReadValue(rule.value, value.Get(), payload, context)) || payload.GetNumberOfUnreadBits() != 0)
+			{
+				++client.stats.rejected;
+				return;
+			}
+			if (rule.validate.accept && !rule.validate.accept(flecs::entity(world, entity), value.Get(), flecs::entity(world, client.entity)))
+			{
+				++client.stats.ownerWritesRefused;
+				continue;
+			}
+			SetComponent(world.c_ptr(), entity, rule.value, value.Get());
+			++client.stats.ownerWrites;
+		}
+		if (accepted)
+			record->second.lastOwnerSeq = sequence;
+	}
+	client.ownerAcks.push_back(sequence);
+}
+
+void HandleInput(State &state, ClientRecord &client, BitStream &in)
+{
+	auto &server = *state.server;
+	uint64_t index, id, count;
+	uint32_t newest;
+	if (!ReadVarUInt(in, index) || index >= state.inputs.size() || !ReadVarUInt(in, id) || !in.Read(newest) || !ReadVarUInt(in, count) ||
+	    count > MaxInputsPerMessage)
+	{
+		++client.stats.rejected;
+		return;
+	}
+	// Inputs for an entity the client does not own (any more) are ignored.
+	auto byId = server.entityByNetId.find(static_cast<uint32_t>(id));
+	if (id > 0xffffffffull || byId == server.entityByNetId.end())
+		return;
+	const flecs::entity_t entity = byId->second;
+	auto record = server.entities.find(entity);
+	if (record == server.entities.end() || record->second.owner != client.entity)
+		return;
+	const uint32_t first = server.tick + 1; // the tick the next frame simulates
+	client.minInputLead = std::min(client.minInputLead, static_cast<int32_t>(newest - first));
+	BitStream payload;
+	Encoded current;
+	auto &buffer = client.inputs[{entity, static_cast<uint32_t>(index)}];
+	for (uint64_t i = 0; i < count; ++i)
+	{
+		// Newest first; "same" repeats the input of the newer tick.
+		bool same;
+		if (!in.Read(same) || (same && i == 0) || (!same && !ReadFramed(in, payload)))
+		{
+			++client.stats.rejected;
+			return;
+		}
+		if (!same)
+			current = Encoded::From(payload);
+		const uint32_t tick = newest - static_cast<uint32_t>(i);
+		if (TickNewer(first, tick) || TickNewer(tick, first + server.config.maxInputLeadTicks))
+			continue; // too late, or implausibly early
+		if (buffer.ticks.count(tick))
+			continue;
+		buffer.ticks.emplace(tick, current);
+	}
+	buffer.seen = true;
+}
+
+void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitStream &in, Kind kind)
+{
+	auto &server = *state.server;
+	auto found = server.clients.find(ToPeerGuid(packet.guid));
+	if (found == server.clients.end())
+		return;
+	ClientRecord &client = found->second;
+	if (kind != Kind::Hello && !client.authorized)
+	{
+		++client.stats.rejected;
+		return;
+	}
+	client.lastHeardMs = GetTimeMS();
+	switch (kind)
+	{
+	case Kind::Alive:
+		return;
+	case Kind::Hello:
+	{
+		uint64_t hash;
+		if (!in.Read(hash) || client.authorized)
+			return;
+		const bool accepted = hash == state.hash;
+		BitStream reply;
+		BeginRecord(reply, Kind::HelloResult);
+		reply.Write(static_cast<uint8_t>(accepted ? 1 : 0));
+		reply.Write(state.hash);
+		reply.Write(server.config.deltaHistoryTicks);
+		SendBits(state, reply, Reliability::ReliableOrdered, server.config.updateChannel, client.rakGuid);
+		if (accepted)
+		{
+			client.authorized = true;
+			server.observerDirty.insert(client.entity);
+			if (ecs_is_alive(world.c_ptr(), client.entity))
+				flecs::entity(world, client.entity).add<AuthorizedClient>();
+		}
+		else
+		{
+			// The reply is queued before the close, so the client learns why.
+			state.peer->CloseConnection(ToGuid(client.guid), true, static_cast<unsigned char>(server.config.updateChannel));
+			Drop(world, state, client.guid);
+		}
+		return;
+	}
+	case Kind::Ack:
+	{
+		uint64_t count;
+		if (!ReadVarUInt(in, count) || count > MaxListLength)
+		{
+			++client.stats.rejected;
+			return;
+		}
+		for (uint64_t i = 0; i < count; ++i)
+		{
+			uint64_t index = 0;
+			if (!ReadBitsU(in, index, 16))
+			{
+				++client.stats.rejected;
+				return;
+			}
+			// Applied by the client's own pass (in parallel with the others'): in a crowd an ack
+			// names a hundred entities, and 5,000 clients ack every tick.
+			client.acksReceived.push_back(static_cast<uint32_t>(index));
+		}
+		return;
+	}
+	case Kind::Message:
+	{
+		uint64_t index;
+		if (!ReadVarUInt(in, index) || index >= state.messages.size())
+		{
+			++client.stats.rejected;
+			return;
+		}
+		const MessageType &type = state.messages[index];
+		ReadContext context = State::MakeReadContext(world.c_ptr(), nullptr, server.tick, &server);
+		Scratch message(type.value);
+		if (type.options.direction != Direction::ClientToServer || !ReadValue(type.value, message.Get(), in, context))
+		{
+			++client.stats.rejected;
+			return;
+		}
+		if (ecs_is_alive(world.c_ptr(), client.entity))
+			EmitMessage(world, type, message.Get(), client.entity, world.id<ConnectedClient>());
+		return;
+	}
+	case Kind::OwnerUpdate:
+		HandleOwnerUpdate(world, state, client, in);
+		return;
+	case Kind::Input:
+		HandleInput(state, client, in);
+		return;
+	default:
+		++client.stats.rejected;
+		return;
+	}
+}
+
+void KeepPacket(flecs::world &world, const Packet &packet, flecs::entity_t client)
+{
+	ReceivedPacket kept;
+	kept.guid = ToPeerGuid(packet.guid);
+	kept.address = packet.systemAddress;
+	kept.client = client;
+	kept.data.assign(packet.data, packet.data + packet.length);
+	world.ensure<ReceivedPackets>().packets.push_back(std::move(kept));
+}
+
+// -------------------------------------------------------------------------------------------
+// Interest and authority, synchronized at the start of each pass
+// -------------------------------------------------------------------------------------------
+
+void SyncInterest(flecs::world &world, ServerSide &server)
+{
+	if (!server.grid)
+	{
+		server.interestDirty.clear();
+		server.observerDirty.clear();
+		return;
+	}
+	InterestGrid &grid = *server.grid;
+	flecs::world_t *w = world.c_ptr();
+	std::vector<flecs::entity_t> withParent;
+	for (flecs::entity_t entity : server.interestDirty)
+	{
+		auto record = server.entities.find(entity);
+		const bool alive = ecs_is_alive(w, entity);
+		const Spatial *spatial = alive ? flecs::entity(w, entity).try_get<Spatial>() : nullptr;
+		if (record == server.entities.end() || !spatial)
+		{
+			grid.Remove(entity);
+			if (record != server.entities.end() && record->second.spatial)
+			{
+				record->second.spatial = false;
+				server.visibilityDirty.insert(entity);
+			}
+			continue;
+		}
+		flecs::entity e(w, entity);
+		SpatialScope scope;
+		scope.position = spatial->position;
+		if (const auto *interest = e.try_get<InterestScope>())
+		{
+			scope.dimension = interest->dimension;
+			scope.category = interest->category;
+			scope.range = interest->range;
+			scope.priority = interest->priority;
+		}
+		const bool tracked = grid.Contains(entity) ? grid.SetScope(entity, scope) : grid.Track(entity, scope);
+		if (record->second.spatial != tracked)
+			server.visibilityDirty.insert(entity);
+		record->second.spatial = tracked;
+		if (!tracked)
+			continue;
+		grid.SetAlwaysVisible(entity, e.has<AlwaysRelevant>());
+		withParent.push_back(entity);
+	}
+	// Dependencies once every changed entity is tracked.
+	for (flecs::entity_t entity : withParent)
+	{
+		const flecs::entity_t link = ecs_get_target(w, entity, world.id<RelevantWith>(), 0);
+		const flecs::entity_t parent = link && grid.Contains(link) ? link : UNASSIGNED_NETWORK_ID;
+		if (grid.GetDependency(entity) != parent)
+			grid.SetDependency(entity, parent);
+	}
+	server.interestDirty.clear();
+
+	for (flecs::entity_t entity : server.observerDirty)
+	{
+		auto guid = server.clientByEntity.find(entity);
+		if (guid == server.clientByEntity.end())
+			continue;
+		const InterestObserver *observer = ecs_is_alive(w, entity) ? flecs::entity(w, entity).try_get<InterestObserver>() : nullptr;
+		if (!observer)
+		{
+			grid.RemoveObserver(guid->second);
+			continue;
+		}
+		grid.SetObserverRadius(guid->second, observer->position, observer->enterRadius, observer->leaveRadius);
+		if (observer->camera)
+			grid.SetObserverCamera(guid->second, *observer->camera);
+		else
+			grid.ClearObserverCamera(guid->second);
+		grid.SetObserverDimension(guid->second, observer->dimension);
+		grid.SetObserverLimits(guid->second, observer->visibleLimit, 0);
+	}
+	server.observerDirty.clear();
+}
+
+// \return the entities whose owner or epoch changed.
+std::unordered_set<flecs::entity_t> SyncOwners(flecs::world &world, ServerSide &server)
+{
+	std::unordered_set<flecs::entity_t> changed;
+	flecs::world_t *w = world.c_ptr();
+	for (flecs::entity_t entity : server.ownerDirty)
+	{
+		auto record = server.entities.find(entity);
+		if (record == server.entities.end())
+			continue;
+		flecs::entity_t client = ecs_is_alive(w, entity) ? ecs_get_target(w, entity, world.id<OwnedBy>(), 0) : 0;
+		if (client && !server.clientByEntity.count(client))
+			client = 0; // not a connected client: the server keeps it
+		if (client == record->second.owner)
+			continue;
+		record->second.owner = client;
+		++record->second.epoch;
+		record->second.correction = false;
+		record->second.lastOwnerSeq = 0;
+		changed.insert(entity);
+	}
+	server.ownerDirty.clear();
+	for (flecs::entity_t entity : server.corrections)
+		if (server.entities.count(entity))
+			changed.insert(entity);
+	server.corrections.clear();
+	return changed;
+}
+
+void Delegate(flecs::world &world, ServerSide &server)
+{
+	if (!server.grid)
+		return;
+	flecs::world_t *w = world.c_ptr();
+	const uint32_t interval = server.config.delegationInterval ? server.config.delegationInterval : 1;
+	const TimeMS now = GetTimeMS();
+	// Collected first: electing changes Owner, which must not happen while iterating tables.
+	std::vector<flecs::entity_t> delegated;
+	ForEachWith(w, world.id<Delegated>(), [&](flecs::entity_t entity)
+	            { delegated.push_back(entity); });
+	if (delegated.empty())
+		return;
+	std::unordered_map<flecs::entity_t, uint32_t> load;
+	for (flecs::entity_t entity : delegated)
+	{
+		auto owned = server.entities.find(entity);
+		if (owned != server.entities.end() && owned->second.owner)
+			load[owned->second.owner] += flecs::entity(w, entity).get<Delegated>().policy.weight;
+	}
+	for (flecs::entity_t entity : delegated)
+	{
+		auto record = server.entities.find(entity);
+		if (record == server.entities.end() || !record->second.spatial)
+			continue;
+		if ((static_cast<uint32_t>(entity) + server.tick) % interval != 0)
+			continue;
+		SpatialScope scope;
+		if (!State::ScopeOf(*server.grid, entity, scope))
+			continue;
+		const DelegationPolicy &policy = flecs::entity(w, entity).get<Delegated>().policy;
+		std::vector<DelegationCandidate> candidates;
+		// Clients the server has not heard from for graceMs (their replication loop froze) are
+		// passed over, the owner included: its entities go to others or back to the server
+		// (FiveM force-migrates an entity whose owner went silent).
+		std::vector<PeerGuid> stalled;
+		PeerGuid current = UNASSIGNED_PEER_GUID;
+		for (auto &[guid, client] : server.clients)
+		{
+			if (!client.authorized || !ecs_is_alive(w, client.entity))
+				continue;
+			if (client.entity == record->second.owner)
+				current = guid;
+			if (policy.graceMs && now - client.lastHeardMs > policy.graceMs)
+			{
+				stalled.push_back(guid);
+				continue;
+			}
+			const auto *observer = flecs::entity(w, client.entity).try_get<InterestObserver>();
+			if (!observer)
+				continue;
+			const bool sameWorld = observer->dimension == scope.dimension || observer->dimension == VIRTUAL_WORLD_GLOBAL || scope.dimension == VIRTUAL_WORLD_GLOBAL;
+			if (!sameWorld)
+				continue;
+			DelegationCandidate candidate;
+			candidate.guid = guid;
+			candidate.position = observer->position;
+			candidate.load = load[client.entity];
+			if (client.entity == record->second.owner)
+				candidate.load -= std::min(candidate.load, policy.weight);
+			if (const auto *capacity = flecs::entity(w, client.entity).try_get<SimulationCapacity>())
+				candidate.capacity = capacity->maxWeight;
+			candidates.push_back(candidate);
+		}
+		const PeerGuid winner = ElectSimulator(policy, scope.position, current, candidates, stalled);
+		if (winner == current)
+			continue;
+		flecs::entity e(w, entity);
+		if (record->second.owner)
+			load[record->second.owner] -= std::min(load[record->second.owner], policy.weight);
+		if (winner == UNASSIGNED_PEER_GUID)
+			e.remove<OwnedBy>(flecs::Wildcard);
+		else
+		{
+			const flecs::entity_t client = server.clients[winner].entity;
+			e.add<OwnedBy>(client);
+			load[client] += policy.weight;
+		}
+	}
+}
+
+// -------------------------------------------------------------------------------------------
+// The per-client pass
+// -------------------------------------------------------------------------------------------
+
+uint32_t MutationMessageBudget(const State &state, ClientRecord &client)
+{
+	if (state.server->config.mutationMessageBytes)
+		return state.server->config.mutationMessageBytes;
+	// The MTU changes rarely (path MTU discovery); RakPeer finds it by a search over every
+	// connection, so it is asked every 256 passes per client, staggered.
+	const uint32_t tick = state.server->tick;
+	if (!client.mutationMessageBytes || !TickNewer(client.mtuCheckedTick, tick))
+	{
+		const int budget = state.peer->GetMTUSize(client.address) - MutationHeadroomBytes;
+		client.mutationMessageBytes = budget > static_cast<int>(MinMutationMessageBytes) ? static_cast<uint32_t>(budget) : MinMutationMessageBytes;
+		client.mtuCheckedTick = tick + 256 + static_cast<uint32_t>(client.entity & 0xff); // the next check
+	}
+	return client.mutationMessageBytes;
+}
+
+// The current quantized value of a rule (recorded at the start of the pass).
+const Lanes &Current(const State &state, const EntityRecord &record, uint32_t rule)
+{
+	const auto &history = record.history[rule];
+	return history.empty() ? state.rules[rule].value.defaults : history.back().second;
+}
+
+const Lanes *LanesAtOrBefore(const EntityRecord &record, uint32_t rule, uint32_t tick)
+{
+	const auto &history = record.history[rule];
+	for (auto it = history.rbegin(); it != history.rend(); ++it)
+		if (static_cast<int32_t>(it->first - tick) <= 0)
+			return &it->second;
+	return nullptr;
+}
+
+// Values in full (against the type's defaults): spawns, insertions, corrections.
+void WriteInserted(BitStream &out, const State &state, const EntityRecord &record, uint64_t mask, ComponentBytes *traffic = nullptr)
+{
+	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
+	WriteRuleSet(out, mask, ruleCount);
+	for (uint32_t i = 0; i < ruleCount; ++i)
+		if ((mask & (uint64_t(1) << i)) && !state.rules[i].value.empty)
+		{
+			const BitSize_t before = out.GetNumberOfBitsUsed();
+			WriteDelta(state.rules[i].value, Current(state, record, i), state.rules[i].value.defaults, out);
+			if (traffic)
+			{
+				++traffic[i].insertions;
+				traffic[i].insertionBits += out.GetNumberOfBitsUsed() - before;
+			}
+		}
+}
+
+// The values of a mutation entry, each against its baseline (\a base, extrapolated from \a prev
+// for Extrapolate rules; 0: none). Its id, rule set and baselines are framed per message (they are
+// what differs between clients that share these bytes).
+void WriteMutationBody(FastBitWriter &out, const State &state, const EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, uint32_t *ruleBits = nullptr)
+{
+	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
+	for (uint32_t i = 0; i < ruleCount; ++i)
+	{
+		if (!(mask & (uint64_t(1) << i)) || state.rules[i].value.empty)
+			continue;
+		const ValueType &type = state.rules[i].value;
+		const uint64_t before = out.Bits();
+		const Lanes *baseline = base ? LanesAtOrBefore(record, i, base) : nullptr;
+		const Lanes *older = baseline && prev && state.rules[i].extrapolate ? LanesAtOrBefore(record, i, prev) : nullptr;
+		if (!baseline)
+			WriteDelta(type, Current(state, record, i), type.defaults, out);
+		else if (older)
+			WriteDelta(type, Current(state, record, i), Extrapolated(type, *older, prev, *baseline, base, tick), out);
+		else
+			WriteDelta(type, Current(state, record, i), *baseline, out);
+		if (ruleBits)
+			ruleBits[i] = static_cast<uint32_t>(out.Bits() - before);
+	}
+}
+
+// The baselines a client's mutation of \a mask can use: its acknowledged tick (and the one
+// before, for extrapolated rules) when within the delta window, past the entity's floor, and
+// recorded for every rule of the mask; 0 for none.
+void PickBaselines(const State &state, const EntityRecord &record, const KnownEntity &known, uint64_t mask, uint32_t tick, uint32_t &base, uint32_t &prev)
+{
+	base = prev = 0;
+	const uint32_t window = state.server->config.deltaHistoryTicks;
+	auto usable = [&](uint32_t candidate)
+	{
+		if (!candidate || !window || !TickNewer(tick, candidate) || tick - candidate > window)
+			return false;
+		if (known.baseFloor && TickNewer(known.baseFloor, candidate))
+			return false;
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
+			if ((mask & (uint64_t(1) << i)) && !state.rules[i].value.empty && !LanesAtOrBefore(record, i, candidate))
+				return false;
+		return true;
+	};
+	if (!usable(known.ackedTick))
+		return;
+	base = known.ackedTick;
+	bool extrapolates = false;
+	for (uint32_t i = 0; i < state.rules.size(); ++i)
+		extrapolates = extrapolates || ((mask & (uint64_t(1) << i)) && state.rules[i].extrapolate);
+	if (extrapolates && TickNewer(base, known.prevAckedTick) && usable(known.prevAckedTick))
+		prev = known.prevAckedTick;
+}
+
+// A mutation body, encoded once per pass for each (entity, mask, baselines) and shared by every
+// client that acknowledged the same ticks (kept on the entity's record: no lookup).
+const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, EntityRecord::EncodedBody &scratch)
+{
+	const bool countBits = state.server->config.componentStats;
+	auto encode = [&](EntityRecord::EncodedBody &out)
+	{
+		thread_local FastBitWriter bits;
+		bits.Clear();
+		if (countBits)
+			out.ruleBits.assign(state.rules.size(), 0);
+		WriteMutationBody(bits, state, record, mask, tick, base, prev, countBits ? out.ruleBits.data() : nullptr);
+		bits.Into(out.bits);
+	};
+	if (!state.server->shareEncodings)
+	{
+		encode(scratch);
+		return scratch;
+	}
+	auto &cache = *record.encoded;
+	auto find = [&](uint64_t published) -> const EntityRecord::EncodedBody *
+	{
+		if ((published >> 8) != tick)
+			return nullptr;
+		const unsigned count = static_cast<unsigned>(published & 0xff);
+		for (unsigned i = 0; i < count; ++i)
+		{
+			const auto &body = cache.slots[i];
+			if (body.mask == mask && body.base == base && body.prev == prev)
+				return &body;
+		}
+		return nullptr;
+	};
+	if (const auto *hit = find(cache.published.load(std::memory_order_acquire)))
+		return *hit;
+	std::lock_guard<std::mutex> guard(cache.lock);
+	const uint64_t published = cache.published.load(std::memory_order_acquire);
+	if (const auto *hit = find(published))
+		return *hit;
+	const unsigned count = (published >> 8) == tick ? static_cast<unsigned>(published & 0xff) : 0;
+	if (count >= EntityRecord::EncodeCache::Slots)
+	{
+		encode(scratch); // more distinct baselines this pass than slots: this client's own
+		return scratch;
+	}
+	auto &slot = cache.slots[count];
+	slot.mask = mask;
+	slot.base = base;
+	slot.prev = prev;
+	encode(slot);
+	cache.published.store((static_cast<uint64_t>(tick) << 8) | (count + 1), std::memory_order_release);
+	return slot;
+}
+
+// The sizes of the bit codes (WriteVarBits, FastBitWriter::Gap, WriteRuleSet), to fill a message
+// without writing it twice.
+uint64_t TieredBits(uint64_t value, std::initializer_list<unsigned> widths)
+{
+	uint64_t prefix = 0;
+	const unsigned *last = widths.end() - 1;
+	for (const unsigned *width = widths.begin(); width != widths.end(); ++width, ++prefix)
+		if (width == last || value < (uint64_t(1) << *width))
+			return prefix + (width == last ? 0 : 1) + *width;
+	return 0;
+}
+uint64_t VarBitsSize(uint64_t value)
+{
+	return TieredBits(value, {4, 8, 16, 32, 64});
+}
+uint64_t GapBits(uint64_t gap)
+{
+	return TieredBits(gap, {3, 6, 10, 32});
+}
+uint64_t RuleSetBits(uint64_t mask, uint32_t ruleCount)
+{
+	const uint64_t listBits = BitsFor(ruleCount) + PopCount(mask) * BitsFor(ruleCount > 0 ? ruleCount - 1 : 0);
+	return 1 + (ruleCount <= listBits ? ruleCount : listBits);
+}
+
+// Sends a record, entropy-coded when the server compresses messages and that is smaller.
+// \return the bytes sent.
+uint64_t SendRecord(State &state, const BitStream &record, Reliability reliability, char channel, const RakNetGUID &to)
+{
+	if (state.server->config.compressMessages && record.GetNumberOfBitsUsed() > 16)
+	{
+		BitStream compressed;
+		BeginRecord(compressed, static_cast<Kind>(record.GetData()[1] | CompressedKind));
+		CompressBits(record.GetData() + 2, record.GetNumberOfBitsUsed() - 16, compressed);
+		if (compressed.GetNumberOfBytesUsed() < record.GetNumberOfBytesUsed())
+		{
+			SendBits(state, compressed, reliability, channel, to);
+			return compressed.GetNumberOfBytesUsed();
+		}
+	}
+	SendBits(state, record, reliability, channel, to);
+	return record.GetNumberOfBytesUsed();
+}
+
+// The token ids of \a mask's current values the client has no definition of yet (marked known:
+// the definitions go reliably, before anything that uses them).
+void CollectTokens(const State &state, const EntityRecord &record, uint64_t mask, ClientRecord &client, std::vector<uint32_t> &missing)
+{
+	for (uint32_t i = 0; i < state.rules.size(); ++i)
+	{
+		if (!(mask & (uint64_t(1) << i)) || state.rules[i].value.tokenLanes.empty())
+			continue;
+		const Lanes &lanes = Current(state, record, i);
+		for (uint32_t lane : state.rules[i].value.tokenLanes)
+		{
+			const uint64_t id = lane < lanes.v.size() ? lanes.v[lane] : 0;
+			if (id == 0 || id >= MaxTokens)
+				continue;
+			if (client.tokensKnown.size() <= id)
+				client.tokensKnown.resize(static_cast<std::size_t>(id) + 1);
+			if (client.tokensKnown[static_cast<std::size_t>(id)])
+				continue;
+			client.tokensKnown[static_cast<std::size_t>(id)] = true;
+			missing.push_back(static_cast<uint32_t>(id));
+		}
+	}
+}
+
+// Sends token definitions on the update channel. Mutations of this pass then require this tick's
+// update (the definitions arrive first, like an update).
+void SendTokens(State &state, ClientRecord &client, const std::vector<uint32_t> &ids, uint32_t tick)
+{
+	if (ids.empty())
+		return;
+	BitStream record;
+	BeginRecord(record, Kind::Tokens);
+	record.Write(tick);
+	WriteVarBits(record, ids.size());
+	for (uint32_t id : ids)
+	{
+		const std::string *text = state.server->tokens.Find(id);
+		WriteVarBits(record, id);
+		WriteVarUInt(record, text ? text->size() : 0);
+		if (text && !text->empty())
+			record.Write(text->data(), static_cast<unsigned int>(text->size()));
+	}
+	client.stats.updateBytes += SendRecord(state, record, Reliability::ReliableOrdered, state.server->config.updateChannel, client.rakGuid);
+	client.lastUpdateTick = tick;
+}
+
+// The point an observer sees \a p from: its position or its camera, whichever is nearer.
+SpatialPoint FocusFor(const InterestObserver &observer, SpatialPoint p);
+
+float DistanceSquared(SpatialPoint a, SpatialPoint b)
+{
+	const float dx = a.x - b.x, dy = a.y - b.y;
+	return dx * dx + dy * dy;
+}
+
+SpatialPoint FocusFor(const InterestObserver &observer, SpatialPoint p)
+{
+	if (observer.camera && DistanceSquared(p, *observer.camera) < DistanceSquared(p, observer.position))
+		return *observer.camera;
+	return observer.position;
+}
+
+// What changed since the last pass, each sorted by entity (a stable order on the wire).
+struct PassContext
+{
+	// Replicated components added or removed, or the owner changed.
+	const std::vector<flecs::entity_t> &structure;
+	// Visibility may have changed (also new entities and owner changes).
+	const std::vector<flecs::entity_t> &visibility;
+	// Values set.
+	const std::vector<flecs::entity_t> &values;
+	// Every replicated entity, for a client's full scan (null when no client needs one).
+	const std::vector<flecs::entity_t> *all;
+	const std::unordered_set<flecs::entity_t> &authorityChanged;
+};
+
+std::vector<flecs::entity_t> Sorted(const std::unordered_set<flecs::entity_t> &a, const std::unordered_set<flecs::entity_t> &b)
+{
+	std::vector<flecs::entity_t> out(a.begin(), a.end());
+	for (flecs::entity_t entity : b)
+		if (!a.count(entity))
+			out.push_back(entity);
+	std::sort(out.begin(), out.end());
+	return out;
+}
+
+// Writes ids sorted ascending as gaps (the first from 0).
+struct GapWriter
+{
+	uint32_t previous = 0;
+	void Write(BitStream &out, uint32_t id)
+	{
+		WriteGap(out, id - previous - 1);
+		previous = id;
+	}
+};
+
+// The acknowledgements received since the last pass: each acknowledged entity's baseline moves.
+void ApplyAcks(ClientRecord &client)
+{
+	for (uint32_t index : client.acksReceived)
+	{
+		auto pending = client.pending.find(index);
+		if (pending == client.pending.end())
+			continue;
+		for (flecs::entity_t entity : pending->second.entities)
+		{
+			auto known = client.known.find(entity);
+			if (known != client.known.end() && TickNewer(pending->second.tick, known->second.ackedTick))
+			{
+				known->second.prevAckedTick = known->second.ackedTick;
+				known->second.ackedTick = pending->second.tick;
+			}
+		}
+		client.pending.erase(pending);
+		++client.stats.acks;
+	}
+	client.acksReceived.clear();
+}
+
+void ServeClient(flecs::world &world, State &state, ClientRecord &client, const PassContext &pass)
+{
+	auto &server = *state.server;
+	flecs::world_t *w = world.c_ptr();
+	const uint32_t tick = server.tick;
+	flecs::entity clientEntity(w, client.entity);
+	const bool clientAlive = ecs_is_alive(w, client.entity);
+	const flecs::id_t visibleTo = ecs_pair(world.id<VisibleTo>(), client.entity);
+	const flecs::id_t hiddenFrom = ecs_pair(world.id<HiddenFrom>(), client.entity);
+	const InterestObserver *observer = clientAlive ? clientEntity.try_get<InterestObserver>() : nullptr;
+	const ClientBudget *budget = clientAlive ? clientEntity.try_get<ClientBudget>() : nullptr;
+	const uint32_t spawnBudget = budget && budget->spawnsPerPass ? budget->spawnsPerPass : server.config.spawnsPerPass;
+	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
+
+	// Spatial entities this client's observer sees, diffed against the last pass: what entered or
+	// left the view is rechecked.
+	std::vector<flecs::entity_t> recheck;
+	if (server.grid)
+	{
+		std::vector<NetworkID> fetched;
+		const std::vector<NetworkID> *visibleIds = &fetched;
+		if (observer)
+		{
+			// The executor already rebuilt the visible sets in parallel this pass: read them
+			// (GetVisible would count another call and could rebuild again).
+			if (server.config.executor)
+			{
+				const std::vector<NetworkID> *refreshed = State::VisibleOf(*server.grid, client.guid);
+				visibleIds = refreshed ? refreshed : &fetched;
+			}
+			else
+				server.grid->GetVisible(client.guid, fetched);
+		}
+		// A visible set that did not change since the last pass (observers rebuild only every few
+		// passes) needs no diff and no new tiers: a fingerprint of its ids in order tells.
+		uint64_t fingerprint = 1469598103934665603ull ^ visibleIds->size();
+		for (NetworkID id : *visibleIds)
+			fingerprint = (fingerprint ^ id) * 1099511628211ull;
+		const bool viewChanged = fingerprint != client.viewFingerprint || client.fullScan;
+		if (viewChanged)
+		{
+			client.viewFingerprint = fingerprint;
+			// Sorted, then merged with the last view: what is in only one of them is rechecked.
+			thread_local std::vector<flecs::entity_t> nowInView;
+			nowInView.assign(visibleIds->begin(), visibleIds->end());
+			std::sort(nowInView.begin(), nowInView.end());
+			std::set_symmetric_difference(nowInView.begin(), nowInView.end(), client.inView.begin(), client.inView.end(), std::back_inserter(recheck));
+			client.inView.swap(nowInView);
+		}
+		// Proximity tiers: the view is ranked by a score (the distance, stretched behind a facing
+		// observer and divided by ReplicationPriority; the client's own entities first) and each
+		// known entity takes its tier's interval. Again whenever the view changes, entities were
+		// spawned since (an entity entering the view is known only once spawned) or the observer
+		// turned (Unreal Iris's field-of-view prioritizer, an owner boost).
+		if (!server.config.rankTiers.empty() && observer)
+		{
+			SpatialPoint facing{};
+			const float facingLength = std::sqrt(observer->facing.x * observer->facing.x + observer->facing.y * observer->facing.y);
+			const bool faces = server.config.rankFacing > 0 && facingLength > 0;
+			if (faces)
+				facing = {observer->facing.x / facingLength, observer->facing.y / facingLength};
+			const bool turned = faces && facing.x * client.tierFacing.x + facing.y * client.tierFacing.y < 0.966f; // 15 degrees
+			if (viewChanged || client.tiersStale || turned)
+			{
+				client.tiersStale = false;
+				client.tierFacing = facing;
+				thread_local std::vector<std::pair<float, flecs::entity_t>> ranked;
+				ranked.clear();
+				ranked.reserve(visibleIds->size());
+				const flecs::id_t spatialId = world.id<Spatial>(), priorityId = world.id<ReplicationPriority>();
+				for (NetworkID id : *visibleIds)
+				{
+					const flecs::entity_t entity = static_cast<flecs::entity_t>(id);
+					float score = 0;
+					if (RecordOf(server, entity).owner == client.entity)
+						score = -1;
+					else if (const auto *spatial = static_cast<const Spatial *>(ecs_get_id(w, entity, spatialId)))
+					{
+						const SpatialPoint focus = FocusFor(*observer, spatial->position);
+						const float dx = spatial->position.x - focus.x, dy = spatial->position.y - focus.y;
+						const float distance = std::sqrt(dx * dx + dy * dy);
+						score = distance;
+						if (faces && distance > 0)
+							score *= 1 + server.config.rankFacing * (1 - (dx * facing.x + dy * facing.y) / distance) / 2;
+						if (server.anyPriority)
+							if (const auto *priority = static_cast<const ReplicationPriority *>(ecs_get_id(w, entity, priorityId)))
+								score /= std::max(priority->value, 0.01f);
+					}
+					ranked.push_back({score, entity});
+				}
+				auto begin = ranked.begin();
+				for (const RankTier &tier : server.config.rankTiers)
+				{
+					const auto end = tier.count && static_cast<std::size_t>(ranked.end() - begin) > tier.count ? begin + tier.count : ranked.end();
+					if (end != ranked.end())
+						std::nth_element(begin, end, ranked.end());
+					const uint8_t interval = static_cast<uint8_t>(std::min<uint32_t>(std::max<uint32_t>(tier.everyTicks, 1), 255));
+					for (auto it = begin; it != end; ++it)
+					{
+						auto known = client.known.find(it->second);
+						if (known != client.known.end() && known->second.tierInterval != interval)
+						{
+							known->second.tierInterval = interval;
+							// Moved to a faster tier: due sooner.
+							if (known->second.queued)
+								Queue(client, known->first, known->second, NextDue(tick, known->second.netId, interval));
+						}
+					}
+					begin = end;
+					if (begin == ranked.end())
+						break;
+				}
+			}
+		}
+	}
+	auto visible = [&](flecs::entity_t entity, const EntityRecord &record)
+	{
+		if (record.owner == client.entity)
+			return true;
+		if (clientAlive && ecs_has_id(w, entity, hiddenFrom))
+			return false;
+		if (clientAlive && ecs_has_id(w, entity, visibleTo))
+			return true;
+		if (record.spatial && server.grid)
+			return std::binary_search(client.inView.begin(), client.inView.end(), entity);
+		return server.config.visibility == VisibilityPolicy::All;
+	};
+	auto effectiveMask = [&](const EntityRecord &record)
+	{ return record.owner == client.entity ? record.mask : record.mask & ~server.ownerOnlyMask; };
+
+	// --- Update: despawns, spawns, insertions, removals and authority (reliable, ordered) ---
+	std::vector<uint32_t> despawnIds;
+	auto forget = [&](flecs::entity_t entity, uint32_t netId)
+	{
+		client.pendingSpawns.erase(entity);
+		if (!client.known.erase(entity))
+			return;
+		client.knownRemoved.push_back(entity);
+		despawnIds.push_back(netId);
+	};
+	for (const auto &[entity, netId] : server.despawned)
+	{
+		if (auto at = std::lower_bound(client.inView.begin(), client.inView.end(), entity); at != client.inView.end() && *at == entity)
+			client.inView.erase(at);
+		forget(entity, netId);
+	}
+	const std::vector<flecs::entity_t> &changedVisibility = client.fullScan ? *pass.all : pass.visibility;
+	recheck.insert(recheck.end(), changedVisibility.begin(), changedVisibility.end());
+	client.fullScan = false;
+	const flecs::id_t retain = world.id<RetainOnClients>();
+	for (flecs::entity_t entity : recheck)
+	{
+		auto record = server.entities.find(entity);
+		if (record == server.entities.end())
+			continue; // despawned above
+		auto known = client.known.find(entity);
+		if (!visible(entity, record->second))
+		{
+			// Retained: kept on the client, paused (an explicit HiddenFrom still despawns).
+			if (known != client.known.end() && ecs_has_id(w, entity, retain) && !(clientAlive && ecs_has_id(w, entity, hiddenFrom)))
+				known->second.paused = true;
+			else
+				forget(entity, record->second.netId);
+		}
+		else if (known == client.known.end())
+			client.pendingSpawns.insert(entity);
+		else if (known->second.paused)
+		{
+			known->second.paused = false;
+			Queue(client, entity, known->second, tick); // catch up from what the client holds
+		}
+	}
+
+	// Spawns wait for the spawn budget: owned entities first, then the nearest.
+	std::vector<flecs::entity_t> spawns(client.pendingSpawns.begin(), client.pendingSpawns.end());
+	std::sort(spawns.begin(), spawns.end());
+	if (spawnBudget && spawns.size() > spawnBudget)
+	{
+		auto rank = [&](flecs::entity_t entity)
+		{
+			const EntityRecord &record = RecordOf(server, entity);
+			if (record.owner == client.entity)
+				return -1.0f;
+			if (observer && record.spatial)
+				if (const auto *spatial = flecs::entity(w, entity).try_get<Spatial>())
+					return DistanceSquared(spatial->position, FocusFor(*observer, spatial->position));
+			return 0.0f;
+		};
+		std::stable_sort(spawns.begin(), spawns.end(), [&](flecs::entity_t a, flecs::entity_t b)
+		                 { return rank(a) < rank(b); });
+		client.stats.deferredSpawns += spawns.size() - spawnBudget;
+		spawns.resize(spawnBudget);
+	}
+
+	// Changes: (network id, spawn, entity, removed, inserted), written sorted by network id.
+	struct Change
+	{
+		uint32_t netId;
+		bool spawn;
+		flecs::entity_t entity;
+		uint64_t removed, inserted;
+	};
+	std::vector<Change> changes;
+	auto &insertedNow = client.insertedNow;
+	insertedNow.clear();
+	std::vector<flecs::entity_t> authorityCheck;
+	for (flecs::entity_t entity : spawns)
+	{
+		client.pendingSpawns.erase(entity);
+		if (!server.entities.count(entity))
+			continue;
+		client.tiersStale = true;
+		const EntityRecord &record = RecordOf(server, entity);
+		const uint64_t mask = effectiveMask(record);
+		changes.push_back({record.netId, true, entity, 0, mask});
+		KnownEntity fresh;
+		fresh.mask = mask;
+		fresh.ackedTick = tick;
+		fresh.baseFloor = tick;
+		fresh.netId = record.netId;
+		client.known.emplace(entity, fresh);
+		client.knownAdded.push_back(entity);
+		authorityCheck.push_back(entity);
+		++client.stats.spawns;
+	}
+	for (flecs::entity_t entity : pass.structure)
+	{
+		auto known = client.known.find(entity);
+		if (known == client.known.end() || insertedNow.count(entity))
+			continue;
+		if (!known->second.paused) // what the client may be sent can change with its mask or owner
+			Queue(client, entity, known->second, NextDue(tick, known->second.netId, known->second.tierInterval));
+		const EntityRecord &record = RecordOf(server, entity);
+		const uint64_t mask = effectiveMask(record);
+		const uint64_t inserted = mask & ~known->second.mask;
+		const uint64_t removed = known->second.mask & ~mask;
+		if (!inserted && !removed)
+			continue;
+		changes.push_back({record.netId, false, entity, removed, inserted});
+		known->second.mask = mask;
+		// The client holds the inserted values from this tick only: no older baselines.
+		if (inserted)
+			known->second.baseFloor = tick;
+		insertedNow[entity] = inserted;
+		client.stats.insertions += PopCount(inserted);
+		client.stats.removals += PopCount(removed);
+	}
+	std::sort(changes.begin(), changes.end(), [](const Change &a, const Change &b)
+	          { return a.netId < b.netId; });
+
+	// Authority: tell the client which entities it owns, with the epoch its writes must carry.
+	for (flecs::entity_t entity : pass.authorityChanged)
+		if (client.known.count(entity))
+			authorityCheck.push_back(entity);
+	struct AuthorityEntry
+	{
+		uint32_t netId;
+		flecs::entity_t entity;
+		bool owned, correction;
+	};
+	std::vector<AuthorityEntry> authorities;
+	for (flecs::entity_t entity : authorityCheck)
+	{
+		auto known = client.known.find(entity);
+		if (known == client.known.end())
+			continue;
+		const EntityRecord &record = RecordOf(server, entity);
+		const bool owned = record.owner == client.entity;
+		const bool correction = owned && record.correction;
+		if (owned == known->second.owned && (!owned || known->second.epochSent == record.epoch) && !correction)
+			continue;
+		// Owner-written values the client wrote itself (or stops writing) are not baselines; its
+		// own entities rank first in the tiers.
+		if (owned != known->second.owned)
+		{
+			known->second.baseFloor = tick;
+			client.tiersStale = true;
+		}
+		authorities.push_back({record.netId, entity, owned, correction});
+		known->second.owned = owned;
+		known->second.epochSent = record.epoch;
+	}
+	std::sort(authorities.begin(), authorities.end(), [](const AuthorityEntry &a, const AuthorityEntry &b)
+	          { return a.netId < b.netId; });
+	std::sort(despawnIds.begin(), despawnIds.end());
+
+	bool &sentSomething = client.sentThisPass;
+	sentSomething = false;
+	if (state.anyTokens)
+	{
+		std::vector<uint32_t> missing;
+		for (const Change &change : changes)
+			CollectTokens(state, RecordOf(server, change.entity), change.inserted, client, missing);
+		SendTokens(state, client, missing, tick);
+	}
+	if (!despawnIds.empty() || !changes.empty() || !authorities.empty())
+	{
+		BitStream update;
+		BeginRecord(update, Kind::Update);
+		update.Write(tick);
+		WriteVarBits(update, despawnIds.size());
+		GapWriter despawnGaps;
+		for (uint32_t id : despawnIds)
+			despawnGaps.Write(update, id);
+		WriteVarBits(update, changes.size());
+		GapWriter changeGaps;
+		for (const Change &change : changes)
+		{
+			changeGaps.Write(update, change.netId);
+			update.Write(change.spawn);
+			if (!change.spawn)
+				WriteRuleSet(update, change.removed, ruleCount);
+			WriteInserted(update, state, RecordOf(server, change.entity), change.inserted, client.traffic.empty() ? nullptr : client.traffic.data());
+		}
+		WriteVarBits(update, authorities.size());
+		GapWriter authorityGaps;
+		for (const AuthorityEntry &entry : authorities)
+		{
+			const EntityRecord &record = RecordOf(server, entry.entity);
+			authorityGaps.Write(update, entry.netId);
+			WriteVarBits(update, record.epoch);
+			update.Write(entry.owned);
+			update.Write(entry.correction);
+			if (entry.correction)
+				WriteInserted(update, state, record, record.mask & server.ownerWriterMask, client.traffic.empty() ? nullptr : client.traffic.data());
+		}
+		client.stats.updateBytes += SendRecord(state, update, Reliability::ReliableOrdered, server.config.updateChannel, client.rakGuid);
+		client.lastUpdateTick = tick;
+		++client.stats.updateMessages;
+		client.stats.despawns += despawnIds.size();
+		sentSomething = true;
+	}
+
+	// Ordered messages follow the update on its channel; the others go their own way.
+	for (auto &message : client.outgoing)
+	{
+		const char channel = message->channel == Channel::Ordered ? server.config.updateChannel : 0;
+		SendBits(state, message->bits, ReliabilityOf(message->channel), channel, client.rakGuid);
+	}
+	client.outgoing.clear();
+
+	if (!client.ownerAcks.empty())
+	{
+		BitStream acks;
+		BeginRecord(acks, Kind::OwnerAck);
+		WriteVarUInt(acks, client.ownerAcks.size());
+		for (uint32_t sequence : client.ownerAcks)
+			acks.Write(sequence);
+		SendBits(state, acks, Reliability::Reliable, 0, client.rakGuid);
+		client.ownerAcks.clear();
+	}
+}
+
+// The mutation half of a client's pass. Touches only this client's state, the server's read-only
+// pass data, and the shared encodings (under their lock): passes of different clients may run
+// in parallel (ServerConfig::executor).
+void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
+{
+	auto &server = *state.server;
+	flecs::world_t *w = world.c_ptr();
+	const uint32_t tick = server.tick;
+	flecs::entity clientEntity(w, client.entity);
+	const bool clientAlive = ecs_is_alive(w, client.entity);
+	const InterestObserver *observer = clientAlive ? clientEntity.try_get<InterestObserver>() : nullptr;
+	const ClientBudget *budget = clientAlive ? clientEntity.try_get<ClientBudget>() : nullptr;
+	const uint32_t byteBudget = budget && budget->mutationBytesPerPass ? budget->mutationBytesPerPass : server.config.mutationBytesPerPass;
+	const auto &insertedNow = client.insertedNow;
+	bool &sentSomething = client.sentThisPass;
+	// Changed values: each entity queued at its next due tick for its tier (once).
+	for (flecs::entity_t entity : client.offered)
+	{
+		auto known = client.known.find(entity);
+		if (known != client.known.end() && !known->second.paused)
+			Queue(client, entity, known->second, NextDue(tick, known->second.netId, known->second.tierInterval));
+	}
+	client.offered.clear();
+
+	// --- Mutations: values changed since the client's last acknowledged tick (unreliable) ---
+	const bool gridBands = server.grid && !server.grid->GetDistanceIntervals().empty();
+	const bool rateBands = !server.config.rateBands.empty() && observer;
+	const flecs::id_t spatialId = world.id<Spatial>(), intervalId = world.id<SendInterval>(), priorityId = world.id<ReplicationPriority>();
+	// Optional components no entity has are not looked up per entity.
+	const bool anyInterval = server.anySendInterval, anyPriority = server.anyPriority;
+	struct Candidate
+	{
+		flecs::entity_t entity;
+		EntityRecord *record;
+		KnownEntity *known;
+		uint64_t changed;
+		float rank;
+	};
+	std::vector<Candidate> candidates;
+	// Only the entities due this tick: the wheel's slot for it (entries for another tick are stale
+	// or a lap later).
+	std::vector<flecs::entity_t> due;
+	due.swap(client.wheel[tick % ClientRecord::WheelSlots]);
+	candidates.reserve(due.size());
+	const uint64_t neverMutated = server.tagMask | server.onceMask;
+	for (flecs::entity_t entity : due)
+	{
+		auto known = client.known.find(entity);
+		if (known == client.known.end() || !known->second.queued)
+			continue; // forgotten, or already handled through another entry
+		if (known->second.dueTick != tick)
+		{
+			if (known->second.dueTick % ClientRecord::WheelSlots == tick % ClientRecord::WheelSlots)
+				client.wheel[tick % ClientRecord::WheelSlots].push_back(entity); // a lap later
+			continue;
+		}
+		known->second.queued = false;
+		auto record = server.entities.find(entity);
+		if (record == server.entities.end() || !TickNewer(record->second.lastChange, known->second.ackedTick))
+			continue; // acknowledged: queued again when it changes
+		if (known->second.paused)
+			continue; // out of view: queued again when it comes back
+		uint64_t eligible = known->second.mask & ~neverMutated;
+		if (record->second.owner == client.entity)
+			eligible &= ~server.ownerWriterMask; // the owner wrote them: no echo
+		auto inserted = insertedNow.find(entity);
+		if (inserted != insertedNow.end())
+			eligible &= ~inserted->second;
+		uint64_t changed = 0;
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
+			if ((eligible & (uint64_t(1) << i)) && TickNewer(record->second.changeTick[i], known->second.ackedTick))
+				changed |= uint64_t(1) << i;
+		if (!changed)
+		{
+			// Nothing this client may be sent; a new value, mask or owner queues it again. Values
+			// inserted this pass become mutations from the next.
+			if (inserted != insertedNow.end())
+				Queue(client, entity, known->second, tick + 1);
+			continue;
+		}
+		// Send rate: the slowest of the grid's distance band, the server's rate band, the entity's
+		// own interval and its proximity tier; due ticks are staggered by network id.
+		uint32_t interval = 1;
+		if (gridBands && record->second.spatial)
+			interval = std::max<uint32_t>(interval, server.grid->GetUpdateInterval(client.guid, entity));
+		if (rateBands)
+			if (const auto *spatial = static_cast<const Spatial *>(ecs_get_id(w, entity, spatialId)))
+			{
+				const float d2 = DistanceSquared(spatial->position, FocusFor(*observer, spatial->position));
+				for (const RateBand &band : server.config.rateBands)
+					if (d2 >= band.distance * band.distance)
+						interval = std::max<uint32_t>(interval, band.everyTicks);
+			}
+		if (anyInterval)
+			if (const auto *own = static_cast<const SendInterval *>(ecs_get_id(w, entity, intervalId)))
+				interval = std::max<uint32_t>(interval, own->ticks);
+		interval = std::max<uint32_t>(interval, known->second.tierInterval);
+		if (interval > 1 && (tick + record->second.netId) % interval != 0)
+		{
+			Queue(client, entity, known->second, NextDue(tick, record->second.netId, interval));
+			continue;
+		}
+		// Sent (or deferred) now; until acknowledged it goes again at its next due tick.
+		Queue(client, entity, known->second, NextDue(tick + 1, record->second.netId, interval));
+		float priority = 1.0f;
+		if (anyPriority)
+			if (const auto *p = static_cast<const ReplicationPriority *>(ecs_get_id(w, entity, priorityId)))
+				priority = p->value;
+		known->second.accumulated += priority;
+		candidates.push_back({entity, &record->second, &known->second, changed, known->second.accumulated});
+	}
+	// The budget takes the highest accumulated priority first (ties: network id, a stable order).
+	if (byteBudget)
+		std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b)
+		          { return a.rank != b.rank ? a.rank > b.rank : a.record->netId < b.record->netId; });
+
+	// Encode (shared) and select within the byte budget, then pack sorted by network id.
+	struct Chosen
+	{
+		uint32_t netId;
+		flecs::entity_t entity;
+		const Encoded *body;
+		uint64_t mask;
+		uint32_t base, prev;
+	};
+	std::vector<Chosen> chosen;
+	chosen.reserve(candidates.size());
+	std::deque<EntityRecord::EncodedBody> privateBodies; // bodies not shared (a single client); stable addresses
+	uint64_t usedBytes = 0;
+	for (const Candidate &candidate : candidates)
+	{
+		uint32_t base, prev;
+		PickBaselines(state, *candidate.record, *candidate.known, candidate.changed, tick, base, prev);
+		privateBodies.emplace_back();
+		const EntityRecord::EncodedBody &encoded = SharedMutationBody(state, *candidate.record, candidate.changed, tick, base, prev, privateBodies.back());
+		const Encoded &body = encoded.bits;
+		const uint64_t entryBytes = BITS_TO_BYTES(body.bits + 8);
+		if (byteBudget && usedBytes && usedBytes + entryBytes > byteBudget)
+		{
+			++client.stats.deferredMutations;
+			continue; // keeps its accumulated priority
+		}
+		usedBytes += entryBytes;
+		chosen.push_back({candidate.record->netId, candidate.entity, &body, candidate.changed, base, prev});
+		candidate.known->accumulated = 0;
+		client.stats.mutations += PopCount(candidate.changed);
+		if (!client.traffic.empty())
+			for (uint32_t i = 0; i < client.traffic.size(); ++i)
+				if (candidate.changed & (uint64_t(1) << i))
+				{
+					++client.traffic[i].mutations;
+					client.traffic[i].mutationBits += encoded.ruleBits[i];
+				}
+	}
+	std::sort(chosen.begin(), chosen.end(), [](const Chosen &a, const Chosen &b)
+	          { return a.netId < b.netId; });
+	if (state.anyTokens && !chosen.empty())
+	{
+		std::vector<uint32_t> missing;
+		for (const Chosen &entry : chosen)
+			CollectTokens(state, RecordOf(server, entry.entity), entry.mask, client, missing);
+		SendTokens(state, client, missing, tick);
+		sentSomething = sentSomething || !missing.empty();
+	}
+
+	const uint32_t messageBytes = MutationMessageBudget(state, client);
+	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
+	uint64_t extrapolating = 0;
+	for (uint32_t i = 0; i < ruleCount; ++i)
+		if (state.rules[i].extrapolate)
+			extrapolating |= uint64_t(1) << i;
+	// Messages of at most one datagram. Each carries the rule sets of its entries once (most
+	// entities change the same components), and every entry names its set by index; an entry with
+	// the previous entry's baselines says so in one bit.
+	std::vector<uint64_t> ruleSets;
+	thread_local FastBitWriter body;
+	std::vector<flecs::entity_t> bodyList;
+	for (std::size_t begin = 0; begin < chosen.size();)
+	{
+		// The entries that fit, counted exactly: header, table, each entry's id gap, baselines and
+		// values, and its set index (as wide as the final table needs).
+		ruleSets.clear();
+		uint64_t fixedBits = 8 + 32 + 1 + 66 + 16 + 2 * 66; // record header, entity and set counts
+		uint64_t tableBits = 0;
+		std::size_t end = begin;
+		{
+			uint32_t previousId = 0, lastBase = 0, lastPrev = 0;
+			for (; end < chosen.size(); ++end)
+			{
+				const Chosen &entry = chosen[end];
+				const bool known = std::find(ruleSets.begin(), ruleSets.end(), entry.mask) != ruleSets.end();
+				const uint64_t sets = ruleSets.size() + (known ? 0 : 1);
+				const bool extrapolates = (entry.mask & extrapolating) != 0;
+				const uint32_t prev = entry.base && extrapolates ? entry.prev : 0;
+				const bool same = entry.base == lastBase && (!extrapolates || prev == lastPrev);
+				uint64_t entryBits = GapBits(entry.netId - previousId - 1) + 1 + entry.body->bits;
+				if (!same)
+					entryBits += VarBitsSize(entry.base ? tick - entry.base : 0) + (entry.base && extrapolates ? VarBitsSize(prev ? entry.base - prev : 0) : 0);
+				const uint64_t total = fixedBits + entryBits + tableBits + (known ? 0 : RuleSetBits(entry.mask, ruleCount)) + (end - begin + 1) * (sets > 1 ? BitsFor(sets - 1) : 0);
+				if (end > begin && BITS_TO_BYTES(total) > messageBytes)
+					break;
+				fixedBits += entryBits;
+				if (!known)
+				{
+					ruleSets.push_back(entry.mask);
+					tableBits += RuleSetBits(entry.mask, ruleCount);
+				}
+				previousId = entry.netId;
+				if (!same)
+				{
+					lastBase = entry.base;
+					lastPrev = prev;
+				}
+			}
+		}
+		const unsigned setBits = ruleSets.size() > 1 ? BitsFor(ruleSets.size() - 1) : 0;
+		body.Clear();
+		bodyList.clear();
+		uint32_t previousId = 0, lastBase = 0, lastPrev = 0;
+		for (std::size_t i = begin; i < end; ++i)
+		{
+			const Chosen &entry = chosen[i];
+			body.Gap(entry.netId - previousId - 1);
+			previousId = entry.netId;
+			if (setBits)
+				body.Value(static_cast<uint64_t>(std::find(ruleSets.begin(), ruleSets.end(), entry.mask) - ruleSets.begin()), setBits);
+			const bool extrapolates = (entry.mask & extrapolating) != 0;
+			const uint32_t prev = entry.base && extrapolates ? entry.prev : 0;
+			const bool same = entry.base == lastBase && (!extrapolates || prev == lastPrev);
+			body.Bit(same);
+			if (!same)
+			{
+				WriteVarBits(body, entry.base ? tick - entry.base : 0);
+				if (entry.base && extrapolates)
+					WriteVarBits(body, prev ? entry.base - prev : 0);
+				lastBase = entry.base;
+				lastPrev = prev;
+			}
+			body.Append(*entry.body);
+			bodyList.push_back(entry.entity);
+		}
+		const uint32_t index = client.nextMutationIndex++ & 0xffff;
+		BitStream message;
+		BeginRecord(message, Kind::Mutation);
+		message.Write(tick);
+		const bool required = client.lastUpdateTick != 0;
+		message.Write(required);
+		if (required)
+			WriteVarBits(message, tick - client.lastUpdateTick);
+		WriteBitsU(message, index, 16);
+		WriteVarBits(message, end - begin);
+		WriteVarBits(message, ruleSets.size());
+		for (uint64_t set : ruleSets)
+			WriteRuleSet(message, set, ruleCount);
+		body.Into(message);
+		client.stats.mutationBytes += SendRecord(state, message, Reliability::Unreliable, 0, client.rakGuid);
+		PendingMutation pending;
+		pending.tick = tick;
+		pending.sentAt = GetTimeMS();
+		pending.entities = std::move(bodyList);
+		bodyList = {};
+		client.pending[index] = std::move(pending);
+		++client.stats.mutationMessages;
+		sentSomething = true;
+		begin = end;
+	}
+
+	if (client.minInputLead != INT32_MAX && tick % InputLeadInterval == 0)
+	{
+		BitStream lead;
+		BeginRecord(lead, Kind::InputLead);
+		lead.Write(client.minInputLead);
+		SendBits(state, lead, Reliability::Unreliable, 0, client.rakGuid);
+		client.minInputLead = INT32_MAX;
+	}
+
+	if (!sentSomething && server.config.tickHeartbeat)
+	{
+		BitStream heartbeat;
+		BeginRecord(heartbeat, Kind::Tick);
+		heartbeat.Write(tick);
+		SendBits(state, heartbeat, Reliability::Unreliable, 0, client.rakGuid);
+	}
+
+	// Bound the bookkeeping of mutation messages that were never acknowledged (and the 16-bit
+	// index space).
+	const TimeMS now = GetTimeMS();
+	for (auto it = client.pending.begin(); it != client.pending.end();)
+	{
+		if (now - it->second.sentAt > server.config.mutationTimeoutMs || static_cast<uint16_t>(client.nextMutationIndex - it->first) > 0x8000)
+			it = client.pending.erase(it);
+		else
+			++it;
+	}
+}
+}
+using namespace ecs_server_detail;
+
+// -------------------------------------------------------------------------------------------
+// Entry points
+// -------------------------------------------------------------------------------------------
+
+void ServerStart(flecs::world &world, const std::shared_ptr<State> &state)
+{
+	auto &server = *state->server;
+	for (uint32_t i = 0; i < state->rules.size(); ++i)
+	{
+		const uint64_t bit = uint64_t(1) << i;
+		const Rule &rule = state->rules[i];
+		if (rule.options.audience == Audience::Owner)
+			server.ownerOnlyMask |= bit;
+		if (rule.options.writer == Writer::Owner)
+			server.ownerWriterMask |= bit;
+		if (rule.options.once)
+			server.onceMask |= bit;
+		if (rule.value.empty)
+			server.tagMask |= bit;
+	}
+	world.ensure<ReplicationTick>().value = 0;
+	InstallObservers(world, state);
+	// Entities tagged before the start are tracked from now (collected first: tracking sets
+	// their NetworkId).
+	for (flecs::entity_t entity : CollectWith(world.c_ptr(), world.id<Replicated>()))
+		TrackEntity(world.c_ptr(), *state, server, entity, 1);
+}
+
+void ServerStop(flecs::world &world, State &state)
+{
+	auto server = std::move(state.server);
+	state.role = Role::None;
+	for (flecs::entity_t entity : CollectWith(world.c_ptr(), world.id<NetworkId>()))
+		flecs::entity(world, entity).remove<NetworkId>();
+	for (flecs::entity_t observer : server->observers)
+		if (ecs_is_alive(world.c_ptr(), observer))
+			ecs_delete(world.c_ptr(), observer);
+	for (auto &[guid, client] : server->clients)
+		if (ecs_is_alive(world.c_ptr(), client.entity))
+			ecs_delete(world.c_ptr(), client.entity);
+}
+
+uint32_t AllocateNetId(ServerSide &side)
+{
+	if (!side.freedNetIds.empty() && !TickNewer(side.freedNetIds.front().first, side.tick))
+	{
+		const uint32_t id = side.freedNetIds.front().second;
+		side.freedNetIds.pop_front();
+		return id;
+	}
+	return side.nextNetId++;
+}
+
+flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid)
+{
+	auto found = state.server->clients.find(guid);
+	return found == state.server->clients.end() ? 0 : found->second.entity;
+}
+
+void ServerHandlePacket(flecs::world &world, State &state, const Packet &packet)
+{
+	auto &server = *state.server;
+	switch (packet.data[0])
+	{
+	case ID_SESSION_CONFIG_REQUEST:
+		if (server.config.acceptSessions)
+		{
+			state.peer->AcceptSession(packet.guid, nullptr, 0);
+			return;
+		}
+		break;
+	case ID_NEW_INCOMING_CONNECTION:
+		Accept(world, state, packet);
+		break; // also surfaced
+	case ID_DISCONNECTION_NOTIFICATION:
+	case ID_CONNECTION_LOST:
+		Drop(world, state, ToPeerGuid(packet.guid));
+		break; // also surfaced, so the game sees why
+	case ID_ECS_REPLICATION:
+	{
+		BitStream in(packet.data, packet.length, false);
+		in.IgnoreBytes(1);
+		uint8_t kind;
+		if (in.Read(kind))
+			HandleRecord(world, state, packet, in, static_cast<Kind>(kind));
+		return;
+	}
+	default:
+		break;
+	}
+	if (!state.tap) // with a shared peer, its poller surfaces the packets
+		KeepPacket(world, packet, ServerClientEntity(state, ToPeerGuid(packet.guid)));
+}
+
+void ServerAfterReceive(flecs::world &world, State &state)
+{
+	auto &server = *state.server;
+	if (state.inputs.empty())
+		return;
+	// Each owned entity gets its inputs for the tick the frame simulates; a missing one keeps the
+	// previous value.
+	const uint32_t simulated = server.tick + 1;
+	flecs::world_t *w = world.c_ptr();
+	for (auto &[guid, client] : server.clients)
+	{
+		if (!client.authorized)
+			continue;
+		ReadContext context = State::MakeReadContext(w, nullptr, simulated, &server);
+		std::map<flecs::entity_t, bool> fresh;
+		for (auto it = client.inputs.begin(); it != client.inputs.end();)
+		{
+			const flecs::entity_t entity = it->first.first;
+			auto record = server.entities.find(entity);
+			if (!ecs_is_alive(w, entity) || record == server.entities.end() || record->second.owner != client.entity)
+			{
+				it = client.inputs.erase(it);
+				continue;
+			}
+			InputBuffer &buffer = it->second;
+			bool arrived = false;
+			auto found = buffer.ticks.find(simulated);
+			if (found != buffer.ticks.end())
+			{
+				EncodedReader in(found->second);
+				arrived = ApplyComponent(w, entity, state.inputs[it->first.second].value, in, context);
+				if (arrived)
+					++client.stats.inputs;
+				else
+					++client.stats.rejected;
+			}
+			else if (buffer.seen)
+				++client.stats.inputsMissed;
+			auto entry = fresh.emplace(entity, arrived);
+			if (!entry.second)
+				entry.first->second = entry.first->second && arrived;
+			buffer.ticks.erase(buffer.ticks.begin(), buffer.ticks.upper_bound(simulated));
+			++it;
+		}
+		for (const auto &[entity, allFresh] : fresh)
+			flecs::entity(w, entity).set<InputStatus>({simulated, allFresh});
+	}
+}
+
+void ServerSend(flecs::world &world, State &state)
+{
+	auto &server = *state.server;
+	++server.tick;
+	world.ensure<ReplicationTick>().value = server.tick;
+	flecs::world_t *w = world.c_ptr();
+
+	SyncInterest(world, server);
+	Delegate(world, server);
+	// CorrectOwner commands were applied when added (see InstallObservers); the tags go now.
+	for (flecs::entity_t entity : CollectWith(w, world.id<CorrectOwner>()))
+		flecs::entity(w, entity).remove<CorrectOwner>();
+	const std::unordered_set<flecs::entity_t> authorityChanged = SyncOwners(world, server);
+
+	// Reserved ids of entities that died before they were replicated go back.
+	for (auto it = server.reservedNetIds.begin(); it != server.reservedNetIds.end();)
+	{
+		if (ecs_is_alive(w, it->first))
+			++it;
+		else
+		{
+			server.freedNetIds.emplace_back(server.tick + NetIdQuarantine(server), it->second);
+			it = server.reservedNetIds.erase(it);
+		}
+	}
+	// Newly replicated entities get their NetworkId component.
+	for (flecs::entity_t entity : server.unnamed)
+	{
+		auto found = server.entities.find(entity);
+		if (found != server.entities.end() && ecs_is_alive(w, entity))
+			flecs::entity(w, entity).set<NetworkId>({found->second.netId});
+	}
+	server.unnamed.clear();
+	// Component masks of the entities whose replicated components changed.
+	for (flecs::entity_t entity : server.structureDirty)
+	{
+		auto record = server.entities.find(entity);
+		if (record == server.entities.end() || !ecs_is_alive(w, entity))
+			continue;
+		uint64_t mask = 0;
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
+			if (ecs_has_id(w, entity, state.rules[i].value.id))
+				mask |= uint64_t(1) << i;
+		record->second.mask = mask;
+	}
+	// The quantized values of what changed (or was added) this pass, recorded once: they are what
+	// every client is sent, and the baselines of the next passes.
+	{
+		const WriteContext context{w, server.tick, &server.tokens};
+		const uint32_t window = server.config.deltaHistoryTicks;
+		// pure: the rules whose values may be quantized on several threads at once (numbers
+		// only), else the others. The second call, serial, ends the entity's pass.
+		auto recordValues = [&state, &server, w, &context, window](flecs::entity_t entity, bool pure)
+		{
+			auto found = server.entities.find(entity);
+			if (found == server.entities.end() || !ecs_is_alive(w, entity))
+				return;
+			EntityRecord &record = found->second;
+			for (uint32_t i = 0; i < state.rules.size(); ++i)
+			{
+				if (state.rules[i].value.pure != pure)
+					continue;
+				const uint64_t bit = uint64_t(1) << i;
+				auto &history = record.history[i];
+				if (!(record.mask & bit) || state.rules[i].value.empty)
+				{
+					if (!history.empty())
+						history.clear();
+					continue;
+				}
+				if (record.addedSincePass & bit)
+					history.clear();
+				if (!history.empty() && record.changeTick[i] != server.tick)
+					continue;
+				const void *value = ecs_get_id(w, entity, state.rules[i].value.id);
+				if (!value)
+					continue;
+				if (!history.empty() && history.back().first == server.tick)
+				{
+					QuantizeValue(state.rules[i].value, value, history.back().second, context);
+					continue;
+				}
+				// Ticks within the window, plus the newest older one (any baseline in the window
+				// finds its value at or before it). An entry that falls out is reused (its buffers).
+				std::pair<uint32_t, Lanes> entry;
+				while (history.size() >= 2 && (!window || !TickNewer(history[1].first, server.tick - window)))
+				{
+					entry = std::move(history.front());
+					history.pop_front();
+				}
+				entry.first = server.tick;
+				QuantizeValue(state.rules[i].value, value, entry.second, context);
+				history.push_back(std::move(entry));
+			}
+			if (!pure)
+				record.addedSincePass = 0;
+		};
+		server.tokens.tick = server.tick;
+		std::vector<flecs::entity_t> dirty(server.structureDirty.begin(), server.structureDirty.end());
+		for (flecs::entity_t entity : server.valueDirty)
+			if (!server.structureDirty.count(entity))
+				dirty.push_back(entity);
+		// Numbers on the executor's threads (each entity's own record; chunks of entities), then
+		// the rest in order.
+		static constexpr unsigned Chunk = 128; // static: the captureless job reads it (MSVC)
+		if (server.config.executor && dirty.size() > Chunk)
+		{
+			struct Job
+			{
+				decltype(recordValues) *record;
+				const std::vector<flecs::entity_t> *dirty;
+			} job{&recordValues, &dirty};
+			server.config.executor->ParallelFor(static_cast<unsigned int>((dirty.size() + Chunk - 1) / Chunk), [](void *context, unsigned int index)
+			                                    {
+				auto &j = *static_cast<Job *>(context);
+				const std::size_t end = std::min<std::size_t>(j.dirty->size(), (index + 1) * std::size_t(Chunk));
+				for (std::size_t i = index * std::size_t(Chunk); i < end; ++i)
+					(*j.record)((*j.dirty)[i], true); }, &job);
+		}
+		else
+			for (flecs::entity_t entity : dirty)
+				recordValues(entity, true);
+		for (flecs::entity_t entity : dirty)
+			recordValues(entity, false);
+	}
+	// Token strings no recorded value uses any more are reclaimed now and then; the clients forget
+	// ids given to new strings, so those get their new definitions.
+	if (state.anyTokens)
+	{
+		if (server.tick % TokenSweepInterval == 0)
+		{
+			const uint32_t window = server.config.deltaHistoryTicks;
+			server.tokens.Sweep(server.tick, std::max<uint32_t>(4 * window, TokenSweepInterval), [&](auto &&mark)
+			                    {
+				for (const auto &[entity, record] : server.entities)
+					for (uint32_t i = 0; i < state.rules.size() && i < record.history.size(); ++i)
+					{
+						if (state.rules[i].value.tokenLanes.empty())
+							continue;
+						for (const auto &[tick, lanes] : record.history[i])
+							for (uint32_t lane : state.rules[i].value.tokenLanes)
+								if (lane < lanes.v.size())
+									mark(lanes.v[lane]);
+					} });
+			world.set(TokenStats{server.tokens.Live(), server.tokens.reuses});
+		}
+		for (uint32_t id : server.tokens.reused)
+			for (auto &[guid, client] : server.clients)
+				if (id < client.tokensKnown.size())
+					client.tokensKnown[id] = false;
+		server.tokens.reused.clear();
+	}
+	const std::vector<flecs::entity_t> structure = Sorted(server.structureDirty, authorityChanged);
+	const std::vector<flecs::entity_t> visibility = Sorted(server.visibilityDirty, authorityChanged);
+	const std::vector<flecs::entity_t> values = Sorted(server.valueDirty, {});
+	// A changed value is offered to the clients that know the entity, and only to them (queued
+	// here; each client's pass, possibly on another thread, takes its queue). With an executor,
+	// one job per shard of clients: each reads every changed entity's knowers, in order, and
+	// writes only to its own clients.
+	{
+		std::vector<std::pair<flecs::entity_t, const EntityRecord *>> offers;
+		offers.reserve(values.size());
+		size_t pairs = 0;
+		for (flecs::entity_t entity : values)
+		{
+			auto record = server.entities.find(entity);
+			if (record != server.entities.end() && !record->second.knownBy.empty())
+			{
+				offers.emplace_back(entity, &record->second);
+				pairs += record->second.knownBy.size();
+			}
+		}
+		struct OfferJob
+		{
+			const std::vector<std::pair<flecs::entity_t, const EntityRecord *>> *offers;
+			uint32_t shards;
+		} job{&offers, 1};
+		auto offer = [](void *context, unsigned int shard)
+		{
+			const auto &j = *static_cast<OfferJob *>(context);
+			for (const auto &[entity, record] : *j.offers)
+				for (const EntityRecord::Knower &knower : record->knownBy)
+					if (j.shards == 1 || knower.shard == shard)
+						knower.client->offered.push_back(entity);
+		};
+		if (server.config.executor && pairs > 4096)
+		{
+			job.shards = OfferShards;
+			server.config.executor->ParallelFor(OfferShards, offer, &job);
+		}
+		else
+			offer(&job, 0);
+	}
+	server.structureDirty.clear();
+	server.visibilityDirty.clear();
+	server.valueDirty.clear();
+	std::vector<flecs::entity_t> all;
+	bool fullScan = false;
+	size_t authorized = 0;
+	for (auto &entry : server.clients)
+	{
+		fullScan = fullScan || (entry.second.authorized && entry.second.fullScan);
+		authorized += entry.second.authorized ? 1 : 0;
+	}
+	server.shareEncodings = authorized > 1;
+	server.anySendInterval = ecs_count_id(w, world.id<SendInterval>()) > 0;
+	server.anyPriority = ecs_count_id(w, world.id<ReplicationPriority>()) > 0;
+	if (fullScan)
+	{
+		all.reserve(server.entities.size());
+		for (auto &entry : server.entities)
+			all.push_back(entry.first);
+		std::sort(all.begin(), all.end());
+	}
+
+	if (server.grid && server.config.executor)
+	{
+		std::vector<PeerGuid> guids;
+		for (auto &[guid, client] : server.clients)
+			if (client.authorized && ecs_is_alive(w, client.entity) && flecs::entity(w, client.entity).has<InterestObserver>())
+				guids.push_back(guid);
+		State::RefreshObservers(*server.grid, guids, *server.config.executor);
+	}
+
+	const PassContext pass{structure, visibility, values, fullScan ? &all : nullptr, authorityChanged};
+	std::vector<ClientRecord *> serving;
+	for (auto &[guid, client] : server.clients)
+		if (client.authorized)
+		{
+			serving.push_back(&client);
+			if (server.config.componentStats && client.traffic.size() != state.rules.size())
+			{
+				client.traffic.resize(state.rules.size());
+				for (uint32_t i = 0; i < state.rules.size(); ++i)
+					client.traffic[i].component = state.rules[i].value.id;
+			}
+		}
+	// Each client's pass (its update, then its mutations) on the executor's threads when there is
+	// one (and more than one client): a pass reads the shared records and the world and writes only
+	// its client's state (the Replication Graph and the sharded replicon fork plan per connection
+	// the same way).
+	struct Job
+	{
+		flecs::world *world;
+		State *state;
+		const PassContext *pass;
+		std::vector<ClientRecord *> *clients;
+	} job{&world, &state, &pass, &serving};
+	auto serve = [](void *context, unsigned int index)
+	{
+		auto &j = *static_cast<Job *>(context);
+		ClientRecord &client = *(*j.clients)[index];
+		ApplyAcks(client);
+		ServeClient(*j.world, *j.state, client, *j.pass);
+		ServeMutations(*j.world, *j.state, client);
+	};
+	if (server.config.executor && serving.size() > 1)
+		server.config.executor->ParallelFor(static_cast<unsigned int>(serving.size()), serve, &job);
+	else
+		for (unsigned int i = 0; i < serving.size(); ++i)
+			serve(&job, i);
+	// Then the records learn which clients know them (offers of the next passes).
+	for (ClientRecord *client : serving)
+	{
+		for (flecs::entity_t entity : client->knownRemoved)
+		{
+			auto record = server.entities.find(entity);
+			if (record != server.entities.end())
+				Unknow(record->second, *client);
+		}
+		for (flecs::entity_t entity : client->knownAdded)
+		{
+			auto record = server.entities.find(entity);
+			if (record != server.entities.end())
+				record->second.knownBy.push_back({client, client->shard});
+		}
+		client->knownRemoved.clear();
+		client->knownAdded.clear();
+	}
+	for (auto &[guid, client] : server.clients)
+		if (ecs_is_alive(w, client.entity))
+			flecs::entity(w, client.entity).set(client.stats);
+	if (server.config.componentStats)
+	{
+		// Per client, and summed over the clients connected now.
+		ComponentTraffic total;
+		total.components.resize(state.rules.size());
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
+			total.components[i].component = state.rules[i].value.id;
+		for (auto &[guid, client] : server.clients)
+		{
+			if (client.traffic.size() != total.components.size())
+				continue;
+			for (uint32_t i = 0; i < client.traffic.size(); ++i)
+			{
+				total.components[i].mutations += client.traffic[i].mutations;
+				total.components[i].mutationBits += client.traffic[i].mutationBits;
+				total.components[i].insertions += client.traffic[i].insertions;
+				total.components[i].insertionBits += client.traffic[i].insertionBits;
+			}
+			if (ecs_is_alive(w, client.entity))
+				flecs::entity(w, client.entity).set(ComponentTraffic{client.traffic});
+		}
+		world.set(std::move(total));
+	}
+	server.despawned.clear();
+	for (flecs::entity_t entity : authorityChanged)
+	{
+		auto record = server.entities.find(entity);
+		if (record != server.entities.end())
+			record->second.correction = false;
+	}
+}
+}
+}
+}

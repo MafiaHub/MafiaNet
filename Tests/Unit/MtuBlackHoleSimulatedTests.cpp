@@ -28,7 +28,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace mtu_black_hole_simulated_tests_detail
 {
 const MessageID ID_PAYLOAD = ID_USER_PACKET_ENUM + 3;
 
@@ -115,7 +115,8 @@ void ExpectNoStepDownUnderLoss(uint32_t seed, int lossPercent, int mtu)
 	EXPECT_EQ(mtu, client->GetMTUSize(serverAddress));
 	EXPECT_EQ(mtu, server->GetMTUSize(clientAddress));
 }
-} // namespace
+} // namespace mtu_black_hole_simulated_tests_detail
+using namespace mtu_black_hole_simulated_tests_detail;
 
 TEST(MtuBlackHoleSimulated, TwentyPercentLossEachWayNeverStepsDown)
 {
@@ -135,7 +136,7 @@ TEST(MtuBlackHoleSimulated, TenPercentLossEachWayNeverStepsDown)
 	}
 }
 
-namespace
+namespace mtu_black_hole_simulated_tests_detail
 {
 // Bulk transfer: four 400 KB Reliable messages, each split into ~300 full-size fragments that go out
 // together and whose retransmission timeouts expire together -- after warm-up traffic has measured the
@@ -172,7 +173,8 @@ unsigned int BulkTransferStepDowns(uint32_t seed, int lossPercent, unsigned int 
 	}
 	return StepDowns(client, serverAddress);
 }
-} // namespace
+} // namespace mtu_black_hole_simulated_tests_detail
+using namespace mtu_black_hole_simulated_tests_detail;
 
 TEST(MtuBlackHoleSimulated, BulkTransfersUnderLossNeverStepDown)
 {

@@ -20,7 +20,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace dropped_connection_convert_tests_detail
 {
 const int kClients = 9;
 const TimeMS kServerTimeoutMs = 2000;
@@ -92,6 +92,7 @@ protected:
 	uint32_t lcg = 12345;
 };
 }
+using namespace dropped_connection_convert_tests_detail;
 
 TEST_F(DroppedConnectionConvertSim, AllClientsConnect)
 {

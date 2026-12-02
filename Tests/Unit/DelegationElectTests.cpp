@@ -3,7 +3,7 @@
 #include "mafianet/delegation.h"
 using namespace MafiaNet;
 
-namespace
+namespace delegation_elect_tests_detail
 {
 DelegationCandidate At(uint64_t guid, float distance, uint32_t load = 0, uint32_t capacity = 0)
 {
@@ -14,7 +14,8 @@ DelegationCandidate At(uint64_t guid, float distance, uint32_t load = 0, uint32_
 	candidate.capacity = capacity;
 	return candidate;
 }
-} // namespace
+} // namespace delegation_elect_tests_detail
+using namespace delegation_elect_tests_detail;
 
 TEST(DelegationElect, Rules)
 {

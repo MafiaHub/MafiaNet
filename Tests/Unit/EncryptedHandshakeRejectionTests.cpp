@@ -28,7 +28,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace encrypted_handshake_rejection_tests_detail
 {
 const RakNetGUID kForgedServerGuid(0x5E5E5E5E00000001ull);
 
@@ -278,7 +278,8 @@ void RunLowOrderClientKey(const uint8_t key[32])
 	EXPECT_EQ(1u, sends.Count(ID_OPEN_CONNECTION_REPLY_2));
 	EXPECT_NE(IS_NOT_CONNECTED, server->GetConnectionState(sender));
 }
-} // namespace
+} // namespace encrypted_handshake_rejection_tests_detail
+using namespace encrypted_handshake_rejection_tests_detail;
 
 TEST(EncryptedHandshakeRejection, RequiredClientRefusesAPlaintextReply2)
 {

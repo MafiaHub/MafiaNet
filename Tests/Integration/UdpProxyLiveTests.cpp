@@ -25,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace udp_proxy_live_tests_detail
 {
 // Callbacks run inside Receive(), on this (the test) thread.
 struct ServerResults : UDPProxyServerResultHandler
@@ -77,7 +77,8 @@ bool PumpUntil(const std::vector<Peer *> &peers, Pred pred)
 	}
 	return pred();
 }
-} // namespace
+} // namespace udp_proxy_live_tests_detail
+using namespace udp_proxy_live_tests_detail;
 
 TEST(UdpProxyLive, LoggedInServerSetsUpForwarding)
 {

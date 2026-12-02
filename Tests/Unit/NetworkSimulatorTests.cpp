@@ -22,7 +22,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace network_simulator_tests_detail
 {
 const MessageID kProbe = (MessageID) ID_USER_PACKET_ENUM;
 
@@ -34,6 +34,7 @@ void SendProbe(RakPeer *from, const RakNetGUID &to, Reliability reliability)
 	ASSERT_NE(0u, from->Send(&probe, Priority::High, reliability, 0, to, false));
 }
 }
+using namespace network_simulator_tests_detail;
 
 TEST(NetworkSimulator, ActiveOnlyWhileSomethingIsSet)
 {

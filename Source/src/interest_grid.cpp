@@ -1,7 +1,7 @@
 // Copyright (c) 2026, MafiaHub. MIT license.
 #include "mafianet/interest_grid.h"
 #include "mafianet/point_grid_sectorizer.h"
-#include "mafianet/replica_manager3.h"
+#include "mafianet/parallel_executor.h"
 #include "mafianet/vector_util.h"
 #include <algorithm>
 #include <cmath>
@@ -15,12 +15,13 @@
 
 namespace MafiaNet
 {
-namespace
+namespace interest_grid_detail
 {
 // The grid whose audience predicate this thread is running while the grid is read concurrently (see
 // InterestGrid::SetConcurrent): those calls cannot share the grid's own flag.
 thread_local const void *concurrentAudience = nullptr;
-} // namespace
+} // namespace interest_grid_detail
+using namespace interest_grid_detail;
 class InterestGrid::Impl
 {
 public:
@@ -43,7 +44,7 @@ public:
 	};
 	struct CellSpans
 	{
-		CellSpan spans[2];
+		CellSpan spans[3];
 		int count = 0;
 		bool operator==(const CellSpans &other) const { return count == other.count && std::equal(spans, spans + count, other.spans); }
 	};
@@ -51,6 +52,9 @@ public:
 	{
 		bool radius = false, dirty = true;
 		SpatialPoint position, velocity;
+		// A second place the observer sees from (a free or offset camera), while hasCamera.
+		SpatialPoint camera;
+		bool hasCamera = false;
 		float enter = 0, leave = 0;
 		uint8_t world = 0;
 		VirtualWorldId dimension = VIRTUAL_WORLD_DEFAULT;
@@ -59,7 +63,7 @@ public:
 		// The rectangles cells was built from for a radius observer (count 0 for explicit cells), so an update can tell
 		// that the cell set is unchanged without building it.
 		CellSpans spans;
-		std::set<NetworkID> visible;
+		std::unordered_set<NetworkID> visible; // membership only (the order is in ordered)
 		std::vector<NetworkID> ordered;
 		std::set<NetworkID> required;
 		// The cell holding a radius observer's position, filed in observersAt; -1 when not filed.
@@ -69,7 +73,7 @@ public:
 		// GetVisible calls for this observer, which place its refresh slots.
 		uint64_t calls = 0;
 		// The foci of the last rebuild, which the move fraction is measured from.
-		SpatialPoint evaluated[2];
+		SpatialPoint evaluated[3];
 		int evaluatedCount = 0;
 		// The distance-band intervals above 1 of the visible set, from the same rebuild.
 		std::unordered_map<NetworkID, unsigned> intervals;
@@ -99,6 +103,8 @@ public:
 			entry.second.slot = slot++;
 	}
 	float lookaheadSeconds = 0;
+	// GetVisible's order (see SetOrdered); without it, a rebuild that no limit selects from skips the sort.
+	bool ordered = true;
 	ObserverRefresh refresh;
 	std::vector<DistanceInterval> bands;
 	static constexpr double kMinLookaheadDist = 5;
@@ -154,7 +160,7 @@ public:
 		std::vector<Ranked> ranked;
 		std::vector<void *> hits;
 		// The membership a rebuild is building, published into the observer only once it is complete.
-		std::set<NetworkID> stagedVisible;
+		std::unordered_set<NetworkID> stagedVisible;
 		std::vector<NetworkID> stagedOrdered;
 		std::unordered_map<NetworkID, unsigned> stagedIntervals;
 		// Objects of each limited category counted so far, by CategoryLimit::slot.
@@ -231,7 +237,7 @@ public:
 	// The points an observer looks at: its position, plus one ahead of it when look-ahead moves it far enough.
 	struct Foci
 	{
-		SpatialPoint points[2];
+		SpatialPoint points[3];
 		int count = 1;
 	};
 	Foci FociOf(const Observer &observer) const
@@ -246,10 +252,11 @@ public:
 			{
 				// Clamped so a huge velocity cannot overflow the float conversion.
 				constexpr double kLimit = std::numeric_limits<float>::max();
-				foci.points[1] = {static_cast<float>(std::clamp(observer.position.x + dx, -kLimit, kLimit)), static_cast<float>(std::clamp(observer.position.y + dy, -kLimit, kLimit))};
-				foci.count = 2;
+				foci.points[foci.count++] = {static_cast<float>(std::clamp(observer.position.x + dx, -kLimit, kLimit)), static_cast<float>(std::clamp(observer.position.y + dy, -kLimit, kLimit))};
 			}
 		}
+		if (observer.radius && observer.hasCamera)
+			foci.points[foci.count++] = observer.camera;
 		return foci;
 	}
 	static double NearestDistSq(const Foci &foci, SpatialPoint p)
@@ -676,7 +683,7 @@ public:
 	// executor: the same calls counted, the same observers rebuilt, from the same state, as one GetVisible each in
 	// that order would. guids are distinct. An exception a rebuild threw is rethrown, the first in guids order (chunks
 	// are consecutive runs of it), once every chunk is done.
-	void RefreshObservers(const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor)
+	void RefreshObservers(const std::vector<PeerGuid> &guids, ParallelExecutor &executor)
 	{
 		std::vector<std::pair<PeerGuid, Observer *>> due;
 		for (const auto guid : guids)
@@ -922,7 +929,13 @@ public:
 			scratch.considered.clear();
 			Collect<false>(guid, observer, foci, stamp, scratch, counters);
 		}
-		std::sort(ranked.begin(), ranked.end());
+		// Sorted when the caller wants the order, or a limit selects from it; otherwise the entries
+		// required or always visible (uncounted) only need to come first.
+		if (ordered || observer.limit || !categoryLimits.empty())
+			std::sort(ranked.begin(), ranked.end());
+		else
+			std::partition(ranked.begin(), ranked.end(), [](const Ranked &item)
+			               { return !item.Counted(); });
 		stagedVisible.clear();
 		stagedOrdered.clear();
 		stagedIntervals.clear();
@@ -1043,6 +1056,7 @@ bool InterestGrid::Configure(InterestGridConfig config)
 	next.cellMoves.assign(static_cast<size_t>(next.width) * static_cast<size_t>(next.height), 0);
 	next.stampMoves = impl->stampMoves;
 	next.lookaheadSeconds = impl->lookaheadSeconds;
+	next.ordered = impl->ordered;
 	next.refresh = impl->refresh;
 	next.bands = impl->bands;
 	if (!next.index.Init(1, 1, 0, 0, static_cast<float>(w), static_cast<float>(h)))
@@ -1054,7 +1068,8 @@ bool InterestGrid::Configure(InterestGridConfig config)
 	{
 		if (observer.radius)
 		{
-			if (!replacement.SetObserverRadius(guid, observer.position, observer.enter, observer.leave) || !replacement.SetObserverVelocity(guid, observer.velocity))
+			if (!replacement.SetObserverRadius(guid, observer.position, observer.enter, observer.leave) || !replacement.SetObserverVelocity(guid, observer.velocity) ||
+			    (observer.hasCamera && !replacement.SetObserverCamera(guid, observer.camera)))
 				return false;
 		}
 		else
@@ -1236,6 +1251,38 @@ bool InterestGrid::SetObserverPosition(PeerGuid guid, SpatialPoint p)
 {
 	auto it = impl->observers.find(guid);
 	return it != impl->observers.end() && it->second.radius && SetObserverRadius(guid, p, it->second.enter, it->second.leave);
+}
+void InterestGrid::SetOrdered(bool ordered)
+{
+	impl->CheckWritable();
+	impl->ordered = ordered;
+}
+bool InterestGrid::SetObserverCamera(PeerGuid guid, SpatialPoint camera)
+{
+	impl->CheckWritable();
+	auto it = impl->observers.find(guid);
+	if (it == impl->observers.end() || !it->second.radius || !impl->Valid(camera))
+		return false;
+	const bool moved = !it->second.hasCamera || it->second.camera.x != camera.x || it->second.camera.y != camera.y;
+	it->second.camera = camera;
+	it->second.hasCamera = true;
+	if (moved)
+		impl->SubscribeRadius(it->second, true);
+	return true;
+}
+bool InterestGrid::ClearObserverCamera(PeerGuid guid)
+{
+	impl->CheckWritable();
+	auto it = impl->observers.find(guid);
+	if (it == impl->observers.end())
+		return false;
+	if (it->second.hasCamera)
+	{
+		it->second.hasCamera = false;
+		if (it->second.radius)
+			impl->SubscribeRadius(it->second, false);
+	}
+	return true;
 }
 bool InterestGrid::SetObserverVelocity(PeerGuid guid, SpatialPoint velocity)
 {
@@ -1509,7 +1556,7 @@ InterestStatistics InterestGrid::GetStatistics() const
 {
 	return impl->stats;
 }
-void InterestGrid::RefreshObservers(const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor)
+void InterestGrid::RefreshObservers(const std::vector<PeerGuid> &guids, ParallelExecutor &executor)
 {
 	impl->CheckWritable();
 	impl->RefreshObservers(guids, executor);

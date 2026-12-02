@@ -12,7 +12,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace data_compressor_tests_detail
 {
 std::vector<unsigned char> MakeInput()
 {
@@ -21,7 +21,8 @@ std::vector<unsigned char> MakeInput()
 		input[i] = (unsigned char) ((i * 31) % 11);
 	return input;
 }
-} // namespace
+} // namespace data_compressor_tests_detail
+using namespace data_compressor_tests_detail;
 
 TEST(DataCompressor, CompressThenDecompressRoundTrips)
 {

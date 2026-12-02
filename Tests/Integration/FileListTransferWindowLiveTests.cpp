@@ -46,7 +46,7 @@ Success conditions:
 Failure conditions: any byte differs, a file is missing, or the transfer does not complete in time.
 */
 
-namespace
+namespace file_list_transfer_window_live_tests_detail
 {
 const int kConnectTimeoutMs = 15000;
 const int kTransferTimeoutMs = 60000;
@@ -191,7 +191,8 @@ void RunTransfer(unsigned int window)
 	RakPeerInterface::DestroyInstance(server);
 	std::filesystem::remove_all(root);
 }
-} // namespace
+} // namespace file_list_transfer_window_live_tests_detail
+using namespace file_list_transfer_window_live_tests_detail;
 
 TEST(FileListTransferWindow, UnwindowedTransferIsIntact)
 {

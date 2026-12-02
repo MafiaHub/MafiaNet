@@ -10,7 +10,14 @@
 
 namespace MafiaNet
 {
-class RM3SerializeExecutor;
+class ParallelExecutor;
+namespace ecs
+{
+namespace detail
+{
+struct State;
+}
+}
 struct SpatialPoint
 {
 	float x = 0, y = 0;
@@ -78,6 +85,11 @@ public:
 	bool SetObserverVelocity(PeerGuid guid, SpatialPoint velocity);
 	/// How far ahead (seconds of velocity) radius observers also look. Negative or NaN is 0 (off). A look-ahead displacement shorter than 5 units is ignored (5 or more is used).
 	void SetLookaheadSeconds(float seconds);
+	/// A second place a radius observer sees from, with the same radii (a free, spectator or
+	/// offset camera: FiveM's camera focus). False for an unknown or explicit-cell observer or an
+	/// invalid point. ClearObserverCamera removes it.
+	bool SetObserverCamera(PeerGuid guid, SpatialPoint camera);
+	bool ClearObserverCamera(PeerGuid guid);
 	void SetObserverDimension(PeerGuid guid, VirtualWorldId dimension);
 	void SetObserverWorld(PeerGuid guid, uint8_t world, VirtualWorldId dimension);
 	void SetObserverLimits(PeerGuid guid, unsigned visibleLimit, unsigned constructionBudget);
@@ -90,10 +102,15 @@ public:
 	/// dependencies, ...) still rebuilds at the next call. Trade-off: an object that comes into range, by its move or the observer's small moves, can appear up to
 	/// maxStaleEvaluations - 1 calls later, one that leaves can stay as long, and the order and distance-band intervals can be as old. The default (1, 0) never defers. maxStaleEvaluations 0 is 1; a NaN or negative moveFraction is 0 and one above 1 is 1. A call rebuilds every stale observer at its next GetVisible.
 	void SetObserverRefresh(unsigned maxStaleEvaluations, float moveFraction);
+	/// GetVisible returns the visible set highest priority first, then nearest (the default). False:
+	/// in no particular order when no visible or category limit selects by distance (a limit still
+	/// keeps the nearest), which saves sorting every candidate of every rebuild: for callers that
+	/// rank what they see themselves, with crowds in view.
+	void SetOrdered(bool ordered);
 	ObserverRefresh GetObserverRefresh() const;
 	/// Scales how often visible objects are considered for state with their distance. During a rebuild, a counted spatial object visible to a radius observer gets the ticks of
 	/// the last band whose fraction * enter radius is within its distance (1 when none); required and always-visible objects get 1, and a dependency child gets its parent's
-	/// interval. ManagedReplication then considers it once every that many serialization passes for that observer, unless SetUpdateInterval set one. Bands must be in strictly
+	/// interval. ECS replication then considers it once every that many replication passes for that observer. Bands must be in strictly
 	/// ascending fraction order, with finite fractions above 0 and ticks of at least 1; an invalid list returns false and keeps the current bands. Empty (the default) is 1 for
 	/// everything. Changing the bands rebuilds every observer at its next GetVisible.
 	bool SetDistanceIntervals(std::vector<DistanceInterval> bands);
@@ -111,8 +128,8 @@ public:
 	bool SetDependency(NetworkID child, NetworkID parent);
 	/// The parent of a child, or UNASSIGNED_NETWORK_ID.
 	NetworkID GetDependency(NetworkID child) const;
-	/// A read-only predicate. Mutating or reevaluating this grid inside it throws std::logic_error. With ReplicationManager::SetSerializeExecutor(), the server's Tick() calls it
-	/// from the executor's threads, several at once for different observers: it must then be safe to call concurrently and read only state nothing changes during the Tick.
+	/// A read-only predicate. Mutating or reevaluating this grid inside it throws std::logic_error. With a parallel executor, observer rebuilds call it from the executor's threads,
+	/// several at once for different observers: it must then be safe to call concurrently and read only state nothing changes during the rebuild.
 	void SetAudience(std::function<bool(PeerGuid, NetworkID)> eligible);
 	void InvalidateObserver(PeerGuid guid);
 	void RemoveObserver(PeerGuid guid);
@@ -121,9 +138,8 @@ public:
 	InterestStatistics GetStatistics() const;
 
 private:
-	friend class ManagedReplication;
-	friend class DelegationService;
-	friend struct InterestGridTestAccess; // lets unit tests call Require without a ReplicationManager
+	friend struct ecs::detail::State;
+	friend struct InterestGridTestAccess; // lets unit tests call the internal members
 	bool Eligible(PeerGuid guid, NetworkID id) const;
 	/// Advances whenever what Eligible() answers may change, except through the audience predicate (see HasAudience()).
 	uint64_t EligibilityRevision() const;
@@ -141,7 +157,7 @@ private:
 	const std::unordered_map<NetworkID, unsigned> *UpdateIntervalsOf(PeerGuid guid) const;
 	/// Does, for each of guids (distinct) in order, what GetVisible() does before it copies the visible set out (the call counted, the observer rebuilt if it is due), with the
 	/// rebuilds spread over executor's threads. Each observer ends exactly as one GetVisible() each would leave it, and so do the statistics.
-	void RefreshObservers(const std::vector<PeerGuid> &guids, RM3SerializeExecutor &executor);
+	void RefreshObservers(const std::vector<PeerGuid> &guids, ParallelExecutor &executor);
 	/// The observer's visible set as of its last rebuild (GetVisible() without the refresh), or null for an unknown observer; valid until the grid next changes.
 	const std::vector<NetworkID> *VisibleOf(PeerGuid guid) const;
 	/// While set, the grid is only read, from several threads at once (const members and VisibleOf): the audience predicate is then guarded per thread.

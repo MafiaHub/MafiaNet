@@ -25,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace simulated_peer_tests_detail
 {
 const MessageID ID_TEST_PAYLOAD = ID_USER_PACKET_ENUM + 7;
 
@@ -56,6 +56,7 @@ std::vector<uint32_t> NumbersReceived(SimulatedNetwork &net, const RakPeer *peer
 	return numbers;
 }
 }
+using namespace simulated_peer_tests_detail;
 
 TEST(SimulatedPeer, ConnectHandshakeCompletes)
 {

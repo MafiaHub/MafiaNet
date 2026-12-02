@@ -18,7 +18,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace offline_messages_convert_tests_detail
 {
 const char kPingData[] = "Offline Ping Data";
 const char kAdvertiseData[] = "hello world";
@@ -28,6 +28,7 @@ void HostOf(SimulatedNetwork &net, const RakPeer *peer, char (&host)[64])
 	net.AddressOf(peer).ToString(false, host, sizeof(host));
 }
 }
+using namespace offline_messages_convert_tests_detail;
 
 TEST(OfflineMessagesConvert, GetOfflinePingResponseReturnsWhatWasSet)
 {

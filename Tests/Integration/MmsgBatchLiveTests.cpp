@@ -35,7 +35,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace mmsg_batch_live_tests_detail
 {
 // Payload large enough that each message becomes its own datagram rather than
 // being coalesced with its neighbours into one. Comfortably under the MTU so
@@ -135,6 +135,7 @@ bool ConnectLocally(Peer &server, Peer &client, unsigned maxConnections,
 	return true;
 }
 }
+using namespace mmsg_batch_live_tests_detail;
 
 // Reliable-ordered burst large enough to fill many batches. Verifies the batched
 // send path delivers every datagram, uncorrupted, in order.

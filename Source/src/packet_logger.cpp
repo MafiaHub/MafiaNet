@@ -268,7 +268,7 @@ const char *PacketLogger::BaseIDTOString(unsigned char Id)
 	        "ID_FILE_LIST_REFERENCE_PUSH_ACK",
 	        "ID_DDT_DOWNLOAD_REQUEST",
 	        "ID_TRANSPORT_STRING",
-	        "ID_REPLICATION",
+	        "ID_ECS_REPLICATION",
 	        "ID_RAKVOICE_OPEN_CHANNEL_REQUEST",
 	        "ID_RAKVOICE_OPEN_CHANNEL_REPLY",
 	        "ID_RAKVOICE_CLOSE_CHANNEL",

@@ -7,7 +7,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace server_poll_bench_detail
 {
 struct Ping
 {
@@ -83,6 +83,7 @@ void PollBacklog(benchmark::State &state, PollBudget budget)
 	state.counters["backlog_left"] = static_cast<double>(rig.server.backlog());
 }
 }
+using namespace server_poll_bench_detail;
 
 static void BM_ServerPoll_Unbudgeted(benchmark::State &state)
 {

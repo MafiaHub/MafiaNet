@@ -2,7 +2,7 @@
 #include "FragmentSnapshotStudy.h"
 #include <benchmark/benchmark.h>
 
-namespace
+namespace replaceable_fragment_bench_detail
 {
 template <FragmentSnapshotStudy::Policy policy>
 void TwoFragmentSnapshot(benchmark::State &state)
@@ -34,8 +34,9 @@ void Cases(benchmark::Benchmark *bench)
 BENCHMARK_TEMPLATE(TwoFragmentSnapshot, FragmentSnapshotStudy::Policy::Promoted)->Name("TwoFragmentSnapshot/Promoted")->Apply(Cases);
 BENCHMARK_TEMPLATE(TwoFragmentSnapshot, FragmentSnapshotStudy::Policy::Replaceable)->Name("TwoFragmentSnapshot/Replaceable")->Apply(Cases);
 }
+using namespace replaceable_fragment_bench_detail;
 
-namespace
+namespace replaceable_fragment_bench_detail
 {
 template <FragmentSnapshotStudy::Policy policy>
 void BurstRecovery(benchmark::State &state)
@@ -65,3 +66,4 @@ void BurstCases(benchmark::Benchmark *bench)
 BENCHMARK_TEMPLATE(BurstRecovery, FragmentSnapshotStudy::Policy::Promoted)->Name("BurstRecovery/Promoted")->Apply(BurstCases);
 BENCHMARK_TEMPLATE(BurstRecovery, FragmentSnapshotStudy::Policy::Replaceable)->Name("BurstRecovery/Replaceable")->Apply(BurstCases);
 }
+using namespace replaceable_fragment_bench_detail;

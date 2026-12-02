@@ -25,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace relay_plugin_group_message_live_tests_detail
 {
 // Records the reliability and ordering channel of every inbound RPE_GROUP_MSG_FROM_SERVER.
 class GroupMessageObserver : public PluginInterface2
@@ -86,6 +86,7 @@ bool PumpUntil(std::vector<Peer *> peers, Pred pred, std::vector<unsigned char> 
 	return pred();
 }
 }
+using namespace relay_plugin_group_message_live_tests_detail;
 
 class RelayPluginGroupMessageLive : public ::testing::Test
 {

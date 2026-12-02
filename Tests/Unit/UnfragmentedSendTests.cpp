@@ -8,7 +8,7 @@
 #include "mafianet/plugin_interface2.h"
 
 using namespace MafiaNet;
-namespace
+namespace unfragmented_send_tests_detail
 {
 constexpr MessageID payloadId = ID_USER_PACKET_ENUM + 19;
 class WireObserver final : public PluginInterface2
@@ -249,3 +249,4 @@ TEST(UnfragmentedSend, PathShrinkingBetweenAdmissionAndTheNetworkThreadReportsLo
 	EXPECT_EQ(wire.fragments, 0u);
 }
 }
+using namespace unfragmented_send_tests_detail;
