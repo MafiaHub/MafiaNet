@@ -526,8 +526,11 @@ one process, or as ``server [port]`` and ``client host [port]``.
 Limits
 ------
 
-* ``ecs::Receive`` drains a raw ``RakPeerInterface`` and does not run beside ``MafiaNet::Server``
-  / ``MafiaNet::Client``, which poll the same peer.
+* By default ``ecs::Receive`` drains the peer itself. Beside ``MafiaNet::Server`` /
+  ``MafiaNet::Client`` (or any other poller), set ``ServerConfig::sharedPeer`` /
+  ``ClientConfig::sharedPeer`` on ``&server.transport()``: replication then takes its own packets
+  through a peer plugin as the session layer polls, sees connections come and go alongside it,
+  and leaves session admission to it.
 * A server pass costs what changed since the last one: observers collect the entities whose
   values, components, owner or visibility changed, and each client's pass visits only those,
   what entered or left its view, and what it has not acknowledged yet. Encoded entries are shared

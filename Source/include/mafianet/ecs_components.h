@@ -133,6 +133,11 @@ struct ServerConfig
 	/// Counts the bits each replicated component takes in what every client is sent
 	/// (ComponentTraffic): what to quantize harder. Off by default (a little CPU per value).
 	bool componentStats = false;
+	/// Another poller drains the peer (MafiaNet::Server, or the game): replication then takes its
+	/// own packets from the peer through a plugin as that poller receives (they never reach it),
+	/// sees connections come and go alongside it, and leaves session admission to it. Read when
+	/// the server starts.
+	bool sharedPeer = false;
 };
 
 struct ClientConfig
@@ -160,6 +165,9 @@ struct ClientConfig
 	uint32_t historyCapacity = 64;
 	/// Read when the client starts.
 	char updateChannel = 0;
+	/// Another poller drains the peer (MafiaNet::Client, or the game): see ServerConfig::sharedPeer.
+	/// Read when the client starts.
+	bool sharedPeer = false;
 };
 
 /// Singleton: replicate this world as a server over \a peer (started, accepting connections).

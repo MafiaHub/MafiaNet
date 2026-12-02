@@ -1296,7 +1296,8 @@ void ClientHandlePacket(flecs::world &world, State &state, const Packet &packet)
 	default:
 		break;
 	}
-	KeepPacket(world, packet);
+	if (!state.tap) // with a shared peer, its poller surfaces the packets
+		KeepPacket(world, packet);
 }
 
 void ClientAfterReceive(flecs::world &world, State &state)

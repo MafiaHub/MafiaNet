@@ -8,6 +8,7 @@
 
 #include "mafianet/ecs.h"
 #include "mafianet/packet_priority.h"
+#include "mafianet/plugin_interface2.h"
 #include "mafianet/time.h"
 
 #include <array>
@@ -788,6 +789,35 @@ enum class Role : uint8_t
 	Client
 };
 
+// With ServerConfig / ClientConfig::sharedPeer: a plugin on the peer that takes replication's
+// packets as another poller receives (they stop there) and copies the connection events it
+// needs (they go on to that poller). ReceivePhase handles what it queued.
+class SharedPeerTap : public PluginInterface2
+{
+public:
+	struct Received
+	{
+		std::vector<unsigned char> data;
+		RakNetGUID guid;
+		SystemAddress address;
+	};
+	explicit SharedPeerTap(bool server)
+	    : server(server) {}
+	PluginReceiveResult OnReceive(Packet *packet) override;
+	std::vector<Received> Take()
+	{
+		std::lock_guard<std::mutex> guard(lock);
+		std::vector<Received> taken;
+		taken.swap(queue);
+		return taken;
+	}
+
+private:
+	const bool server;
+	std::mutex lock;
+	std::vector<Received> queue;
+};
+
 struct State
 {
 	std::vector<Rule> rules;
@@ -801,6 +831,12 @@ struct State
 
 	Role role = Role::None;
 	RakPeerInterface *peer = nullptr;
+	std::unique_ptr<SharedPeerTap> tap; // sharedPeer: attached to peer while the role runs
+	State() = default;
+	State(const State &) = delete;
+	State &operator=(const State &) = delete;
+	// A world destroyed while replicating leaves its peer (which outlives it) without the plugin.
+	~State();
 	// The peer replication failed to start on (ProtocolError): not retried until the role changes.
 	RakPeerInterface *failedPeer = nullptr;
 	std::unique_ptr<ServerSide> server;

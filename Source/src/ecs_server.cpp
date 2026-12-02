@@ -1756,7 +1756,8 @@ void ServerHandlePacket(flecs::world &world, State &state, const Packet &packet)
 	default:
 		break;
 	}
-	KeepPacket(world, packet, ServerClientEntity(state, ToPeerGuid(packet.guid)));
+	if (!state.tap) // with a shared peer, its poller surfaces the packets
+		KeepPacket(world, packet, ServerClientEntity(state, ToPeerGuid(packet.guid)));
 }
 
 void ServerAfterReceive(flecs::world &world, State &state)

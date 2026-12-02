@@ -406,6 +406,9 @@ namespace ecs_detail
 {
 void StopRole(flecs::world &world, State &state)
 {
+	if (state.tap && state.peer)
+		state.peer->DetachPlugin(state.tap.get());
+	state.tap.reset();
 	if (state.role == Role::Server)
 		ServerStop(world, state);
 	else if (state.role == Role::Client)
@@ -463,6 +466,11 @@ void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
 			state->peer = server->peer;
 			state->role = Role::Server;
 			state->server = std::move(side);
+			if (server->config.sharedPeer)
+			{
+				state->tap = std::make_unique<SharedPeerTap>(true);
+				state->peer->AttachPlugin(state->tap.get());
+			}
 			ServerStart(world, state);
 		}
 		else
@@ -472,6 +480,11 @@ void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
 			state->client = std::make_unique<ClientSide>();
 			state->client->config = client->config;
 			state->client->world = world.c_ptr();
+			if (client->config.sharedPeer)
+			{
+				state->tap = std::make_unique<SharedPeerTap>(false);
+				state->peer->AttachPlugin(state->tap.get());
+			}
 			ClientStart(world, state);
 		}
 		world.remove<ProtocolError>();
@@ -731,12 +744,29 @@ void Receive(flecs::world &world)
 	if (auto *packets = world.try_get_mut<ReceivedPackets>())
 		packets->packets.clear();
 	RakPeerInterface &peer = *state->peer;
-	for (Packet *packet = peer.Receive(); packet; peer.DeallocatePacket(packet), packet = peer.Receive())
+	if (state->tap)
 	{
-		if (state->role == detail::Role::None)
-			continue; // stopped from inside a handler: drain the rest unprocessed
-		detail::HandlePacket(world, *packet);
+		// Shared peer: another poller receives; the plugin queued what replication needs.
+		for (detail::SharedPeerTap::Received &received : state->tap->Take())
+		{
+			if (state->role == detail::Role::None)
+				break;
+			Packet packet{};
+			packet.data = received.data.data();
+			packet.length = static_cast<unsigned int>(received.data.size());
+			packet.bitSize = BYTES_TO_BITS(packet.length);
+			packet.guid = received.guid;
+			packet.systemAddress = received.address;
+			detail::HandlePacket(world, packet);
+		}
 	}
+	else
+		for (Packet *packet = peer.Receive(); packet; peer.DeallocatePacket(packet), packet = peer.Receive())
+		{
+			if (state->role == detail::Role::None)
+				continue; // stopped from inside a handler: drain the rest unprocessed
+			detail::HandlePacket(world, *packet);
+		}
 	if (state->role == detail::Role::Server)
 		detail::ServerAfterReceive(world, *state);
 	else if (state->role == detail::Role::Client)
@@ -788,4 +818,26 @@ InterestGrid *GetInterestGrid(flecs::world &world)
 	return state && state->role == detail::Role::Server ? state->server->grid.get() : nullptr;
 }
 }
+}
+
+MafiaNet::PluginReceiveResult MafiaNet::ecs::detail::SharedPeerTap::OnReceive(Packet *packet)
+{
+	if (!packet || packet->length == 0)
+		return RR_CONTINUE_PROCESSING;
+	const unsigned char id = packet->data[0];
+	const bool ours = id == ID_ECS_REPLICATION;
+	const bool lifecycle = id == ID_DISCONNECTION_NOTIFICATION || id == ID_CONNECTION_LOST || (server ? id == ID_NEW_INCOMING_CONNECTION : id == ID_CONNECTION_REQUEST_ACCEPTED);
+	if (!ours && !lifecycle)
+		return RR_CONTINUE_PROCESSING;
+	{
+		std::lock_guard<std::mutex> guard(lock);
+		queue.push_back({std::vector<unsigned char>(packet->data, packet->data + packet->length), packet->guid, packet->systemAddress});
+	}
+	return ours ? RR_STOP_PROCESSING_AND_DEALLOCATE : RR_CONTINUE_PROCESSING;
+}
+
+MafiaNet::ecs::detail::State::~State()
+{
+	if (tap && peer)
+		peer->DetachPlugin(tap.get());
 }
