@@ -893,7 +893,9 @@ TEST_F(EcsExtrapolation, ABlendStartsFromWhatWasShownEvenOutOfRange)
 		Step();
 		blended = How().blending;
 		if (blended)
+		{
 			EXPECT_GT(Shown(), 1001.2f); // most of the way out still, not cut to the range
+		}
 	}
 	EXPECT_TRUE(blended);
 }
@@ -961,7 +963,9 @@ TEST_F(EcsPresentation, ATeleportPassedInALongFrameIsStillPlaced)
 			EXPECT_TRUE(across);
 		}
 		else if (placed == 0)
+		{
 			EXPECT_FALSE(across) << "frame " << i; // never across without being told
+		}
 	}
 	EXPECT_EQ(1, placed);
 	EXPECT_EQ(snaps + 1, ClientStats(client).presentedSnaps);
