@@ -275,12 +275,26 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 	return true;
 }
 
+// Blends keep values of the game's types: dropped before the world takes those types down.
+static void ReleasePresentedValues(ecs_world_t *world, void *)
+{
+	const flecs::world wrapper(world);
+	const auto *runtime = wrapper.try_get<Runtime>();
+	if (!runtime || !runtime->state || !runtime->state->client)
+		return;
+	for (auto &remote : runtime->state->client->remote)
+		remote.second.presentState.clear();
+}
+
 std::shared_ptr<State> StateOf(flecs::world &world)
 {
 	world.import <Replication>();
 	auto &runtime = world.ensure<Runtime>();
 	if (!runtime.state)
+	{
 		runtime.state = std::make_shared<State>();
+		world.atfini(&ReleasePresentedValues);
+	}
 	return runtime.state;
 }
 

@@ -105,6 +105,7 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.timelineSamples = 0;
 	client.tickMs = 0;
 	client.tickSamples.clear();
+	client.timelineFrame = client.sampleFrame = client.lateFrame = client.lateFrames = client.frameShift = 0;
 	client.leadCorrection = 0;
 	client.jitterTicks = 0;
 	client.simulationStarted = false;
@@ -126,22 +127,65 @@ void SampleTick(flecs::world &world, ClientSide &client, uint32_t tick)
 		replicationTick.value = tick;
 	if (client.timelineSamples && !TickNewer(tick, client.lastSampleTick))
 		return;
-	// The server's tick jumped (it is not where the estimate has it by far): the ticks received
-	// before say nothing of the rate from here on.
-	const bool jumped = client.timelineSamples > 2 && client.tickMs > 0 &&
-	                    std::fabs(static_cast<double>(tick) - (client.anchorTick + (now - client.anchorMs) / client.tickMs)) > 4 * ResyncTicks;
-	if (jumped)
-		client.tickSamples.clear();
-	client.tickSamples.emplace_back(tick, now);
-	while (client.tickSamples.size() > 128)
-		client.tickSamples.pop_front();
-	if (client.tickSamples.size() >= 2)
+	// The ticks received in one frame are one observation: the newest of them.
+	if (!client.tickSamples.empty() && client.sampleFrame == client.timelineFrame)
 	{
-		const auto &oldest = client.tickSamples.front();
-		const double span = static_cast<double>(tick - oldest.first);
-		const double measured = (now - oldest.second) / span;
-		if (measured > 0)
-			client.tickMs = measured;
+		client.tickSamples.pop_back();
+		for (auto &sample : client.tickSamples)
+			sample.first -= client.frameShift;
+	}
+	client.frameShift = 0;
+	const double error = client.tickMs > 0 ? static_cast<double>(tick) - (client.anchorTick + (now - client.anchorMs) / client.tickMs) : 0.0;
+	const bool far = client.timelineSamples > 2 && std::fabs(error) > 4 * ResyncTicks;
+	// The server's ticks do not always follow its time: its game hitches and goes on from the
+	// tick it was at, or runs the ticks it missed at once. This tick is then off the line of the
+	// ticks received before, which say nothing wrong of the rate: they are moved onto the line
+	// of this one. A tick ahead cannot be the network's doing; a tick behind is a late datagram
+	// until the ticks stay behind.
+	bool jumped = false, late = false;
+	if (client.tickMs > 0 && client.tickSamples.size() >= SyncSamples)
+	{
+		const auto &last = client.tickSamples.back();
+		const double off = static_cast<double>(static_cast<int32_t>(tick - last.first)) - (now - last.second) / client.tickMs;
+		if (off < -ResyncTicks)
+		{
+			if (client.lateFrames == 0 || client.lateFrame != client.timelineFrame)
+				++client.lateFrames;
+			client.lateFrame = client.timelineFrame;
+			late = true;
+		}
+		else
+			client.lateFrames = 0;
+		jumped = off > ResyncTicks || (late && (far || client.lateFrames >= SyncSamples));
+		if (jumped)
+		{
+			const uint32_t shift = static_cast<uint32_t>(static_cast<int32_t>(std::lround(off)));
+			for (auto &sample : client.tickSamples)
+				sample.first += shift;
+			client.frameShift = shift;
+			client.lateFrames = 0;
+			late = false;
+		}
+	}
+	else if (far)
+	{
+		client.tickSamples.clear();
+		jumped = true;
+	}
+	if (!late)
+	{
+		client.tickSamples.emplace_back(tick, now);
+		client.sampleFrame = client.timelineFrame;
+		while (client.tickSamples.size() > 128)
+			client.tickSamples.pop_front();
+		if (client.tickSamples.size() >= 2)
+		{
+			const auto &oldest = client.tickSamples.front();
+			const double span = static_cast<double>(tick - oldest.first);
+			const double measured = (now - oldest.second) / span;
+			if (measured > 0)
+				client.tickMs = measured;
+		}
 	}
 	client.lastSampleTick = tick;
 	client.lastSampleMs = now;
@@ -152,17 +196,20 @@ void SampleTick(flecs::world &world, ClientSide &client, uint32_t tick)
 		client.anchorMs = now;
 		return;
 	}
+	// A tick that far behind says nothing until it is known which of the two it is.
+	if (late)
+		return;
 	const double predicted = client.anchorTick + (now - client.anchorMs) / client.tickMs;
-	const double error = static_cast<double>(tick) - predicted;
-	if (client.timelineSamples <= 2 || std::fabs(error) > 4 * ResyncTicks)
+	const double behind = static_cast<double>(tick) - predicted;
+	if (client.timelineSamples <= 2 || jumped || far)
 	{
-		client.anchorTick = tick; // first estimate, or the server's clock jumped
+		client.anchorTick = tick; // first estimate, or the server's tick jumped
 		client.jitterTicks = 0;
 	}
 	else
 	{
-		client.anchorTick = predicted + error * (error > 0 ? 0.5 : 0.05);
-		client.jitterTicks = client.jitterTicks * 0.9 + std::fabs(error) * 0.1;
+		client.anchorTick = predicted + behind * (behind > 0 ? 0.5 : 0.05);
+		client.jitterTicks = client.jitterTicks * 0.9 + std::fabs(behind) * 0.1;
 	}
 	client.anchorMs = now;
 }
@@ -183,6 +230,7 @@ void UpdateTimeline(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
 	auto &timeline = world.ensure<Timeline>();
+	++client.timelineFrame;
 	timeline.latestServerTick = client.lastSampleTick;
 	timeline.tickMs = client.tickMs;
 	timeline.synced = client.timelineSamples >= SyncSamples && client.tickMs > 0;
@@ -1256,12 +1304,6 @@ double UpdateInterval(const ClientSide &client, const PresentTiming &timing)
 // Sets Interpolated<T> for the entity's interpolated components. \return the tick presented:
 // the interpolation tick, less the entity's own delay (how late its values are here, and
 // enough of its update intervals to have two values to interpolate between).
-// A type whose values are plain bytes: copied and dropped without calling anything.
-bool PlainData(const ValueType &type)
-{
-	return type.info && type.info->size > 0 && !type.info->hooks.copy && !type.info->hooks.move && !type.info->hooks.dtor;
-}
-
 // Whether \a rule says the step from \a older to \a newer is not a motion.
 bool JumpBetween(flecs::world_t *w, ClientSide &client, const Rule &rule, const PresentSample &older, const PresentSample &newer)
 {
@@ -1448,21 +1490,17 @@ double Present(flecs::world &world, State &state, RemoteEntity &remote, double i
 			Sampled was;
 			if (last && remote.wasPresented && !snapped && SamplePresent(w, client, rule, samples, remote.presented, true, then.Get(), was))
 			{
-				if (PlainData(rule.value))
+				if (!shown.from)
 				{
-					const auto *shownBytes = static_cast<const unsigned char *>(last), *targetBytes = static_cast<const unsigned char *>(then.Get());
-					shown.fromBytes.assign(shownBytes, shownBytes + rule.value.info->size);
-					shown.targetBytes.assign(targetBytes, targetBytes + rule.value.info->size);
+					shown.from = std::make_shared<Scratch>(rule.value);
+					shown.target = std::make_shared<Scratch>(rule.value);
 				}
-				else
+				if (shown.from->Assign(last) && shown.target->Assign(then.Get()))
 				{
-					const WriteContext context{w, samples.back().tick};
-					QuantizeValue(rule.value, last, shown.from, context);
-					QuantizeValue(rule.value, then.Get(), shown.target, context);
+					shown.start = remote.presented;
+					shown.end = shown.start + std::max({1.0, interval, client.config.interpolationBlendTicks});
+					shown.blending = true;
 				}
-				shown.start = remote.presented;
-				shown.end = shown.start + std::max({1.0, interval, client.config.interpolationBlendTicks});
-				shown.blending = true;
 			}
 		}
 		shown.askedByHandoff = shown.askedByArrival = false;
@@ -1482,13 +1520,9 @@ double Present(flecs::world &world, State &state, RemoteEntity &remote, double i
 			// known: the blend covers that), offset by what is left of the distance:
 			// value + (shown - target) * left, by lerps alone.
 			Scratch offset(rule.value), target(rule.value);
-			ReadContext context = State::MakeReadContext(w, &client, samples.back().tick);
-			// What was shown and what the values said then: the bytes kept, or decoded.
-			const bool plain = PlainData(rule.value) && shown.fromBytes.size() == static_cast<std::size_t>(rule.value.info->size) && shown.targetBytes.size() == shown.fromBytes.size();
-			const void *shownThen = plain ? static_cast<const void *>(shown.fromBytes.data()) : offset.Get();
-			const void *targetThen = plain ? static_cast<const void *>(shown.targetBytes.data()) : target.Get();
-			if (SamplePresent(w, client, rule, samples, tick, true, out.Get(), now) &&
-			    (plain || (DequantizeValue(rule.value, shown.from, offset.Get(), context) && DequantizeValue(rule.value, shown.target, target.Get(), context))))
+			const void *shownThen = shown.from ? shown.from->Get() : nullptr;
+			const void *targetThen = shown.target ? shown.target->Get() : nullptr;
+			if (shownThen && targetThen && SamplePresent(w, client, rule, samples, tick, true, out.Get(), now))
 			{
 				const float left = static_cast<float>(1.0 - std::clamp((tick - shown.start) / (shown.end - shown.start), 0.0, 1.0));
 				trait.mix(targetThen, shownThen, 2.0f, offset.Get());      // 2 * shown - target
@@ -1498,7 +1532,7 @@ double Present(flecs::world &world, State &state, RemoteEntity &remote, double i
 				summary.blending = true;
 			}
 			else
-				shown.blending = false; // what was shown does not decode again: no blend
+				shown.blending = false; // the values do not decode again: no blend
 		}
 		summary.extrapolatedTicks = std::max(summary.extrapolatedTicks, static_cast<float>(now.ahead));
 		trait.present(entity, out.Get());

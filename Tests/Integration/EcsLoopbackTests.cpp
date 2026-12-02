@@ -140,7 +140,7 @@ TEST_F(EcsLoopback, ReplicatesAWholeSessionOverUdp)
 	ASSERT_TRUE(Pump([&]
 	                 { return !client.is_alive(local); }));
 	clientPeer->CloseConnection(serverPeer->GetMyGUID(), true);
+	// Each side learns of it from its own network thread, in either order.
 	ASSERT_TRUE(Pump([&]
-	                 { return !ClientEntity().is_valid(); }));
-	EXPECT_EQ(ecs::ClientStatus::State::Disconnected, client.get<ecs::ClientStatus>().state);
+	                 { return !ClientEntity().is_valid() && client.get<ecs::ClientStatus>().state == ecs::ClientStatus::State::Disconnected; }));
 }

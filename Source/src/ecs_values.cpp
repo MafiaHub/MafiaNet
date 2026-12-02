@@ -44,6 +44,17 @@ Scratch::Scratch(const ValueType &type)
 		std::memset(pointer, 0, static_cast<std::size_t>(info->size));
 }
 
+bool Scratch::Assign(const void *source)
+{
+	if (!pointer || !source || (info->hooks.flags & ECS_TYPE_HOOK_COPY_ILLEGAL))
+		return false;
+	if (info->hooks.copy)
+		info->hooks.copy(pointer, source, 1, info);
+	else
+		std::memcpy(pointer, source, static_cast<std::size_t>(info->size));
+	return true;
+}
+
 Scratch::~Scratch()
 {
 	if (pointer && info->hooks.dtor)

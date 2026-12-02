@@ -516,6 +516,11 @@ Both are client-side, opt-in per component, as traits on the same replicated com
     (``Timeline::interpolationResyncs``). The times of the values kept mean nothing on the new
     clock: every entity keeps its newest value, is placed on it (``snapped``), and its delay is
     measured afresh.
+  * **A server that hitches.** A server whose game stops for a moment and goes on from the tick
+    it was at, or runs the ticks it missed at once, moves its ticks against its time. The client
+    takes a tick more than 8 ticks ahead of the others at once, and ticks behind once they have
+    stayed behind for 4 frames (one late datagram is the network's doing): the tick rate it
+    measured stands, and the presentation restarts once, as above.
   * **Cost.** Presenting is client work only: about 0.2 microseconds per interpolated entity per
     frame, 0.3 with a curve and extrapolation (``Ecs_ClientPresent``: 2,000 entities moving every
     tick add 0.4 to 0.6 ms to a frame).

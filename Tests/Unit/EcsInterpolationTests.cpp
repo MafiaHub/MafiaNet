@@ -47,10 +47,12 @@ struct Plain
 	int32_t value = 0;
 };
 
-// Written by its owner; keeps moving for 4 ticks past its newest value.
+// Written by its owner; keeps moving for 4 ticks past its newest value. Not plain data: its
+// values are copied by its copy operator.
 struct Coast
 {
 	float x = 0;
+	std::string label;
 };
 
 // Points on a path, written by the server: presented along a curve, and along chords.
@@ -71,7 +73,7 @@ struct Manual
 
 Coast LerpCoast(const Coast &a, const Coast &b, float t)
 {
-	return {a.x + (b.x - a.x) * t};
+	return {a.x + (b.x - a.x) * t, b.label};
 }
 
 Curve LerpCurve(const Curve &a, const Curve &b, float t)
@@ -121,7 +123,7 @@ struct Protocol
 			entity.set<ecs::Interpolated<Manual>>({{a + (b - a) * fraction}});
 		};
 		world.component<Manual>().member<float>("x").add<ecs::Replicate>().set(manual);
-		world.component<Coast>().member<float>("x").range(0, 1000).set(ecs::Quantize{0.01}).set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner}).set(ecs::Interpolate::With(&LerpCoast).ExtrapolateFor(4));
+		world.component<Coast>().member<float>("x").range(0, 1000).member<std::string>("label").set(ecs::Quantize{0.01}).set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner}).set(ecs::Interpolate::With(&LerpCoast).ExtrapolateFor(4));
 		world.component<Curve>().member<float>("x").member<float>("y").add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpCurve).Smooth());
 		world.component<Straight>().member<float>("x").member<float>("y").add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpStraight));
 	}
@@ -201,6 +203,10 @@ protected:
 		}
 		return worst;
 	}
+};
+
+class EcsServerHitch : public EcsPresentation, public ::testing::WithParamInterface<int>
+{
 };
 }
 using namespace ecs_interpolation_tests_detail;
@@ -766,7 +772,7 @@ protected:
 	{
 		AddClient();
 		observer = &AddClient();
-		entity = server.entity().add<ecs::Replicated>().set(Coast{});
+		entity = server.entity().add<ecs::Replicated>().set(Coast{0, "coasting"});
 		ASSERT_TRUE(RunUntil([&]
 		                     { return Synced() && Spawned(*clients[0].world, entity) && Spawned(*observer, entity); }));
 		entity.add<ecs::OwnedBy>(ClientEntity(0));
@@ -779,7 +785,7 @@ protected:
 	void Step()
 	{
 		now += 1;
-		Mirror(*clients[0].world, entity).set(Coast{now});
+		Mirror(*clients[0].world, entity).set(Coast{now, "coasting"});
 		Frame();
 	}
 
@@ -929,6 +935,106 @@ TEST_F(EcsPresentation, TheTickWrappingRestartsThePresentation)
 	}
 	EXPECT_NEAR(value - 7.0f, previous, 4.0f);
 	EXPECT_GT(mirror.get<ecs::Presentation>().delayTicks, 1.0f); // its delay is measured again
+}
+
+// The server's game hitches, then runs the ticks it missed at once: for the client the server's
+// tick stands still, then jumps ahead of where its estimate has it.
+TEST_F(EcsPresentation, AServerCatchingUpItsTicksAtOnceRestartsThePresentation)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Track{});
+	float value = 0;
+	server.system("Advance").kind<ecs::SimulatePhase>().run([entity, &value](flecs::iter &)
+	                                                        { entity.set(Track{value += 1}); });
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity); }));
+	Frames(100);
+	flecs::entity mirror = Mirror(client, entity);
+	const uint32_t resyncs = client.get<ecs::Timeline>().interpolationResyncs;
+	for (int burst = 0; burst < 60; ++burst)
+		server.progress();
+	Frames(20);
+	EXPECT_EQ(resyncs + 1, client.get<ecs::Timeline>().interpolationResyncs);
+	ASSERT_TRUE(Authorized(client));
+	float previous = mirror.get<ecs::Interpolated<Track>>().value.x;
+	for (int i = 0; i < 60; ++i)
+	{
+		Frame();
+		const float shown = mirror.get<ecs::Interpolated<Track>>().value.x;
+		EXPECT_NEAR(1.0f, shown - previous, 0.25f) << "frame " << i;
+		EXPECT_LE(shown, value);
+		previous = shown;
+	}
+	EXPECT_NEAR(value - 3.0f, previous, 3.0f);
+}
+
+// The server stops for a while (a long frame) and goes on from the tick it was at: the client's
+// estimate ran ahead of it.
+TEST_P(EcsServerHitch, AServerStandingStillRestartsThePresentation)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Track{});
+	float value = 0;
+	server.system("Advance").kind<ecs::SimulatePhase>().run([entity, &value](flecs::iter &)
+	                                                        { entity.set(Track{value += 1}); });
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity); }));
+	Frames(100);
+	flecs::entity mirror = Mirror(client, entity);
+	const uint32_t resyncs = client.get<ecs::Timeline>().interpolationResyncs;
+	for (int i = 0; i < GetParam(); ++i)
+	{
+		net.Step(frameMs);
+		client.progress();
+		EXPECT_LE(mirror.get<ecs::Interpolated<Track>>().value.x, value) << "frame " << i; // nothing made up
+	}
+	Frames(20);
+	EXPECT_EQ(resyncs + 1, client.get<ecs::Timeline>().interpolationResyncs);
+	ASSERT_TRUE(Authorized(client));
+	float previous = mirror.get<ecs::Interpolated<Track>>().value.x;
+	for (int i = 0; i < 60; ++i)
+	{
+		Frame();
+		const float shown = mirror.get<ecs::Interpolated<Track>>().value.x;
+		EXPECT_NEAR(1.0f, shown - previous, 0.25f) << "frame " << i;
+		EXPECT_LE(shown, value);
+		previous = shown;
+	}
+	EXPECT_NEAR(value - 3.0f, previous, 3.0f);
+}
+
+// Past 32 ticks the first tick received tells; under it, ticks that stay behind do.
+INSTANTIATE_TEST_SUITE_P(Ticks, EcsServerHitch, ::testing::Values(20, 60));
+
+// One datagram held back on the way, the ones after it lost: its tick is far behind where the
+// server is by then, and that is the network's doing, not the server's.
+TEST_F(EcsPresentation, ALoneLateDatagramIsNotAServerStandingStill)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Track{});
+	float value = 0;
+	server.system("Advance").kind<ecs::SimulatePhase>().run([entity, &value](flecs::iter &)
+	                                                        { entity.set(Track{value += 1}); });
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity); }));
+	Frames(100);
+	const uint32_t resyncs = client.get<ecs::Timeline>().interpolationResyncs;
+	const uint32_t before = client.get<ecs::Timeline>().latestServerTick;
+	SimulatedNetwork::LinkRule downlink;
+	downlink.delayMs = 150;
+	net.SetLink(serverPeer, clients[0].peer, downlink);
+	Frame();
+	downlink.dark = true;
+	net.SetLink(serverPeer, clients[0].peer, downlink);
+	Frames(16);
+	EXPECT_EQ(before + 1, client.get<ecs::Timeline>().latestServerTick); // it came, alone
+	EXPECT_EQ(1u, Internal(client).lateFrames);
+	net.SetLink(serverPeer, clients[0].peer, SimulatedNetwork::LinkRule{});
+	Frames(60);
+	EXPECT_EQ(resyncs, client.get<ecs::Timeline>().interpolationResyncs);
+	EXPECT_EQ(0u, Internal(client).lateFrames);
+	EXPECT_NEAR(10.0, client.get<ecs::Timeline>().tickMs, 0.05);
+	EXPECT_NEAR(static_cast<double>(server.get<ecs::ReplicationTick>().value), client.get<ecs::Timeline>().serverTick, 1.5);
 }
 
 // A long frame passes several values at once, a teleport among them.

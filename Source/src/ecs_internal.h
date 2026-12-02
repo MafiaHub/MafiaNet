@@ -531,6 +531,8 @@ public:
 	Scratch(const Scratch &) = delete;
 	Scratch &operator=(const Scratch &) = delete;
 	void *Get() { return pointer; }
+	// Copies \a source (a value of the type) into this one; false when the type cannot be copied.
+	bool Assign(const void *source);
 
 private:
 	const ecs_type_info_t *info;
@@ -828,13 +830,12 @@ struct PresentSample
 // What a rule of an entity presents, beyond its values.
 struct PresentState
 {
-	// A blend from what was shown (quantized) to the values, over [start, end] in presented ticks.
+	// A blend from what was shown to the values, over [start, end] in presented ticks.
 	// asked: to start at the next presentation, wanted by a new owner's time base (always) or by
 	// a value that arrived past the newest one (rules that extrapolate).
-	// What was shown at the start, and what the values said to show then: as they were (plain
-	// data), or quantized (types with constructors: kept as the wire keeps them).
-	std::vector<unsigned char> fromBytes, targetBytes;
-	Lanes from, target;
+	// What was shown at the start, and what the values said to show then (kept from one blend
+	// to the next).
+	std::shared_ptr<Scratch> from, target;
 	double start = 0, end = 0;
 	bool blending = false, askedByHandoff = false, askedByArrival = false;
 	// The origin of the value presented from last (to tell when a new one is reached).
@@ -952,6 +953,11 @@ struct ClientSide
 	// Recent (tick, local ms) samples: the tick duration is the slope across them, which
 	// averages the jitter out.
 	std::deque<std::pair<uint32_t, double>> tickSamples;
+	// Frames counted by the timeline: the ticks received in one frame are one observation of
+	// the server's tick, and ticks behind the others for lateFrames frames are a server that
+	// stood still, not late datagrams.
+	uint32_t timelineFrame = 0, sampleFrame = 0, lateFrame = 0, lateFrames = 0;
+	uint32_t frameShift = 0; // what the ticks received before were moved by in this frame
 	double anchorTick = 0, anchorMs = 0, jitterTicks = 0;
 	bool simulationStarted = false;
 	// Ticks added to the simulation target from the server's InputLead reports.
