@@ -100,7 +100,8 @@ struct SmallestThree
 /// Trait, on a server-written replicated component entity: its std::string members travel as
 /// small ids the server gives them, and each client receives every string itself once (Unreal
 /// Iris's NetTokens). For strings that repeat: model and asset paths, kinds, names; keep free
-/// text in another component. Every distinct string is kept for the server's lifetime. Not for
+/// text in another component. A string no value has used for a while is reclaimed and its id
+/// given to a new one (ecs::TokenStats counts them). Not for
 /// owner-written components, inputs or messages (the server refuses to start).
 /// \code
 /// world.component<Look>().member<std::string>("model").member<uint32_t>("tint").add<ecs::Replicate>().add<ecs::Token>();

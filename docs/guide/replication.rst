@@ -140,7 +140,10 @@ Quantization
    the ``std::string`` members of a component with ``ecs::Token``: each string gets an id on the
    server and travels as that id, the string itself going to each client once, reliably, before
    the first value that uses it (Unreal Iris's NetTokens). Worth it for model and asset paths,
-   kinds and names on entities that spawn often; only on server-written components. All of it
+   kinds and names on entities that spawn often; only on server-written components. Strings no
+   value has used for four delta windows (at least 64 passes) are reclaimed and their ids given to
+   new strings, whose definitions go to every client again; ``ecs::TokenStats`` (a server
+   singleton) counts the live strings and the reuses. All of it
    is part of the protocol hash.
 
 .. code-block:: cpp

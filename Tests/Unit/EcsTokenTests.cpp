@@ -165,3 +165,41 @@ TEST_F(EcsTokens, TokenIsForServerWrittenComponentsWithStrings)
 		EXPECT_NE(std::string::npos, world.get<ecs::ProtocolError>().message.find("std::string"));
 	}
 }
+
+TEST_F(EcsTokens, StringsNoLongerUsedAreReclaimed)
+{
+	// Entities keep switching to new strings: the ones no value uses any more are reclaimed and
+	// their ids reused, while every client keeps the right strings (reused ids get their new
+	// definitions first), under loss and reordering.
+	std::vector<flecs::entity> entities;
+	for (int i = 0; i < 20; ++i)
+		entities.push_back(server.entity().add<ecs::Replicated>().set(Look{"start/" + std::to_string(i), 0}));
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, entities.back()); }));
+	SimulatedNetwork::LinkRule lossy;
+	lossy.lossPercent = 20;
+	lossy.delayMs = 30;
+	lossy.reorderPerThousand = 100;
+	lossy.reorderDelayMs = 40;
+	net.SetLinkBothWays(clients[0].peer, serverPeer, lossy);
+	for (int frame = 1; frame <= 600; ++frame)
+	{
+		for (size_t i = 0; i < entities.size(); ++i)
+			if ((frame + static_cast<int>(i)) % 10 == 0)
+				entities[i].set(Look{"frame/" + std::to_string(frame) + "/" + std::to_string(i), static_cast<uint32_t>(frame)});
+		Frame();
+	}
+	net.SetLinkBothWays(clients[0].peer, serverPeer, SimulatedNetwork::LinkRule{});
+	ASSERT_TRUE(RunUntil([&]
+	                     {
+		for (auto &e : entities)
+			if (Mirror(client, e).get<Look>().model != e.get<Look>().model)
+				return false;
+		return true; }));
+	EXPECT_EQ(0u, client.get<ecs::ReplicationStats>().rejected);
+	ASSERT_TRUE(server.has<ecs::TokenStats>());
+	const ecs::TokenStats stats = server.get<ecs::TokenStats>();
+	EXPECT_LT(stats.live, 400u) << "about 1,200 strings were used in all";
+	EXPECT_GT(stats.reused, 500u);
+}

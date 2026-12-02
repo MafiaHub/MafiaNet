@@ -298,6 +298,8 @@ enum class LaneSource : uint8_t
 // ecs::Token strings by id. The server gives every distinct string an id (0: the empty string);
 // a client knows the ids it was sent definitions of.
 constexpr uint64_t MaxTokens = 1u << 20;
+// Passes between two sweeps of the server's token table.
+constexpr uint32_t TokenSweepInterval = 64;
 struct TokenTable
 {
 	explicit TokenTable(bool assignsIds = false)
@@ -305,6 +307,12 @@ struct TokenTable
 	bool assigns; // the server's: unknown strings get ids
 	std::unordered_map<std::string, uint32_t> ids;
 	std::vector<std::string> strings{std::string()};
+	// The server: the pass each id was last seen in a recorded value, the freed ids, the ids
+	// reused since the server last told the clients (it clears their knowledge of them).
+	uint32_t tick = 0;
+	std::vector<uint32_t> lastUsed{0};
+	std::vector<uint32_t> freed, reused;
+	uint64_t reuses = 0;
 	// A string's id; on a client, an unknown string gets one no definition has.
 	uint32_t Id(const std::string &text)
 	{
@@ -313,13 +321,49 @@ struct TokenTable
 		auto found = ids.find(text);
 		if (found != ids.end())
 			return found->second;
-		if (!assigns || strings.size() >= MaxTokens)
+		if (!assigns)
 			return UINT32_MAX;
-		const uint32_t id = static_cast<uint32_t>(strings.size());
-		strings.push_back(text);
+		uint32_t id;
+		if (!freed.empty())
+		{
+			// A reclaimed id: every client must be sent its new definition.
+			id = freed.back();
+			freed.pop_back();
+			strings[id] = text;
+			reused.push_back(id);
+			++reuses;
+		}
+		else
+		{
+			if (strings.size() >= MaxTokens)
+				return UINT32_MAX;
+			id = static_cast<uint32_t>(strings.size());
+			strings.push_back(text);
+			lastUsed.push_back(0);
+		}
 		ids.emplace(text, id);
+		lastUsed[id] = tick;
 		return id;
 	}
+	// The server: ids no recorded value has used for more than \a quarantine passes are freed
+	// (marked: the ids in \a used). A freed id is reused for a new string only once no client can
+	// decode a value that carries it as the old one: the server never uses baselines that old.
+	template <class ForEachUsed>
+	void Sweep(uint32_t now, uint32_t quarantine, ForEachUsed &&forEachUsed)
+	{
+		forEachUsed([&](uint64_t id)
+		            {
+			if (id > 0 && id < lastUsed.size())
+				lastUsed[static_cast<std::size_t>(id)] = now; });
+		for (uint32_t id = 1; id < strings.size(); ++id)
+			if (!strings[id].empty() && now - lastUsed[id] > quarantine)
+			{
+				ids.erase(strings[id]);
+				strings[id].clear();
+				freed.push_back(id);
+			}
+	}
+	std::size_t Live() const { return ids.size(); }
 	const std::string *Find(uint64_t id) const
 	{
 		if (id == 0)

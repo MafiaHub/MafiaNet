@@ -1906,6 +1906,7 @@ void ServerSend(flecs::world &world, State &state)
 			if (!pure)
 				record.addedSincePass = 0;
 		};
+		server.tokens.tick = server.tick;
 		std::vector<flecs::entity_t> dirty(server.structureDirty.begin(), server.structureDirty.end());
 		for (flecs::entity_t entity : server.valueDirty)
 			if (!server.structureDirty.count(entity))
@@ -1932,6 +1933,33 @@ void ServerSend(flecs::world &world, State &state)
 				recordValues(entity, true);
 		for (flecs::entity_t entity : dirty)
 			recordValues(entity, false);
+	}
+	// Token strings no recorded value uses any more are reclaimed now and then; the clients forget
+	// ids given to new strings, so those get their new definitions.
+	if (state.anyTokens)
+	{
+		if (server.tick % TokenSweepInterval == 0)
+		{
+			const uint32_t window = server.config.deltaHistoryTicks;
+			server.tokens.Sweep(server.tick, std::max<uint32_t>(4 * window, TokenSweepInterval), [&](auto &&mark)
+			                    {
+				for (const auto &[entity, record] : server.entities)
+					for (uint32_t i = 0; i < state.rules.size() && i < record.history.size(); ++i)
+					{
+						if (state.rules[i].value.tokenLanes.empty())
+							continue;
+						for (const auto &[tick, lanes] : record.history[i])
+							for (uint32_t lane : state.rules[i].value.tokenLanes)
+								if (lane < lanes.v.size())
+									mark(lanes.v[lane]);
+					} });
+			world.set(TokenStats{server.tokens.Live(), server.tokens.reuses});
+		}
+		for (uint32_t id : server.tokens.reused)
+			for (auto &[guid, client] : server.clients)
+				if (id < client.tokensKnown.size())
+					client.tokensKnown[id] = false;
+		server.tokens.reused.clear();
 	}
 	const std::vector<flecs::entity_t> structure = Sorted(server.structureDirty, authorityChanged);
 	const std::vector<flecs::entity_t> visibility = Sorted(server.visibilityDirty, authorityChanged);

@@ -316,6 +316,15 @@ struct ComponentTraffic
 	}
 };
 
+/// Server singleton, with components using ecs::Token: how many distinct strings the server holds
+/// now, and how many ids were given to new strings after their old ones went out of use (strings
+/// no recorded value has used for a while are reclaimed). Updated every 64 passes.
+struct TokenStats
+{
+	uint64_t live = 0;
+	uint64_t reused = 0;
+};
+
 /// Replication counters. Server: on each ConnectedClient entity. Client: a singleton. Updated
 /// every SendPhase.
 struct ReplicationStats
