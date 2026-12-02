@@ -271,7 +271,7 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 		state.inputByComponent[state.inputs[i].value.id] = i;
 		h = HashValueType(h, state.inputs[i].value);
 	}
-	state.hash = h;
+	state.hash = HashByte(h, WireVersion);
 	return true;
 }
 
@@ -699,6 +699,8 @@ Replication::Replication(flecs::world &world)
 	// Time and prediction.
 	world.component<InputStatus>("InputStatus");
 	world.component<Predicted>("Predicted");
+	world.component<Despawning>("Despawning");
+	world.component<Presentation>("Presentation");
 
 	// std::string members replicate from reflection.
 	const flecs::entity_t string = world.component<std::string>().id();

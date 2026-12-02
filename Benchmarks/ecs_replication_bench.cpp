@@ -226,6 +226,40 @@ struct Protocol
 		velocity(world.component<XVelocity>()).template add<ecs::Extrapolate>();
 	}
 };
+
+// Written by the client that owns the entity (its game moves it): the server relays it to the
+// others with its origin time.
+struct OTransform : LTransform
+{
+};
+
+// Its own module, so the protocol of the other scenarios is what it was.
+struct OwnedProtocol
+{
+	OwnedProtocol(flecs::world &world)
+	{
+		world.module<OwnedProtocol>();
+		world.import <ecs::Replication>();
+		world.component<Model>().member<uint32_t>("id").add<ecs::Replicate>();
+		world.component<Rotation>().member<float>("qx").member<float>("qy").member<float>("qz").member<float>("qw").set(ecs::SmallestThree{10});
+		world.component<OTransform>()
+		    .member<float>("x")
+		    .range(-8192, 8192)
+		    .member<float>("y")
+		    .range(-8192, 8192)
+		    .member<float>("z")
+		    .range(-512, 1536)
+		    .member<Rotation>("rot")
+		    .set(ecs::Quantize{0.01})
+		    .set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner});
+	}
+};
+
+template <class ProtocolT>
+void Import(flecs::world &world)
+{
+	world.import <ProtocolT>();
+}
 }
 
 namespace ecs_replication_bench_detail
@@ -271,7 +305,11 @@ struct Rig
 	SystemAddress serverAddress;
 	uint64_t wireBytes = 0, wireDatagrams = 0;
 
-	explicit Rig(const ecs::ServerConfig &config = {}, unsigned short capacity = 512)
+	// Imports the protocol into a world.
+	void (*import)(flecs::world &) = nullptr;
+
+	explicit Rig(const ecs::ServerConfig &config = {}, unsigned short capacity = 512, void (*importProtocol)(flecs::world &) = &ecs_bench::Import<ecs_bench::Protocol>)
+	    : import(importProtocol)
 	{
 		// Room for every client connected and pending at once: they all connect in the same frame,
 		// past the default 32 concurrent handshakes.
@@ -286,7 +324,7 @@ struct Rig
 				wireBytes += static_cast<uint64_t>(length) + 28;
 				++wireDatagrams;
 			} });
-		server.import <ecs_bench::Protocol>();
+		import(server);
 		server.set(ecs::Server{serverPeer, config});
 	}
 
@@ -297,7 +335,7 @@ struct Rig
 			RakPeer *peer = net.AddPeer(1);
 			net.SetReceiveEnabled(peer, false);
 			auto world = std::make_unique<flecs::world>();
-			world->import <ecs_bench::Protocol>();
+			import(*world);
 			world->set(ecs::Client{peer});
 			net.StartConnect(peer, serverPeer);
 			clients.push_back(std::move(world));
@@ -861,6 +899,112 @@ BENCHMARK(Ecs_GameServer)
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)
     ->Iterations(200);
+
+// Owner-written state, the way a multiplayer mod replicates: every player's game moves its own
+// avatar and writes its transform each tick, and the server relays it to the others with its
+// origin time. bands: distance bands from each player's avatar, as in Ecs_GameServer.
+void Ecs_OwnedAvatars(benchmark::State &state)
+{
+	const int players = static_cast<int>(state.range(0));
+	const bool bands = state.range(1) != 0;
+	ecs::ServerConfig config;
+	if (bands)
+		config.rateBands = {{50, 1}, {150, 2}, {400, 3}, {800, 6}};
+	Rig rig(config, 512, &ecs_bench::Import<ecs_bench::OwnedProtocol>);
+	auto transform = [](float x, float y, float yaw)
+	{
+		ecs_bench::OTransform t;
+		t.x = x;
+		t.y = y;
+		t.z = 10;
+		ecs_bench::SetYaw(t, yaw);
+		return t;
+	};
+	// A 20 x 15 grid, 20 m apart.
+	auto home = [](size_t i)
+	{
+		return std::pair<float, float>{static_cast<float>(i % 20) * 20, static_cast<float>(i / 20) * 20};
+	};
+	std::vector<flecs::entity> avatars;
+	for (int i = 0; i < players; ++i)
+	{
+		const auto [x, y] = home(static_cast<size_t>(i));
+		avatars.push_back(rig.server.entity().add<ecs::Replicated>().set(transform(x, y, 0)).set(ecs_bench::Model{1}).set(ecs::Spatial{{x, y}}));
+	}
+	rig.AddClients(players);
+	if (!rig.Settle(players))
+	{
+		state.SkipWithError("clients never mirrored the world");
+		return;
+	}
+	std::vector<flecs::entity> clientEntities;
+	rig.server.each([&](flecs::entity e, const ecs::ConnectedClient &)
+	                { clientEntities.push_back(e); });
+	// The world of the client behind each server-side client entity.
+	std::vector<flecs::world *> worlds(clientEntities.size(), nullptr);
+	for (size_t i = 0; i < clientEntities.size(); ++i)
+	{
+		const PeerGuid guid = clientEntities[i].get<ecs::ConnectedClient>().guid;
+		for (auto &client : rig.clients)
+			if (ToPeerGuid(client->get<ecs::Client>().peer->GetMyGUID()) == guid)
+				worlds[i] = client.get();
+		avatars[i].add<ecs::OwnedBy>(clientEntities[i]);
+		const auto [x, y] = home(i);
+		clientEntities[i].set(ecs::InterestObserver{{x, y}, 100000, 100000});
+	}
+	std::vector<flecs::entity> mirrors(avatars.size());
+	uint32_t tick = 0;
+	// Every game moves its avatar on a 5 m circle and writes it.
+	auto play = [&]()
+	{
+		++tick;
+		const float t = static_cast<float>(tick) * 0.016f;
+		for (size_t i = 0; i < avatars.size(); ++i)
+		{
+			if (!worlds[i])
+				continue;
+			if (!mirrors[i].is_valid())
+				mirrors[i] = flecs::entity(*worlds[i], ecs::FindRemote(*worlds[i], avatars[i]));
+			if (!mirrors[i].is_valid() || !mirrors[i].has<ecs::Controlled>())
+				continue;
+			const auto [x, y] = home(i);
+			const float a = t + static_cast<float>(i);
+			mirrors[i].set(transform(x + std::cos(a) * 5, y + std::sin(a) * 5, a));
+		}
+	};
+	for (int i = 0; i < 60; ++i)
+	{
+		play();
+		rig.StepClients();
+		rig.server.progress();
+	}
+	rig.serverPeer->Reset();
+	rig.wireBytes = rig.wireDatagrams = 0;
+	const uint64_t mutationsBefore = rig.ServerMutations();
+
+	double serverTotal = 0;
+	for (auto _ : state)
+	{
+		play();
+		rig.StepClients();
+		const Clock::time_point start = Clock::now();
+		rig.server.progress();
+		const double elapsed = Seconds(start);
+		serverTotal += elapsed;
+		state.SetIterationTime(elapsed);
+	}
+	const double ticks = static_cast<double>(state.iterations());
+	rig.net.Step(10); // the last tick's datagrams leave
+	const double wirePerClientTick = static_cast<double>(rig.wireBytes) / ticks / players;
+	const double mutations = static_cast<double>(rig.ServerMutations() - mutationsBefore);
+	state.counters["wire_bytes_per_client_tick"] = wirePerClientTick;
+	state.counters["wire_kbit_s_per_client_30hz"] = wirePerClientTick * 8 * 30 / 1000;
+	state.counters["bytes_per_client_tick"] = static_cast<double>(rig.serverPeer->bytes) / ticks / players;
+	state.counters["bytes_per_mutation"] = mutations > 0 ? static_cast<double>(rig.serverPeer->bytes) / mutations : 0;
+	state.counters["mutations_per_client_tick"] = mutations / ticks / players;
+	state.counters["send_share"] = serverTotal > 0 ? rig.serverPeer->sendSeconds / serverTotal : 0;
+}
+BENCHMARK(Ecs_OwnedAvatars)->ArgsProduct({{300}, {0, 1}})->ArgNames({"players", "bands"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(200);
 
 // A city server: \a players clients on an 8 x 8 km map with the interest grid (300 m view),
 // 500 vehicles (a third driving), 1,000 static meshes, and short-lived particle effects (10

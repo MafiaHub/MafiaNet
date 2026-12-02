@@ -28,6 +28,11 @@ constexpr int32_t ResyncTicks = 8;
 constexpr int32_t StretchLimitTicks = 6;
 // Received ticks needed before the timeline is trusted.
 constexpr uint32_t SyncSamples = 4;
+// The values an entity's presentation delay is sized from (one per distinct origin time).
+constexpr std::size_t TimingSamples = 8;
+// The peak of an entity's lateness is forgotten by this many ticks per value received: a late
+// value keeps the entity further back for a few seconds, not for good.
+constexpr double LatePeakDecay = 1.0 / 64;
 
 // A tick estimate as the 32-bit wrapping tick it stands for (any finite value, even one a
 // hostile server's ticks pushed far out of range; NaN and infinities give 0).
@@ -80,6 +85,14 @@ void ResetSession(flecs::world &world, ClientSide &client)
 		if (ecs_is_alive(world.c_ptr(), remote.local))
 			ecs_delete(world.c_ptr(), remote.local);
 	client.remote.clear();
+	for (DeferredDespawn &deferred : client.despawning)
+		if (ecs_is_alive(world.c_ptr(), deferred.remote.local))
+			ecs_delete(world.c_ptr(), deferred.remote.local);
+	client.despawning.clear();
+	client.interpolationClock = SlewedClock{};
+	client.originClock = SlewedClock{};
+	client.lastClockMs = 0;
+	client.frameTicks = 0;
 	client.serverOf.clear();
 	client.controlled.clear();
 	client.buffered.clear();
@@ -148,6 +161,18 @@ void SampleTick(flecs::world &world, ClientSide &client, uint32_t tick)
 	client.anchorMs = now;
 }
 
+// Ticks behind the server estimate every remote entity is presented at, at least.
+double GlobalDelay(const ClientSide &client)
+{
+	return client.config.interpolationDelayTicks + 2.0 * client.jitterTicks;
+}
+
+// The server tick as received here now (Timeline::serverTick, at any moment of the frame).
+double EstimatedServerTick(const ClientSide &client)
+{
+	return client.tickMs > 0 ? client.anchorTick + (NowMs() - client.anchorMs) / client.tickMs : static_cast<double>(client.lastSampleTick);
+}
+
 void UpdateTimeline(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
@@ -155,20 +180,33 @@ void UpdateTimeline(flecs::world &world, State &state)
 	timeline.latestServerTick = client.lastSampleTick;
 	timeline.tickMs = client.tickMs;
 	timeline.synced = client.timelineSamples >= SyncSamples && client.tickMs > 0;
+	const double now = NowMs();
+	// Ticks elapsed since the last frame: what the slewed clocks advance by.
+	client.frameTicks = client.lastClockMs > 0 && client.tickMs > 0 ? std::max(0.0, (now - client.lastClockMs) / client.tickMs) : 0.0;
+	client.lastClockMs = now;
 	if (!timeline.synced)
 	{
 		if (!client.simulationStarted)
 			timeline.simulationTick = client.lastSampleTick + 1;
 		timeline.serverTick = client.lastSampleTick;
 		timeline.interpolationTick = client.lastSampleTick;
+		timeline.interpolationScale = 1.0;
 		return;
 	}
-	const double now = NowMs();
 	timeline.serverTick = client.anchorTick + (now - client.anchorMs) / client.tickMs;
-	timeline.interpolationTick = timeline.serverTick - client.config.interpolationDelayTicks - 2.0 * client.jitterTicks;
 	int ping = state.peer->GetAveragePing(ToGuid(client.server));
 	if (ping < 0)
 		ping = 0;
+	// The interpolation clock follows the server estimate from its delay behind, and the origin
+	// clock follows the server's present (the estimate lags it by the way here): both at a rate
+	// close to 1, so that the estimate's corrections never show as steps.
+	const double slew = std::clamp(client.config.interpolationSlew, 0.0, 0.5);
+	bool snapped = false;
+	timeline.interpolationScale = client.interpolationClock.Advance(timeline.serverTick - GlobalDelay(client), client.frameTicks, slew, ResyncTicks, snapped);
+	timeline.interpolationTick = client.interpolationClock.value;
+	if (snapped)
+		++timeline.resyncs;
+	client.originClock.Advance(timeline.serverTick + ping / (2.0 * client.tickMs), client.frameTicks, slew, ResyncTicks, snapped);
 	const double exact = timeline.serverTick + ping / client.tickMs + client.leadCorrection;
 	const double target = std::ceil(exact) + client.config.inputMarginTicks;
 	const uint32_t targetTick = WrapTick(target);
@@ -258,8 +296,87 @@ void InsertSample(std::deque<std::pair<uint32_t, T>> &history, uint32_t tick, T 
 
 // A decoded value: set on the entity unless the mode or the entity's state says otherwise, then
 // recorded as received at \a tick (moved into the history).
-bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntity &remote, uint32_t ruleIndex, Lanes &&lanes, uint32_t tick, ReadContext &context,
-              ApplyMode mode, bool live)
+// Keeps a value to present at its origin time, and what the entity's delay is sized from: how
+// late the value is here, one entry per distinct origin time.
+// Smallest distance between two values, in ticks, that says which way the newer one was reached
+// (for curves and extrapolation). Origin times the server had to push forward are 1/16 tick
+// apart: a direction read from them would be 16 times too fast.
+constexpr double MinDirectionTicks = 0.25;
+
+// Forgets what an entity presented (it starts again from the values to come). \a placed: its
+// next first values are placed (Presentation::snapped); not for an entity the game was moving
+// itself, which is where the game left it.
+void ResetPresentation(RemoteEntity &remote, bool placed)
+{
+	remote.present.clear();
+	remote.presentState.clear();
+	remote.timing = {};
+	remote.extraDelay = 0;
+	remote.delayStarted = false;
+	remote.wasPresented = false;
+	remote.placeNext = placed;
+}
+
+void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex, std::size_t ruleCount, const Lanes &lanes, uint32_t tick, double origin, bool ownerDated,
+                   bool live)
+{
+	remote.present.resize(ruleCount);
+	remote.presentState.resize(ruleCount);
+	auto &list = remote.present[ruleIndex];
+	PresentState &shown = remote.presentState[ruleIndex];
+	if (list.empty() && !shown.hasReached && !remote.placeNext)
+	{
+		// The first value of an entity the game was moving: steered to, not placed.
+		shown.hasReached = true;
+		shown.reached = origin - 1e9;
+	}
+	PresentTiming &timing = remote.timing[ownerDated ? 1 : 0];
+	if (live && ownerDated && !list.empty() && list.back().ownerDated && origin < list.back().origin && TickNewer(tick, list.back().tick))
+	{
+		// A newer message whose owner dates it before the last values: another owner, on its own
+		// time base (one owner's origin times only go forward). What the last owner said from then
+		// on is superseded, and what is shown blends into the new owner's values.
+		while (!list.empty() && list.back().ownerDated && list.back().origin >= origin)
+			list.pop_back();
+		shown.askedByHandoff = true;
+		++client.stats.presentedHandoffs;
+		timing = PresentTiming{};
+	}
+	else if (!list.empty() && origin > list.back().origin && remote.wasPresented && remote.presented > list.back().origin)
+		shown.askedByArrival = true; // it arrives while the entity is shown past its newest value
+	auto it = list.end();
+	while (it != list.begin() && std::prev(it)->origin > origin)
+		--it;
+	if (it != list.begin() && std::prev(it)->origin == origin)
+	{
+		std::prev(it)->lanes = lanes;
+		std::prev(it)->tick = tick;
+		std::prev(it)->ownerDated = ownerDated;
+	}
+	else
+		list.insert(it, PresentSample{origin, tick, remote.wasPresented ? remote.presented : origin - 1e9, lanes, ownerDated});
+	while (list.size() > std::max<std::size_t>(2, client.config.historyCapacity))
+		list.pop_front();
+	// Lateness beyond what a delay may cover is not a slow link: it is a value from before a rest
+	// (an entity coming into view long after it last moved), or a frame that stalled.
+	const bool timed = client.tickMs > 0 && client.timelineSamples >= SyncSamples;
+	const double late = timed ? std::max(0.0, EstimatedServerTick(client) - origin) : 0.0;
+	const bool measured = late <= client.config.interpolationMaxDelayTicks;
+	if (measured)
+		timing.latePeak = std::max(timing.latePeak, late);
+	if (!timing.origins.empty() && origin <= timing.origins.back())
+		return; // the same update's other components, or a value older than one already here
+	if (measured)
+		timing.latePeak = std::max(late, timing.latePeak - LatePeakDecay);
+	timing.origins.push_back(origin);
+	while (timing.origins.size() > TimingSamples)
+		timing.origins.pop_front();
+}
+
+// \a origin: when the entry's owner-written values were read by their owner, in ticks (the
+// message's tick without one); the server's values are dated by the message's tick.
+bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntity &remote, uint32_t ruleIndex, Lanes &&lanes, uint32_t tick, double origin,
+              ReadContext &context, ApplyMode mode, bool live)
 {
 	auto &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
@@ -290,9 +407,24 @@ bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntit
 	if (ok && mode != ApplyMode::Correction)
 	{
 		remote.received.resize(state.rules.size());
+		if (rule.interpolate.apply && !remote.controlled)
+		{
+			const bool ownerDated = rule.options.writer == Writer::Owner && origin != static_cast<double>(tick);
+			RecordPresent(client, remote, ruleIndex, state.rules.size(), lanes, tick, ownerDated ? origin : static_cast<double>(tick), ownerDated, live);
+		}
 		InsertSample(remote.received[ruleIndex], tick, std::move(lanes), KeepTicks(client, rule));
 	}
 	return ok;
+}
+
+// Whether owner-written values have an origin time, and its age at the message's \a tick.
+bool ReadOrigin(BitStream &in, uint32_t tick, double &origin)
+{
+	int64_t age;
+	if (!ReadOriginAge(in, age))
+		return false;
+	origin = age < 0 ? static_cast<double>(tick) : static_cast<double>(tick) - static_cast<double>(age) / OriginFraction;
+	return true;
 }
 
 // Values in full (against each type's defaults): a rule set, then each value. \a remote null:
@@ -303,6 +435,9 @@ bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, Remote
 	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
 	uint64_t mask;
 	if (!ReadRuleSet(in, mask, ruleCount))
+		return false;
+	double origin = static_cast<double>(tick);
+	if ((mask & state.client->ownerWriterMask) && !ReadOrigin(in, tick, origin))
 		return false;
 	for (uint32_t i = 0; i < ruleCount; ++i)
 	{
@@ -323,7 +458,7 @@ bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, Remote
 			return false;
 		if (!remote)
 			continue;
-		if (!UseValue(world, state, networkId, *remote, i, std::move(lanes), tick, context, mode, true))
+		if (!UseValue(world, state, networkId, *remote, i, std::move(lanes), tick, origin, context, mode, true))
 			return false;
 		++applied;
 	}
@@ -332,7 +467,20 @@ bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, Remote
 
 flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkId)
 {
+	// The id is back while its last despawn still waits: that one ends now.
+	for (auto it = client.despawning.begin(); it != client.despawning.end();)
+	{
+		if (it->networkId != networkId)
+		{
+			++it;
+			continue;
+		}
+		if (ecs_is_alive(world.c_ptr(), it->remote.local))
+			ecs_delete(world.c_ptr(), it->remote.local);
+		it = client.despawning.erase(it);
+	}
 	auto &remote = client.remote[networkId];
+	ResetPresentation(remote, true);
 	if (!remote.local || !ecs_is_alive(world.c_ptr(), remote.local))
 		remote.local = world.entity().id();
 	client.serverOf[remote.local] = networkId;
@@ -340,15 +488,34 @@ flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkI
 	return remote.local;
 }
 
-void Despawn(flecs::world &world, ClientSide &client, uint64_t networkId)
+// \a tick: of the update that despawns it. An entity being interpolated is presented in the
+// past: it stays (Despawning) until what is presented reaches the despawn.
+void Despawn(flecs::world &world, ClientSide &client, uint64_t networkId, uint32_t tick)
 {
 	auto found = client.remote.find(networkId);
 	if (found == client.remote.end())
 		return;
-	client.serverOf.erase(found->second.local);
+	RemoteEntity &remote = found->second;
+	client.serverOf.erase(remote.local);
 	client.controlled.erase(networkId);
-	if (ecs_is_alive(world.c_ptr(), found->second.local))
-		ecs_delete(world.c_ptr(), found->second.local);
+	if (ecs_is_alive(world.c_ptr(), remote.local))
+	{
+		flecs::entity entity(world, remote.local);
+		bool presented = false;
+		for (const auto &list : remote.present)
+			presented = presented || !list.empty();
+		if (presented && world.get<Timeline>().synced && !remote.controlled && !entity.has<Predicted>())
+		{
+			entity.add<Despawning>();
+			DeferredDespawn deferred;
+			deferred.networkId = networkId;
+			deferred.at = static_cast<double>(tick);
+			deferred.remote = std::move(remote);
+			client.despawning.push_back(std::move(deferred));
+		}
+		else
+			ecs_delete(world.c_ptr(), remote.local);
+	}
 	client.remote.erase(found);
 	++client.stats.despawns;
 }
@@ -400,6 +567,8 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, uint32_t t
 		// The bookkeeping first: game observers of Controlled may write owner components at once.
 		const bool wasControlled = remote.controlled;
 		remote.controlled = owned;
+		if (owned != wasControlled)
+			ResetPresentation(remote, false); // the game moved it, or will: nothing shown carries over
 		if (owned)
 			client.controlled.insert(networkId);
 		else
@@ -441,7 +610,7 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 		uint64_t networkId;
 		if (!despawnIds.Read(in, networkId))
 			return false;
-		Despawn(world, client, networkId);
+		Despawn(world, client, networkId, tick);
 	}
 	uint64_t changes;
 	if (!ReadVarBits(in, changes) || changes > MaxListLength)
@@ -477,6 +646,10 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 			ecs_remove_id(w, remote.local, state.rules[r].value.id);
 			if (r < remote.received.size())
 				remote.received[r].clear();
+			if (r < remote.present.size())
+				remote.present[r].clear();
+			if (r < remote.presentState.size())
+				remote.presentState[r] = PresentState{};
 			++client.stats.removals;
 		}
 		uint64_t applied = 0;
@@ -543,6 +716,9 @@ bool ApplyMutation(flecs::world &world, State &state, BitStream &in, uint32_t ti
 				return false;
 			lastPrev = baseGap && extrapolates && prevGap ? lastBase - static_cast<uint32_t>(prevGap) : 0;
 		}
+		double origin = static_cast<double>(tick);
+		if ((mask & client.ownerWriterMask) && !ReadOrigin(in, tick, origin))
+			return false;
 		const uint32_t base = lastBase;
 		const uint32_t prev = extrapolates ? lastPrev : 0;
 		const bool baseGap = base != 0;
@@ -590,7 +766,7 @@ bool ApplyMutation(flecs::world &world, State &state, BitStream &in, uint32_t ti
 				return false;
 			if (!remote)
 				continue;
-			if (!UseValue(world, state, networkId, *remote, r, std::move(lanes), tick, context, ApplyMode::Mutation, live))
+			if (!UseValue(world, state, networkId, *remote, r, std::move(lanes), tick, origin, context, ApplyMode::Mutation, live))
 				return false;
 			++applied;
 		}
@@ -1023,6 +1199,251 @@ void Rollback(flecs::world &world, State &state)
 	++after.rollbacks;
 }
 
+// The update interval of a stream of values, in ticks: the smallest gap between the origin times
+// of the last ones (a lost datagram or a pause is a longer one). A gap too long to be waited for
+// is a pause, not a rate (an entity that changes now and then is not one sent seldom), and one
+// much shorter than a tick is a clock adjustment.
+double UpdateInterval(const ClientSide &client, const PresentTiming &timing)
+{
+	const double pause = client.config.interpolationMaxDelayTicks / std::max(1.0, client.config.interpolationIntervalRatio);
+	double interval = 0;
+	for (std::size_t i = 1; i < timing.origins.size(); ++i)
+	{
+		const double gap = timing.origins[i] - timing.origins[i - 1];
+		if (gap >= 0.25 && gap <= pause && (interval == 0 || gap < interval))
+			interval = gap;
+	}
+	return interval > 0 ? interval : 1.0;
+}
+
+// Sets Interpolated<T> for the entity's interpolated components. \return the tick presented:
+// the interpolation tick, less the entity's own delay (how late its values are here, and
+// enough of its update intervals to have two values to interpolate between).
+// What sampling a rule's values at a time found.
+struct Sampled
+{
+	double from = 0;     // the origin of the value sampled from
+	bool jumped = false; // that value was not moved to: a discontinuity from the one before it
+	double stale = 0;    // ticks past the newest value (0: between two values)
+	double ahead = 0;    // of which extrapolated
+};
+
+// The value of \a rule at \a time among \a samples (ordered by origin, not empty), into \a out;
+// a trait without a lerp into a value is applied to the entity instead. \a blended: a blend
+// covers the wait for values that arrived late, so each pair is moved along from the older
+// value's time. False when a value does not decode.
+bool SamplePresent(flecs::world_t *w, ClientSide &client, const Rule &rule, const std::deque<PresentSample> &samples, double time, bool blended, void *out, Sampled &info)
+{
+	const Interpolate &trait = rule.interpolate;
+	std::size_t at = 0;
+	while (at + 1 < samples.size() && samples[at + 1].origin <= time)
+		++at;
+	const PresentSample *a = &samples[at];
+	const PresentSample *b = at + 1 < samples.size() && time > a->origin ? &samples[at + 1] : nullptr;
+	// The value before: only for what looks at the direction a value was reached from.
+	const bool directed = trait.discontinuous || (trait.mix && (trait.smooth || trait.extrapolateTicks > 0));
+	const PresentSample *before = directed && at > 0 ? &samples[at - 1] : nullptr;
+	Scratch from(rule.value), to(rule.value), prior(rule.value);
+	ReadContext contextA = State::MakeReadContext(w, &client, a->tick);
+	if (!DequantizeValue(rule.value, a->lanes, from.Get(), contextA))
+		return false;
+	if (b)
+	{
+		ReadContext contextB = State::MakeReadContext(w, &client, b->tick);
+		if (!DequantizeValue(rule.value, b->lanes, to.Get(), contextB))
+			return false;
+	}
+	if (before)
+	{
+		ReadContext contextBefore = State::MakeReadContext(w, &client, before->tick);
+		if (!DequantizeValue(rule.value, before->lanes, prior.Get(), contextBefore))
+			before = nullptr;
+	}
+	if (before && a->origin - before->origin < MinDirectionTicks && !trait.discontinuous)
+		before = nullptr; // too close to tell a direction
+	const double span = b ? b->origin - a->origin : 0;
+	const double reach = before ? a->origin - before->origin : 0;
+	const bool farEnough = reach >= MinDirectionTicks;
+	// Not a motion: the older value stays until the newer one's time, which is then placed.
+	const bool jumpAhead = b && trait.discontinuous && trait.discontinuous(from.Get(), to.Get(), static_cast<float>(span));
+	info = Sampled{};
+	info.from = a->origin;
+	info.jumped = before && trait.discontinuous && trait.discontinuous(prior.Get(), from.Get(), static_cast<float>(reach));
+	info.stale = b ? 0.0 : std::max(0.0, time - a->origin);
+	// From the older value's time; or, without a blend, from when the newer one was first known
+	// if that was later (the older one was being held: a rest, or values lost).
+	double fraction = 0;
+	bool held = false;
+	if (b && !jumpAhead)
+	{
+		const double start = blended ? a->origin : std::clamp(b->known, a->origin, b->origin);
+		held = start > a->origin;
+		fraction = std::clamp(time <= start ? 0.0 : b->origin > start ? (time - start) / (b->origin - start)
+		                                                              : 1.0,
+		                      0.0, 1.0);
+	}
+	if (!trait.mix || !trait.present)
+	{
+		trait.apply(flecs::entity(w, client.presenting), from.Get(), b ? to.Get() : from.Get(), static_cast<float>(fraction));
+		return true;
+	}
+	if (b && jumpAhead)
+		trait.mix(from.Get(), from.Get(), 0.0f, out);
+	else if (b && trait.smooth && before && !info.jumped && !held && farEnough && reach <= 3 * span)
+	{
+		// The parabola through the value before, the older and the newer one, by Neville's
+		// lerps: it leaves the older value in the direction it was reached from.
+		trait.mix(prior.Get(), from.Get(), static_cast<float>((time - before->origin) / reach), prior.Get());
+		trait.mix(from.Get(), to.Get(), static_cast<float>(fraction), to.Get());
+		trait.mix(prior.Get(), to.Get(), static_cast<float>((time - before->origin) / (b->origin - before->origin)), out);
+	}
+	else if (b)
+		trait.mix(from.Get(), to.Get(), static_cast<float>(fraction), out);
+	else
+	{
+		// Past the newest value: on, the way it was reached, then back to it.
+		if (trait.extrapolateTicks > 0 && before && !info.jumped && farEnough && info.stale > 0)
+			info.ahead = info.stale <= trait.extrapolateTicks ? info.stale : std::max(0.0, 2.0 * trait.extrapolateTicks - info.stale);
+		if (info.ahead > 0)
+			trait.mix(prior.Get(), from.Get(), static_cast<float>(1.0 + info.ahead / reach), out);
+		else
+			trait.mix(from.Get(), from.Get(), 0.0f, out);
+	}
+	return true;
+}
+
+double Present(flecs::world &world, State &state, RemoteEntity &remote, double interpolationTick)
+{
+	auto &client = *state.client;
+	flecs::world_t *w = world.c_ptr();
+	double wanted = 0, interval = 0;
+	std::size_t values = 0;
+	for (const PresentTiming &timing : remote.timing)
+		if (!timing.origins.empty())
+		{
+			interval = std::max(interval, UpdateInterval(client, timing));
+			wanted = std::max(wanted, timing.latePeak + client.config.interpolationIntervalRatio * UpdateInterval(client, timing));
+			values = std::max(values, timing.origins.size());
+		}
+	if (values)
+	{
+		const double target = std::max(0.0, std::min(wanted, client.config.interpolationMaxDelayTicks) - GlobalDelay(client));
+		if (!remote.delayStarted)
+		{
+			remote.extraDelay = target;
+			remote.delayStarted = values >= 2;
+		}
+		else
+		{
+			const double step = std::clamp(client.config.interpolationSlew, 0.0, 0.5) * client.frameTicks;
+			remote.extraDelay += std::clamp(target - remote.extraDelay, -step, step);
+		}
+	}
+	const double tick = interpolationTick - remote.extraDelay;
+	flecs::entity entity(w, remote.local);
+	client.presenting = remote.local;
+	remote.presentState.resize(remote.present.size());
+	Presentation summary;
+	summary.tick = tick;
+	summary.delayTicks = static_cast<float>(remote.extraDelay);
+	double freshest = -1;
+	bool any = false;
+	for (uint32_t i = 0; i < state.rules.size() && i < remote.present.size(); ++i)
+	{
+		const Rule &rule = state.rules[i];
+		const Interpolate &trait = rule.interpolate;
+		auto &samples = remote.present[i];
+		if (!trait.apply || samples.empty() || !ecs_has_id(w, remote.local, rule.value.id))
+			continue;
+		PresentState &shown = remote.presentState[i];
+		// What is behind the value presented from, but for the one before it (the direction it
+		// was reached from), is done with.
+		std::size_t at = 0;
+		while (at + 1 < samples.size() && samples[at + 1].origin <= tick)
+			++at;
+		for (; at > 1; --at)
+			samples.pop_front();
+		Scratch out(rule.value);
+		Sampled now;
+		if (!SamplePresent(w, client, rule, samples, tick, false, out.Get(), now))
+			continue;
+		bool snapped = false;
+		if (!shown.hasReached || shown.reached != now.from)
+		{
+			snapped = !shown.hasReached || now.jumped;
+			shown.reached = now.from;
+			shown.hasReached = true;
+		}
+		any = true;
+		freshest = freshest < 0 ? now.stale : std::min(freshest, now.stale);
+		summary.snapped = summary.snapped || snapped;
+		if (!trait.mix || !trait.present)
+			continue; // a trait written by hand: SamplePresent applied it
+		// A blend asked for since the last frame: the distance between what that frame showed and
+		// what the values say it should have shown is taken up over the blend.
+		if (shown.askedByHandoff || (shown.askedByArrival && trait.extrapolateTicks > 0))
+		{
+			const void *last = trait.presented ? trait.presented(entity) : nullptr;
+			Scratch then(rule.value);
+			Sampled was;
+			if (last && remote.wasPresented && !snapped && SamplePresent(w, client, rule, samples, remote.presented, true, then.Get(), was))
+			{
+				const WriteContext context{w, samples.back().tick};
+				QuantizeValue(rule.value, last, shown.from, context);
+				QuantizeValue(rule.value, then.Get(), shown.target, context);
+				shown.start = remote.presented;
+				shown.end = shown.start + std::max({1.0, interval, client.config.interpolationBlendTicks});
+				shown.blending = true;
+			}
+		}
+		shown.askedByHandoff = shown.askedByArrival = false;
+		if (shown.blending && (snapped || tick >= shown.end || tick < shown.start))
+		{
+			// Over (or the clock was set back: nothing to carry). The values here were moved along
+			// from their own times during the blend, and go on that way.
+			shown.blending = false;
+			for (PresentSample &sample : samples)
+				sample.known = sample.origin - 1e9;
+			if (!SamplePresent(w, client, rule, samples, tick, false, out.Get(), now))
+				continue;
+		}
+		if (shown.blending)
+		{
+			// The values follow their path from their own times (no waiting for when they were
+			// known: the blend covers that), offset by what is left of the distance:
+			// value + (shown - target) * left, by lerps alone.
+			Scratch offset(rule.value), target(rule.value);
+			ReadContext context = State::MakeReadContext(w, &client, samples.back().tick);
+			if (SamplePresent(w, client, rule, samples, tick, true, out.Get(), now) && DequantizeValue(rule.value, shown.from, offset.Get(), context) &&
+			    DequantizeValue(rule.value, shown.target, target.Get(), context))
+			{
+				const float left = static_cast<float>(1.0 - std::clamp((tick - shown.start) / (shown.end - shown.start), 0.0, 1.0));
+				trait.mix(target.Get(), offset.Get(), 2.0f, offset.Get()); // 2 * shown - target
+				trait.mix(target.Get(), out.Get(), 2.0f, target.Get());    // 2 * value - target
+				trait.mix(target.Get(), offset.Get(), 0.5f, offset.Get()); // value + shown - target
+				trait.mix(out.Get(), offset.Get(), left, out.Get());
+				summary.blending = true;
+			}
+			else
+				shown.blending = false; // what was shown does not survive quantization: no blend
+		}
+		summary.extrapolatedTicks = std::max(summary.extrapolatedTicks, static_cast<float>(now.ahead));
+		trait.present(entity, out.Get());
+	}
+	if (any)
+	{
+		summary.staleTicks = static_cast<float>(std::max(0.0, freshest));
+		client.stats.presentedExtrapolated += summary.extrapolatedTicks > 0;
+		client.stats.presentedSnaps += summary.snapped;
+		entity.set<Presentation>(summary);
+	}
+	remote.presented = tick;
+	remote.wasPresented = true;
+	if (any)
+		remote.placeNext = true;
+	return tick;
+}
+
 void InterpolateRemote(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
@@ -1032,7 +1453,7 @@ void InterpolateRemote(flecs::world &world, State &state)
 	if (!any)
 		return;
 	flecs::world_t *w = world.c_ptr();
-	const double tick = world.get<Timeline>().interpolationTick;
+	const Timeline timeline = world.get<Timeline>();
 	for (auto &[serverEntity, remote] : client.remote)
 	{
 		if (!ecs_is_alive(w, remote.local))
@@ -1040,32 +1461,24 @@ void InterpolateRemote(flecs::world &world, State &state)
 		flecs::entity entity(w, remote.local);
 		if (entity.has<Controlled>() || entity.has<Predicted>())
 			continue;
-		for (uint32_t i = 0; i < state.rules.size() && i < remote.received.size(); ++i)
+		Present(world, state, remote, timeline.interpolationTick);
+	}
+	// Despawned entities stay until what is presented reaches their despawn, or cannot: the
+	// despawn is further from the server's tick, either way, than the values kept.
+	for (std::size_t i = 0; i < client.despawning.size();)
+	{
+		DeferredDespawn &deferred = client.despawning[i];
+		const bool alive = ecs_is_alive(w, deferred.remote.local);
+		const bool waiting = alive && timeline.synced && std::fabs(timeline.serverTick - deferred.at) <= static_cast<double>(client.config.historyCapacity) &&
+		                     Present(world, state, deferred.remote, timeline.interpolationTick) < deferred.at;
+		if (waiting)
 		{
-			const Rule &rule = state.rules[i];
-			const LaneHistory &samples = remote.received[i];
-			if (!rule.interpolate.apply || samples.empty() || !ecs_has_id(w, remote.local, rule.value.id))
-				continue;
-			const std::pair<uint32_t, Lanes> *a = &samples.front(), *b = &samples.front();
-			float fraction = 0;
-			if (tick >= static_cast<double>(samples.back().first))
-				a = b = &samples.back();
-			else if (tick > static_cast<double>(samples.front().first))
-			{
-				std::size_t upper = 1;
-				while (upper < samples.size() && static_cast<double>(samples[upper].first) < tick)
-					++upper;
-				a = &samples[upper - 1];
-				b = &samples[upper];
-				const double span = static_cast<double>(b->first - a->first);
-				fraction = span > 0 ? static_cast<float>((tick - static_cast<double>(a->first)) / span) : 1.0f;
-			}
-			Scratch from(rule.value), to(rule.value);
-			ReadContext contextA = State::MakeReadContext(w, &client, a->first);
-			ReadContext contextB = State::MakeReadContext(w, &client, b->first);
-			if (DequantizeValue(rule.value, a->second, from.Get(), contextA) && DequantizeValue(rule.value, b->second, to.Get(), contextB))
-				rule.interpolate.apply(entity, from.Get(), to.Get(), fraction);
+			++i;
+			continue;
 		}
+		if (alive)
+			ecs_delete(w, deferred.remote.local);
+		client.despawning.erase(client.despawning.begin() + static_cast<std::ptrdiff_t>(i));
 	}
 }
 
@@ -1128,6 +1541,16 @@ void SendOwnerWrites(flecs::world &world, State &state)
 	BitStream message;
 	BeginRecord(message, Kind::OwnerUpdate);
 	message.Write(sequence);
+	// When these values were read, as the server would date it (none before the timeline is known).
+	const bool stamped = world.get<Timeline>().synced && client.originClock.started;
+	message.Write(stamped);
+	if (stamped)
+	{
+		const double origin = client.originClock.value;
+		const double whole = std::floor(origin);
+		message.Write(WrapTick(origin));
+		WriteBitsU(message, std::min<uint64_t>(OriginFraction - 1, static_cast<uint64_t>(std::max(0.0, (origin - whole) * OriginFraction))), OriginFractionBits);
+	}
 	WriteVarUInt(message, entryCount);
 	AppendStream(message, entries);
 	SendBits(state, message, Reliability::Unreliable, 0, client.server);
@@ -1229,6 +1652,10 @@ void ClientStart(flecs::world &world, const std::shared_ptr<State> &state)
 {
 	world.ensure<ReplicationTick>().value = 0;
 	world.ensure<Timeline>() = Timeline{};
+	state->client->ownerWriterMask = 0;
+	for (uint32_t i = 0; i < state->rules.size(); ++i)
+		if (state->rules[i].options.writer == Writer::Owner)
+			state->client->ownerWriterMask |= uint64_t(1) << i;
 	SetStatus(world, *state->client, ClientStatus::State::Disconnected);
 	InstallObservers(world, state);
 }
