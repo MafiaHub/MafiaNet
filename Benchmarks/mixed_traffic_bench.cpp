@@ -22,7 +22,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace mixed_traffic_bench_detail
 {
 void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath = false);
 
@@ -713,3 +713,4 @@ void RakPeer_FragmentationThreshold(benchmark::State &state)
 }
 BENCHMARK(RakPeer_FragmentationThreshold)->ArgsProduct({{0, 1, 2}, {0, 1}, {1, 2, 3, 4, 5}})->ArgNames({"loss_pct", "split", "seed"})->Iterations(1);
 }
+using namespace mixed_traffic_bench_detail;

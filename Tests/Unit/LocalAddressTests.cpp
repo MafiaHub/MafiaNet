@@ -14,7 +14,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace local_address_tests_detail
 {
 const char kUnassignedLabel[] = "UNASSIGNED_SYSTEM_ADDRESS";
 
@@ -43,6 +43,7 @@ void ExpectAddressCountMatchesList(RakPeerInterface *peer)
 	}
 }
 }
+using namespace local_address_tests_detail;
 
 // An unstarted peer fills the address list on demand.
 TEST(LocalAddress, NumberOfAddressesMatchesListBeforeStartup)

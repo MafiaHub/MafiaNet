@@ -31,7 +31,7 @@
 #endif
 
 using namespace MafiaNet;
-namespace
+namespace net_thread_bench_detail
 {
 using Clock = std::chrono::steady_clock;
 
@@ -207,3 +207,4 @@ void RakPeer_NetworkThreadCpu(benchmark::State &state)
 }
 BENCHMARK(RakPeer_NetworkThreadCpu)->ArgName("connections")->Arg(100)->Arg(400)->Unit(benchmark::kMillisecond)->UseRealTime()->Iterations(1);
 }
+using namespace net_thread_bench_detail;

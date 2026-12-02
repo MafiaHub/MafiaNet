@@ -171,14 +171,15 @@ static bool ResolveOneShotTarget(const char *host, unsigned short port, const Ra
 
 // A message ReliabilityLayer::Receive handed over: a std::malloc'd buffer that RakPeer now owns. It is either
 // passed on to a Packet (AllocPacket takes the same malloc'd buffer, freed by DeallocatePacket) or freed here.
-namespace
+namespace peer_detail
 {
 struct ReceivedMessageFree
 {
 	void operator()(unsigned char *bytes) const { std::free(bytes); }
 };
 using ReceivedMessage = std::unique_ptr<unsigned char, ReceivedMessageFree>;
-} // namespace
+} // namespace peer_detail
+using namespace peer_detail;
 
 // Whether a message a connected remote sent, and that RakPeer did not consume itself, may be handed to
 // the plugins and the application.

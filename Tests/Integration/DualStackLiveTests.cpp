@@ -28,12 +28,13 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace dual_stack_live_tests_detail
 {
 const unsigned char ID_DUAL_STACK_TEST = ID_USER_PACKET_ENUM + 1;
 const unsigned MESSAGE_COUNT = MMSG_BATCH_MAX * 2;
 const int PAYLOAD_BYTES = 600;
 }
+using namespace dual_stack_live_tests_detail;
 
 class DualStackLive : public ::testing::Test
 {

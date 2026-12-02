@@ -35,7 +35,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace reliability_characterization_tests_detail
 {
 const MessageID ID_CHARACTERIZATION = ID_USER_PACKET_ENUM + 11;
 const uint32_t kDeadlineSimMs = 120000;
@@ -112,6 +112,7 @@ SimulatedNetwork::LinkRule Link(int loss, uint32_t delay, uint32_t jitter)
 	return rule;
 }
 }
+using namespace reliability_characterization_tests_detail;
 
 TEST(ReliabilityCharacterization, OrderedChannelsKeepSendOrderUnderLossAndJitter)
 {
@@ -235,7 +236,7 @@ TEST(ReliabilityCharacterization, EqualPriorityMessagesLeaveInSendOrder)
 	}
 }
 
-namespace
+namespace reliability_characterization_tests_detail
 {
 // Two bare ReliabilityLayers joined by hand (a sends, b receives): the test
 // decides which of the sender's datagrams reach the receiver. Resetting the
@@ -296,7 +297,8 @@ struct LayerPair : MafiaNetTest::ReliabilityLayerPair
 };
 
 const uint32_t kHoleCounter = 0xFFFFu;
-} // namespace
+} // namespace reliability_characterization_tests_detail
+using namespace reliability_characterization_tests_detail;
 
 TEST(ReliabilityCharacterization, EqualWeightOrderingHeapEntriesPopInPushOrder)
 {
@@ -369,7 +371,7 @@ TEST(ReliabilityCharacterization, EqualWeightOrderedDuplicatesDeliverTheFirstBuf
 
 // The heap helpers on their own: ReliabilityLayer::HeapPush/HeapPop keep a
 // std::vector as a min-heap on (weight, push order).
-namespace
+namespace reliability_characterization_tests_detail
 {
 using HeapEntry = ReliabilityLayer::HeapEntry;
 
@@ -386,7 +388,8 @@ struct HeapUnderTest
 	void Push(size_t id, reliabilityHeapWeightType weight) { ReliabilityLayer::HeapPush(heap, nextSeq, weight, &packets[id]); }
 	size_t Pop() { return (size_t) (ReliabilityLayer::HeapPop(heap) - packets.data()); }
 };
-} // namespace
+} // namespace reliability_characterization_tests_detail
+using namespace reliability_characterization_tests_detail;
 
 TEST(ReliabilityHeap, PopsDistinctWeightsInAscendingOrder)
 {

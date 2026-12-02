@@ -24,7 +24,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace ban_list_simulated_tests_detail
 {
 const MessageID ID_BAN_PAYLOAD = ID_USER_PACKET_ENUM + 12;
 
@@ -66,6 +66,7 @@ struct BanList : ::testing::Test
 	}
 };
 }
+using namespace ban_list_simulated_tests_detail;
 
 TEST_F(BanList, EmptyListAcceptsTheConnection)
 {

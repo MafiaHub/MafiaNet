@@ -160,11 +160,12 @@ TEST(SystemAddressHash, SameAddressSameHash)
 
 // --- ToString buffer bounds ---
 
-namespace
+namespace system_address_tests_detail
 {
 // The longest IPv6 text without a scope id (39 characters) and the longest port.
 const char *const LONG_IPV6 = "2001:db8:1234:5678:9abc:def0:1234:5678";
 }
+using namespace system_address_tests_detail;
 
 // The longest ToString() result: a 45-character IPv6 text ("ffff:...:255.255.255.255"), '%' and a 10-digit
 // scope id, the port delineator, a 5-digit port and the terminator. INET6_ADDRSTRLEN is not used: it is 46 on

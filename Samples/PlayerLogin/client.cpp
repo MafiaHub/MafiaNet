@@ -9,7 +9,7 @@
 using namespace MafiaNet;
 using namespace std::chrono_literals;
 
-namespace
+namespace client_detail
 {
 std::string_view describe(const ConnectionFailed &failed)
 {
@@ -26,6 +26,7 @@ std::string_view describe(const ConnectionFailed &failed)
 	}
 }
 }
+using namespace client_detail;
 
 int main(int argc, char **argv)
 {

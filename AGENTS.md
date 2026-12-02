@@ -113,6 +113,19 @@ as `"mafianet/<name>.h"`, never as a bare `"<name>.h"`: several library headers 
 with a C header (`string.h`, `time.h`, `assert.h`) and a bare quoted include would shadow
 it. CI greps for this. Do not add PascalCase or shim headers.
 
+**HARD RULE: no anonymous namespaces.** Never write `namespace { ... }`, in any file under
+`Source`, `Tests`, `Samples`, `Benchmarks` or `DependentExtensions`. They hide what code belongs
+to, make protocol wire names compiler-dependent (the ECS refuses replicated types declared in
+one) and are not allowed in this codebase. Use instead:
+- a named namespace: `detail` for library internals, or one named after the file
+  (`ecs_server_detail`, `ecs_bandwidth_tests_detail`) followed by
+  `using namespace <name>;` after its closing brace when the rest of the file uses it;
+- `static` for a file-local function or variable.
+
+The only exception is a case where nothing else works, which is almost never. It must say why on
+the namespace line itself, `namespace // anonymous namespace required: <reason>`, so it is
+visible in review. CI fails on any other anonymous namespace.
+
 Dead platforms (Xbox 360, PS3, PS4, Vita, Native Client) were removed on purpose.
 Do not reintroduce `__native_client__`, `_PS3`, `_PS4`, `SN_TARGET_*` or Xbox
 preprocessor islands; MafiaNet targets Linux, macOS and Windows.

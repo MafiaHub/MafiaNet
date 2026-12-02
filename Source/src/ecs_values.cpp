@@ -69,7 +69,7 @@ TypedScratch::~TypedScratch()
 		info->hooks.dtor(pointer, 1, info);
 }
 
-namespace
+namespace ecs_values_detail
 {
 // -------------------------------------------------------------------------------------------
 // Reflection
@@ -773,6 +773,7 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 	}
 }
 }
+using namespace ecs_values_detail;
 
 // -------------------------------------------------------------------------------------------
 // Type-erased components
@@ -808,6 +809,14 @@ bool ResolveValueType(flecs::world_t *world, flecs::entity_t type, ValueType &ou
 	out.id = type;
 	out.world = world;
 	out.name = NameOf(world, type);
+	// The wire name is the C++ name, and every compiler spells an anonymous namespace its own way
+	// ("(anonymous namespace)", "{anonymous}", "`anonymous namespace'"): peers built by different
+	// compilers would never agree. Anonymous namespaces are forbidden in protocol types.
+	if (out.name.find("anonymous") != std::string::npos)
+	{
+		error = out.name + ": a protocol type in an anonymous namespace has no stable wire name; declare it in a named namespace";
+		return false;
+	}
 	out.info = ecs_get_type_info(world, type);
 	out.empty = !out.info || out.info->size <= 0;
 	if (const Codec *codec = flecs::entity(world, type).try_get<Codec>())

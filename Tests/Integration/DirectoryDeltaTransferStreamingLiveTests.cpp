@@ -48,7 +48,7 @@ Failure conditions: any byte differs, a file is missing, a streamed file arrives
 unchanged file is sent again, or a download does not complete in time.
 */
 
-namespace
+namespace directory_delta_transfer_streaming_live_tests_detail
 {
 const int kConnectTimeoutMs = 15000;
 const int kTransferTimeoutMs = 60000;
@@ -94,7 +94,8 @@ std::vector<char> ReadAll(const std::filesystem::path &path)
 	std::ifstream in(path, std::ios::binary);
 	return std::vector<char>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
-} // namespace
+} // namespace directory_delta_transfer_streaming_live_tests_detail
+using namespace directory_delta_transfer_streaming_live_tests_detail;
 
 TEST(DirectoryDeltaTransferStreaming, LargeFilesAreWrittenChunkByChunk)
 {

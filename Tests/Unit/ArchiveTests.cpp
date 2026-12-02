@@ -26,7 +26,7 @@ using namespace MafiaNet;
 //   a type with its own operator<< / operator>>) still works through the
 //   archive without a serialize() method.
 
-namespace
+namespace archive_tests_detail
 {
 // A flat user type that describes its wire format once. The same serialize()
 // drives both the write and the read direction.
@@ -83,6 +83,7 @@ void RoundTrip(const T &in, T &out)
 	r & out;
 }
 }
+using namespace archive_tests_detail;
 
 // operator<< / operator>> for Color live in the MafiaNet namespace so the
 // archive's `bs << v` / `bs >> v` find them via ADL alongside the BitStream

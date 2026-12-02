@@ -35,7 +35,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace encryption_detail
 {
 const char *ModeName(EncryptionMode mode)
 {
@@ -134,7 +134,8 @@ bool Run(const char *title, EncryptionMode serverMode, EncryptionMode clientMode
 	RakPeerInterface::DestroyInstance(client);
 	return accepted;
 }
-} // namespace
+} // namespace encryption_detail
+using namespace encryption_detail;
 
 int main(void)
 {

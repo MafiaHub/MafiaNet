@@ -28,7 +28,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace cross_connection_convert_tests_detail
 {
 const int kRounds = 5;
 
@@ -102,6 +102,7 @@ void RunCrossConnectRounds(unsigned short clientMaxIncoming)
 	}
 }
 }
+using namespace cross_connection_convert_tests_detail;
 
 TEST(CrossConnectionConvertSim, SimultaneousConnectWhenOnlyOneSideAcceptsIncoming)
 {
@@ -113,7 +114,7 @@ TEST(CrossConnectionConvertSim, SimultaneousConnectWhenBothSidesAcceptIncoming)
 	RunCrossConnectRounds(1);
 }
 
-namespace
+namespace cross_connection_convert_tests_detail
 {
 const MessageID ID_TEST_PAYLOAD = ID_USER_PACKET_ENUM;
 
@@ -255,7 +256,8 @@ void RunSimultaneousEncryptedConnect(bool lowerStartsFirst)
 	ExpectPairedKeys(p.lower, higherAddress, p.higher, lowerAddress);
 	ExpectBothDirectionsDeliver(net, p.lower, higherAddress, p.higher, lowerAddress, 50);
 }
-} // namespace
+} // namespace cross_connection_convert_tests_detail
+using namespace cross_connection_convert_tests_detail;
 
 TEST(CrossConnectionConvert, SimultaneousConnectEncryptedBothDirectionsDeliver)
 {

@@ -33,7 +33,7 @@ struct Protocol
 
 using namespace interest_test;
 
-namespace
+namespace ecs_interest_tests_detail
 {
 class EcsInterest : public EcsNet
 {
@@ -63,6 +63,7 @@ protected:
 	}
 };
 }
+using namespace ecs_interest_tests_detail;
 
 TEST_F(EcsInterest, ObserverSeesOnlyEntitiesInRange)
 {
@@ -289,7 +290,7 @@ TEST_F(EcsInterest, HidingStillDespawnsARetainedEntity)
 	                     { return !Mirror(client, entity).is_valid(); }));
 }
 
-namespace
+namespace ecs_interest_tests_detail
 {
 // A real thread pool for ServerConfig::executor (TSan checks the parallel mutation passes).
 class TestPool final : public ParallelExecutor
@@ -327,6 +328,7 @@ protected:
 	TestPool pool;
 };
 }
+using namespace ecs_interest_tests_detail;
 
 TEST_F(EcsParallel, MutationPassesOnTheExecutorConverge)
 {

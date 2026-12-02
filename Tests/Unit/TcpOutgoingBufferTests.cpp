@@ -21,7 +21,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace tcp_outgoing_buffer_tests_detail
 {
 struct Lcg
 {
@@ -32,7 +32,8 @@ struct Lcg
 		return bound == 0 ? 0 : static_cast<uint32_t>(state >> 33) % bound;
 	}
 };
-} // namespace
+} // namespace tcp_outgoing_buffer_tests_detail
+using namespace tcp_outgoing_buffer_tests_detail;
 
 TEST(TcpOutgoingBuffer, PartialSendsDeliverEveryByteInOrder)
 {

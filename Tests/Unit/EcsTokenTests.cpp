@@ -44,7 +44,7 @@ const char *const Models[] = {"models/vehicles/sedan_red_v2.mdl", "models/vehicl
 
 using namespace token_test;
 
-namespace
+namespace ecs_token_tests_detail
 {
 class EcsTokens : public EcsNet
 {
@@ -59,6 +59,7 @@ protected:
 	}
 };
 }
+using namespace ecs_token_tests_detail;
 
 TEST_F(EcsTokens, StringsArriveAndEachIsSentOnce)
 {

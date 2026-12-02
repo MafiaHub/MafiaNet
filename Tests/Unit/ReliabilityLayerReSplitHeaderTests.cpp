@@ -32,7 +32,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace reliability_layer_re_split_header_tests_detail
 {
 struct NullSocket : public RakNetSocket2
 {
@@ -170,7 +170,8 @@ protected:
 		EXPECT_EQ(honest, messages[0]);
 	}
 };
-} // namespace
+} // namespace reliability_layer_re_split_header_tests_detail
+using namespace reliability_layer_re_split_header_tests_detail;
 
 TEST_F(ReSplitHeaderFixture, ACopyReplacingNumbersNeverReceivedIsDeliveredWithoutItsHeader)
 {

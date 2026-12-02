@@ -154,10 +154,11 @@ MafiaNet::TimeUS GetTimeUS_Linux(void)
 }
 #endif
 
-namespace
+namespace get_time_detail
 {
 std::atomic<MafiaNet::TimeSourceUS> g_timeSourceOverride{nullptr};
 }
+using namespace get_time_detail;
 
 void MafiaNet::SetTimeSourceOverride(TimeSourceUS source)
 {

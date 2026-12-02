@@ -21,7 +21,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace identity_key_gen_detail
 {
 void PrintHex(const char *label, const uint8_t *data, int length)
 {
@@ -30,7 +30,8 @@ void PrintHex(const char *label, const uint8_t *data, int length)
 		printf("%02x", data[i]);
 	printf("\n");
 }
-} // namespace
+} // namespace identity_key_gen_detail
+using namespace identity_key_gen_detail;
 
 int main()
 {

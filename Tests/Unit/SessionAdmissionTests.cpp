@@ -16,7 +16,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace session_admission_tests_detail
 {
 class SessionAdmissionPeer : public ::testing::Test
 {
@@ -39,7 +39,8 @@ public:
 
 	RakPeerInterface *peer = 0;
 };
-} // namespace
+} // namespace session_admission_tests_detail
+using namespace session_admission_tests_detail;
 
 TEST(ServerCapacity, ValidatesPhysicalSlotsAndReservedSubsetBeforeStartup)
 {

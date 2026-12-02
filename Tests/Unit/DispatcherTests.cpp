@@ -16,7 +16,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace dispatcher_tests_detail
 {
 // Two typed messages. Registration order (ChatMessage then PlayerMove) fixes
 // their auto-assigned ids at ID_USER_PACKET_ENUM and ID_USER_PACKET_ENUM+1.
@@ -54,6 +54,7 @@ Packet MakePacket(BitStream &bs, const RakNetGUID &guid)
 	return p;
 }
 }
+using namespace dispatcher_tests_detail;
 
 // --- Auto-assigned id contract: registration order fixes the ids ---
 TEST(Dispatcher, AutoAssignedIdsFollowRegistrationOrder)

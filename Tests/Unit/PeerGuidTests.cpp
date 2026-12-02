@@ -31,10 +31,11 @@ static_assert(!std::is_convertible<PeerGuid, NetworkID>::value,
 static_assert(!std::is_convertible<NetworkID, PeerGuid>::value,
               "NetworkID must NOT implicitly convert to PeerGuid");
 
-namespace
+namespace peer_guid_tests_detail
 {
 const uint64_t kSamples[] = {0u, 1u, 0x123456789ABCDEF0ull, (uint64_t) -1};
 }
+using namespace peer_guid_tests_detail;
 
 // ToPeerGuid()/ToGuid() round-trip the raw value both ways.
 TEST(PeerGuid, ConvertersRoundTripRawValue)

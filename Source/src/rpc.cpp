@@ -34,14 +34,15 @@ struct RPC::LocalSlot
 	std::vector<LocalSlotObject> slotObjects;
 };
 
-namespace
+namespace rpc_detail
 {
 // Registration APIs historically treat a null identifier as the empty name.
 const char *IdentifierKey(const char *identifier)
 {
 	return identifier ? identifier : "";
 }
-} // namespace
+} // namespace rpc_detail
+using namespace rpc_detail;
 
 
 struct GlobalRegistration

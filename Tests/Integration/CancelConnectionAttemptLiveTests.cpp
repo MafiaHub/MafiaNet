@@ -20,7 +20,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace cancel_connection_attempt_live_tests_detail
 {
 struct Seen
 {
@@ -56,7 +56,8 @@ void PumpServer(Peer &server, Seen &seen)
 		}
 	}
 }
-} // namespace
+} // namespace cancel_connection_attempt_live_tests_detail
+using namespace cancel_connection_attempt_live_tests_detail;
 
 // Each round races the cancel against the acceptance differently: before it, right behind it, or after the client's
 // network thread queued it while the application was not reading.

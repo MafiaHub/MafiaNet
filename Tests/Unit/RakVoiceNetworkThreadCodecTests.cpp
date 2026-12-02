@@ -25,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace rak_voice_network_thread_codec_tests_detail
 {
 const int kRate = 48000;
 const unsigned kFrameSamples = 960; // 20 ms
@@ -118,7 +118,8 @@ struct CodecRig
 		listener->DetachPlugin(&listenerVoice);
 	}
 };
-} // namespace
+} // namespace rak_voice_network_thread_codec_tests_detail
+using namespace rak_voice_network_thread_codec_tests_detail;
 
 TEST(RakVoiceNetworkThreadCodec, TalkerEncodesAndSendsWhileItsReceiveIsStalled)
 {

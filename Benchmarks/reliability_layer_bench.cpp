@@ -26,7 +26,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace reliability_layer_bench_detail
 {
 struct QueueSocket : public RakNetSocket2
 {
@@ -100,6 +100,7 @@ struct LayerPair
 	}
 };
 }
+using namespace reliability_layer_bench_detail;
 
 // Many small reliable-ordered messages per tick: packing and ack throughput.
 static void SmallReliableOrdered(benchmark::State &state, bool encrypted)

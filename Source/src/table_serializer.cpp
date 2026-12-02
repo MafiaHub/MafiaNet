@@ -25,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace table_serializer_detail
 {
 // Upper bound on rows x columns DeserializeTable builds. A row with no entries is 8 bytes on the
 // wire whatever the column count, so without it under 1 MB of input could demand ~1e9 Cells.
@@ -35,7 +35,8 @@ bool IsSkipped(const std::vector<int> &skipColumnIndices, std::size_t columnInde
 {
 	return std::find(skipColumnIndices.begin(), skipColumnIndices.end(), (int) columnIndex) != skipColumnIndices.end();
 }
-} // namespace
+} // namespace table_serializer_detail
+using namespace table_serializer_detail;
 
 void TableSerializer::SerializeTable(MafiaNet::Table *in, MafiaNet::BitStream *out)
 {

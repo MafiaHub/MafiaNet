@@ -16,7 +16,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace rak_voice_encoder_complexity_tests_detail
 {
 class ComplexityProbe : public RakVoice
 {
@@ -42,7 +42,8 @@ int OpusDefaultComplexity()
 	opus_encoder_destroy(encoder);
 	return complexity;
 }
-} // namespace
+} // namespace rak_voice_encoder_complexity_tests_detail
+using namespace rak_voice_encoder_complexity_tests_detail;
 
 TEST(RakVoiceEncoderComplexity, LeavesTheOpusDefaultUntilSet)
 {

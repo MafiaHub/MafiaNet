@@ -45,7 +45,7 @@ struct Protocol
 
 using namespace authority_test;
 
-namespace
+namespace ecs_authority_tests_detail
 {
 class EcsAuthority : public EcsNet
 {
@@ -79,6 +79,7 @@ protected:
 	}
 };
 }
+using namespace ecs_authority_tests_detail;
 
 TEST_F(EcsAuthority, OwnerGetsControlledAndTransfersMoveIt)
 {

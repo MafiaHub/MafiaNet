@@ -19,7 +19,7 @@
 using namespace MafiaNet;
 using MafiaNet::Table;
 
-namespace
+namespace table_serializer_golden_tests_detail
 {
 const char kUnicodeName[] = "\xC3\xBCn\xC3\xAF"
                             "code";
@@ -103,7 +103,8 @@ bool CellIsString(const std::unique_ptr<Table::Cell> &cell, const char *expected
 {
 	return !cell->isEmpty && cell->c && strcmp(cell->c, expected) == 0;
 }
-} // namespace
+} // namespace table_serializer_golden_tests_detail
+using namespace table_serializer_golden_tests_detail;
 
 TEST(TableSerializerGolden, SerializeTableMatchesGoldenBytes)
 {

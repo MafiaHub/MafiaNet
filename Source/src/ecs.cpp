@@ -90,7 +90,7 @@ std::vector<flecs::entity_t> CollectWith(flecs::world_t *world, flecs::id_t id)
 	return entities;
 }
 
-namespace
+namespace ecs_detail
 {
 uint64_t Fnv1a(uint64_t hash, const void *data, std::size_t size)
 {
@@ -137,6 +137,7 @@ bool SortUnique(std::vector<T> &types, std::string &error)
 	return true;
 }
 }
+using namespace ecs_detail;
 
 bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 {
@@ -401,7 +402,7 @@ void AssignNullString(void *data)
 	static_cast<std::string *>(data)->clear();
 }
 
-namespace
+namespace ecs_detail
 {
 void StopRole(flecs::world &world, State &state)
 {
@@ -495,6 +496,7 @@ void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
 	}
 }
 }
+using namespace ecs_detail;
 }
 
 // -------------------------------------------------------------------------------------------

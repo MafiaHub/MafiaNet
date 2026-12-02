@@ -192,7 +192,7 @@ struct InterestGridTestAccess
 };
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 std::vector<NetworkID> Visible(InterestGrid &grid, PeerGuid guid)
 {
@@ -201,6 +201,7 @@ std::vector<NetworkID> Visible(InterestGrid &grid, PeerGuid guid)
 	return out;
 }
 }
+using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, CategoryLimitKeepsTheNearest)
 {
@@ -776,7 +777,7 @@ TEST(InterestGrid, DependenciesSurviveReconfigure)
 	EXPECT_EQ(grid.GetDependency(2), UNASSIGNED_NETWORK_ID);
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 // One seeded scene (priorities, category limits, observer limits, hysteresis, a required object, an explicit-cell observer), run with an optional
 // change that forces rebuilds off the plain path. Returns every GetVisible result in order and the statistics deltas of the moving phase.
@@ -839,6 +840,7 @@ PathRun RunPathScene(const std::function<void(InterestGrid &)> &force)
 	return run;
 }
 }
+using namespace interest_grid_tests_detail;
 
 // Rebuilds without parity features take a separate plain path; forcing the general path must not change any result.
 TEST(InterestGrid, PlainPathMatchesTheGeneralPath)
@@ -1161,7 +1163,7 @@ TEST(InterestGrid, MovingWithinACellRebuildsOnlyObserversItCanReach)
 	EXPECT_EQ(grid.GetStatistics().observersRebuilt, rebuilt + 2);
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 // The cells an observer is subscribed to, read through the grid: a priority change of an object dirties the
 // subscribers of its cell. Tracks one probe object at the centre of every cell of a 10 x 10 grid of 50-unit cells.
@@ -1196,6 +1198,7 @@ std::set<NetworkID> VisibleSet(InterestGrid &grid, PeerGuid guid)
 	return {visible.begin(), visible.end()};
 }
 }
+using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, ObserverMoveKeepingItsCellsKeepsSubscriptionsAndRebuilds)
 {
@@ -1313,7 +1316,7 @@ TEST(InterestGrid, ObserverRefreshSettingsAreSanitised)
 	EXPECT_EQ(grid.GetObserverRefresh().moveFraction, 0.5f);
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 // One radius observer (enter 40, leave 50: a 10-unit margin, so moves under 5 units can wait with fraction 0.5) at
 // (112.5, 112.5) in 25-unit cells. Its leave rectangle edges sit mid-cell, so moves of a few units keep its cells.
@@ -1356,6 +1359,7 @@ struct RefreshedObserver
 	}
 };
 }
+using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, ObserverRefreshRebuildsSmallOwnMovesOnceEveryMaxStaleCalls)
 {
@@ -1709,7 +1713,7 @@ TEST(InterestGrid, DistanceIntervalsUseTheNearerLookaheadFocus)
 	EXPECT_EQ(grid.GetUpdateInterval(camera, 1), 1u);
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 // A radius observer at (500, 500), enter 100 and leave 120, holding two objects: A at 30 and B at 60 along x.
 struct HeldObjects
@@ -1766,6 +1770,7 @@ struct HeldObjects
 	}
 };
 }
+using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, HeldObjectsMovingInsideLeaveWaitForTheRefreshSlot)
 {
@@ -2026,7 +2031,7 @@ TEST(InterestGrid, DeferredMovesMatchAFreshEvaluationAfterEachRebuild)
 	}
 }
 
-namespace
+namespace interest_grid_tests_detail
 {
 // Spreads the iterations over real threads, the way an application's pool would.
 class GridThreadExecutor final : public ParallelExecutor
@@ -2055,7 +2060,8 @@ public:
 		}
 	}
 };
-} // namespace
+} // namespace interest_grid_tests_detail
+using namespace interest_grid_tests_detail;
 
 // RefreshObservers on an executor then VisibleOf leaves every observer, and the statistics, exactly as one GetVisible
 // each in the same order does: the same visible sets in the same order, the same distance bands, the same rebuilds and

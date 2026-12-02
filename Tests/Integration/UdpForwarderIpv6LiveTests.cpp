@@ -25,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace udp_forwarder_ipv6_live_tests_detail
 {
 const int NO_SOCKET = -1;
 
@@ -75,6 +75,7 @@ int BindLoopbackV6(unsigned short *portOut)
 	return s;
 }
 }
+using namespace udp_forwarder_ipv6_live_tests_detail;
 
 class UdpForwarderIpv6Live : public ::testing::Test
 {

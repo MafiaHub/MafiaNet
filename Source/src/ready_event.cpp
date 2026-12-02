@@ -48,7 +48,7 @@ int MafiaNet::ReadyEvent::ReadyEventNodeComp(const int &key, ReadyEvent::ReadyEv
 
 STATIC_FACTORY_DEFINITIONS(ReadyEvent, ReadyEvent);
 
-namespace
+namespace ready_event_detail
 {
 // Index of key in a vector sorted by the 3-way comparator cmp, or the index it would be
 // inserted at; *objectExists says which.
@@ -60,7 +60,8 @@ unsigned SortedIndex(const std::vector<D> &list, const K &key, int (*cmp)(const 
 	*objectExists = it != list.end() && cmp(key, *it) == 0;
 	return (unsigned) (it - list.begin());
 }
-} // namespace
+} // namespace ready_event_detail
+using namespace ready_event_detail;
 
 unsigned ReadyEvent::FindEventIndex(int eventId, bool *objectExists) const
 {

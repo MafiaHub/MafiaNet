@@ -60,7 +60,7 @@ bool ReadBitsU(BitStream &in, uint64_t &value, unsigned bits)
 	return true;
 }
 
-namespace
+namespace ecs_lanes_detail
 {
 // A unary prefix choosing one of the widths, then the value in that width.
 template <std::size_t N>
@@ -100,7 +100,8 @@ bool ReadTiered(BitStream &in, uint64_t &value, const unsigned (&widths)[N])
 constexpr unsigned VarWidths[] = {4, 8, 16, 32, 64};
 constexpr unsigned GapWidths[] = {3, 6, 10, 32};
 constexpr unsigned DeltaWidths[] = {4, 8, 12, 64}; // the last tier carries the value itself
-} // namespace
+} // namespace ecs_lanes_detail
+using namespace ecs_lanes_detail;
 
 void WriteVarBits(BitStream &out, uint64_t value)
 {
@@ -148,7 +149,7 @@ unsigned BitsFor(uint64_t maxValue)
 	return bits;
 }
 
-namespace
+namespace ecs_lanes_detail
 {
 // -------------------------------------------------------------------------------------------
 // Building lanes
@@ -777,7 +778,8 @@ void WriteBlob(BitStream &out, const Lane &lane, const Encoded &blob)
 		WriteVarBits(out, blob.bits);
 	AppendEncoded(out, blob);
 }
-} // namespace
+} // namespace ecs_lanes_detail
+using namespace ecs_lanes_detail;
 
 // -------------------------------------------------------------------------------------------
 // Public (to the library) entry points
@@ -829,7 +831,7 @@ const TokenTable *TokensOf(const ReadContext &context)
 	return context.server ? &context.server->tokens : nullptr;
 }
 
-namespace
+namespace ecs_lanes_detail
 {
 const std::string &EmptyString()
 {
@@ -837,6 +839,7 @@ const std::string &EmptyString()
 	return empty;
 }
 }
+using namespace ecs_lanes_detail;
 
 void QuantizeValue(const ValueType &type, const void *value, Lanes &out, const WriteContext &context)
 {
@@ -1077,7 +1080,7 @@ void WriteAbsolute(const ValueType &type, const Lanes &lanes, BitStream &out)
 	}
 }
 
-namespace
+namespace ecs_lanes_detail
 {
 bool ReadLaneAbsolute(const ValueType &type, const Lane &lane, BitStream &in, uint64_t &v, Lanes &out, ReadContext &context)
 {
@@ -1111,7 +1114,8 @@ bool ReadLaneAbsolute(const ValueType &type, const Lane &lane, BitStream &in, ui
 	}
 	return false;
 }
-} // namespace
+} // namespace ecs_lanes_detail
+using namespace ecs_lanes_detail;
 
 bool ReadAbsolute(const ValueType &type, BitStream &in, Lanes &out, ReadContext &context)
 {
@@ -1123,7 +1127,7 @@ bool ReadAbsolute(const ValueType &type, BitStream &in, Lanes &out, ReadContext 
 	return true;
 }
 
-namespace
+namespace ecs_lanes_detail
 {
 // The writers the delta encoder runs on: a BitStream, or the fast accumulator (same bits).
 struct StreamOut
@@ -1264,7 +1268,8 @@ void DeltaInto(const ValueType &type, const Lanes &lanes, const Lanes &base, Out
 		}
 	}
 }
-} // namespace
+} // namespace ecs_lanes_detail
+using namespace ecs_lanes_detail;
 
 void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, BitStream &out)
 {
@@ -1281,7 +1286,7 @@ void WriteVarBits(FastBitWriter &out, uint64_t value)
 	FastOut{out}.Var(value);
 }
 
-namespace
+namespace ecs_lanes_detail
 {
 // VectorDelta's elements against \a base (null: parsed only, the result is meaningless).
 bool ReadVectorDelta(const ValueType &type, const Lane &lane, BitStream &in, const Encoded *base, Lanes &out, uint64_t &v, ReadContext &context)
@@ -1314,6 +1319,7 @@ bool ReadVectorDelta(const ValueType &type, const Lane &lane, BitStream &in, con
 	return true;
 }
 }
+using namespace ecs_lanes_detail;
 
 bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &out, ReadContext &context)
 {
@@ -1494,7 +1500,7 @@ namespace detail
 // the same shape entry after entry) that this learns within a message.
 // -------------------------------------------------------------------------------------------
 
-namespace
+namespace ecs_lanes_detail
 {
 constexpr unsigned ProbBits = 11;
 constexpr uint32_t ProbOne = 1u << ProbBits;
@@ -1605,7 +1611,8 @@ private:
 	std::size_t length, position = 0;
 	uint32_t code = 0, range = 0xFFFFFFFFu;
 };
-} // namespace
+} // namespace ecs_lanes_detail
+using namespace ecs_lanes_detail;
 
 void CompressBits(const unsigned char *data, BitSize_t bits, BitStream &out)
 {

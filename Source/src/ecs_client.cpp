@@ -18,7 +18,7 @@ namespace ecs
 {
 namespace detail
 {
-namespace
+namespace ecs_client_detail
 {
 // Unacknowledged owner writes are forgotten after this long (they are resent anyway).
 constexpr TimeMS OwnerPendingTimeoutMs = 5000;
@@ -1196,6 +1196,7 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 	}
 }
 }
+using namespace ecs_client_detail;
 
 // -------------------------------------------------------------------------------------------
 // Entry points

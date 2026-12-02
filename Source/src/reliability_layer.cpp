@@ -40,7 +40,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace reliability_layer_detail
 {
 // Re-split header flags (see ReliabilityLayer::AddReSplitHeader).
 // A packet of the old copy was never sent: it cannot have been delivered.
@@ -61,7 +61,8 @@ bool IsOlderMessageNumber(MessageNumberType a, MessageNumberType b)
 	const uint32_t distance = (b.val - a.val) & 0x00FFFFFFu;
 	return distance != 0 && distance < 0x00800000u;
 }
-} // namespace
+} // namespace reliability_layer_detail
+using namespace reliability_layer_detail;
 
 // #if defined(new)
 // #pragma push_macro("new")

@@ -33,7 +33,7 @@ These tests send what a hostile connected peer would: a control id behind a time
 control id that was not refused even bare.
 */
 
-namespace
+namespace remote_control_id_tests_detail
 {
 const MessageID kSentinel = ID_USER_PACKET_ENUM + 3;
 const unsigned int kInnerIdOffset = sizeof(MessageID) + sizeof(MafiaNet::Time);
@@ -101,7 +101,8 @@ struct ConnectedPair
 class ForgedBehindTimestamp : public ::testing::TestWithParam<int>
 {
 };
-} // namespace
+} // namespace remote_control_id_tests_detail
+using namespace remote_control_id_tests_detail;
 
 TEST_P(ForgedBehindTimestamp, IsNotDeliveredAndTheConnectionCarriesOn)
 {

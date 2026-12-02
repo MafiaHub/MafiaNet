@@ -12,13 +12,14 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace variable_list_delta_tracker_tests_detail
 {
 unsigned char DirtyBit(unsigned int index)
 {
 	return static_cast<unsigned char>(0x80 >> (index & 7));
 }
 }
+using namespace variable_list_delta_tracker_tests_detail;
 
 TEST(VariableListDeltaTracker, UnchangedValueIsNotWrittenAgain)
 {

@@ -22,7 +22,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace happy_eyeballs_tests_detail
 {
 size_t Count(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
@@ -87,7 +87,8 @@ struct RequestLog
 		return nullptr;
 	}
 };
-} // namespace
+} // namespace happy_eyeballs_tests_detail
+using namespace happy_eyeballs_tests_detail;
 
 TEST(HappyEyeballs, PrefersIpv6WhenBothWork)
 {

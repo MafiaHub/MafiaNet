@@ -4,7 +4,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace datagram_gap_tracker_tests_detail
 {
 constexpr TimeUS rtt = 100000;
 
@@ -23,6 +23,7 @@ protected:
 	}
 };
 }
+using namespace datagram_gap_tracker_tests_detail;
 
 TEST_F(DatagramGaps, MissingOriginalAndDuplicateHaveDifferentEvidence)
 {

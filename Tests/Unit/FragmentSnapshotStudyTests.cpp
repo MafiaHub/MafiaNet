@@ -5,7 +5,7 @@
 
 using namespace FragmentSnapshotStudy;
 
-namespace
+namespace fragment_snapshot_study_tests_detail
 {
 void CheckSuperseded(unsigned hz, Drop drop)
 {
@@ -21,6 +21,7 @@ void CheckSuperseded(unsigned hz, Drop drop)
 	EXPECT_EQ(result.remainingPartialBytes, 0u);
 }
 }
+using namespace fragment_snapshot_study_tests_detail;
 
 TEST(FragmentSnapshotStudy, SupersedesSnapshotMissingFirstPartAt30Hz)
 {
@@ -64,7 +65,7 @@ TEST(FragmentSnapshotStudy, LostFinalUpdateExpiresWithoutAdvancingTheReceiver)
 	EXPECT_EQ(result.remainingPartialBytes, 0u);
 }
 
-namespace
+namespace fragment_snapshot_study_tests_detail
 {
 void CheckBurstRecovery(Policy policy)
 {
@@ -79,6 +80,7 @@ void CheckBurstRecovery(Policy policy)
 	EXPECT_GT(result.peakAssemblyBytes, 1800u);
 }
 }
+using namespace fragment_snapshot_study_tests_detail;
 
 TEST(FragmentSnapshotStudy, PromotedStreamsRecoverAndOrderedControlsDrain)
 {

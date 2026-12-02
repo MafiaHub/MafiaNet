@@ -120,7 +120,7 @@ struct Protocol
 
 using namespace codec_test;
 
-namespace
+namespace ecs_codec_tests_detail
 {
 class EcsCodec : public EcsNet
 {
@@ -129,6 +129,7 @@ protected:
 	void SetUp() override { StartServer(); }
 };
 }
+using namespace ecs_codec_tests_detail;
 
 TEST_F(EcsCodec, ReflectionCarriesEveryKind)
 {

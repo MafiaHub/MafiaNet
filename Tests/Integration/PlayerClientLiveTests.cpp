@@ -10,7 +10,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace player_client_live_tests_detail
 {
 struct WorldLoaded
 {
@@ -44,6 +44,7 @@ bool PollUntil(Server &server, std::vector<Client *> clients, Predicate predicat
 	return false;
 }
 }
+using namespace player_client_live_tests_detail;
 
 TEST(PlayerClientLive, SessionRunsFromTicketToTypedLeaveOnThePollThread)
 {

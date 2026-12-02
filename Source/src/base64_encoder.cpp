@@ -21,7 +21,7 @@
 #include <stdexcept>
 #include <sodium.h>
 
-namespace
+namespace base64_encoder_detail
 {
 using MafiaNet::Base64Format;
 constexpr int variant = sodium_base64_VARIANT_ORIGINAL;
@@ -62,7 +62,8 @@ void EncodeInto(const unsigned char *bytes, size_t byteCount, Base64Format forma
 		byteCount -= count;
 	}
 }
-} // namespace
+} // namespace base64_encoder_detail
+using namespace base64_encoder_detail;
 
 std::string MafiaNet::EncodeBase64(std::string_view bytes, Base64Format format)
 {

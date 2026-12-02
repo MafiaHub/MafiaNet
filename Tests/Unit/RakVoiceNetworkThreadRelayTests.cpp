@@ -24,7 +24,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace rak_voice_network_thread_relay_tests_detail
 {
 std::vector<unsigned char> RelayFrameFrom(RakNetGUID origin, unsigned payloadBytes = 16)
 {
@@ -66,6 +66,7 @@ struct RelayRig
 	~RelayRig() { server->DetachPlugin(&voice); }
 };
 }
+using namespace rak_voice_network_thread_relay_tests_detail;
 
 TEST(RakVoiceNetworkThreadRelay, RelaysFramesWhileServerReceiveIsStalled)
 {
@@ -122,7 +123,7 @@ TEST(RakVoiceNetworkThreadRelay, ClearingTheRelayHostStopsRelaying)
 
 // --- Direct calls: the hooks without a network ------------------------------
 
-namespace
+namespace rak_voice_network_thread_relay_tests_detail
 {
 Packet View(std::vector<unsigned char> &bytes, RakNetGUID from)
 {
@@ -140,6 +141,7 @@ RakNetGUID Guid(uint64_t g)
 	return guid;
 }
 }
+using namespace rak_voice_network_thread_relay_tests_detail;
 
 TEST(RakVoiceNetworkThreadRelay, OnlyRelayFramesAreTakenOnTheNetworkThread)
 {
@@ -382,7 +384,7 @@ TEST(RakVoiceNetworkThreadRelay, LastSetRelayHostFromInsideWins)
 // a decoder channel for the frame's origin. A relay host never does. That makes the
 // relay-host state visible from outside.
 
-namespace
+namespace rak_voice_network_thread_relay_tests_detail
 {
 bool HasSpeaker(RakVoice &voice, RakNetGUID who)
 {
@@ -391,6 +393,7 @@ bool HasSpeaker(RakVoice &voice, RakNetGUID who)
 	return std::find(speakers.begin(), speakers.end(), who) != speakers.end();
 }
 }
+using namespace rak_voice_network_thread_relay_tests_detail;
 
 TEST(RakVoiceNetworkThreadRelay, ClearedRelayHostDecodesRelayFramesAgain)
 {

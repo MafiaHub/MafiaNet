@@ -20,7 +20,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace one_shot_send_resolve_tests_detail
 {
 const char *const kHost = "game.test";
 
@@ -31,7 +31,8 @@ SystemAddress Nowhere6()
 	EXPECT_TRUE(a.FromString("2001:db8::99", 0, 6));
 	return a;
 }
-} // namespace
+} // namespace one_shot_send_resolve_tests_detail
+using namespace one_shot_send_resolve_tests_detail;
 
 TEST(OneShotSendResolve, PingPrefersIpv4AnswerOnDualStackSocket)
 {

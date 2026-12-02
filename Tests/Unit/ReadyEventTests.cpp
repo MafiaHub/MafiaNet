@@ -16,7 +16,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace ready_event_tests_detail
 {
 class ReadyEventLists : public ::testing::Test
 {
@@ -38,7 +38,8 @@ protected:
 	SimulatedNetwork net;
 	RakPeer *peer = nullptr;
 };
-} // namespace
+} // namespace ready_event_tests_detail
+using namespace ready_event_tests_detail;
 
 TEST_F(ReadyEventLists, EventsAreIndexedInIdOrder)
 {

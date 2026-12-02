@@ -13,7 +13,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace inbound_rate_limit_tests_detail
 {
 using Verdict = InboundRateLimiter::Verdict;
 constexpr TimeUS kMs = 1000;
@@ -87,6 +87,7 @@ RakNetStatistics StatisticsFor(RakPeer *peer, const RakPeer *remote, SimulatedNe
 	return statistics;
 }
 }
+using namespace inbound_rate_limit_tests_detail;
 
 TEST(InboundRateLimiter, DisabledLimitAcceptsEverything)
 {

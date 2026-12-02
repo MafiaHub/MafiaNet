@@ -21,7 +21,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace table_serializer_fuzz_detail
 {
 void BuildQueryTarget(Table &t)
 {
@@ -49,7 +49,8 @@ void UseTable(Table &t)
 	BitStream out;
 	TableSerializer::SerializeTable(&t, &out);
 }
-} // namespace
+} // namespace table_serializer_fuzz_detail
+using namespace table_serializer_fuzz_detail;
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {

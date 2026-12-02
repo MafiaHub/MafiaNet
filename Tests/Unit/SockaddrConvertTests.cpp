@@ -26,7 +26,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace sockaddr_convert_tests_detail
 {
 sockaddr_storage MakeV6(const char *ip, unsigned short port)
 {
@@ -46,6 +46,7 @@ SystemAddress V4Address(const char *ip, unsigned short port)
 	return a;
 }
 }
+using namespace sockaddr_convert_tests_detail;
 
 TEST(SockaddrConvert, MappedSourceBecomesIpv4)
 {
@@ -148,7 +149,7 @@ TEST(SockaddrConvert, RoundTripThroughDualStackIsCanonical)
 // NAT punchthrough) depends on the socket and the target, not on the platform:
 // the platform code only tries the candidates in order.
 
-namespace
+namespace sockaddr_convert_tests_detail
 {
 bool IsIpTtl(const HopLimitOption &option)
 {
@@ -159,6 +160,7 @@ bool IsUnicastHops(const HopLimitOption &option)
 	return option.level == IPPROTO_IPV6 && option.name == IPV6_UNICAST_HOPS;
 }
 }
+using namespace sockaddr_convert_tests_detail;
 
 TEST(HopLimitOptions, Ipv4SocketUsesIpTtl)
 {

@@ -25,7 +25,7 @@ using namespace MafiaNet;
 
 static_assert(!std::is_copy_constructible_v<StringTable>, "StringTable is non-copyable");
 
-namespace
+namespace string_table_and_sql_parser_tests_detail
 {
 struct CompressorRef
 {
@@ -40,7 +40,8 @@ void Extract(const std::vector<VariadicSQLParser::IndexAndType> &indices, char *
 	VariadicSQLParser::ExtractArguments(args, indices, binary, lengths);
 	va_end(args);
 }
-} // namespace
+} // namespace string_table_and_sql_parser_tests_detail
+using namespace string_table_and_sql_parser_tests_detail;
 
 TEST(StringTable, RegisteredStringsTravelAsTheirSortedIndex)
 {

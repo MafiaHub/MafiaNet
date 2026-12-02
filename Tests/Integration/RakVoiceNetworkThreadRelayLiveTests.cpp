@@ -28,7 +28,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace rak_voice_network_thread_relay_live_tests_detail
 {
 std::vector<unsigned char> RelayFrameFrom(RakNetGUID origin, unsigned short sequence)
 {
@@ -42,6 +42,7 @@ std::vector<unsigned char> RelayFrameFrom(RakNetGUID origin, unsigned short sequ
 	return f;
 }
 }
+using namespace rak_voice_network_thread_relay_live_tests_detail;
 
 class RakVoiceNetworkThreadRelayLive : public ::testing::Test
 {
@@ -245,7 +246,7 @@ TEST_F(RakVoiceNetworkThreadRelayLive, TogglingTheRelayWhileFramesArriveIsSafe)
 	EXPECT_EQ(after, relayed.load());
 }
 
-namespace
+namespace rak_voice_network_thread_relay_live_tests_detail
 {
 // Reaches the relay lock so a test can hold it from another thread, the way a
 // relay call in progress on the network thread would.
@@ -285,6 +286,7 @@ bool FinishesWhileTheRelayLockIsHeld(RelayLockProbe &voice, std::vector<unsigned
 	return unblocked;
 }
 }
+using namespace rak_voice_network_thread_relay_live_tests_detail;
 
 TEST_F(RakVoiceNetworkThreadRelayLive, AClientNeverWaitsOnTheRelayLock)
 {

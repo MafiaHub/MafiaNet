@@ -32,7 +32,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace mmsg_batch_tests_detail
 {
 sockaddr_storage MakeV4(const char *ip, unsigned short port)
 {
@@ -134,6 +134,7 @@ SystemAddress MakeDest(unsigned short port)
 	return a;
 }
 }
+using namespace mmsg_batch_tests_detail;
 
 // ---------------------------------------------------------------------------
 // DriveBatchedSend -- the sendmmsg partial-send resume state machine.
@@ -550,7 +551,7 @@ TEST(DispatchRecvBatch, ClampsAReceivedCountLargerThanTheAllocation)
 // everything it allocated.
 // ---------------------------------------------------------------------------
 
-namespace
+namespace mmsg_batch_tests_detail
 {
 // Distinct dummy pointers; CompactRecvSlots only moves them, never derefs.
 RNS2RecvStruct *SlotId(unsigned i)
@@ -566,6 +567,7 @@ std::vector<RNS2RecvStruct *> MakeSlots(unsigned n)
 	return v;
 }
 }
+using namespace mmsg_batch_tests_detail;
 
 TEST(CompactRecvSlots, ShiftsSurvivorsToTheFrontPreservingOrder)
 {

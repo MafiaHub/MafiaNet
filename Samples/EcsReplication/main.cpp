@@ -184,7 +184,7 @@ struct ClientGame
 };
 }
 
-namespace
+namespace main_detail
 {
 void Report(const char *label, flecs::world &world)
 {
@@ -315,6 +315,7 @@ int RunDemo()
 	return 0;
 }
 }
+using namespace main_detail;
 
 int main(int argc, char **argv)
 {

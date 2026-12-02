@@ -23,7 +23,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace server_reply_seed_tests_detail
 {
 std::vector<uint8_t> ReadSeed(const char *name)
 {
@@ -32,7 +32,8 @@ std::vector<uint8_t> ReadSeed(const char *name)
 	EXPECT_TRUE(in.good()) << "cannot read " << path;
 	return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
-} // namespace
+} // namespace server_reply_seed_tests_detail
+using namespace server_reply_seed_tests_detail;
 
 TEST(ServerReplySeeds, PinnedOkReachesTheConnection)
 {

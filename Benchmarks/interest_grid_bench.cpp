@@ -14,7 +14,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace interest_grid_bench_detail
 {
 void InterestGridWorkload(benchmark::State &state)
 {
@@ -265,3 +265,4 @@ void InterestGridObserverUpdates(benchmark::State &state)
 }
 BENCHMARK(InterestGridObserverUpdates)->ArgNames({"observers", "evaluate"})->ArgsProduct({{800, 1500}, {0, 1}})->Unit(benchmark::kMicrosecond);
 }
+using namespace interest_grid_bench_detail;

@@ -17,7 +17,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace string_compressor_golden_tests_detail
 {
 const char kParagraph[] = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ The quick brown fox jumps over the lazy dog while the mafia boss counts packets. Sphinx of black quartz, judge my vow! 0123456789 reliable ordered unreliable sequenced datagrams cross the wire, and every ";
 
@@ -132,7 +132,8 @@ const StringGolden kStringGoldens[] = {
     {"Hello, MafiaNet!", kGoldenHello, sizeof(kGoldenHello), kGoldenHelloBits},
     {kParagraph, kGoldenParagraph, sizeof(kGoldenParagraph), kGoldenParagraphBits},
 };
-} // namespace
+} // namespace string_compressor_golden_tests_detail
+using namespace string_compressor_golden_tests_detail;
 
 static_assert(sizeof(kParagraph) - 1 == 300, "paragraph must be 300 characters");
 

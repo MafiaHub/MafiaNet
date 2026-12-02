@@ -36,7 +36,7 @@ historical break are pinned so any future off-by-one fails here.
 Failure conditions: any id reports a name other than its own.
 */
 
-namespace
+namespace packet_logger_id_names_tests_detail
 {
 class CapturingLogger : public PacketLogger
 {
@@ -208,6 +208,7 @@ TEST(PacketLoggerIdNames, EveryEnumIdReportsANonEmptyName)
 		EXPECT_EQ(strncmp(name, "ID_", 3), 0) << "id " << id << " reports '" << name << "'";
 	}
 }
-} // namespace
+} // namespace packet_logger_id_names_tests_detail
+using namespace packet_logger_id_names_tests_detail;
 
 #endif // _RAKNET_SUPPORT_PacketLogger

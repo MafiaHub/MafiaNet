@@ -393,7 +393,7 @@ TEST(EcsLanes, QuantizationIsPartOfTheProtocol)
 
 // --- End to end ---------------------------------------------------------------------------------
 
-namespace
+namespace ecs_lanes_tests_detail
 {
 class EcsDelta : public EcsNet
 {
@@ -401,6 +401,7 @@ protected:
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
 };
 }
+using namespace ecs_lanes_tests_detail;
 
 TEST_F(EcsDelta, NetworkIdsAreDenseAndNameMirrors)
 {

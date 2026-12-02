@@ -32,7 +32,7 @@
 using namespace MafiaNet;
 using namespace RelPairTest;
 
-namespace
+namespace reliability_layer_black_hole_tests_detail
 {
 
 // The fixture lives in Tests/Support/ReliabilityLayerPair.h. These tests run
@@ -497,4 +497,5 @@ TEST_F(RelLayerFalsePositive, DeliversAReliableSequencedMessageOnceFromTheOrderi
 	EXPECT_EQ(2u, received.size());
 }
 
-} // namespace
+} // namespace reliability_layer_black_hole_tests_detail
+using namespace reliability_layer_black_hole_tests_detail;

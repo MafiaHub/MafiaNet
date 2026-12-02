@@ -24,7 +24,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace peer_system_list_tests_detail
 {
 const MessageID ID_TEST_PAYLOAD = ID_USER_PACKET_ENUM + 11;
 
@@ -36,7 +36,8 @@ void SendPayload(RakPeer *from, const RakNetGUID &to, unsigned int bytes)
 		bs.Write(static_cast<unsigned char>(i));
 	ASSERT_NE(0u, from->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, to, false));
 }
-} // namespace
+} // namespace peer_system_list_tests_detail
+using namespace peer_system_list_tests_detail;
 
 TEST(PeerSystemList, GetSystemListReturnsEveryConnectedPeer)
 {

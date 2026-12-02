@@ -23,7 +23,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace ping_tests_tests_detail
 {
 const uint32_t kOneWayDelayMs = 20;
 
@@ -79,6 +79,7 @@ void PingRepeatedly(SimulatedNetwork &net, RakPeer *from, const SystemAddress &t
 	}
 }
 }
+using namespace ping_tests_tests_detail;
 
 TEST(PingTests, NoStatisticsForAnUnknownSystem)
 {

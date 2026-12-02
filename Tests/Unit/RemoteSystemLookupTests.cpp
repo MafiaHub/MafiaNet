@@ -16,14 +16,15 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace remote_system_lookup_tests_detail
 {
 // The hash index RakPeer files a remote address under: maxConnections * 8 buckets.
 unsigned long Bucket(const SystemAddress &address, unsigned int maxConnections)
 {
 	return SystemAddress::ToInteger(address) % (maxConnections * 8u);
 }
-} // namespace
+} // namespace remote_system_lookup_tests_detail
+using namespace remote_system_lookup_tests_detail;
 
 // A remote whose address hashes into a bucket that already holds another remote used to allocate two index
 // entries and link only the second: every such connection lost one entry of the pool for the life of the

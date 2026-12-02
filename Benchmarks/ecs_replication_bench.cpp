@@ -228,7 +228,7 @@ struct Protocol
 };
 }
 
-namespace
+namespace ecs_replication_bench_detail
 {
 using Clock = std::chrono::steady_clock;
 
@@ -556,7 +556,7 @@ void Ecs_ClientApply(benchmark::State &state)
 }
 BENCHMARK(Ecs_ClientApply)->ArgName("changed_of_50000")->Arg(500)->Arg(50000)->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
 
-namespace
+namespace ecs_replication_bench_detail
 {
 // A small persistent pool for ServerConfig::executor (the interest grid's observer rebuilds).
 class Pool final : public ParallelExecutor
@@ -1044,6 +1044,7 @@ void Ecs_CityServer(benchmark::State &state)
 	state.counters["client_apply_us"] = clientTotal / ticks / players * 1e6;
 }
 }
+using namespace ecs_replication_bench_detail;
 
 BENCHMARK(Ecs_CityServer)
     ->Args({1000, 0, 0})
@@ -1063,3 +1064,4 @@ BENCHMARK(Ecs_CityServer)
     ->Unit(benchmark::kMillisecond)
     ->Iterations(30);
 }
+using namespace ecs_replication_bench_detail;

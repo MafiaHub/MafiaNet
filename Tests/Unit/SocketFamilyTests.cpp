@@ -100,7 +100,7 @@ TEST(SocketDescriptorDefaults, BothConstructorsDefaultToDualStack)
 	EXPECT_FALSE(withPort.requireDualStack);
 }
 
-namespace
+namespace socket_family_tests_detail
 {
 // Startup() with \a descriptor, then shuts the peer down again. Reads no socket state.
 StartupResult StartOnce(SocketDescriptor descriptor)
@@ -115,7 +115,8 @@ StartupResult StartOnce(SocketDescriptor descriptor)
 	RakPeerInterface::DestroyInstance(peer);
 	return result;
 }
-} // namespace
+} // namespace socket_family_tests_detail
+using namespace socket_family_tests_detail;
 
 // A specific IPv4 address can never be dual-stack: with requireDualStack,
 // Startup refuses instead of quietly opening an IPv4 socket.
@@ -157,7 +158,7 @@ TEST(RequireDualStack, HostNameIsRefused)
 	EXPECT_EQ(StartOnce(sd), SOCKET_FAMILY_NOT_SUPPORTED);
 }
 
-namespace
+namespace socket_family_tests_detail
 {
 // Starts \a peer on one socket with \a family and the wildcard address; true if Startup succeeded.
 bool StartWildcard(RakPeerInterface *peer, unsigned short family)
@@ -176,7 +177,8 @@ struct PeerGuard
 		RakPeerInterface::DestroyInstance(peer);
 	}
 };
-} // namespace
+} // namespace socket_family_tests_detail
+using namespace socket_family_tests_detail;
 
 // Startup reports a family the host lacks as SOCKET_FAMILY_NOT_SUPPORTED; Connect() to an address the started
 // socket's family cannot reach does not resolve in that family, so it fails at once with CANNOT_RESOLVE_DOMAIN_NAME.

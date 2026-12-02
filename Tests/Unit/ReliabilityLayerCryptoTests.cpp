@@ -23,7 +23,7 @@
 using namespace MafiaNet;
 using namespace RelPairTest;
 
-namespace
+namespace reliability_layer_crypto_tests_detail
 {
 
 class ReliabilityLayerCrypto : public ReliabilityLayerPair
@@ -328,4 +328,5 @@ TEST(ReliabilityLayerCryptoKeys, ResetWipesTheSessionKeys)
 	EXPECT_FALSE(layer.IsEncrypted());
 }
 
-} // namespace
+} // namespace reliability_layer_crypto_tests_detail
+using namespace reliability_layer_crypto_tests_detail;

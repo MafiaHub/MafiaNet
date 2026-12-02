@@ -26,7 +26,7 @@ static_assert(!std::is_copy_assignable_v<HuffmanEncodingTree>, "HuffmanEncodingT
 static_assert(std::is_same_v<size_t, decltype(std::declval<HuffmanEncodingTree &>().DecodeArray(std::declval<BitStream *>(), BitSize_t(), size_t(), std::declval<unsigned char *>()))>,
               "DecodeArray returns an unsigned size_t count");
 
-namespace
+namespace huffman_encoding_tree_tests_detail
 {
 void BuildUniformTree(HuffmanEncodingTree &tree, unsigned int frequency)
 {
@@ -43,7 +43,8 @@ std::vector<unsigned char> AllBytes()
 		bytes[i] = (unsigned char) i;
 	return bytes;
 }
-} // namespace
+} // namespace huffman_encoding_tree_tests_detail
+using namespace huffman_encoding_tree_tests_detail;
 
 TEST(HuffmanEncodingTree, UngeneratedTreeRejectsBitsInsteadOfCrashing)
 {

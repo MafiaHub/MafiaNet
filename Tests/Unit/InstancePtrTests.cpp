@@ -10,7 +10,7 @@
 #include "mafianet/instance_ptr.h"
 #include "mafianet/message_filter.h"
 
-namespace
+namespace instance_ptr_tests_detail
 {
 // Counts factory traffic so the deleter's behaviour is observable.
 struct CountedThing
@@ -40,7 +40,8 @@ protected:
 		CountedThing::destroyed = 0;
 	}
 };
-} // namespace
+} // namespace instance_ptr_tests_detail
+using namespace instance_ptr_tests_detail;
 
 TEST(InstancePtr, DestroysThroughDestroyInstance)
 {

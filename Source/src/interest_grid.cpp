@@ -15,12 +15,13 @@
 
 namespace MafiaNet
 {
-namespace
+namespace interest_grid_detail
 {
 // The grid whose audience predicate this thread is running while the grid is read concurrently (see
 // InterestGrid::SetConcurrent): those calls cannot share the grid's own flag.
 thread_local const void *concurrentAudience = nullptr;
-} // namespace
+} // namespace interest_grid_detail
+using namespace interest_grid_detail;
 class InterestGrid::Impl
 {
 public:

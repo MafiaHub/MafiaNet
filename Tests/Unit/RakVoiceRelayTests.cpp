@@ -25,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace rak_voice_relay_tests_detail
 {
 // Builds a well-formed relay frame with the given origin, then lets a test
 // corrupt one field. Mirrors the writer in RakVoice::Update byte for byte —
@@ -54,7 +54,8 @@ Packet MakePacket(std::vector<unsigned char> &bytes)
 	p.length = static_cast<unsigned int>(bytes.size());
 	return p;
 }
-} // namespace
+} // namespace rak_voice_relay_tests_detail
+using namespace rak_voice_relay_tests_detail;
 
 // --- Layout -----------------------------------------------------------------
 
@@ -222,7 +223,7 @@ TEST(RakVoiceRelaySizing, HeaderOnlyFrameCarriesNoPayload)
 // is protected and needs only Init() (not a live peer), so a test-only subclass
 // can drive it directly.
 
-namespace
+namespace rak_voice_relay_tests_detail
 {
 class RelayChannelProbe : public RakVoice
 {
@@ -237,7 +238,8 @@ public:
 		return (unsigned) voiceChannels.size();
 	}
 };
-} // namespace
+} // namespace rak_voice_relay_tests_detail
+using namespace rak_voice_relay_tests_detail;
 
 TEST(RakVoiceRelayCap, StopsAllocatingPastTheSpeakerCeiling)
 {
@@ -292,7 +294,7 @@ TEST(RakVoiceRelayCap, RefusesChannelsBeforeInit)
 // packet. These paths predate relay mode and are reachable by any connected
 // peer, so they are pinned here alongside it.
 
-namespace
+namespace rak_voice_relay_tests_detail
 {
 // A channel-open packet body: [id][int32 sample rate], as RequestVoiceChannel writes it.
 std::vector<unsigned char> MakeOpenChannelPacket(int32_t sampleRate, bool truncated = false)
@@ -311,7 +313,8 @@ std::vector<unsigned char> MakeOpenChannelPacket(int32_t sampleRate, bool trunca
 	}
 	return f;
 }
-} // namespace
+} // namespace rak_voice_relay_tests_detail
+using namespace rak_voice_relay_tests_detail;
 
 // RakAssert is a real assert() in debug builds, so asserting on a remotely
 // supplied sample rate would hand any peer a way to abort a debug server.
@@ -407,7 +410,7 @@ TEST(RakVoiceOpenChannel, EmptyPacketDoesNotReadPastTheBuffer)
 // nothing until the gap is settled, where decoding on arrival would add a concealed
 // frame at once and then discard the real one as late.
 
-namespace
+namespace rak_voice_relay_tests_detail
 {
 // A CELT-only 20ms fullband TOC byte and a byte of payload: enough for the decoder to
 // return one frame, which is all these cases count.
@@ -453,7 +456,8 @@ struct OrderingFixture
 		return DrainFrames(voice, origin);
 	}
 };
-} // namespace
+} // namespace rak_voice_relay_tests_detail
+using namespace rak_voice_relay_tests_detail;
 
 TEST(RakVoiceOrdering, DecodesInOrderFramesStraightAway)
 {
@@ -589,7 +593,7 @@ TEST(RakVoiceOrdering, DropsAFrameThatArrivesAfterItsGapWasSettled)
 // has no idea DTX happened: it never runs comfort-noise generation, and a frame
 // arriving alone after 400ms of nothing is played as an isolated blip of noise.
 
-namespace
+namespace rak_voice_relay_tests_detail
 {
 class EncodeProbe : public RakVoice
 {
@@ -622,7 +626,8 @@ void MakeRoomNoiseFrame(short *frame, unsigned &seed)
 		frame[i] = static_cast<short>(static_cast<int>((seed >> 16) % 41u) - 20);
 	}
 }
-} // namespace
+} // namespace rak_voice_relay_tests_detail
+using namespace rak_voice_relay_tests_detail;
 
 TEST(RakVoiceDtx, SendsNothingOnceATalkerHasGoneQuiet)
 {

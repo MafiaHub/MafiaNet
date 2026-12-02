@@ -24,7 +24,7 @@ static_assert(!std::is_copy_constructible<PointGridSectorizer>::value,
 static_assert(!std::is_copy_assignable<PointGridSectorizer>::value,
               "PointGridSectorizer must not be copy-assignable (owns raw memory)");
 
-namespace
+namespace point_grid_sectorizer_tests_detail
 {
 // Opaque entity pointers for the grid: addresses into a static array.
 int dummies[1024];
@@ -39,6 +39,7 @@ unsigned int CountOf(const std::vector<void *> &list, void *ptr)
 	return (unsigned int) std::count(list.begin(), list.end(), ptr);
 }
 }
+using namespace point_grid_sectorizer_tests_detail;
 
 // 100x100 world of 10x10 cells -> a 10x10 grid.
 class PointGridSectorizerTest : public ::testing::Test

@@ -13,12 +13,13 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace base64_tests_detail
 {
 // RFC 4648 section 10.
 constexpr std::pair<std::string_view, std::string_view> vectors[] = {
     {"", ""}, {"f", "Zg=="}, {"fo", "Zm8="}, {"foo", "Zm9v"}, {"foob", "Zm9vYg=="}, {"fooba", "Zm9vYmE="}, {"foobar", "Zm9vYmFy"}};
 }
+using namespace base64_tests_detail;
 
 TEST(Base64, EncodesRfc4648Vectors)
 {

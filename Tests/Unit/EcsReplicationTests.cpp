@@ -96,7 +96,7 @@ struct ProtocolReversed
 
 using namespace replication_test;
 
-namespace
+namespace ecs_replication_tests_detail
 {
 class EcsReplication : public EcsNet
 {
@@ -117,6 +117,7 @@ protected:
 	}
 };
 }
+using namespace ecs_replication_tests_detail;
 
 TEST_F(EcsReplication, ProtocolHashIgnoresRegistrationOrder)
 {
@@ -640,4 +641,24 @@ TEST_F(EcsReplication, MalformedRecordsAreDroppedWithoutHarm)
 	entity.set(Position{8, 8});
 	EXPECT_TRUE(RunUntil([&]
 	                     { return Mirror(client, entity).is_valid() && Mirror(client, entity).get<Position>().x == 8.f; }));
+}
+
+// A protocol type in an anonymous namespace: what the check below must refuse. The namespace is
+// the point of the test, so it is the one justified exception (see AGENTS.md).
+namespace // anonymous namespace required: the test needs a type declared in one
+{
+struct Hidden
+{
+	int32_t value = 0;
+};
+}
+
+TEST_F(EcsReplication, AProtocolTypeInAnAnonymousNamespaceIsAProtocolError)
+{
+	flecs::world world;
+	world.import <ecs::Replication>();
+	world.component<Hidden>().member<int32_t>("value").add<ecs::Replicate>();
+	world.set(ecs::Client{net.AddPeer(1)});
+	ASSERT_TRUE(world.has<ecs::ProtocolError>());
+	EXPECT_NE(std::string::npos, world.get<ecs::ProtocolError>().message.find("anonymous namespace"));
 }

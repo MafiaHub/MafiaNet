@@ -107,7 +107,7 @@ struct Protocol
 
 using namespace ecs_soak;
 
-namespace
+namespace ecs_soak_tests_detail
 {
 constexpr float MapSize = 2000;
 constexpr float EnterRadius = 200, LeaveRadius = 240;
@@ -736,3 +736,4 @@ TEST(EcsSoak, ReplicationUnderLossChurnAndReconnects)
 	soak.Run(static_cast<int>(Soak::EnvUInt("MAFIANET_SOAK_ECS_WAVES", 8)), Soak::EnvUInt("MAFIANET_SOAK_ECS_PHASE_SECONDS", 20));
 }
 }
+using namespace ecs_soak_tests_detail;

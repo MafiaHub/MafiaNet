@@ -27,7 +27,7 @@
 
 namespace MafiaNet
 {
-namespace
+namespace simulated_network_detail
 {
 // Starts away from zero: a time of 0 means "never" in several places.
 const TimeUS kEpochUS = 1000000;
@@ -36,6 +36,7 @@ const TimeUS kEpochUS = 1000000;
 std::atomic<TimeUS> g_virtualNowUS{kEpochUS};
 bool g_networkAlive = false;
 }
+using namespace simulated_network_detail;
 
 // A bound endpoint on the simulated network. Send() hands the datagram to
 // the network; delivery happens in SimulatedNetwork::Step.

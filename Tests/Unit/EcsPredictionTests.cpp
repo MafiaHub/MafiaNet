@@ -81,7 +81,7 @@ void AddDriver(flecs::world &world)
 
 using namespace prediction_test;
 
-namespace
+namespace ecs_prediction_tests_detail
 {
 class EcsTime : public EcsNet
 {
@@ -90,6 +90,7 @@ protected:
 	void SetUp() override { StartServer(); }
 };
 }
+using namespace ecs_prediction_tests_detail;
 
 TEST_F(EcsTime, TimelineSyncsToTheServerTick)
 {
@@ -223,7 +224,7 @@ TEST_F(EcsTime, RemoteEntitiesAreInterpolatedBehindTheServer)
 	}
 }
 
-namespace
+namespace ecs_prediction_tests_detail
 {
 // Server and client run the same simulation; the client predicts the avatar it controls.
 class EcsPrediction : public EcsTime
@@ -278,6 +279,7 @@ protected:
 	}
 };
 }
+using namespace ecs_prediction_tests_detail;
 
 TEST_F(EcsPrediction, CorrectPredictionsNeverRollBack)
 {

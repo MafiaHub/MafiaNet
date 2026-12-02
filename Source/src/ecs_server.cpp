@@ -19,7 +19,7 @@ namespace ecs
 {
 namespace detail
 {
-namespace
+namespace ecs_server_detail
 {
 // -------------------------------------------------------------------------------------------
 // Observers
@@ -1664,6 +1664,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	}
 }
 }
+using namespace ecs_server_detail;
 
 // -------------------------------------------------------------------------------------------
 // Entry points

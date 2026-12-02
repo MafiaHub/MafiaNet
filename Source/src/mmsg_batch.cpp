@@ -12,13 +12,14 @@
 namespace MafiaNet
 {
 
-namespace
+namespace mmsg_batch_detail
 {
 // Relaxed is sufficient: the flag guards nothing but itself. A thread that
 // reads a stale false simply attempts one more doomed syscall and latches it
 // again; there is no data published alongside it that needs ordering.
 std::atomic<bool> g_mmsgUnavailable(false);
 }
+using namespace mmsg_batch_detail;
 
 bool MmsgUnavailable(void)
 {

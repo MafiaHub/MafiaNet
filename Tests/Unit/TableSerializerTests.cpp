@@ -21,7 +21,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace table_serializer_tests_detail
 {
 struct CompressorRef
 {
@@ -51,7 +51,8 @@ void WriteNumericRow(BitStream &bs, unsigned key, unsigned cellIndex, double val
 	bs.Write(false); // isEmpty
 	bs.Write(value);
 }
-} // namespace
+} // namespace table_serializer_tests_detail
+using namespace table_serializer_tests_detail;
 
 TEST(TableSerializer, ZeroLengthBinaryCellRoundTrips)
 {

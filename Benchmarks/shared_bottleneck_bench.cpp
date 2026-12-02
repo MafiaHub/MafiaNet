@@ -11,7 +11,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace shared_bottleneck_bench_detail
 {
 template <bool outage>
 void SharedBottleneck(benchmark::State &state)
@@ -170,3 +170,4 @@ BENCHMARK_TEMPLATE(SharedBottleneck, false)->Name("RakPeer_SharedBottleneck")->A
 // One flow returns at half capacity. With two flows only the first loses its link.
 BENCHMARK_TEMPLATE(SharedBottleneck, true)->Name("RakPeer_BottleneckRecovery")->Apply(SharedCases)->ArgNames({"flows", "loss_pct", "seed"})->Iterations(1);
 }
+using namespace shared_bottleneck_bench_detail;

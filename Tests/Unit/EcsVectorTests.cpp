@@ -49,7 +49,7 @@ struct Protocol
 
 using namespace vector_test;
 
-namespace
+namespace ecs_vector_tests_detail
 {
 class EcsVectors : public EcsNet
 {
@@ -82,6 +82,7 @@ protected:
 	}
 };
 }
+using namespace ecs_vector_tests_detail;
 
 TEST_F(EcsVectors, OneChangedElementSendsThatElement)
 {

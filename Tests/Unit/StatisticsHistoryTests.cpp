@@ -27,7 +27,7 @@ static_assert(!std::is_copy_constructible_v<StatisticsHistory>, "StatisticsHisto
 static_assert(!std::is_copy_assignable_v<StatisticsHistory>, "StatisticsHistory owns its objects");
 static_assert(!std::is_copy_constructible_v<StatisticsHistoryPlugin>, "StatisticsHistoryPlugin owns a StatisticsHistory");
 
-namespace
+namespace statistics_history_tests_detail
 {
 // Sample times shortly before now, so the GetTime()-based culling keeps them.
 Time Base()
@@ -50,7 +50,8 @@ std::vector<std::string> Keys(const std::vector<StatisticsHistory::TimeAndValueQ
 		keys.push_back(q->key.c_str());
 	return keys;
 }
-} // namespace
+} // namespace statistics_history_tests_detail
+using namespace statistics_history_tests_detail;
 
 TEST(StatisticsHistory, ObjectsStayInIdOrder)
 {

@@ -35,7 +35,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace mtu_negotiation_tests_detail
 {
 const MessageID ID_BIG = ID_USER_PACKET_ENUM + 1;
 
@@ -90,6 +90,7 @@ int ForgeRequest2(SimulatedNetwork &net, RakPeer *server, uint16_t mtu, uint64_t
 	return server->GetMTUSize(forger);
 }
 }
+using namespace mtu_negotiation_tests_detail;
 
 // With no ceiling the top rung passes, so the value is exact -- which also
 // proves the ladder does not silently start below MAXIMUM_MTU_SIZE.

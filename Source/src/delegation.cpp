@@ -14,14 +14,15 @@ DelegationPolicy DelegationPolicy::Normalized() const
 	return out;
 }
 
-namespace
+namespace delegation_detail
 {
 float DistanceSq(SpatialPoint a, SpatialPoint b)
 {
 	const float dx = a.x - b.x, dy = a.y - b.y;
 	return dx * dx + dy * dy;
 }
-} // namespace
+} // namespace delegation_detail
+using namespace delegation_detail;
 
 PeerGuid ElectSimulator(const DelegationPolicy &rawPolicy, SpatialPoint position, PeerGuid current, const std::vector<DelegationCandidate> &candidates, const std::vector<PeerGuid> &declined)
 {

@@ -59,7 +59,7 @@ struct Protocol
 
 using namespace bandwidth_test;
 
-namespace
+namespace ecs_bandwidth_tests_detail
 {
 class EcsBandwidth : public EcsNet
 {
@@ -94,6 +94,7 @@ protected:
 	std::unique_ptr<std::map<flecs::entity_t, int>> counts;
 };
 }
+using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsBandwidth, BudgetDefersButEveryEntityKeepsUpdating)
 {
@@ -163,7 +164,7 @@ TEST_F(EcsBandwidth, ConvergesOnceChangesStop)
 		return true; }));
 }
 
-namespace
+namespace ecs_bandwidth_tests_detail
 {
 class EcsRates : public EcsNet
 {
@@ -202,6 +203,7 @@ protected:
 	}
 };
 }
+using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsRates, FarEntitiesChangeLessOften)
 {
@@ -242,7 +244,7 @@ TEST_F(EcsRates, SendIntervalCapsAnEntity)
 	EXPECT_GE(counts[free.id()], 90);
 }
 
-namespace
+namespace ecs_bandwidth_tests_detail
 {
 class EcsTiers : public EcsNet
 {
@@ -258,6 +260,7 @@ protected:
 	}
 };
 }
+using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsTiers, ProximityRanksSetTheRates)
 {
@@ -314,7 +317,7 @@ TEST_F(EcsTiers, IntervalsLongerThanTheWheelStillSend)
 	EXPECT_EQ(300u, Mirror(client, slow).get<Sample>().value);
 }
 
-namespace
+namespace ecs_bandwidth_tests_detail
 {
 class EcsTraffic : public EcsNet
 {
@@ -329,6 +332,7 @@ protected:
 	}
 };
 }
+using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsTraffic, CountsEachComponentsValuesAndBits)
 {
@@ -457,7 +461,7 @@ TEST_F(EcsTraffic, MixedRuleSetsAndBaselinesConverge)
 	EXPECT_EQ(0u, client.get<ecs::ReplicationStats>().rejected);
 }
 
-namespace
+namespace ecs_bandwidth_tests_detail
 {
 // One entity every tick, the rest every 6th, ranked by score.
 class EcsScoredTiers : public EcsNet
@@ -517,6 +521,7 @@ protected:
 	}
 };
 }
+using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsScoredTiers, WhatTheClientFacesRanksFirst)
 {
