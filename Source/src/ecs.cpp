@@ -542,6 +542,18 @@ flecs::entity_t ReadContext::MapEntity(uint64_t networkId)
 		auto found = server->entityByNetId.find(static_cast<uint32_t>(networkId));
 		return found != server->entityByNetId.end() && ecs_is_alive(world, found->second) ? found->second : 0;
 	}
+	if (lookup)
+	{
+		// A value kept to be presented: what it names is not waited for, and an entity kept
+		// until its despawn is presented still names itself.
+		auto known = client->remote.find(networkId);
+		if (known != client->remote.end())
+			return known->second.local && ecs_is_alive(world, known->second.local) ? known->second.local : 0;
+		for (const auto &deferred : client->despawning)
+			if (deferred.networkId == networkId && ecs_is_alive(world, deferred.remote.local))
+				return deferred.remote.local;
+		return 0;
+	}
 	auto &remote = client->remote[networkId];
 	if (!remote.local || !ecs_is_alive(world, remote.local))
 	{

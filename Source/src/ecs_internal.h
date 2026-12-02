@@ -841,6 +841,10 @@ struct PresentState
 	// The origin of the value presented from last (to tell when a new one is reached).
 	double reached = 0;
 	bool hasReached = false;
+	// The message another owner's values were first seen in: owner values from before it are not
+	// presented.
+	uint32_t handoffTick = 0;
+	bool handedOff = false;
 };
 
 // How a stream of values arrives.
@@ -1051,11 +1055,31 @@ struct State
 		context.server = server;
 		return context;
 	}
+
+	// For decoding a value kept to be presented: the entities it names are looked up, not made.
+	static ReadContext MakePresentContext(flecs::world_t *world, ClientSide *client, uint32_t tick)
+	{
+		ReadContext context = MakeReadContext(world, client, tick);
+		context.lookup = true;
+		return context;
+	}
 	// The grid's private members (VisibleOf, RefreshObservers) are reached through State.
 	static const std::vector<NetworkID> *VisibleOf(InterestGrid &grid, PeerGuid guid) { return grid.VisibleOf(guid); }
 	static void RefreshObservers(InterestGrid &grid, const std::vector<PeerGuid> &guids, ParallelExecutor &executor) { grid.RefreshObservers(guids, executor); }
 	static bool ScopeOf(const InterestGrid &grid, NetworkID id, SpatialScope &out) { return grid.ScopeOf(id, out); }
 };
+
+// Parts of the client (ecs_client.cpp) the tests reach.
+namespace ecs_client_detail
+{
+// A value received for an interpolated component of \a remote, kept to be presented at
+// \a origin (\a live: from a message newer than the ones applied).
+void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex, std::size_t ruleCount, const Lanes &lanes, uint32_t tick, double origin, bool ownerDated,
+                   bool live);
+// The origin time read beside owner-written values, in ticks; \a dated false (and the message's
+// tick) when there is none.
+bool ReadOrigin(BitStream &in, uint32_t tick, double &origin, bool &dated);
+}
 
 // Singleton holding the replication runtime of a world.
 struct Runtime

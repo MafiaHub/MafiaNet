@@ -149,6 +149,10 @@ struct Interpolate
 	/// called with fractions outside [0, 1]. Costs nothing on the wire and adds no delay.
 	bool smooth = false;
 
+	/// A trait from \a lerp, the value at \a fraction of the way from one value to another. It
+	/// must go on along the same line outside [0, 1] (fractions from -1 to 2 are used: by blends,
+	/// for every trait made here, and by Smooth() and ExtrapolateFor()): a lerp that clamps its
+	/// fraction shows steps when an entity changes owner. A rotation normalizes its result.
 	template <class T>
 	static Interpolate With(T (*lerp)(const T &from, const T &to, float fraction))
 	{

@@ -338,14 +338,15 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 		const bool superseded = authorized && record->second.lastOwnerSeq != 0 && !TickNewer(sequence, record->second.lastOwnerSeq);
 		const bool accepted = authorized && !superseded;
 		server.applyingOwnerEntity = accepted ? target : 0;
-		bool wrote = false;
+		// A value that does not parse ends the update; the values set before it are still dated.
+		bool wrote = false, malformed = false;
 		for (uint64_t v = 0; v < values; ++v)
 		{
 			uint64_t ruleIndex;
 			if (!ReadVarUInt(in, ruleIndex) || ruleIndex >= state.rules.size() || !ReadFramed(in, payload))
 			{
-				++client.stats.rejected;
-				return;
+				malformed = true;
+				break;
 			}
 			const Rule &rule = state.rules[ruleIndex];
 			if (!accepted || rule.options.writer != Writer::Owner)
@@ -358,8 +359,8 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			Scratch value(rule.value);
 			if ((!rule.value.empty && !ReadValue(rule.value, value.Get(), payload, context)) || payload.GetNumberOfUnreadBits() != 0)
 			{
-				++client.stats.rejected;
-				return;
+				malformed = true;
+				break;
 			}
 			if (rule.validate.accept && !rule.validate.accept(flecs::entity(world, entity), value.Get(), flecs::entity(world, client.entity)))
 			{
@@ -374,27 +375,32 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 		// The game may have deleted, disowned or corrected the entity in reaction to a value: the
 		// update no longer says when its values are from.
 		record = accepted ? server.entities.find(target) : server.entities.end();
-		if (record == server.entities.end() || record->second.epoch != epoch || record->second.owner != client.entity)
-			continue;
-		record->second.lastOwnerSeq = sequence;
-		if (!wrote)
-			continue;
-		if (!stamped)
-		{
+		const bool kept = record != server.entities.end() && record->second.epoch == epoch && record->second.owner == client.entity;
+		if (kept && !malformed)
+			record->second.lastOwnerSeq = sequence;
+		if (kept && wrote && !stamped)
 			record->second.hasOrigin = false; // an owner without a timeline yet: dated by the server
-			continue;
-		}
-		OriginTime origin = stamp;
-		if (record->second.hasOriginFloor && OriginDiff(origin, record->second.originFloor) <= 0)
+		if (kept && wrote && stamped)
 		{
-			// Origin times only go forward (as far as the newest allowed).
-			origin = OriginAdd(record->second.originFloor, 1);
-			if (OriginDiff(origin, newest) > 0)
-				origin = newest;
-			adjusted = true;
+			OriginTime origin = stamp;
+			if (record->second.hasOriginFloor && OriginDiff(origin, record->second.originFloor) <= 0)
+			{
+				// Origin times only go forward (as far as the newest allowed).
+				origin = OriginAdd(record->second.originFloor, 1);
+				if (OriginDiff(origin, newest) > 0)
+					origin = newest;
+				adjusted = true;
+			}
+			record->second.origin = record->second.originFloor = origin;
+			record->second.hasOrigin = record->second.hasOriginFloor = true;
 		}
-		record->second.origin = record->second.originFloor = origin;
-		record->second.hasOrigin = record->second.hasOriginFloor = true;
+		if (malformed)
+		{
+			++client.stats.rejected;
+			if (adjusted)
+				++client.stats.originAdjusted;
+			return;
+		}
 	}
 	if (adjusted)
 		++client.stats.originAdjusted;

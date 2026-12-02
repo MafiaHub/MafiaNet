@@ -16,6 +16,7 @@
 
 #include "../../Source/src/ecs_internal.h"
 #include "mafianet/bit_stream.h"
+#include "mafianet/get_time.h"
 #include "mafianet/message_identifiers.h"
 
 using namespace MafiaNet;
@@ -65,6 +66,13 @@ struct Straight
 	float x = 0, y = 0;
 };
 
+// Names an entity (itself, in the tests).
+struct Tether
+{
+	float x = 0;
+	flecs::entity_t to = 0;
+};
+
 // Written by the server; its trait is written by hand (apply alone).
 struct Manual
 {
@@ -84,6 +92,11 @@ Curve LerpCurve(const Curve &a, const Curve &b, float t)
 Straight LerpStraight(const Straight &a, const Straight &b, float t)
 {
 	return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
+}
+
+Tether LerpTether(const Tether &a, const Tether &b, float t)
+{
+	return {a.x + (b.x - a.x) * t, b.to};
 }
 
 Pose LerpPose(const Pose &a, const Pose &b, float t)
@@ -116,6 +129,7 @@ struct Protocol
 		world.component<Track>().member<float>("x").add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpTrack));
 		world.component<Warp>().member<float>("x").add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpWarp, &Teleported));
 		world.component<Plain>().member<int32_t>("value").add<ecs::Replicate>();
+		world.component<Tether>().member<float>("x").member(flecs::Entity, "to").add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpTether));
 		ecs::Interpolate manual;
 		manual.apply = [](flecs::entity entity, const void *from, const void *to, float fraction)
 		{
@@ -795,7 +809,7 @@ protected:
 
 TEST_F(EcsExtrapolation, ValuesLostForAFewTicksAreNotSeen)
 {
-	Begin();
+	ASSERT_NO_FATAL_FAILURE(Begin());
 	// Three frames of values lost, then the motion goes on from where the game is by then.
 	float previous = Shown();
 	bool extrapolated = false;
@@ -814,7 +828,7 @@ TEST_F(EcsExtrapolation, ValuesLostForAFewTicksAreNotSeen)
 
 TEST_F(EcsExtrapolation, AStalledEntityGoesOnForItsLimitThenComesBack)
 {
-	Begin();
+	ASSERT_NO_FATAL_FAILURE(Begin());
 	Uplink(false);
 	float last = 0, furthest = Shown(), previous = Shown();
 	for (int i = 0; i < 30; ++i)
@@ -857,7 +871,7 @@ TEST_F(EcsExtrapolation, AStalledEntityGoesOnForItsLimitThenComesBack)
 // movement apart look 1/16 tick apart.
 TEST_F(EcsExtrapolation, ValuesTooCloseInTimeGiveNoDirection)
 {
-	Begin();
+	ASSERT_NO_FATAL_FAILURE(Begin());
 	const double stopped = Internal(*clients[0].world).originClock.value + 6;
 	clients[0].world->system("Stopped").kind(flecs::OnUpdate).run([stopped](flecs::iter &it)
 	                                                              {
@@ -883,7 +897,7 @@ TEST_F(EcsExtrapolation, ValuesTooCloseInTimeGiveNoDirection)
 TEST_F(EcsExtrapolation, ABlendStartsFromWhatWasShownEvenOutOfRange)
 {
 	now = 900;
-	Begin(); // 100 frames: at 1000, where the range ends
+	ASSERT_NO_FATAL_FAILURE(Begin()); // 100 frames: at 1000, where the range ends
 	Uplink(false);
 	float furthest = 0;
 	for (int i = 0; i < 4; ++i)
@@ -1035,6 +1049,202 @@ TEST_F(EcsPresentation, ALoneLateDatagramIsNotAServerStandingStill)
 	EXPECT_EQ(0u, Internal(client).lateFrames);
 	EXPECT_NEAR(10.0, client.get<ecs::Timeline>().tickMs, 0.05);
 	EXPECT_NEAR(static_cast<double>(server.get<ecs::ReplicationTick>().value), client.get<ecs::Timeline>().serverTick, 1.5);
+}
+
+// The last change of a value comes in the ticks a server runs at once, far past where the client
+// has the server: it is what is shown.
+TEST_F(EcsPresentation, TheValueAServerCatchingUpEndsOnIsShown)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Track{});
+	float value = 0;
+	bool moving = true;
+	server.system("Advance").kind<ecs::SimulatePhase>().run([entity, &value, &moving](flecs::iter &)
+	                                                        {
+		if (moving)
+			entity.set(Track{value += 1}); });
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity); }));
+	Frames(100);
+	flecs::entity mirror = Mirror(client, entity);
+	// More ticks than the values kept, and only the last of them gets through.
+	SimulatedNetwork::LinkRule downlink;
+	downlink.dark = true;
+	net.SetLink(serverPeer, clients[0].peer, downlink);
+	for (int burst = 0; burst < 99; ++burst)
+		server.progress();
+	net.SetLink(serverPeer, clients[0].peer, SimulatedNetwork::LinkRule{});
+	server.progress();
+	moving = false;
+	Frames(3); // before the server says the value again
+	EXPECT_EQ(value, mirror.get<Track>().x);
+	EXPECT_EQ(value, mirror.get<ecs::Interpolated<Track>>().value.x);
+}
+
+// An owner's value in a message from before another owner took over, arriving after: not shown.
+TEST(EcsPresentationValues, AnOwnerSupersededByAnotherIsNotPresentedAgain)
+{
+	using namespace ecs::detail;
+	using namespace ecs::detail::ecs_client_detail;
+	ClientSide client;
+	RemoteEntity remote;
+	for (uint32_t i = 0; i < 10; ++i)
+		RecordPresent(client, remote, 0, 1, Lanes{}, 100 + i, 98.0 + i, true, true);
+	RecordPresent(client, remote, 0, 1, Lanes{}, 111, 100.0, true, true); // another owner, on its time base
+	ASSERT_EQ(1u, client.stats.presentedHandoffs);
+	ASSERT_EQ(100.0, remote.present[0].back().origin);
+	RecordPresent(client, remote, 0, 1, Lanes{}, 110, 108.0, true, false); // the first owner's, late
+	EXPECT_EQ(100.0, remote.present[0].back().origin);
+	RecordPresent(client, remote, 0, 1, Lanes{}, 112, 101.0, true, true); // the new owner goes on
+	EXPECT_EQ(101.0, remote.present[0].back().origin);
+	EXPECT_EQ(4u, remote.present[0].size());
+	EXPECT_EQ(1u, client.stats.presentedHandoffs);
+}
+
+// A value far past where the client has the server: kept when its message is the server's
+// newest (the server ran ahead), dropped when it is not (a datagram from before the tick wrapped).
+TEST(EcsPresentationValues, AValueFarAheadIsKeptWhenItsMessageIsTheNewest)
+{
+	using namespace ecs::detail;
+	using namespace ecs::detail::ecs_client_detail;
+	ClientSide client;
+	client.tickMs = 10;
+	client.timelineSamples = 100;
+	client.lastSampleTick = 100;
+	client.anchorTick = 100;
+	client.anchorMs = static_cast<double>(GetTimeUS()) / 1000.0;
+	RemoteEntity remote;
+	RecordPresent(client, remote, 0, 1, Lanes{}, 100, 100.0, false, true);
+	RecordPresent(client, remote, 0, 1, Lanes{}, 300, 300.0, false, true);
+	ASSERT_EQ(2u, remote.present[0].size());
+	EXPECT_EQ(300.0, remote.present[0].back().origin);
+	RecordPresent(client, remote, 0, 1, Lanes{}, 0xfffffff0u, 4294967280.0, false, false);
+	EXPECT_EQ(2u, remote.present[0].size());
+}
+
+// An origin time at the message's own tick is still the owner's.
+TEST(EcsOriginTime, AnAgeOfZeroIsStillAnOriginTime)
+{
+	using namespace ecs::detail;
+	using namespace ecs::detail::ecs_client_detail;
+	BitStream stream;
+	WriteOriginAge(stream, 0);
+	WriteOriginAge(stream, -1);
+	WriteOriginAge(stream, 24);
+	double origin = 0;
+	bool dated = false;
+	ASSERT_TRUE(ReadOrigin(stream, 500, origin, dated));
+	EXPECT_TRUE(dated);
+	EXPECT_EQ(500.0, origin);
+	ASSERT_TRUE(ReadOrigin(stream, 500, origin, dated));
+	EXPECT_FALSE(dated);
+	EXPECT_EQ(500.0, origin);
+	ASSERT_TRUE(ReadOrigin(stream, 500, origin, dated));
+	EXPECT_TRUE(dated);
+	EXPECT_EQ(498.5, origin);
+}
+
+// An entity kept until its despawn is presented names itself in a value: it is not made anew.
+TEST_F(EcsPresentation, AnEntityKeptForItsDespawnStillNamesItself)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>();
+	entity.set(Tether{0, entity.id()});
+	server.system("Advance").kind<ecs::SimulatePhase>().run([entity](flecs::iter &)
+	                                                        {
+		if (entity.is_alive())
+			entity.set(Tether{entity.get<Tether>().x + 1, entity.id()}); });
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity); }));
+	Frames(100);
+	flecs::entity mirror = Mirror(client, entity);
+	const ecs::NetworkId id = entity.get<ecs::NetworkId>();
+	ASSERT_EQ(mirror.id(), mirror.get<Tether>().to);
+	ASSERT_EQ(mirror.id(), mirror.get<ecs::Interpolated<Tether>>().value.to);
+	const std::size_t known = Internal(client).remote.size();
+	entity.destruct();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ecs::FindRemote(client, id) == 0; }));
+	ASSERT_TRUE(mirror.is_alive());
+	int kept = 0;
+	while (mirror.is_alive() && kept < 100)
+	{
+		EXPECT_EQ(mirror.id(), mirror.get<ecs::Interpolated<Tether>>().value.to);
+		EXPECT_EQ(0u, ecs::FindRemote(client, id));
+		EXPECT_EQ(known - 1, Internal(client).remote.size());
+		Frame();
+		++kept;
+	}
+	EXPECT_GT(kept, 1);
+	EXPECT_FALSE(mirror.is_alive());
+	EXPECT_EQ(known - 1, Internal(client).remote.size());
+}
+
+// A client given an entity it was shown: what said how it was shown is gone with the showing.
+TEST_F(EcsPresentation, PresentationIsDroppedByTheClientThatTakesControl)
+{
+	AddClient();
+	flecs::world &other = AddClient();
+	flecs::entity entity = AddOwned();
+	for (int i = 0; i < 40; ++i)
+		OwnerFrame(entity);
+	flecs::entity mirror = Mirror(other, entity);
+	ASSERT_TRUE(mirror.has<ecs::Presentation>());
+	entity.add<ecs::OwnedBy>(ClientEntity(1));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return mirror.has<ecs::Controlled>(); }));
+	Frames(5);
+	EXPECT_FALSE(mirror.has<ecs::Presentation>());
+}
+
+// An owner update whose second value does not parse: the first was set, and is dated by it.
+TEST_F(EcsPresentation, AnOwnerUpdateCutShortStillDatesWhatItSet)
+{
+	using namespace ecs::detail;
+	AddClient();
+	flecs::entity entity = AddOwned();
+	for (int i = 0; i < 20; ++i)
+		OwnerFrame(entity);
+	auto state = FindState(server);
+	const auto &record = state->server->entities.at(entity.id());
+	uint64_t poseRule = 0, coastRule = 0;
+	for (uint32_t i = 0; i < state->rules.size(); ++i)
+	{
+		if (state->rules[i].value.id == server.id<Pose>())
+			poseRule = i;
+		if (state->rules[i].value.id == server.id<Coast>())
+			coastRule = i;
+	}
+	const uint32_t stampTick = state->server->tick;
+	const uint64_t rejected = ServerStats(0).rejected;
+	BitStream update, payload, garbage;
+	BeginRecord(update, Kind::OwnerUpdate);
+	update.Write(static_cast<uint32_t>(record.lastOwnerSeq + 1000));
+	update.Write(true);
+	update.Write(stampTick);
+	WriteBitsU(update, 5, OriginFractionBits);
+	WriteVarUInt(update, 1);
+	WriteVarUInt(update, entity.get<ecs::NetworkId>().value);
+	update.Write(record.epoch);
+	WriteVarUInt(update, 2);
+	const Pose pose{777};
+	WriteValue(state->rules[poseRule].value, &pose, payload, ecs::WriteContext{server.c_ptr(), stampTick});
+	WriteVarUInt(update, poseRule);
+	WriteFramed(update, payload);
+	WriteVarUInt(update, coastRule);
+	WriteFramed(update, garbage); // a value that is not there
+	clients[0].peer->Send(&update, Priority::High, Reliability::Reliable, 0, serverPeer->GetMyGUID(), false);
+	// The owner's game says nothing more: only the server runs.
+	for (int i = 0; i < 20 && ServerStats(0).rejected == rejected; ++i)
+	{
+		net.Step(frameMs);
+		server.progress();
+	}
+	ASSERT_EQ(rejected + 1, ServerStats(0).rejected);
+	EXPECT_EQ(777.0f, entity.get<Pose>().x);
+	ASSERT_TRUE(record.hasOrigin);
+	EXPECT_EQ(stampTick, record.origin.tick);
+	EXPECT_EQ(5u, record.origin.fraction);
 }
 
 // A long frame passes several values at once, a teleport among them.

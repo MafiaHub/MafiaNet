@@ -400,10 +400,11 @@ void RebasePresentation(RemoteEntity &remote, double tick)
 void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex, std::size_t ruleCount, const Lanes &lanes, uint32_t tick, double origin, bool ownerDated,
                    bool live)
 {
-	// A value dated far past the server's tick is from another time base (a datagram from before
-	// the server's tick wrapped or jumped back): it would stay ahead of everything for good.
+	// A value dated far past the server's tick, in a message that is not the server's newest, is
+	// from another time base (a datagram from before the server's tick wrapped): it would stay
+	// ahead of everything for good. The newest message is where the server is, however far.
 	const bool timedNow = client.tickMs > 0 && client.timelineSamples >= SyncSamples;
-	if (timedNow && origin - EstimatedServerTick(client) > static_cast<double>(std::max<uint32_t>(2, client.config.historyCapacity)))
+	if (timedNow && !TickNewer(tick, client.lastSampleTick) && origin - EstimatedServerTick(client) > static_cast<double>(std::max<uint32_t>(2, client.config.historyCapacity)))
 		return;
 	remote.present.resize(ruleCount);
 	remote.presentState.resize(ruleCount);
@@ -415,6 +416,9 @@ void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex,
 		shown.hasReached = true;
 		shown.reached = origin - 1e9;
 	}
+	// What an owner said in messages from before another owner took over is superseded.
+	if (ownerDated && shown.handedOff && !TickNewer(tick, shown.handoffTick) && tick != shown.handoffTick)
+		return;
 	PresentTiming &timing = remote.timing[ownerDated ? 1 : 0];
 	if (live && ownerDated && !list.empty() && list.back().ownerDated && origin < list.back().origin && TickNewer(tick, list.back().tick))
 	{
@@ -424,6 +428,8 @@ void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex,
 		while (!list.empty() && list.back().ownerDated && list.back().origin >= origin)
 			list.pop_back();
 		shown.askedByHandoff = true;
+		shown.handedOff = true;
+		shown.handoffTick = tick;
 		++client.stats.presentedHandoffs;
 		timing = PresentTiming{};
 	}
@@ -458,9 +464,9 @@ void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex,
 		timing.origins.pop_front();
 }
 
-// \a origin: when the entry's owner-written values were read by their owner, in ticks (the
-// message's tick without one); the server's values are dated by the message's tick.
-bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntity &remote, uint32_t ruleIndex, Lanes &&lanes, uint32_t tick, double origin,
+// \a origin: when the entry's owner-written values were read by their owner, in ticks (\a dated;
+// the message's tick without one); the server's values are dated by the message's tick.
+bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntity &remote, uint32_t ruleIndex, Lanes &&lanes, uint32_t tick, double origin, bool dated,
               ReadContext &context, ApplyMode mode, bool live)
 {
 	auto &client = *state.client;
@@ -494,7 +500,7 @@ bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntit
 		remote.received.resize(state.rules.size());
 		if (rule.interpolate.apply && !remote.controlled)
 		{
-			const bool ownerDated = rule.options.writer == Writer::Owner && origin != static_cast<double>(tick);
+			const bool ownerDated = rule.options.writer == Writer::Owner && dated;
 			RecordPresent(client, remote, ruleIndex, state.rules.size(), lanes, tick, ownerDated ? origin : static_cast<double>(tick), ownerDated, live);
 		}
 		InsertSample(remote.received[ruleIndex], tick, std::move(lanes), KeepTicks(client, rule));
@@ -503,11 +509,12 @@ bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntit
 }
 
 // Whether owner-written values have an origin time, and its age at the message's \a tick.
-bool ReadOrigin(BitStream &in, uint32_t tick, double &origin)
+bool ReadOrigin(BitStream &in, uint32_t tick, double &origin, bool &dated)
 {
 	int64_t age;
 	if (!ReadOriginAge(in, age))
 		return false;
+	dated = age >= 0;
 	origin = age < 0 ? static_cast<double>(tick) : static_cast<double>(tick) - static_cast<double>(age) / OriginFraction;
 	return true;
 }
@@ -522,7 +529,8 @@ bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, Remote
 	if (!ReadRuleSet(in, mask, ruleCount))
 		return false;
 	double origin = static_cast<double>(tick);
-	if ((mask & state.client->ownerWriterMask) && !ReadOrigin(in, tick, origin))
+	bool dated = false;
+	if ((mask & state.client->ownerWriterMask) && !ReadOrigin(in, tick, origin, dated))
 		return false;
 	for (uint32_t i = 0; i < ruleCount; ++i)
 	{
@@ -543,7 +551,7 @@ bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, Remote
 			return false;
 		if (!remote)
 			continue;
-		if (!UseValue(world, state, networkId, *remote, i, std::move(lanes), tick, origin, context, mode, true))
+		if (!UseValue(world, state, networkId, *remote, i, std::move(lanes), tick, origin, dated, context, mode, true))
 			return false;
 		++applied;
 	}
@@ -653,7 +661,10 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, uint32_t t
 		const bool wasControlled = remote.controlled;
 		remote.controlled = owned;
 		if (owned != wasControlled)
+		{
 			ResetPresentation(remote, false); // the game moved it, or will: nothing shown carries over
+			entity.remove<Presentation>();    // said how it was shown before
+		}
 		if (owned)
 			client.controlled.insert(networkId);
 		else
@@ -802,7 +813,8 @@ bool ApplyMutation(flecs::world &world, State &state, BitStream &in, uint32_t ti
 			lastPrev = baseGap && extrapolates && prevGap ? lastBase - static_cast<uint32_t>(prevGap) : 0;
 		}
 		double origin = static_cast<double>(tick);
-		if ((mask & client.ownerWriterMask) && !ReadOrigin(in, tick, origin))
+		bool dated = false;
+		if ((mask & client.ownerWriterMask) && !ReadOrigin(in, tick, origin, dated))
 			return false;
 		const uint32_t base = lastBase;
 		const uint32_t prev = extrapolates ? lastPrev : 0;
@@ -851,7 +863,7 @@ bool ApplyMutation(flecs::world &world, State &state, BitStream &in, uint32_t ti
 				return false;
 			if (!remote)
 				continue;
-			if (!UseValue(world, state, networkId, *remote, r, std::move(lanes), tick, origin, context, ApplyMode::Mutation, live))
+			if (!UseValue(world, state, networkId, *remote, r, std::move(lanes), tick, origin, dated, context, ApplyMode::Mutation, live))
 				return false;
 			++applied;
 		}
@@ -1310,8 +1322,8 @@ bool JumpBetween(flecs::world_t *w, ClientSide &client, const Rule &rule, const 
 	if (!rule.interpolate.discontinuous)
 		return false;
 	Scratch from(rule.value), to(rule.value);
-	ReadContext contextFrom = State::MakeReadContext(w, &client, older.tick);
-	ReadContext contextTo = State::MakeReadContext(w, &client, newer.tick);
+	ReadContext contextFrom = State::MakePresentContext(w, &client, older.tick);
+	ReadContext contextTo = State::MakePresentContext(w, &client, newer.tick);
 	return DequantizeValue(rule.value, older.lanes, from.Get(), contextFrom) && DequantizeValue(rule.value, newer.lanes, to.Get(), contextTo) &&
 	       rule.interpolate.discontinuous(from.Get(), to.Get(), static_cast<float>(newer.origin - older.origin));
 }
@@ -1341,18 +1353,18 @@ bool SamplePresent(flecs::world_t *w, ClientSide &client, const Rule &rule, cons
 	const bool directed = trait.discontinuous || (trait.mix && (trait.smooth || trait.extrapolateTicks > 0));
 	const PresentSample *before = directed && at > 0 ? &samples[at - 1] : nullptr;
 	Scratch from(rule.value), to(rule.value), prior(rule.value);
-	ReadContext contextA = State::MakeReadContext(w, &client, a->tick);
+	ReadContext contextA = State::MakePresentContext(w, &client, a->tick);
 	if (!DequantizeValue(rule.value, a->lanes, from.Get(), contextA))
 		return false;
 	if (b)
 	{
-		ReadContext contextB = State::MakeReadContext(w, &client, b->tick);
+		ReadContext contextB = State::MakePresentContext(w, &client, b->tick);
 		if (!DequantizeValue(rule.value, b->lanes, to.Get(), contextB))
 			return false;
 	}
 	if (before)
 	{
-		ReadContext contextBefore = State::MakeReadContext(w, &client, before->tick);
+		ReadContext contextBefore = State::MakePresentContext(w, &client, before->tick);
 		if (!DequantizeValue(rule.value, before->lanes, prior.Get(), contextBefore))
 			before = nullptr;
 	}

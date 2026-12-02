@@ -487,7 +487,8 @@ Both are client-side, opt-in per component, as traits on the same replicated com
   * **A new owner.** An owner's times only go forward, so a newer value dated before the last
     ones comes from another owner whose clock or uplink differs. What the previous owner said
     from that time on is dropped, and what is shown joins the new owner's values with the same
-    blend (``ReplicationStats::presentedHandoffs``).
+    blend (``ReplicationStats::presentedHandoffs``). The lerp given to ``Interpolate::With`` must
+    therefore go on along the same line outside ``[0, 1]`` and never clamp its fraction.
   * **Entities the game moves itself.** In a multiplayer mod the engine runs each remote
     entity's physics and animation, and the mod steers it instead of setting its transform.
     ``Interpolated<T>`` is then the target, and ``ecs::Presentation``, set on every presented

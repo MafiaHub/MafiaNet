@@ -64,6 +64,7 @@ private:
 	friend const detail::TokenTable *detail::TokensOf(const ReadContext &context);
 	detail::ClientSide *client = nullptr;
 	detail::ServerSide *server = nullptr;
+	bool lookup = false; // maps to entities that exist only (values presented again later)
 };
 
 /// Writes an entity reference as its network id (ecs::NetworkId on a server, ecs::Remote's id on a
