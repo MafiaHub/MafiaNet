@@ -104,6 +104,11 @@ struct ServerConfig
 	bool tickHeartbeat = true;
 	/// Inputs further ahead of the server than this many ticks are refused.
 	uint32_t maxInputLeadTicks = 128;
+	/// An owner update says when its owner read the values (its origin time, relayed to the other
+	/// clients so they present the entity on the owner's time, not on the arrival's). Origin times
+	/// older than this many ticks, or in the server's future, are clamped
+	/// (ReplicationStats::originAdjusted).
+	uint32_t maxOwnerLagTicks = 32;
 	/// Ordering channel of the update stream (and of Ordered messages). Read when the server starts.
 	char updateChannel = 0;
 	/// Mutations are encoded against the value the client acknowledged last (delta compression)
@@ -144,8 +149,24 @@ struct ClientConfig
 {
 	/// Mutations waiting for their update are dropped beyond this many.
 	uint32_t maxBufferedMutations = 1024;
-	/// Remote entities are presented this many ticks (plus measured jitter) behind the server.
+	/// Remote entities are presented at least this many ticks (plus measured jitter) behind the
+	/// server; an entity whose values arrive later or less often is presented further back.
 	double interpolationDelayTicks = 2.0;
+	/// An entity is presented this many of its own update intervals behind its newest value, so
+	/// that there are two values to interpolate between whatever its send rate (rate bands, tiers,
+	/// SendInterval).
+	double interpolationIntervalRatio = 1.2;
+	/// No entity is presented further back than this many ticks for its own lateness and interval:
+	/// beyond, its values are shown as they come (held, then moved over their last ticks). Updates
+	/// further apart than this allows for are a pause, not a send rate.
+	double interpolationMaxDelayTicks = 16.0;
+	/// The interpolation clock and each entity's delay follow their targets by running at most this
+	/// much faster or slower than time; they never step, short of a resync.
+	double interpolationSlew = 0.05;
+	/// Ticks over which what is shown joins a stream of values that restarted somewhere else:
+	/// after an extrapolation that guessed wrong, or from a new owner on another time base. The
+	/// values are followed at once, offset by what is left of the distance.
+	double interpolationBlendTicks = 6.0;
 	/// How early (in ticks) the client's inputs should reach the server at worst; the server
 	/// reports the actual lead and the simulation tick is steered to it. Each tick of margin
 	/// survives one more consecutive lost input datagram, at the cost of one tick of latency.
@@ -339,6 +360,13 @@ struct ReplicationStats
 	uint64_t ownerWrites = 0, ownerWritesRefused = 0;
 	/// Inputs: sent (client) or received in time (server), and missed (server: kept the last).
 	uint64_t inputs = 0, inputsMissed = 0;
+	/// Server: owner updates whose origin time was out of bounds or not newer than the last, and
+	/// was adjusted (the values were applied all the same).
+	uint64_t originAdjusted = 0;
+	/// Client, presentation: entities extrapolated (summed over frames), values placed without a
+	/// motion (first values, teleports), and changes of time base taken over by a blend (a new
+	/// owner whose values are dated before the last owner's; per component).
+	uint64_t presentedExtrapolated = 0, presentedSnaps = 0, presentedHandoffs = 0;
 };
 
 // -------------------------------------------------------------------------------------------
@@ -480,8 +508,13 @@ struct Timeline
 	uint32_t latestServerTick = 0;
 	/// Estimated server tick as received here now (it lags the server by the one-way latency).
 	double serverTick = 0;
-	/// Remote entities are presented at this tick (Interpolated<T>).
+	/// Remote entities are presented at this tick (Interpolated<T>), or earlier for those whose
+	/// values arrive late or seldom. A clock of its own: once synced it advances with time and never
+	/// goes back, short of a resync (counted in interpolationResyncs).
 	double interpolationTick = 0;
+	/// The rate the interpolation clock ran at this frame (1 on target, within
+	/// ClientConfig::interpolationSlew).
+	double interpolationScale = 1.0;
 	/// The tick this frame simulates locally: inputs set now are for it, predicted entities are
 	/// at it. Chosen ahead of the server so that inputs arrive before the server simulates them.
 	uint32_t simulationTick = 0;
@@ -495,7 +528,12 @@ struct Timeline
 	/// True while a rollback replays past ticks (SimulatePhase systems run inside ReceivePhase).
 	bool rollingBack = false;
 	uint32_t rollbacks = 0;
+	/// Times the simulation tick was set to its target instead of steered there.
 	uint32_t resyncs = 0;
+	/// Times the interpolation clock was set to its target (the server's tick jumped or wrapped,
+	/// or the client stalled for long). Remote entities then start again from their newest
+	/// values, which are placed (Presentation::snapped).
+	uint32_t interpolationResyncs = 0;
 	/// Ticks repeated or skipped to stay on target (rarely with stretchTime).
 	uint32_t adjustedTicks = 0;
 };
@@ -513,6 +551,39 @@ struct InputStatus
 /// rolls the entity back and replays SimulatePhase.
 struct Predicted
 {
+};
+
+/// Client: the server despawned this entity (or it left this client's view), but what is
+/// presented has not reached that moment yet: it stays, still interpolated, until it does, then
+/// it is deleted. FindRemote no longer returns it.
+struct Despawning
+{
+};
+
+/// Client, on a remote entity with interpolated components: how it is presented this frame. A
+/// game whose engine moves the entity itself (a multiplayer mod: the engine runs physics and
+/// animation, the mod steers it) reads Interpolated<T> as the target and this to choose how to
+/// get there: place the entity when snapped, steer it otherwise, and trust the target less as
+/// staleTicks grows.
+struct Presentation
+{
+	/// The server-tick time presented: Timeline::interpolationTick less the entity's own delay.
+	double tick = 0;
+	/// The entity's own delay, in ticks (how late and how seldom its values arrive).
+	float delayTicks = 0;
+	/// How far the presented time is past the entity's newest value, in ticks (0: between values
+	/// received; the freshest of its interpolated components). Its owner stalled, values were
+	/// lost, or the entity is at rest.
+	float staleTicks = 0;
+	/// Of staleTicks, the ticks extrapolated (Interpolate::extrapolateTicks), largest of its
+	/// components.
+	float extrapolatedTicks = 0;
+	/// A value was placed this frame, not moved to: the first one, or a discontinuity (teleport,
+	/// respawn). Set the entity there instead of steering it.
+	bool snapped = false;
+	/// A blend is running: from what was shown to a stream of values that restarted (after
+	/// extrapolation, or from a new owner).
+	bool blending = false;
 };
 
 /// Client: the value of T to present for a remote entity, interpolated at

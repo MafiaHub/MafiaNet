@@ -374,8 +374,12 @@ The client keeps an ``ecs::Timeline`` singleton, updated every ``ReceivePhase``:
 
 * ``serverTick``: the server tick as received now, from the measured tick duration (``tickMs``) and
   every tick that arrives (the server sends a small heartbeat when nothing else carries the tick).
-* ``interpolationTick``: ``serverTick`` minus ``ClientConfig::interpolationDelayTicks`` and twice
-  the measured jitter; remote entities are presented there.
+* ``interpolationTick``: a clock of its own that follows ``serverTick`` from
+  ``ClientConfig::interpolationDelayTicks`` and twice the measured jitter behind. It advances with
+  time at a rate within ``ClientConfig::interpolationSlew`` (5%) of 1
+  (``Timeline::interpolationScale``) and never steps or goes back, short of a resync: corrections
+  of the server estimate do not show as hitches. Remote entities are presented there, or earlier
+  (see below).
 * ``simulationTick``: the tick the client simulates this frame, ahead of the server by the round
   trip plus ``ClientConfig::inputMarginTicks``. The server reports how early inputs actually
   arrive and the client steers this tick to keep that margin (skipping or holding a tick, or
@@ -433,9 +437,94 @@ Both are client-side, opt-in per component, as traits on the same replicated com
    world.set(ecs::Client{peer, config});
 
 * **Interpolation.** Every received value of an interpolated component is kept; each
-  ``ReceivePhase`` sets ``ecs::Interpolated<T>`` sampled at ``Timeline::interpolationTick``.
+  ``ReceivePhase`` sets ``ecs::Interpolated<T>`` sampled at the entity's presented tick.
   Render ``Interpolated<T>``; ``T`` holds the newest value. Controlled and Predicted entities are
   not interpolated.
+
+  * **Origin time.** A value written by an owner (``Writer::Owner``: a game that simulates the
+    entity, as in a multiplayer mod) is dated by its owner: each owner update says when the owner
+    read the values, on a clock that follows server time, and the server relays that time with
+    them. The other clients place the value there, so an entity moving at a constant speed is
+    presented at a constant speed whatever the owner's uplink did to each datagram. The server
+    keeps origin times within ``ServerConfig::maxOwnerLagTicks`` of its tick, never in its future
+    and never going back for one owner (``ReplicationStats::originAdjusted`` counts what it had to
+    adjust); a value the server writes itself (a correction, a teleport) is dated by its tick.
+    The origin time costs one byte per relayed update of an entity with owner-written values
+    (``Ecs_OwnedAvatars`` measures it: 5.9 bytes per avatar update instead of 4.9).
+  * **Per-entity delay.** An entity is presented at ``interpolationTick`` less its own delay: how
+    late its values are when they arrive (an owner's uplink) plus
+    ``ClientConfig::interpolationIntervalRatio`` (1.2) of its update interval (rate bands, tiers,
+    ``SendInterval``), beyond the delay everything has. The delay moves slowly, like the clock,
+    and is capped by ``ClientConfig::interpolationMaxDelayTicks`` (16): an entity updated less
+    often than that allows is not smoothed across its whole interval. An entity the server
+    writes every tick has none.
+  * **Rests and gaps.** A value is moved to from the moment it was known, not from the previous
+    value's time: after a rest (or lost updates) the entity moves over the ticks that are left
+    and shows no jump.
+  * **Teleports.** ``ecs::Interpolate::With(&Lerp, &Discontinuous)`` takes a second function,
+    ``bool(const T &from, const T &to, float ticks)``: when it says two consecutive values are
+    not a motion, the older one is presented until the newer one's time.
+  * **Despawns.** An interpolated entity that is despawned (or leaves the client's view) is
+    presented in the past: it stays, tagged ``ecs::Despawning`` and still interpolated, until what
+    is presented reaches the despawn, then it is deleted. ``ecs::FindRemote`` no longer returns
+    it; if the entity comes back meanwhile, the waiting one is deleted at once and a new one
+    spawned.
+  * **Curved motion.** ``ecs::Interpolate::With(&Lerp).Smooth()`` presents the path as a curve
+    through its values instead of straight lines between them: between two values it follows
+    the parabola through them and the value before. A vehicle cornering at a low update rate
+    (a far rate band, ``SendInterval``) stays on its lane: on a circle with a value every 23
+    degrees, the path is four times closer to the circle than its chords. It costs nothing on
+    the wire and adds no delay. The lerp is called with fractions outside ``[0, 1]`` and must
+    extrapolate for them.
+  * **Extrapolation.** ``.ExtrapolateFor(ticks)`` keeps an entity moving when the presented time
+    passes its newest value (updates lost, an owner whose connection stalled): on, the way it
+    reached that value, for at most ``ticks``, then back to the newest value over as many, where
+    it stays. A few lost updates are not seen at all. An entity that stops does not overshoot:
+    its owner (or the server) says it is at rest with the same value at a later time. When
+    values come again, what is shown joins them over ``ClientConfig::interpolationBlendTicks``
+    (6): the values are followed at once, offset by what is left of the distance, so nothing
+    jumps and nothing lags. The lerp is called with fractions above 1.
+  * **A new owner.** An owner's times only go forward, so a newer value dated before the last
+    ones comes from another owner whose clock or uplink differs. What the previous owner said
+    from that time on is dropped, and what is shown joins the new owner's values with the same
+    blend (``ReplicationStats::presentedHandoffs``). The lerp given to ``Interpolate::With`` must
+    therefore go on along the same line outside ``[0, 1]`` and never clamp its fraction.
+  * **Entities the game moves itself.** In a multiplayer mod the engine runs each remote
+    entity's physics and animation, and the mod steers it instead of setting its transform.
+    ``Interpolated<T>`` is then the target, and ``ecs::Presentation``, set on every presented
+    entity each frame, says how to get there:
+
+    .. code-block:: cpp
+
+       world.system<const ecs::Interpolated<Transform>, const ecs::Presentation>("Steer")
+           .each([](flecs::entity e, const ecs::Interpolated<Transform> &target, const ecs::Presentation &how) {
+               if (how.snapped)
+                   Game::Place(e, target.value);        // a first value, a teleport: no motion to it
+               else
+                   Game::SteerTo(e, target.value);      // velocity toward it; the engine does the rest
+               if (how.staleTicks > 30)
+                   Game::Idle(e);                       // nothing heard for a while: at rest, or gone quiet
+           });
+
+    ``snapped`` also covers a teleport passed within one long frame.
+
+    ``tick`` is the server time presented, ``delayTicks`` the entity's own delay,
+    ``extrapolatedTicks`` how much of what is shown is a guess, ``blending`` whether a blend is
+    running. ``ReplicationStats`` counts extrapolated entity-frames, placed values and handoffs
+    (``presentedExtrapolated``, ``presentedSnaps``, ``presentedHandoffs``).
+  * **Clock resyncs.** When the server's tick is far from where the client has it (the 32-bit
+    tick wrapped, or the client stalled for long), the interpolation clock is set to it
+    (``Timeline::interpolationResyncs``). The times of the values kept mean nothing on the new
+    clock: every entity keeps its newest value, is placed on it (``snapped``), and its delay is
+    measured afresh.
+  * **A server that hitches.** A server whose game stops for a moment and goes on from the tick
+    it was at, or runs the ticks it missed at once, moves its ticks against its time. The client
+    takes a tick more than 8 ticks ahead of the others at once, and ticks behind once they have
+    stayed behind for 4 frames (one late datagram is the network's doing): the tick rate it
+    measured stands, and the presentation restarts once, as above.
+  * **Cost.** Presenting is client work only: about 0.2 microseconds per interpolated entity per
+    frame, 0.3 with a curve and extrapolation (``Ecs_ClientPresent``: 2,000 entities moving every
+    tick add 0.4 to 0.6 ms to a frame).
 * **Prediction.** On a ``Predicted`` entity, ``T`` is the client's own simulation: the
   ``SimulatePhase`` systems run on it every frame at ``Timeline::simulationTick``. Confirmed
   server values are kept aside, and the value predicted for each tick is recorded. When a

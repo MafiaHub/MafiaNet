@@ -271,8 +271,19 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 		state.inputByComponent[state.inputs[i].value.id] = i;
 		h = HashValueType(h, state.inputs[i].value);
 	}
-	state.hash = h;
+	state.hash = HashByte(h, WireVersion);
 	return true;
+}
+
+// Blends keep values of the game's types: dropped before the world takes those types down.
+static void ReleasePresentedValues(ecs_world_t *world, void *)
+{
+	const flecs::world wrapper(world);
+	const auto *runtime = wrapper.try_get<Runtime>();
+	if (!runtime || !runtime->state || !runtime->state->client)
+		return;
+	for (auto &remote : runtime->state->client->remote)
+		remote.second.presentState.clear();
 }
 
 std::shared_ptr<State> StateOf(flecs::world &world)
@@ -280,7 +291,10 @@ std::shared_ptr<State> StateOf(flecs::world &world)
 	world.import <Replication>();
 	auto &runtime = world.ensure<Runtime>();
 	if (!runtime.state)
+	{
 		runtime.state = std::make_shared<State>();
+		world.atfini(&ReleasePresentedValues);
+	}
 	return runtime.state;
 }
 
@@ -528,6 +542,18 @@ flecs::entity_t ReadContext::MapEntity(uint64_t networkId)
 		auto found = server->entityByNetId.find(static_cast<uint32_t>(networkId));
 		return found != server->entityByNetId.end() && ecs_is_alive(world, found->second) ? found->second : 0;
 	}
+	if (lookup)
+	{
+		// A value kept to be presented: what it names is not waited for, and an entity kept
+		// until its despawn is presented still names itself.
+		auto known = client->remote.find(networkId);
+		if (known != client->remote.end())
+			return known->second.local && ecs_is_alive(world, known->second.local) ? known->second.local : 0;
+		for (const auto &deferred : client->despawning)
+			if (deferred.networkId == networkId && ecs_is_alive(world, deferred.remote.local))
+				return deferred.remote.local;
+		return 0;
+	}
 	auto &remote = client->remote[networkId];
 	if (!remote.local || !ecs_is_alive(world, remote.local))
 	{
@@ -699,6 +725,8 @@ Replication::Replication(flecs::world &world)
 	// Time and prediction.
 	world.component<InputStatus>("InputStatus");
 	world.component<Predicted>("Predicted");
+	world.component<Despawning>("Despawning");
+	world.component<Presentation>("Presentation");
 
 	// std::string members replicate from reflection.
 	const flecs::entity_t string = world.component<std::string>().id();

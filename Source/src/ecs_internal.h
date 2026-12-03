@@ -73,6 +73,67 @@ inline bool TickNewer(uint32_t a, uint32_t b)
 {
 	return static_cast<int32_t>(a - b) > 0;
 }
+// Bumped when the records change shape without the registered components changing (part of the
+// protocol hash, so peers of different versions refuse each other).
+constexpr uint8_t WireVersion = 2;
+
+// Origin time: when an owner read the values of an update from its game, as server-tick time in
+// 1 / OriginFraction ticks. The server relays it with owner-written values as an age (units back
+// from the message's tick).
+constexpr unsigned OriginFraction = 16;
+constexpr unsigned OriginFractionBits = 4;
+struct OriginTime
+{
+	uint32_t tick = 0;
+	uint8_t fraction = 0;
+};
+// a - b in units (wrap-safe on the tick).
+inline int64_t OriginDiff(OriginTime a, OriginTime b)
+{
+	return static_cast<int64_t>(static_cast<int32_t>(a.tick - b.tick)) * OriginFraction + (static_cast<int64_t>(a.fraction) - static_cast<int64_t>(b.fraction));
+}
+inline OriginTime OriginAdd(OriginTime a, int64_t units)
+{
+	const int64_t total = static_cast<int64_t>(a.fraction) + units;
+	int64_t ticks = total / static_cast<int64_t>(OriginFraction), fraction = total % static_cast<int64_t>(OriginFraction);
+	if (fraction < 0)
+	{
+		fraction += OriginFraction;
+		--ticks;
+	}
+	return {a.tick + static_cast<uint32_t>(ticks), static_cast<uint8_t>(fraction)};
+}
+
+// A clock that follows a target by running a little faster or slower than time: it never steps,
+// short of a resync (the first use, or a target further than the limit).
+struct SlewedClock
+{
+	double value = 0;
+	bool started = false;
+	// Advances by \a dtTicks at a rate within \a slew of 1, towards \a target. \return the rate.
+	double Advance(double target, double dtTicks, double slew, double resyncTicks, bool &snapped)
+	{
+		snapped = false;
+		if (dtTicks < 0)
+			dtTicks = 0;
+		const double error = target - (value + dtTicks);
+		if (!started || !(error <= resyncTicks && error >= -resyncTicks))
+		{
+			snapped = started;
+			started = true;
+			value = target;
+			return 1.0;
+		}
+		double rate = 1.0 + 0.1 * error;
+		if (rate > 1.0 + slew)
+			rate = 1.0 + slew;
+		if (rate < 1.0 - slew)
+			rate = 1.0 - slew;
+		value += dtTicks * rate;
+		return rate;
+	}
+};
+
 inline uint64_t PopCount(uint64_t mask)
 {
 	uint64_t count = 0;
@@ -237,6 +298,12 @@ bool ReadBitsU(BitStream &in, uint64_t &value, unsigned bits);
 // Unsigned values, small ones short: 4, 8, 16, 32 or 64 bits after a unary prefix.
 void WriteVarBits(BitStream &out, uint64_t value);
 bool ReadVarBits(BitStream &in, uint64_t &value);
+// The age of an origin time at its message's tick, in origin units (-1: the values have none):
+// 8 bits up to 7.9 ticks, then 13, 23 or 40. Reading refuses an age past MaxOriginAge.
+constexpr uint64_t MaxOriginAge = uint64_t(1) << 36;
+void WriteOriginAge(BitStream &out, int64_t age);
+bool ReadOriginAge(BitStream &in, int64_t &age);
+unsigned OriginAgeBits(int64_t age);
 // Gaps between sorted ids (Gaffer's relative index encoding): 3, 6, 10 or 32 bits.
 void WriteGap(BitStream &out, uint64_t gap);
 bool ReadGap(BitStream &in, uint64_t &gap);
@@ -417,6 +484,7 @@ bool ReadAbsolute(const ValueType &type, BitStream &in, Lanes &out, ReadContext 
 void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, BitStream &out);
 void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, FastBitWriter &out);
 void WriteVarBits(FastBitWriter &out, uint64_t value);
+void WriteOriginAge(FastBitWriter &out, int64_t age);
 void WriteRuleSet(FastBitWriter &out, uint64_t mask, uint32_t ruleCount);
 // \a base null: parsed only (the values are meaningless; nothing is validated but the shape).
 bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &out, ReadContext &context);
@@ -463,6 +531,8 @@ public:
 	Scratch(const Scratch &) = delete;
 	Scratch &operator=(const Scratch &) = delete;
 	void *Get() { return pointer; }
+	// Copies \a source (a value of the type) into this one; false when the type cannot be copied.
+	bool Assign(const void *source);
 
 private:
 	const ecs_type_info_t *info;
@@ -558,6 +628,11 @@ struct EntityRecord
 	bool correction = false;
 	// Newest owner write sequence applied (per epoch).
 	uint32_t lastOwnerSeq = 0;
+	// When the owner read the owner-written values the entity holds (relayed with them); none when
+	// the server wrote one of them since, or the entity has no owner. The floor is the newest
+	// origin time accepted from the current owner (per epoch): origin times only go forward.
+	bool hasOrigin = false, hasOriginFloor = false;
+	OriginTime origin, originFloor;
 	// Tracked in the interest grid.
 	bool spatial = false;
 	uint32_t netId = 0;
@@ -711,6 +786,9 @@ struct ServerSide
 	std::unordered_map<PeerGuid, ClientRecord> clients;
 	std::unordered_map<flecs::entity_t, PeerGuid> clientByEntity;
 	uint32_t tick = 0;
+	// The entity an owner update is being applied to (its writes keep the origin time; any other
+	// write to an owner-written component drops it).
+	flecs::entity_t applyingOwnerEntity = 0;
 	std::vector<flecs::entity_t> observers;
 	std::unique_ptr<InterestGrid> grid;
 	std::unordered_set<flecs::entity_t> interestDirty;
@@ -736,6 +814,50 @@ struct ServerSide
 using History = std::deque<std::pair<uint32_t, Encoded>>;
 using LaneHistory = std::deque<std::pair<uint32_t, Lanes>>;
 
+// A value to present, at the time its writer gave it (the message's tick for the server's).
+struct PresentSample
+{
+	double origin = 0;
+	uint32_t tick = 0; // of the message that carried it
+	// The tick its entity was presented at when it arrived: the entity moves to it from then on,
+	// not from the previous value's time (a move after a rest, or after values were lost, takes the
+	// time that is left and shows no jump).
+	double known = 0;
+	Lanes lanes;
+	bool ownerDated = false;
+};
+
+// What a rule of an entity presents, beyond its values.
+struct PresentState
+{
+	// A blend from what was shown to the values, over [start, end] in presented ticks.
+	// asked: to start at the next presentation, wanted by a new owner's time base (always) or by
+	// a value that arrived past the newest one (rules that extrapolate).
+	// What was shown at the start, and what the values said to show then (kept from one blend
+	// to the next).
+	std::shared_ptr<Scratch> from, target;
+	double start = 0, end = 0;
+	bool blending = false, askedByHandoff = false, askedByArrival = false;
+	// The origin of the value presented from last (to tell when a new one is reached).
+	double reached = 0;
+	bool hasReached = false;
+	// The message another owner's values were first seen in: owner values from before it are not
+	// presented.
+	uint32_t handoffTick = 0;
+	bool handedOff = false;
+};
+
+// How a stream of values arrives.
+struct PresentTiming
+{
+	// The origin times of the last values, one per distinct time: the update interval is read from
+	// their gaps.
+	std::deque<double> origins;
+	// The largest lateness seen (the server time estimated here when a value arrived, less its
+	// origin time), forgotten slowly: a jitter buffer's peak.
+	double latePeak = 0;
+};
+
 struct RemoteEntity
 {
 	flecs::entity_t local = 0;
@@ -751,6 +873,28 @@ struct RemoteEntity
 	std::vector<LaneHistory> received, predicted;
 	// Per input type: the local inputs by simulation tick (controlled entities).
 	std::vector<History> inputs;
+	// Per interpolated rule: the values to present, ordered by origin time.
+	std::vector<std::deque<PresentSample>> present;
+	std::vector<PresentState> presentState;
+	// How the entity's values arrive, for those dated by its owner [1] and by the server [0] (two
+	// time bases): its delay is sized for both.
+	std::array<PresentTiming, 2> timing;
+	// Ticks behind Timeline::interpolationTick the entity is presented at (slewed to its target).
+	double extraDelay = 0;
+	bool delayStarted = false;
+	// The tick last presented (valid once presented).
+	double presented = 0;
+	bool wasPresented = false;
+	// Its first values are placed, not moved to (false after the game moved it itself).
+	bool placeNext = true;
+};
+
+// An entity the server despawned, kept until what is presented reaches that moment.
+struct DeferredDespawn
+{
+	uint64_t networkId = 0;
+	RemoteEntity remote;
+	double at = 0;
 };
 
 struct BufferedMutation
@@ -813,10 +957,26 @@ struct ClientSide
 	// Recent (tick, local ms) samples: the tick duration is the slope across them, which
 	// averages the jitter out.
 	std::deque<std::pair<uint32_t, double>> tickSamples;
+	// Frames counted by the timeline: the ticks received in one frame are one observation of
+	// the server's tick, and ticks behind the others for lateFrames frames are a server that
+	// stood still, not late datagrams.
+	uint32_t timelineFrame = 0, sampleFrame = 0, lateFrame = 0, lateFrames = 0;
+	uint32_t frameShift = 0; // what the ticks received before were moved by in this frame
 	double anchorTick = 0, anchorMs = 0, jitterTicks = 0;
 	bool simulationStarted = false;
 	// Ticks added to the simulation target from the server's InputLead reports.
 	double leadCorrection = 0;
+	// The interpolation clock (Timeline::interpolationTick) and the origin clock (the server time
+	// owner updates are stamped with: now, as the server would date it), both advanced by the time
+	// elapsed since lastClockMs.
+	// The interpolation clock was set, not advanced: what entities presented was on another time.
+	bool presentationRebase = false;
+	flecs::entity_t presenting = 0; // the entity being presented (hand-written traits apply to it)
+	SlewedClock interpolationClock, originClock;
+	double lastClockMs = 0, frameTicks = 0;
+	std::vector<DeferredDespawn> despawning;
+	// Rules written by owners (they may carry an origin time).
+	uint64_t ownerWriterMask = 0;
 
 	// Prediction.
 	std::vector<RollbackCheck> rollbackChecks;
@@ -895,11 +1055,31 @@ struct State
 		context.server = server;
 		return context;
 	}
+
+	// For decoding a value kept to be presented: the entities it names are looked up, not made.
+	static ReadContext MakePresentContext(flecs::world_t *world, ClientSide *client, uint32_t tick)
+	{
+		ReadContext context = MakeReadContext(world, client, tick);
+		context.lookup = true;
+		return context;
+	}
 	// The grid's private members (VisibleOf, RefreshObservers) are reached through State.
 	static const std::vector<NetworkID> *VisibleOf(InterestGrid &grid, PeerGuid guid) { return grid.VisibleOf(guid); }
 	static void RefreshObservers(InterestGrid &grid, const std::vector<PeerGuid> &guids, ParallelExecutor &executor) { grid.RefreshObservers(guids, executor); }
 	static bool ScopeOf(const InterestGrid &grid, NetworkID id, SpatialScope &out) { return grid.ScopeOf(id, out); }
 };
+
+// Parts of the client (ecs_client.cpp) the tests reach.
+namespace ecs_client_detail
+{
+// A value received for an interpolated component of \a remote, kept to be presented at
+// \a origin (\a live: from a message newer than the ones applied).
+void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex, std::size_t ruleCount, const Lanes &lanes, uint32_t tick, double origin, bool ownerDated,
+                   bool live);
+// The origin time read beside owner-written values, in ticks; \a dated false (and the message's
+// tick) when there is none.
+bool ReadOrigin(BitStream &in, uint32_t tick, double &origin, bool &dated);
+}
 
 // Singleton holding the replication runtime of a world.
 struct Runtime

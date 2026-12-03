@@ -6,7 +6,8 @@
  *
  *  Fuzzes the ECS replication records (ID_ECS_REPLICATION, mafianet/ecs.h) on both sides of an
  *  established session. Each input starts a server world and a client world on the
- *  SimulatedNetwork, connects them, replicates a few entities (one owned by the client), then
+ *  SimulatedNetwork, connects them, replicates a few entities (one owned by the client, which
+ *  writes it every frame; another with an interpolated owner-written value and no owner), then
  *  feeds the input as records:
  *
  *    u8 target | u16 length (little endian) | length bytes
@@ -100,6 +101,11 @@ Position Lerp(const Position &a, const Position &b, float t)
 	return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
 }
 
+Steer LerpSteer(const Steer &a, const Steer &b, float t)
+{
+	return {t < 0.5f ? a.value : b.value};
+}
+
 // Every kind of value and trait the wire carries.
 struct Protocol
 {
@@ -108,10 +114,10 @@ struct Protocol
 		world.module<Protocol>();
 		world.import <ecs::Replication>();
 		ecs::ReflectVector<int32_t>(world);
-		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp));
+		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp).Smooth().ExtrapolateFor(3));
 		world.component<Name>().member<std::string>("text").add<ecs::Replicate>().add<ecs::Token>();
 		world.component<Link>().member(flecs::Entity, "target").add<ecs::Replicate>();
-		world.component<Steer>().member<int32_t>("value").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner});
+		world.component<Steer>().member<int32_t>("value").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner}).set(ecs::Interpolate::With(&LerpSteer));
 		world.component<Secret>().member<int32_t>("value").set(ecs::Replicate{ecs::Audience::Owner, ecs::Writer::Server});
 		world.component<Frozen>().add<ecs::Replicate>();
 		world.component<Bag>().member<std::vector<int32_t>>("items").member<std::string>("label").add<ecs::Replicate>();
@@ -165,7 +171,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	clientConfig.predictControlled = true;
 	server.set(ecs::Server{serverPeer, config});
 	client.set(ecs::Client{clientPeer, clientConfig});
-	flecs::entity a = server.entity().add<ecs::Replicated>().set(Position{1, 2}).set(Name{"a"}).add<Frozen>().set(Bag{{1, 2, 3}, "bag"}).set(Score{5, "x"});
+	flecs::entity a = server.entity().add<ecs::Replicated>().set(Position{1, 2}).set(Name{"a"}).add<Frozen>().set(Bag{{1, 2, 3}, "bag"}).set(Score{5, "x"}).set(Steer{2});
 	flecs::entity b = server.entity().add<ecs::Replicated>().set(Position{3, 4}).set(Link{a.id()}).set(Steer{1}).set(Secret{9});
 	server.entity().add<ecs::Replicated>().set(Position{500, 500}).set(ecs::Spatial{{500, 500}});
 	flecs::entity body = server.entity().add<ecs::Replicated>().set(Body{});
@@ -186,6 +192,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 			a.set(Name{"name " + std::to_string(frames / 16)}); // new token definitions
 		if (frames % 5 == 0)
 			a.set(Bag{{1, static_cast<int32_t>(frames), 3, static_cast<int32_t>(frames % 3)}, "bag"}); // vector element deltas
+		// The client's game steers what it owns: owner updates with their origin time.
+		const flecs::entity mine(client, ecs::FindRemote(client, b));
+		if (mine.is_valid() && mine.is_alive() && mine.has<ecs::Controlled>())
+			mine.set(Steer{static_cast<int32_t>(frames)});
 		net.Step(10);
 		server.progress();
 		client.progress();

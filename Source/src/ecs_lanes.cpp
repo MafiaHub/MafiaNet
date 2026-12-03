@@ -100,6 +100,13 @@ bool ReadTiered(BitStream &in, uint64_t &value, const unsigned (&widths)[N])
 constexpr unsigned VarWidths[] = {4, 8, 16, 32, 64};
 constexpr unsigned GapWidths[] = {3, 6, 10, 32};
 constexpr unsigned DeltaWidths[] = {4, 8, 12, 64}; // the last tier carries the value itself
+// An origin age plus one (0: none). An owner a few ticks away fits the first tier: a byte.
+constexpr unsigned OriginWidths[] = {7, 11, 20, 37};
+
+uint64_t OriginCode(int64_t age)
+{
+	return age < 0 ? 0 : std::min<uint64_t>(static_cast<uint64_t>(age), MaxOriginAge) + 1;
+}
 } // namespace ecs_lanes_detail
 using namespace ecs_lanes_detail;
 
@@ -111,6 +118,30 @@ void WriteVarBits(BitStream &out, uint64_t value)
 bool ReadVarBits(BitStream &in, uint64_t &value)
 {
 	return ReadTiered(in, value, VarWidths);
+}
+
+void WriteOriginAge(BitStream &out, int64_t age)
+{
+	WriteTiered(out, OriginCode(age), OriginWidths);
+}
+
+bool ReadOriginAge(BitStream &in, int64_t &age)
+{
+	uint64_t code;
+	if (!ReadTiered(in, code, OriginWidths) || code > MaxOriginAge + 1)
+		return false;
+	age = static_cast<int64_t>(code) - 1;
+	return true;
+}
+
+unsigned OriginAgeBits(int64_t age)
+{
+	const uint64_t code = OriginCode(age);
+	const unsigned count = sizeof(OriginWidths) / sizeof(OriginWidths[0]);
+	for (unsigned i = 0; i + 1 < count; ++i)
+		if (code < (uint64_t(1) << OriginWidths[i]))
+			return i + 1 + OriginWidths[i];
+	return count - 1 + OriginWidths[count - 1];
 }
 
 void WriteGap(BitStream &out, uint64_t gap)
@@ -1385,6 +1416,20 @@ void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, Fa
 void WriteVarBits(FastBitWriter &out, uint64_t value)
 {
 	FastOut{out}.Var(value);
+}
+
+void WriteOriginAge(FastBitWriter &out, int64_t age)
+{
+	const uint64_t code = OriginCode(age);
+	const unsigned count = sizeof(OriginWidths) / sizeof(OriginWidths[0]);
+	unsigned tier = 0;
+	while (tier + 1 < count && code >= (uint64_t(1) << OriginWidths[tier]))
+		++tier;
+	for (unsigned p = 0; p < tier; ++p)
+		out.Bit(true);
+	if (tier + 1 < count)
+		out.Bit(false);
+	out.Value(code, OriginWidths[tier]);
 }
 
 namespace ecs_lanes_detail

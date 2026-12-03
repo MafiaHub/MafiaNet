@@ -131,13 +131,69 @@ struct Interpolate
 {
 	/// Sets Interpolated<T> on \a entity from two decoded values of T.
 	std::function<void(flecs::entity entity, const void *from, const void *to, float fraction)> apply;
+	/// Optional: true when two consecutive values, \a ticks apart, are not a motion to interpolate
+	/// (a teleport, a respawn). The older one is then presented until the newer one's time.
+	std::function<bool(const void *from, const void *to, float ticks)> discontinuous;
+	/// The lerp into \a out (which may be \a from or \a to: compute, then assign), Interpolated<T>
+	/// on an entity set from a value and read back (null without one). With() fills them; a trait without them is presented with apply alone, and
+	/// neither smoothed, extrapolated nor blended.
+	std::function<void(const void *from, const void *to, float fraction, void *out)> mix;
+	std::function<void(flecs::entity entity, const void *value)> present;
+	std::function<const void *(flecs::entity entity)> presented;
+	/// Past its newest value an entity keeps moving the way its last two values did, for at most
+	/// this many ticks, then comes back to the newest value over as many (0: it stays on the newest
+	/// value). The lerp is called with fractions above 1. Costs nothing on the wire.
+	float extrapolateTicks = 0;
+	/// Curved motion between values: the path bends through the previous value's direction
+	/// instead of turning at each value (a vehicle cornering at a low update rate). The lerp is
+	/// called with fractions outside [0, 1]. Costs nothing on the wire and adds no delay.
+	bool smooth = false;
 
+	/// A trait from \a lerp, the value at \a fraction of the way from one value to another. It
+	/// must go on along the same line outside [0, 1] (fractions from -1 to 2 are used: by blends,
+	/// for every trait made here, and by Smooth() and ExtrapolateFor()): a lerp that clamps its
+	/// fraction shows steps when an entity changes owner. A rotation normalizes its result.
 	template <class T>
 	static Interpolate With(T (*lerp)(const T &from, const T &to, float fraction))
 	{
 		Interpolate trait;
 		trait.apply = [lerp](flecs::entity entity, const void *from, const void *to, float fraction)
 		{ entity.set<Interpolated<T>>({lerp(*static_cast<const T *>(from), *static_cast<const T *>(to), fraction)}); };
+		trait.mix = [lerp](const void *from, const void *to, float fraction, void *out)
+		{ *static_cast<T *>(out) = lerp(*static_cast<const T *>(from), *static_cast<const T *>(to), fraction); };
+		trait.present = [](flecs::entity entity, const void *value)
+		{ entity.set<Interpolated<T>>({*static_cast<const T *>(value)}); };
+		trait.presented = [](flecs::entity entity) -> const void *
+		{
+			const Interpolated<T> *shown = entity.try_get<Interpolated<T>>();
+			return shown ? &shown->value : nullptr;
+		};
+		return trait;
+	}
+
+	/// This trait, extrapolating for at most \a ticks (see extrapolateTicks).
+	Interpolate ExtrapolateFor(float ticks) const
+	{
+		Interpolate trait = *this;
+		trait.extrapolateTicks = ticks;
+		return trait;
+	}
+
+	/// This trait, with curved motion (see smooth).
+	Interpolate Smooth() const
+	{
+		Interpolate trait = *this;
+		trait.smooth = true;
+		return trait;
+	}
+
+	/// \a discontinuous: bool(const T &from, const T &to, float ticks).
+	template <class T>
+	static Interpolate With(T (*lerp)(const T &from, const T &to, float fraction), bool (*discontinuous)(const T &from, const T &to, float ticks))
+	{
+		Interpolate trait = With(lerp);
+		trait.discontinuous = [discontinuous](const void *from, const void *to, float ticks)
+		{ return discontinuous(*static_cast<const T *>(from), *static_cast<const T *>(to), ticks); };
 		return trait;
 	}
 };

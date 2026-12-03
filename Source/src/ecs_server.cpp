@@ -104,6 +104,9 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			const uint32_t tick = side.tick + 1;
 			record->second.changeTick[ruleIndex] = tick;
 			record->second.lastChange = tick;
+			// Written by the server (not by its owner's update): the value is dated by the server.
+			if ((side.ownerWriterMask & (uint64_t(1) << ruleIndex)) && side.applyingOwnerEntity != entity)
+				record->second.hasOrigin = false;
 			side.valueDirty.insert(entity); }));
 	}
 	// Tracking starts when the tag is added; values set before count as changed then.
@@ -174,6 +177,7 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		++record->second.epoch;
 		record->second.correction = true;
 		record->second.lastOwnerSeq = 0;
+		record->second.hasOrigin = record->second.hasOriginFloor = false;
 		side.corrections.insert(entity); }));
 	const flecs::id_t ownedBy = ecs_pair(world.id<OwnedBy>(), EcsWildcard);
 	keep(Observe(world, ownedBy, flecs::OnAdd, weak, markOwner));
@@ -285,12 +289,35 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 {
 	auto &server = *state.server;
 	uint32_t sequence = 0;
-	uint64_t count;
-	if (!in.Read(sequence) || !ReadVarUInt(in, count) || count > MaxListLength)
+	uint64_t count, fraction = 0;
+	bool stamped = false;
+	OriginTime stamp;
+	if (!in.Read(sequence) || !in.Read(stamped) || (stamped && (!in.Read(stamp.tick) || !ReadBitsU(in, fraction, OriginFractionBits))) || !ReadVarUInt(in, count) ||
+	    count > MaxListLength)
 	{
 		++client.stats.rejected;
 		return;
 	}
+	stamp.fraction = static_cast<uint8_t>(fraction);
+	// The origin time, within what an honest clock can say: not after the pass that will carry
+	// the values, not long before it.
+	const OriginTime newest{server.tick + 1, 0};
+	bool adjusted = false;
+	const int64_t oldest = static_cast<int64_t>(server.config.maxOwnerLagTicks) * OriginFraction;
+	if (stamped && (OriginDiff(newest, stamp) < 0 || OriginDiff(newest, stamp) > oldest))
+	{
+		// After the pass: no later than it. Before the window (or so far off that the wrapping
+		// difference says nothing): its oldest.
+		const int32_t ticksBehind = static_cast<int32_t>(newest.tick - stamp.tick);
+		stamp = ticksBehind > 0 && ticksBehind < 0x40000000 ? OriginAdd(newest, -oldest) : newest;
+		adjusted = true;
+	}
+	// The entity an owner's values are being set on keeps (gets) the update's origin time.
+	struct ApplyingOwner
+	{
+		ServerSide &side;
+		~ApplyingOwner() { side.applyingOwnerEntity = 0; }
+	} applying{server};
 	ReadContext context = State::MakeReadContext(world.c_ptr(), nullptr, server.tick, &server);
 	BitStream payload;
 	for (uint64_t i = 0; i < count; ++i)
@@ -310,13 +337,16 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 		// An update older than one already applied (reordered or resent) is superseded, not refused.
 		const bool superseded = authorized && record->second.lastOwnerSeq != 0 && !TickNewer(sequence, record->second.lastOwnerSeq);
 		const bool accepted = authorized && !superseded;
+		server.applyingOwnerEntity = accepted ? target : 0;
+		// A value that does not parse ends the update; the values set before it are still dated.
+		bool wrote = false, malformed = false;
 		for (uint64_t v = 0; v < values; ++v)
 		{
 			uint64_t ruleIndex;
 			if (!ReadVarUInt(in, ruleIndex) || ruleIndex >= state.rules.size() || !ReadFramed(in, payload))
 			{
-				++client.stats.rejected;
-				return;
+				malformed = true;
+				break;
 			}
 			const Rule &rule = state.rules[ruleIndex];
 			if (!accepted || rule.options.writer != Writer::Owner)
@@ -329,8 +359,8 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			Scratch value(rule.value);
 			if ((!rule.value.empty && !ReadValue(rule.value, value.Get(), payload, context)) || payload.GetNumberOfUnreadBits() != 0)
 			{
-				++client.stats.rejected;
-				return;
+				malformed = true;
+				break;
 			}
 			if (rule.validate.accept && !rule.validate.accept(flecs::entity(world, entity), value.Get(), flecs::entity(world, client.entity)))
 			{
@@ -339,10 +369,41 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			}
 			SetComponent(world.c_ptr(), entity, rule.value, value.Get());
 			++client.stats.ownerWrites;
+			wrote = true;
 		}
-		if (accepted)
+		server.applyingOwnerEntity = 0;
+		// The game may have deleted, disowned or corrected the entity in reaction to a value: the
+		// update no longer says when its values are from.
+		record = accepted ? server.entities.find(target) : server.entities.end();
+		const bool kept = record != server.entities.end() && record->second.epoch == epoch && record->second.owner == client.entity;
+		if (kept && !malformed)
 			record->second.lastOwnerSeq = sequence;
+		if (kept && wrote && !stamped)
+			record->second.hasOrigin = false; // an owner without a timeline yet: dated by the server
+		if (kept && wrote && stamped)
+		{
+			OriginTime origin = stamp;
+			if (record->second.hasOriginFloor && OriginDiff(origin, record->second.originFloor) <= 0)
+			{
+				// Origin times only go forward (as far as the newest allowed).
+				origin = OriginAdd(record->second.originFloor, 1);
+				if (OriginDiff(origin, newest) > 0)
+					origin = newest;
+				adjusted = true;
+			}
+			record->second.origin = record->second.originFloor = origin;
+			record->second.hasOrigin = record->second.hasOriginFloor = true;
+		}
+		if (malformed)
+		{
+			++client.stats.rejected;
+			if (adjusted)
+				++client.stats.originAdjusted;
+			return;
+		}
 	}
+	if (adjusted)
+		++client.stats.originAdjusted;
 	client.ownerAcks.push_back(sequence);
 }
 
@@ -599,6 +660,11 @@ std::unordered_set<flecs::entity_t> SyncOwners(flecs::world &world, ServerSide &
 		++record->second.epoch;
 		record->second.correction = false;
 		record->second.lastOwnerSeq = 0;
+		// The new owner's clock starts its own floor; the values keep the previous owner's origin
+		// time until it writes (or lose it with their owner).
+		record->second.hasOriginFloor = false;
+		if (!client)
+			record->second.hasOrigin = false;
 		changed.insert(entity);
 	}
 	server.ownerDirty.clear();
@@ -726,11 +792,23 @@ const Lanes *LanesAtOrBefore(const EntityRecord &record, uint32_t rule, uint32_t
 	return nullptr;
 }
 
-// Values in full (against the type's defaults): spawns, insertions, corrections.
-void WriteInserted(BitStream &out, const State &state, const EntityRecord &record, uint64_t mask, ComponentBytes *traffic = nullptr)
+// The age of an entity's origin time at \a tick, in origin units (-1: it has none).
+int64_t OriginAge(const EntityRecord &record, uint32_t tick)
+{
+	if (!record.hasOrigin)
+		return -1;
+	return std::max<int64_t>(0, OriginDiff(OriginTime{tick, 0}, record.origin));
+}
+
+// Values in full (against the type's defaults): spawns, insertions, corrections. \a originAge:
+// the age of the entity's origin time at the message's tick (-1: none), said when the values
+// include owner-written ones.
+void WriteInserted(BitStream &out, const State &state, const EntityRecord &record, uint64_t mask, int64_t originAge, ComponentBytes *traffic = nullptr)
 {
 	const uint32_t ruleCount = static_cast<uint32_t>(state.rules.size());
 	WriteRuleSet(out, mask, ruleCount);
+	if (mask & state.server->ownerWriterMask)
+		WriteOriginAge(out, originAge);
 	for (uint32_t i = 0; i < ruleCount; ++i)
 		if ((mask & (uint64_t(1) << i)) && !state.rules[i].value.empty)
 		{
@@ -1327,7 +1405,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			update.Write(change.spawn);
 			if (!change.spawn)
 				WriteRuleSet(update, change.removed, ruleCount);
-			WriteInserted(update, state, RecordOf(server, change.entity), change.inserted, client.traffic.empty() ? nullptr : client.traffic.data());
+			WriteInserted(update, state, RecordOf(server, change.entity), change.inserted, OriginAge(RecordOf(server, change.entity), tick),
+			              client.traffic.empty() ? nullptr : client.traffic.data());
 		}
 		WriteVarBits(update, authorities.size());
 		GapWriter authorityGaps;
@@ -1339,7 +1418,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			update.Write(entry.owned);
 			update.Write(entry.correction);
 			if (entry.correction)
-				WriteInserted(update, state, record, record.mask & server.ownerWriterMask, client.traffic.empty() ? nullptr : client.traffic.data());
+				WriteInserted(update, state, record, record.mask & server.ownerWriterMask, -1, client.traffic.empty() ? nullptr : client.traffic.data());
 		}
 		client.stats.updateBytes += SendRecord(state, update, Reliability::ReliableOrdered, server.config.updateChannel, client.rakGuid);
 		client.lastUpdateTick = tick;
@@ -1492,6 +1571,8 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		const Encoded *body;
 		uint64_t mask;
 		uint32_t base, prev;
+		bool timed;        // owner-written values: the entry says whether it has an origin time
+		int64_t originAge; // -1: none
 	};
 	std::vector<Chosen> chosen;
 	chosen.reserve(candidates.size());
@@ -1511,7 +1592,8 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 			continue; // keeps its accumulated priority
 		}
 		usedBytes += entryBytes;
-		chosen.push_back({candidate.record->netId, candidate.entity, &body, candidate.changed, base, prev});
+		const bool timed = (candidate.changed & server.ownerWriterMask) != 0;
+		chosen.push_back({candidate.record->netId, candidate.entity, &body, candidate.changed, base, prev, timed, timed ? OriginAge(*candidate.record, tick) : -1});
 		candidate.known->accumulated = 0;
 		client.stats.mutations += PopCount(candidate.changed);
 		if (!client.traffic.empty())
@@ -1566,6 +1648,8 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 				uint64_t entryBits = GapBits(entry.netId - previousId - 1) + 1 + entry.body->bits;
 				if (!same)
 					entryBits += VarBitsSize(entry.base ? tick - entry.base : 0) + (entry.base && extrapolates ? VarBitsSize(prev ? entry.base - prev : 0) : 0);
+				if (entry.timed)
+					entryBits += OriginAgeBits(entry.originAge);
 				const uint64_t total = fixedBits + entryBits + tableBits + (known ? 0 : RuleSetBits(entry.mask, ruleCount)) + (end - begin + 1) * (sets > 1 ? BitsFor(sets - 1) : 0);
 				if (end > begin && BITS_TO_BYTES(total) > messageBytes)
 					break;
@@ -1606,6 +1690,8 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 				lastBase = entry.base;
 				lastPrev = prev;
 			}
+			if (entry.timed)
+				WriteOriginAge(body, entry.originAge);
 			body.Append(*entry.body);
 			bodyList.push_back(entry.entity);
 		}
