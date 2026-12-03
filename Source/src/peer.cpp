@@ -22,7 +22,7 @@
 #include "mafianet/defines.h"
 #include <cstdlib>
 #include "mafianet/peer.h"
-#include "replication_receive_scope.h"
+#include "player_roster.h"
 #include "mafianet/connect_candidates.h"
 #include "mafianet/session_admission.h"
 #include "mafianet/types.h"
@@ -47,6 +47,7 @@
 #include <random>
 #include <vector>
 #include "mafianet/message_identifiers.h"
+#include "mafianet/mmsg_batch.h"
 #include "mafianet/mtu_black_hole.h"
 #include "mafianet/vector_util.h"
 #include "mafianet/huffman_encoding_tree.h"
@@ -54,12 +55,10 @@
 #include "mafianet/plugin_interface2.h"
 #include "mafianet/string_compressor.h"
 #include "mafianet/string_table.h"
-#include "mafianet/network_id_object.h"
 #include "mafianet/types.h"
 #include "mafianet/sleep.h"
 #include "mafianet/assert.h"
 #include "mafianet/version.h"
-#include "mafianet/network_id_manager.h"
 #include "mafianet/get_time_of_day.h"
 #include "mafianet/signaled_event.h"
 #include "mafianet/super_fast_hash.h"
@@ -172,14 +171,15 @@ static bool ResolveOneShotTarget(const char *host, unsigned short port, const Ra
 
 // A message ReliabilityLayer::Receive handed over: a std::malloc'd buffer that RakPeer now owns. It is either
 // passed on to a Packet (AllocPacket takes the same malloc'd buffer, freed by DeallocatePacket) or freed here.
-namespace
+namespace peer_detail
 {
 struct ReceivedMessageFree
 {
 	void operator()(unsigned char *bytes) const { std::free(bytes); }
 };
 using ReceivedMessage = std::unique_ptr<unsigned char, ReceivedMessageFree>;
-} // namespace
+} // namespace peer_detail
+using namespace peer_detail;
 
 // Whether a message a connected remote sent, and that RakPeer did not consume itself, may be handed to
 // the plugins and the application.
@@ -214,6 +214,16 @@ static bool MayReachApplicationFromRemote(const unsigned char *data, unsigned in
 	default:
 		return false;
 	}
+}
+
+// Whether a message is the application's own, which SetInboundRateLimit() counts: at ID_USER_PACKET_ENUM or
+// above, also behind an ID_TIMESTAMP prefix. Call after MayReachApplicationFromRemote().
+static bool IsApplicationMessage(const unsigned char *data, unsigned int byteSize)
+{
+	if (data[0] >= (MessageID) ID_USER_PACKET_ENUM)
+		return true;
+	const unsigned int innerIdOffset = sizeof(MessageID) + sizeof(MafiaNet::Time);
+	return data[0] == ID_TIMESTAMP && byteSize > innerIdOffset && data[innerIdOffset] >= (MessageID) ID_USER_PACKET_ENUM;
 }
 
 /*
@@ -284,6 +294,7 @@ STATIC_FACTORY_DEFINITIONS(RakPeerInterface, RakPeer)
 // Constructor
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 RakPeer::RakPeer()
+    : playerRoster(std::make_unique<PlayerRoster>())
 {
 	StringCompressor::AddReference();
 	MafiaNet::StringTable::AddReference();
@@ -291,7 +302,6 @@ RakPeer::RakPeer()
 
 	defaultMTUSize = mtuSizes[NUM_MTU_SIZES - 1];
 	trackFrequencyTable = false;
-	maximumIncomingConnections = 0;
 	maximumNumberOfPeers = 0;
 	//remoteSystemListSize=0;
 	remoteSystemList = 0;
@@ -306,9 +316,6 @@ RakPeer::RakPeer()
 	nextRaceGroup = 1;
 	manualUpdate = false;
 	incomingDatagramEventHandler = 0;
-	sessionConfigInteractive = false;
-	maximumPendingSessions = 0;
-	maximumPendingSessionsPerAddress = 0;
 	sessionTimeout = 0;
 
 
@@ -340,11 +347,9 @@ RakPeer::RakPeer()
 	defaultTimeoutTime = 10000;
 #endif
 
-#ifdef _DEBUG
 	_packetloss = 0.0;
 	_minExtraPing = 0;
 	_extraPingVariance = 0;
-#endif
 
 	packetsOutstanding = 0;
 	shutdownGeneration = 0;
@@ -382,6 +387,26 @@ RakPeer::~RakPeer()
 	// 		pluginListTS[i]->SetRakPeerInterface(0);
 	// 	for (unsigned int i=0; i < pluginListNTS.size(); i++)
 	// 		pluginListNTS[i]->SetRakPeerInterface(0);
+}
+
+std::optional<PlayerId> RakPeer::AcceptPlayer(PeerGuid guid)
+{
+	return playerRoster->Accept(guid);
+}
+
+std::optional<PlayerId> RakPeer::GetPlayerId(PeerGuid guid) const
+{
+	return playerRoster->FindId(guid);
+}
+
+std::optional<PeerGuid> RakPeer::GetPlayerGuid(PlayerId id) const
+{
+	return playerRoster->FindPeer(id);
+}
+
+void RakPeer::GetPlayerList(std::vector<std::pair<PlayerId, PeerGuid>> &out) const
+{
+	playerRoster->GetPlayerList(out);
 }
 
 RPC &RakPeer::GetRPC()
@@ -562,8 +587,9 @@ StartupResult RakPeer::Startup(unsigned int maxConnections, SocketDescriptor *so
 	if (maximumNumberOfPeers == 0)
 	{
 		// Don't allow more incoming connections than we have peers.
-		if (maximumIncomingConnections > maxConnections)
-			maximumIncomingConnections = maxConnections;
+		const auto capacity = playerRoster->Capacity();
+		if (capacity.connected > maxConnections)
+			playerRoster->SetIncoming(maxConnections, capacity.reserved);
 
 		maximumNumberOfPeers = maxConnections;
 		// 04/19/2006 - Don't overallocate because I'm no longer allowing connected pings.
@@ -606,9 +632,7 @@ StartupResult RakPeer::Startup(unsigned int maxConnections, SocketDescriptor *so
 			remoteSystemList[i].connectionReportedToApplication = false;
 			remoteSystemList[i].absorbedOurConnectAttempt = false;
 			remoteSystemList[i].sessionConfigStartTime = 0;
-#ifdef _DEBUG
 			remoteSystemList[i].reliabilityLayer.ApplyNetworkSimulator(_packetloss, _minExtraPing, _extraPingVariance);
-#endif
 
 			// All entries in activeSystemList have valid pointers all the time.
 			activeSystemList[i] = &remoteSystemList[i];
@@ -846,9 +870,9 @@ bool RakPeer::GetSessionKeysForTesting(const SystemAddress &remote, SessionKeys 
 // Parameters:
 // numberAllowed - Maximum number of incoming connections allowed.
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-void RakPeer::SetMaximumIncomingConnections(unsigned short numberAllowed)
+void RakPeer::SetMaximumIncomingConnections(unsigned short numberAllowed, unsigned short reserved)
 {
-	maximumIncomingConnections = numberAllowed;
+	playerRoster->SetIncoming(numberAllowed, reserved);
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -857,7 +881,7 @@ void RakPeer::SetMaximumIncomingConnections(unsigned short numberAllowed)
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 unsigned int RakPeer::GetMaximumIncomingConnections(void) const
 {
-	return maximumIncomingConnections;
+	return playerRoster->Capacity().connected;
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -988,9 +1012,6 @@ ConnectionAttemptResult RakPeer::ConnectWithSocket(const char *host, unsigned sh
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel, MafiaNet::Priority disconnectionNotificationPriority)
 {
-	if (ReplicationReceiveScope::DeferShutdown(*this, blockDuration, orderingChannel, disconnectionNotificationPriority))
-		return;
-
 	unsigned i, j;
 	bool anyActive;
 	MafiaNet::TimeMS startWaitingTime;
@@ -1043,7 +1064,6 @@ void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel
 	// Plugins tear down in OnRakPeerShutdown while the update thread may still be running; stop
 	// offering them messages there first, so no hook is mid-call or starts after this point.
 	SetNetworkThreadReceiveStopped(true);
-	replication.Shutdown();
 
 	for (i = 0; i < pluginListTS.size(); i++)
 	{
@@ -1121,6 +1141,7 @@ void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel
 #endif // RAKPEER_USER_THREADED!=1
 
 	std::atomic_store(&connectedSystems, std::shared_ptr<const ConnectedSystems>{});
+	playerRoster->Reset();
 
 	//	char c=0;
 	//	unsigned int socketIndex;
@@ -1150,6 +1171,9 @@ void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel
 	for (Packet *queued : packetReturnQueue)
 		DeallocatePacket(queued);
 	packetReturnQueue.clear();
+	cancelledAttempts.clear();
+	withdrawnConnections.clear();
+	reportedRaceAttempts.clear();
 	packetReturnMutex.Unlock();
 	// Packets still out (a Shutdown() from inside Receive's dispatch, or from code handling a
 	// packet Receive returned) are individually allocated, so they stay valid until
@@ -1526,9 +1550,6 @@ uint32_t RakPeer::SendList(const char **data, const int *lengths, const int numP
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 Packet *RakPeer::Receive(void)
 {
-	if (ReplicationReceiveScope::IsClosing(*this))
-		return nullptr;
-
 	if (!(IsActive()))
 		return 0;
 
@@ -1569,11 +1590,6 @@ Packet *RakPeer::Receive(void)
 	RunUpdateCycle(0, 0, updateBitStream);
 #endif
 	*/
-
-	const unsigned int tickGeneration = shutdownGeneration;
-	replication.ReceiveTick();
-	if (shutdownGeneration != tickGeneration)
-		return nullptr;
 
 	for (i = 0; i < pluginListTS.size(); i++)
 	{
@@ -1673,7 +1689,7 @@ Packet *RakPeer::Receive(void)
 
 		if (packet)
 		{
-			const bool consumed = replication.ProcessPacket(packet) || (shutdownGeneration == generation && rpc.ProcessPacket(packet));
+			const bool consumed = shutdownGeneration == generation && rpc.ProcessPacket(packet);
 			if (consumed || shutdownGeneration != generation)
 			{
 				DeallocatePacket(packet);
@@ -1710,6 +1726,14 @@ void RakPeer::DeallocatePacket(Packet *packet)
 	{
 		std::free(packet);
 	}
+}
+
+void RakPeer::FreeUndeliveredPacket(Packet *packet)
+{
+	RakAssert(packet->deleteData);
+	std::free(packet->data);
+	delete packet;
+	--packetsOutstanding;
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1762,19 +1786,6 @@ void RakPeer::CloseConnection(const AddressOrGUID target, bool sendDisconnection
 	if (closeSocket == nullptr)
 		return;
 	CloseConnectionInternal2(target, sendDisconnectionNotification, false, orderingChannel, disconnectionNotificationPriority, *closeSocket, reasonData);
-
-	// 12/14/09 Return ID_CONNECTION_LOST when calling CloseConnection with sendDisconnectionNotification==false, elsewise it is never returned
-	if (sendDisconnectionNotification == false && GetConnectionState(target) == IS_CONNECTED)
-	{
-		Packet *packet = AllocPacket(sizeof(char));
-		packet->data[0] = ID_CONNECTION_LOST; // DeadConnection
-		packet->guid = target.rakNetGuid == UNASSIGNED_RAKNET_GUID ? GetGuidFromSystemAddress(target.systemAddress) : target.rakNetGuid;
-		packet->systemAddress = address;
-		packet->systemAddress.systemIndex = static_cast<SystemIndex>(remoteSystemListIndex == -1 ? 0 : remoteSystemListIndex);
-		packet->guid.systemIndex = packet->systemAddress.systemIndex;
-		packet->wasGeneratedLocally = true; // else processed twice
-		AddPacketToProducer(packet);
-	}
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1811,6 +1822,44 @@ void RakPeer::CancelConnectionAttempt(const SystemAddress target)
 		}
 	}
 	requestedConnectionQueueMutex.Unlock();
+
+	// An attempt that already holds a slot (transport handshake, or waiting for the server's session decision)
+	// is the network thread's to drop (ApplyCancelledAttempts). Its acceptance may also be produced already
+	// without the application having read it: take it back, with whatever the connection queued behind it,
+	// so the application never sees the connection. Under the queue lock, which the connecting side also holds
+	// to check for a cancel and queue the acceptance, so either it is in the queue here or it is never queued.
+	std::vector<Packet *> withdrawn;
+	packetReturnMutex.Lock();
+	cancelledAttempts.push_back(target);
+	for (std::size_t q = 0; q < packetReturnQueue.size();)
+	{
+		const Packet *accepted = packetReturnQueue[q];
+		bool matches = accepted->length > 0 && accepted->data[0] == ID_CONNECTION_REQUEST_ACCEPTED && accepted->systemAddress == target;
+		for (const auto &race : reportedRaceAttempts)
+			matches = matches || (accepted->length > 0 && accepted->data[0] == ID_CONNECTION_REQUEST_ACCEPTED && race.first == accepted->guid && race.second == target);
+		if (!matches)
+		{
+			q++;
+			continue;
+		}
+		// The acceptance and everything its connection queued after it; the next packet then sits at q.
+		const RakNetGUID guid = accepted->guid;
+		withdrawnConnections.push_back(guid);
+		for (std::size_t later = q; later < packetReturnQueue.size();)
+		{
+			if (packetReturnQueue[later]->guid == guid)
+			{
+				withdrawn.push_back(packetReturnQueue[later]);
+				packetReturnQueue.erase(packetReturnQueue.begin() + (std::ptrdiff_t) later);
+			}
+			else
+				later++;
+		}
+	}
+	packetReturnMutex.Unlock();
+	for (Packet *packet : withdrawn)
+		FreeUndeliveredPacket(packet);
+	quitAndDataEvents.SetEvent();
 }
 
 bool RakPeer::RequestMatches(const RequestedConnectionStruct *rcs, const SystemAddress &address)
@@ -2108,6 +2157,7 @@ void RakPeer::AddToBanList(const char *IP, MafiaNet::TimeMS milliseconds)
 				banList[index]->timeout = 0; // Infinite
 			else
 				banList[index]->timeout = time + milliseconds;
+			banListGeneration.fetch_add(1, std::memory_order_acq_rel);
 			banListMutex.Unlock();
 			return;
 		}
@@ -2124,6 +2174,8 @@ void RakPeer::AddToBanList(const char *IP, MafiaNet::TimeMS milliseconds)
 	strcpy_s(banStruct->IP, 16, IP);
 	banListMutex.Lock();
 	banList.push_back(banStruct);
+	banListEntries.store(banList.size(), std::memory_order_release);
+	banListGeneration.fetch_add(1, std::memory_order_acq_rel);
 	banListMutex.Unlock();
 }
 
@@ -2154,6 +2206,7 @@ void RakPeer::RemoveFromBanList(const char *IP)
 		{
 			temp = banList[index];
 			SwapRemove(banList, index);
+			banListEntries.store(banList.size(), std::memory_order_release);
 			break;
 		}
 	}
@@ -2184,6 +2237,7 @@ void RakPeer::ClearBanList(void)
 	}
 
 	banList.clear();
+	banListEntries.store(0, std::memory_order_release);
 
 	banListMutex.Unlock();
 }
@@ -2191,6 +2245,25 @@ void RakPeer::ClearBanList(void)
 void RakPeer::SetLimitIPConnectionFrequency(bool b)
 {
 	limitConnectionFrequencyFromTheSameIP = b;
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::SetInboundRateLimit(const InboundRateLimit &limit)
+{
+	if (!limit.valid())
+		return false;
+	inboundRateLimitMutex.Lock();
+	inboundRateLimit = limit;
+	inboundRateLimitVersion.fetch_add(1, std::memory_order_release);
+	inboundRateLimitMutex.Unlock();
+	return true;
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+InboundRateLimit RakPeer::GetInboundRateLimit() const
+{
+	inboundRateLimitMutex.Lock();
+	InboundRateLimit limit = inboundRateLimit;
+	inboundRateLimitMutex.Unlock();
+	return limit;
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2215,7 +2288,7 @@ bool RakPeer::IsBanned(const char *IP)
 
 	banListIndex = 0;
 
-	if (banList.size() == 0)
+	if (banListEntries.load(std::memory_order_acquire) == 0)
 		return false; // Skip the mutex if possible
 
 	time = MafiaNet::GetTimeMS();
@@ -2229,6 +2302,7 @@ bool RakPeer::IsBanned(const char *IP)
 			// Delete expired ban
 			temp = banList[banListIndex];
 			SwapRemove(banList, banListIndex);
+			banListEntries.store(banList.size(), std::memory_order_release);
 			std::free(temp->IP);
 			delete temp;
 		}
@@ -2282,6 +2356,30 @@ bool RakPeer::IsBanned(const char *IP)
 	banListMutex.Unlock();
 
 	// No match found.
+	return false;
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::IsBannedOnNetworkThread(const SystemAddress &address, RemoteSystemStruct *remoteSystem)
+{
+	if (banListEntries.load(std::memory_order_acquire) == 0)
+		return false;
+	// Read before the scan below: a ban added during the scan bumps the generation past this one, so the
+	// result cached for it is not trusted for the next datagram.
+	const uint64_t generation = banListGeneration.load(std::memory_order_acquire);
+	if (remoteSystem != nullptr && remoteSystem->notBannedAtBanListGeneration == generation && remoteSystem->notBannedAddress == address)
+		return false;
+	char str[64];
+	address.ToString(false, str, sizeof(str));
+	if (IsBanned(str))
+		return true;
+	// Only "not banned" is cached: a ban that applies is checked again on every datagram, so that its
+	// expiry and RemoveFromBanList take effect exactly as before.
+	if (remoteSystem != nullptr)
+	{
+		remoteSystem->notBannedAtBanListGeneration = generation;
+		remoteSystem->notBannedAddress = address;
+	}
 	return false;
 }
 
@@ -2562,18 +2660,9 @@ const char *RakPeer::GetRemoteSessionConfig(const AddressOrGUID systemIdentifier
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-void RakPeer::SetSessionConfigInteractive(bool interactive)
+SessionAcceptResult RakPeer::AcceptSession(const AddressOrGUID systemIdentifier, const char *data, unsigned int length, ConnectionSlot slot)
 {
-	sessionConfigInteractive = interactive;
-}
-
-// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-void RakPeer::AcceptSession(const AddressOrGUID systemIdentifier, const char *data, unsigned int length)
-{
-	RakAssert(length <= MAXIMUM_SESSION_CONFIG_SIZE);
-	if (length > MAXIMUM_SESSION_CONFIG_SIZE)
-		length = MAXIMUM_SESSION_CONFIG_SIZE;
-	QueueSessionDecision(systemIdentifier, true, data, length);
+	return QueueSessionCommand(systemIdentifier, detail::SessionDecision::Accept, data, length, 0, slot);
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2585,14 +2674,13 @@ void RakPeer::RejectSession(const AddressOrGUID systemIdentifier, const char *re
 	RakAssert(reasonLength <= MAXIMUM_SESSION_CONFIG_SIZE);
 	if (reasonLength > MAXIMUM_SESSION_CONFIG_SIZE)
 		reasonLength = MAXIMUM_SESSION_CONFIG_SIZE;
-	QueueSessionDecision(systemIdentifier, false, reason, reasonLength);
+	QueueSessionCommand(systemIdentifier, detail::SessionDecision::Reject, reason, reasonLength);
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::SetMaximumPendingSessions(unsigned short total, unsigned short perAddress)
 {
-	maximumPendingSessions = total;
-	maximumPendingSessionsPerAddress = total != 0 ? perAddress : 0;
+	playerRoster->SetPending(total, perAddress);
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2607,22 +2695,30 @@ void RakPeer::SendSessionStatus(const AddressOrGUID systemIdentifier, const char
 	RakAssert(length <= MAXIMUM_SESSION_CONFIG_SIZE);
 	if (length > MAXIMUM_SESSION_CONFIG_SIZE)
 		length = MAXIMUM_SESSION_CONFIG_SIZE;
-	QueueSessionCommand(systemIdentifier, BufferedCommandStruct::BCS_SESSION_STATUS, data, length);
+	QueueSessionCommand(systemIdentifier, detail::SessionDecision::Status, data, length);
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // Hand an application's accept/reject over to the network thread. Applying it here would send on the
 // connection and mutate connectMode from the user thread, which the rest of RakPeer never does.
-void RakPeer::QueueSessionDecision(const AddressOrGUID systemIdentifier, bool accept, const char *data, unsigned int length)
+SessionAcceptResult RakPeer::QueueSessionCommand(const AddressOrGUID systemIdentifier, detail::SessionDecision decision, const char *data, unsigned int length, uint64_t generation, ConnectionSlot slot)
+try
 {
-	QueueSessionCommand(systemIdentifier, accept ? BufferedCommandStruct::BCS_SESSION_ACCEPT : BufferedCommandStruct::BCS_SESSION_REJECT, data, length);
-}
-
-// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-void RakPeer::QueueSessionCommand(const AddressOrGUID systemIdentifier, int command, const char *data, unsigned int length)
-{
+	if (length > MAXIMUM_SESSION_CONFIG_SIZE || (length && !data))
+		return SessionAcceptResult::InvalidPayload;
 	auto bcs = std::make_unique<BufferedCommandStruct>();
-	bcs->command = (decltype(bcs->command)) command;
+	switch (decision)
+	{
+	case detail::SessionDecision::Accept:
+		bcs->command = BufferedCommandStruct::BCS_SESSION_ACCEPT;
+		break;
+	case detail::SessionDecision::Reject:
+		bcs->command = BufferedCommandStruct::BCS_SESSION_REJECT;
+		break;
+	case detail::SessionDecision::Status:
+		bcs->command = BufferedCommandStruct::BCS_SESSION_STATUS;
+		break;
+	}
 	bcs->systemIdentifier = systemIdentifier;
 	bcs->numberOfBitsToSend = BYTES_TO_BITS(length);
 	bcs->broadcast = false;
@@ -2637,10 +2733,19 @@ void RakPeer::QueueSessionCommand(const AddressOrGUID systemIdentifier, int comm
 		if (bcs->data)
 			memcpy(bcs->data, data, length);
 		else
-			bcs->numberOfBitsToSend = 0;
+			return SessionAcceptResult::OutOfMemory;
 	}
-	bufferedCommands.Push(std::move(bcs));
-	quitAndDataEvents.SetEvent();
+	const auto result = playerRoster->Answer(systemIdentifier, generation, decision, slot, [&](uint64_t currentGeneration)
+	                                         {
+		bcs->generation = currentGeneration;
+		bufferedCommands.Push(std::move(bcs)); });
+	if (result == SessionAcceptResult::Accepted)
+		quitAndDataEvents.SetEvent();
+	return result;
+}
+catch (const std::bad_alloc &)
+{
+	return SessionAcceptResult::OutOfMemory;
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -3225,14 +3330,6 @@ void RakPeer::ReleaseSockets(std::vector<RakNetSocket2 *> &sockets)
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::ApplyNetworkSimulator(float packetloss, unsigned short minExtraPing, unsigned short extraPingVariance)
 {
-#ifndef _DEBUG
-	// unused parameters
-	(void) packetloss;
-	(void) minExtraPing;
-	(void) extraPingVariance;
-#endif
-
-#ifdef _DEBUG
 	if (remoteSystemList)
 	{
 		unsigned short i;
@@ -3244,7 +3341,6 @@ void RakPeer::ApplyNetworkSimulator(float packetloss, unsigned short minExtraPin
 	_packetloss = packetloss;
 	_minExtraPing = minExtraPing;
 	_extraPingVariance = extraPingVariance;
-#endif
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -3259,11 +3355,7 @@ void RakPeer::SetPerConnectionOutgoingBandwidthLimit(unsigned maxBitsPerSecond)
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::IsNetworkSimulatorActive(void)
 {
-#ifdef _DEBUG
 	return _packetloss > 0 || _minExtraPing > 0 || _extraPingVariance > 0;
-#else
-	return false;
-#endif
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -3379,7 +3471,7 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 			if (remoteSystemList[i].isActive)
 			{
 				RakNetStatistics rnsTemp;
-				remoteSystemList[i].reliabilityLayer.GetStatistics(&rnsTemp);
+				FillStatistics(remoteSystemList[i], &rnsTemp);
 
 				if (firstWrite == false)
 				{
@@ -3398,7 +3490,7 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 		rss = GetRemoteSystemFromSystemAddress(systemAddress, false, false);
 		if (rss && endThreads == false)
 		{
-			rss->reliabilityLayer.GetStatistics(systemStats);
+			FillStatistics(*rss, systemStats);
 			return systemStats;
 		}
 	}
@@ -3424,17 +3516,24 @@ void RakPeer::GetStatisticsList(std::vector<SystemAddress> &addresses, std::vect
 			addresses.push_back((activeSystemList[i])->systemAddress);
 			guids.push_back((activeSystemList[i])->guid);
 			RakNetStatistics rns;
-			(activeSystemList[i])->reliabilityLayer.GetStatistics(&rns);
+			FillStatistics(*activeSystemList[i], &rns);
 			statistics.push_back(rns);
 		}
 	}
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::FillStatistics(RemoteSystemStruct &remoteSystem, RakNetStatistics *rns)
+{
+	remoteSystem.reliabilityLayer.GetStatistics(rns);
+	rns->rateLimitedMessages = remoteSystem.inboundRateLimiter.Dropped();
+	rns->inboundFloods = remoteSystem.inboundRateLimiter.Floods();
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::GetStatistics(const unsigned int index, RakNetStatistics *rns)
 {
 	if (index < maximumNumberOfPeers && remoteSystemList[index].isActive)
 	{
-		remoteSystemList[index].reliabilityLayer.GetStatistics(rns);
+		FillStatistics(remoteSystemList[index], rns);
 		return true;
 	}
 	return false;
@@ -3926,11 +4025,12 @@ bool RakPeer::StoreRemoteSessionConfig(RemoteSystemStruct *remoteSystem, const u
 // Replay the connection packet that was held back while the session handshake ran. This is the single
 // point at which an application learns a connection exists, and by construction it runs only once the
 // remote's session payload is already stored on the slot.
-void RakPeer::ProduceWithheldConnectionPacket(RemoteSystemStruct *remoteSystem, MessageID messageId)
+void RakPeer::ProduceWithheldConnectionPacket(RemoteSystemStruct *remoteSystem)
 {
 	if (remoteSystem == 0)
 		return;
 
+	const bool incoming = !remoteSystem->sessionConfigIsConnectingSide;
 	Packet *packet;
 	if (remoteSystem->withheldConnectionPacketData != 0 && remoteSystem->withheldConnectionPacketLength > 0)
 	{
@@ -3946,7 +4046,7 @@ void RakPeer::ProduceWithheldConnectionPacket(RemoteSystemStruct *remoteSystem, 
 		// The original bytes could not be stashed (allocation failure); the message id alone still tells
 		// the application a connection exists, which is what every caller keys off.
 		packet = AllocPacket(sizeof(MessageID));
-		packet->data[0] = messageId;
+		packet->data[0] = incoming ? MessageID{ID_NEW_INCOMING_CONNECTION} : MessageID{ID_CONNECTION_REQUEST_ACCEPTED};
 		packet->bitSize = sizeof(MessageID) * 8;
 	}
 
@@ -3955,7 +4055,36 @@ void RakPeer::ProduceWithheldConnectionPacket(RemoteSystemStruct *remoteSystem, 
 	packet->guid = remoteSystem->guid;
 	packet->guid.systemIndex = packet->systemAddress.systemIndex;
 	remoteSystem->connectionReportedToApplication = true;
-	AddPacketToProducer(packet);
+	if (incoming)
+	{
+		packet->connectionGeneration = remoteSystem->generation;
+		playerRoster->Connected(ToPeerGuid(remoteSystem->guid), remoteSystem->generation,
+		                        remoteSystem->lowestPing == 65535 ? -1 : static_cast<int>(remoteSystem->lowestPing));
+		AddPacketToProducer(packet);
+	}
+	else
+	{
+		// A cancel the network thread has not applied yet ends the attempt here instead. Checked where the
+		// acceptance is queued: CancelConnectionAttempt() takes the same lock to look for it, so a cancel either
+		// finds it in the queue or is seen here.
+		packetReturnMutex.Lock();
+		const bool cancelled = IsAttemptCancelled_NoLock(*remoteSystem);
+		if (!cancelled)
+		{
+			if (remoteSystem->raceFirstAddress != UNASSIGNED_SYSTEM_ADDRESS)
+				reportedRaceAttempts.emplace_back(remoteSystem->guid, remoteSystem->raceFirstAddress);
+			packetReturnQueue.push_back(packet);
+			packetReturnCondition.notify_all();
+		}
+		packetReturnMutex.Unlock();
+		if (cancelled)
+		{
+			FreeUndeliveredPacket(packet);
+			remoteSystem->connectionReportedToApplication = false;
+			AbandonConnectionAttempt(remoteSystem);
+			return;
+		}
+	}
 
 	// Then what the remote sent while we were still finishing the handshake, in arrival order: right
 	// behind the connection packet, never ahead of it. Delivered the way any later message is, so the
@@ -4017,6 +4146,62 @@ void RakPeer::FailSessionHandshakeAsConnectingSide(RemoteSystemStruct *remoteSys
 	quitAndDataEvents.SetEvent();
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::AbandonConnectionAttempt(RemoteSystemStruct *remoteSystem)
+{
+	FreeHeldApplicationMessages(remoteSystem);
+
+	// The application cancelled, so nothing is reported here or when the slot closes. The remote may already be
+	// holding our session request, or have accepted it: tell it the connection is gone, so it reports the request
+	// abandoned (or the connection closed) now instead of after a timeout.
+	const MessageID notification = (MessageID) ID_DISCONNECTION_NOTIFICATION;
+	SendImmediate((char *) &notification, sizeof(notification) * 8, MafiaNet::Priority::Immediate, MafiaNet::Reliability::ReliableOrdered, 0, remoteSystem->systemAddress, false, false, MafiaNet::GetTimeUS(), 0);
+	SetConnectMode(*remoteSystem, RemoteSystemStruct::DISCONNECT_ASAP_SILENTLY);
+	remoteSystem->sessionConfigStartTime = 0;
+	quitAndDataEvents.SetEvent();
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::IsAttemptCancelled_NoLock(const RemoteSystemStruct &remoteSystem) const
+{
+	for (const SystemAddress &target : cancelledAttempts)
+	{
+		if (remoteSystem.systemAddress == target || remoteSystem.raceFirstAddress == target)
+			return true;
+	}
+	return false;
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::ApplyCancelledAttempts(void)
+{
+	std::vector<SystemAddress> targets;
+	std::vector<RakNetGUID> withdrawn;
+	packetReturnMutex.Lock();
+	if (cancelledAttempts.empty())
+	{
+		packetReturnMutex.Unlock();
+		return;
+	}
+	targets.swap(cancelledAttempts);
+	withdrawn = withdrawnConnections;
+	packetReturnMutex.Unlock();
+
+	for (const SystemAddress &target : targets)
+	{
+		for (unsigned int i = 0; i < activeSystemListSize; i++)
+		{
+			RemoteSystemStruct *remoteSystem = activeSystemList[i];
+			if (!remoteSystem->isActive || !remoteSystem->weInitiatedTheConnection || (remoteSystem->systemAddress != target && remoteSystem->raceFirstAddress != target))
+				continue;
+			const RemoteSystemStruct::ConnectMode mode = remoteSystem->connectMode;
+			// Still an attempt: the application has not been told of the connection, or the cancel took the
+			// acceptance back before it read it. A connection the application has seen stays open.
+			const bool unreported = !remoteSystem->connectionReportedToApplication && (mode == RemoteSystemStruct::REQUESTED_CONNECTION || mode == RemoteSystemStruct::EXCHANGING_SESSION_DATA);
+			const bool withdrawnAcceptance = mode == RemoteSystemStruct::CONNECTED && std::find(withdrawn.begin(), withdrawn.end(), remoteSystem->guid) != withdrawn.end();
+			if (unreported || withdrawnAcceptance)
+				AbandonConnectionAttempt(remoteSystem);
+		}
+	}
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::DeliverApplicationMessage(RemoteSystemStruct *remoteSystem, unsigned char *data, BitSize_t bitSize)
 {
 	Packet *packet = AllocPacket((unsigned int) BITS_TO_BYTES(bitSize), data);
@@ -4025,8 +4210,51 @@ void RakPeer::DeliverApplicationMessage(RemoteSystemStruct *remoteSystem, unsign
 	packet->systemAddress.systemIndex = remoteSystem->remoteSystemIndex;
 	packet->guid = remoteSystem->guid;
 	packet->guid.systemIndex = packet->systemAddress.systemIndex;
+	if (data[0] >= ID_USER_PACKET_ENUM || data[0] == ID_TIMESTAMP)
+		packet->connectionGeneration = remoteSystem->generation;
 	if (!DispatchNetworkThreadReceive(packet))
 		AddPacketToProducer(packet);
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::AdmitInboundMessage(RemoteSystemStruct *remoteSystem, const unsigned char *data, unsigned int byteSize, MafiaNet::TimeUS now)
+{
+	if (remoteSystem->closingForInboundFlood)
+		return false;
+	if (!inboundRateLimitInUse.enabled() || !IsApplicationMessage(data, byteSize))
+		return true;
+	switch (remoteSystem->inboundRateLimiter.OnMessage(inboundRateLimitInUse, now))
+	{
+	case InboundRateLimiter::Verdict::Accept:
+		return true;
+	case InboundRateLimiter::Verdict::Drop:
+		return false;
+	case InboundRateLimiter::Verdict::Flood:
+		break;
+	}
+	if (inboundRateLimitInUse.flood_action != FloodAction::Disconnect)
+		return false;
+
+	// Kept for the local close notification. The remote's own ID_DISCONNECTION_NOTIFICATION, if it races ours,
+	// must not replace it: the application is told why this peer closed the connection.
+	remoteSystem->closingForInboundFlood = true;
+	ClearDisconnectReason(remoteSystem);
+	const std::string &reason = inboundRateLimitInUse.flood_reason;
+	MafiaNet::BitStream reasonData;
+	if (!reason.empty())
+	{
+		reasonData.Write(reason.data(), (unsigned int) reason.size());
+		remoteSystem->disconnectReasonData = (unsigned char *) std::malloc(reason.size());
+		if (remoteSystem->disconnectReasonData != 0)
+		{
+			memcpy(remoteSystem->disconnectReasonData, reason.data(), reason.size());
+			remoteSystem->disconnectReasonLength = (unsigned int) reason.size();
+		}
+	}
+	// Sent now; the slot closes once the remote has acknowledged everything or the connection times out, and
+	// either way reports ID_DISCONNECTION_NOTIFICATION locally.
+	NotifyAndFlagForShutdown(remoteSystem->systemAddress, true, 0, MafiaNet::Priority::Immediate, &reasonData);
+	quitAndDataEvents.SetEvent();
+	return false;
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::ProduceSessionAbandoned(RemoteSystemStruct *remoteSystem)
@@ -4034,11 +4262,13 @@ void RakPeer::ProduceSessionAbandoned(RemoteSystemStruct *remoteSystem)
 	if (remoteSystem == 0 || remoteSystem->weInitiatedTheConnection || remoteSystem->sessionConfigAwaitingLocalDecision == false)
 		return;
 
+	playerRoster->Disconnected(ToPeerGuid(remoteSystem->guid), remoteSystem->generation);
 	// Once only: the flag is what made the request the application's to answer.
 	remoteSystem->sessionConfigAwaitingLocalDecision = false;
 
 	Packet *packet = AllocPacket(sizeof(MessageID));
 	packet->data[0] = (unsigned char) ID_SESSION_CONFIG_ABANDONED;
+	packet->connectionGeneration = remoteSystem->generation;
 	packet->bitSize = sizeof(MessageID) * 8;
 	packet->systemAddress = remoteSystem->systemAddress;
 	packet->systemAddress.systemIndex = remoteSystem->remoteSystemIndex;
@@ -4062,7 +4292,7 @@ void RakPeer::SendSessionConfigResponse(RemoteSystemStruct *remoteSystem, const 
 
 	SetConnectMode(*remoteSystem, RemoteSystemStruct::CONNECTED);
 	remoteSystem->sessionConfigStartTime = 0;
-	ProduceWithheldConnectionPacket(remoteSystem, (MessageID) ID_NEW_INCOMING_CONNECTION);
+	ProduceWithheldConnectionPacket(remoteSystem);
 
 	PingInternal(remoteSystem->systemAddress, true, MafiaNet::Reliability::Unreliable);
 	quitAndDataEvents.SetEvent();
@@ -4150,6 +4380,14 @@ RakPeer::RemoteSystemStruct *RakPeer::AssignSystemAddressToRemoteSystemList(cons
 	bindingAddress.CopyPort(incomingRakNetSocket->GetBoundAddress());
 
 	*thisIPConnectedRecently = false;
+	// maxConnections bounds the open connections. A connection that is only closing gives its slot up to a
+	// new one rather than refusing it: a client reconnecting right after CloseConnection(), or a server whose
+	// kicked players are still waiting for the ack of their disconnection notification.
+	if (activeSystemListSize >= maximumNumberOfPeers && (CountOpenSystems() >= maximumNumberOfPeers || !ReclaimClosingSlot()))
+	{
+		ValidateRemoteSystemLookup();
+		return 0;
+	}
 	for (assignedIndex = 0; assignedIndex < maximumNumberOfPeers; assignedIndex++)
 	{
 		if (remoteSystemList[assignedIndex].isActive == false)
@@ -4195,6 +4433,12 @@ RakPeer::RemoteSystemStruct *RakPeer::AssignSystemAddressToRemoteSystemList(cons
 			ClearHandshakeIdentity(remoteSystem);
 			remoteSystem->MTUSize = mtuSize;
 			remoteSystem->guid = guid;
+			remoteSystem->departingPlayerId = {};
+			remoteSystem->inboundRateLimiter.Reset();
+			remoteSystem->closingForInboundFlood = false;
+			if (++lastConnectionGeneration == 0)
+				++lastConnectionGeneration;
+			remoteSystem->generation = lastConnectionGeneration;
 			remoteSystem->raceFirstAddress = UNASSIGNED_SYSTEM_ADDRESS;
 			remoteSystem->isActive = true; // This one line causes future incoming packets to go through the reliability layer
 			remoteSystem->handshakeLocalCryptInfo = localCryptInfo;
@@ -4435,9 +4679,66 @@ void RakPeer::ClearRemoteSystemLookup(void)
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::SetConnectMode(RemoteSystemStruct &system, RemoteSystemStruct::ConnectMode mode)
 {
+	if (system.connectMode == RemoteSystemStruct::CONNECTED && mode != RemoteSystemStruct::CONNECTED)
+		system.departingPlayerId = RetirePlayer(system);
+	if (system.connectMode == RemoteSystemStruct::EXCHANGING_SESSION_DATA && mode != RemoteSystemStruct::CONNECTED && mode != RemoteSystemStruct::EXCHANGING_SESSION_DATA)
+		playerRoster->Disconnected(ToPeerGuid(system.guid), system.generation);
+	if (IsClosing(mode) && !IsClosing(system.connectMode))
+		system.closingSince = MafiaNet::GetTimeMS();
 	const auto previous = system.connectMode.exchange(mode);
 	if ((previous == RemoteSystemStruct::CONNECTED) != (mode == RemoteSystemStruct::CONNECTED))
 		PublishConnectedSystems();
+}
+
+bool RakPeer::IsClosing(RemoteSystemStruct::ConnectMode mode)
+{
+	return mode == RemoteSystemStruct::DISCONNECT_ASAP || mode == RemoteSystemStruct::DISCONNECT_ASAP_SILENTLY || mode == RemoteSystemStruct::DISCONNECT_ON_NO_ACK;
+}
+
+unsigned int RakPeer::CountOpenSystems(void) const
+{
+	unsigned int open = 0;
+	for (unsigned int i = 0; i < activeSystemListSize; i++)
+	{
+		if (activeSystemList[i]->isActive && !IsClosing(activeSystemList[i]->connectMode))
+			open++;
+	}
+	return open;
+}
+
+// A closing connection keeps its slot only to deliver its last messages: the disconnection notification it
+// sent (DISCONNECT_ASAP, which waits for the remote's ack and so, when the remote is gone, for the whole
+// connection timeout), the acks it owes (DISCONNECT_ON_NO_ACK), or nothing (DISCONNECT_ASAP_SILENTLY). A new
+// connection needs the slot more. Take the one with the least left to deliver, then the one closing longest:
+// its notification has had the most time to arrive.
+bool RakPeer::ReclaimClosingSlot(void)
+{
+	auto rank = [](RemoteSystemStruct::ConnectMode mode)
+	{ return mode == RemoteSystemStruct::DISCONNECT_ASAP ? 1 : 0; };
+	RemoteSystemStruct *victim = nullptr;
+	for (unsigned int i = 0; i < activeSystemListSize; i++)
+	{
+		RemoteSystemStruct *system = activeSystemList[i];
+		if (!system->isActive || !IsClosing(system->connectMode))
+			continue;
+		if (victim == nullptr || rank(system->connectMode) < rank(victim->connectMode) ||
+		    (rank(system->connectMode) == rank(victim->connectMode) && (int32_t) (system->closingSince - victim->closingSince) < 0))
+			victim = system;
+	}
+	if (victim == nullptr)
+		return false;
+	BitStream updateBitStream(MAXIMUM_MTU_SIZE);
+	EndConnection(victim, MafiaNet::GetTimeUS(), updateBitStream);
+	return true;
+}
+
+PlayerId RakPeer::RetirePlayer(const RemoteSystemStruct &system)
+{
+	// Graceful closes leave CONNECTED before the notification. Timeouts and silent closes
+	// can go straight from CONNECTED to slot removal in the same update.
+	if (system.connectMode == RemoteSystemStruct::CONNECTED && !system.sessionConfigIsConnectingSide)
+		return playerRoster->Disconnected(ToPeerGuid(system.guid), system.generation);
+	return system.departingPlayerId;
 }
 
 void RakPeer::PublishConnectedSystems()
@@ -4558,38 +4859,27 @@ SystemAddress RakPeer::GetLoopbackAddress(void) const
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::AllowIncomingConnections(void) const
 {
-	// Counts peers still running the session handshake as well as fully established ones.
-	// GetNumberOfRemoteInitiatedConnections() deliberately reports only CONNECTED peers -- that is what
-	// an application means by "players" -- but admission control must not share that view: a peer parked
-	// in EXCHANGING_SESSION_DATA already owns a slot, and counting only CONNECTED would let peers that
-	// stall the handshake push the real total past SetMaximumIncomingConnections().
-	if (remoteSystemList == 0 || endThreads == true)
-		return false;
-
 	return AllowIncomingConnection(UNASSIGNED_SYSTEM_ADDRESS);
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::AllowIncomingConnection(const SystemAddress &address) const
 {
-	if (remoteSystemList == 0 || endThreads == true)
+	// Connections still closing do not count: ReclaimClosingSlot() frees one for the newcomer.
+	if (remoteSystemList == nullptr || endThreads || CountOpenSystems() >= maximumNumberOfPeers)
 		return false;
 
-	SessionAdmission::Limits limits;
-	limits.maxIncoming = GetMaximumIncomingConnections();
-	limits.maxPending = maximumPendingSessions;
-	limits.maxPendingPerAddress = maximumPendingSessionsPerAddress;
-
-	SessionAdmission::Counts counts;
-	CountRemoteInitiatedPeers(address, counts.connected, counts.exchanging, counts.pending, counts.pendingFromAddress);
-	return SessionAdmission::MayStartConnecting(limits, counts);
+	const auto limits = playerRoster->Capacity();
+	unsigned int pending, pendingFromAddress;
+	CountRemoteInitiatedPeers(address, pending, pendingFromAddress);
+	return limits.allows_pending(pending, pendingFromAddress);
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // A pending peer is one that asked to connect and is not CONNECTED yet: still proving the transport
 // (UNVERIFIED_SENDER, HANDLING_CONNECTION_REQUEST) or in the session handshake. A peer being torn down is
 // in none of these, so a refusal frees its share of the pool at once rather than after the ack.
-void RakPeer::CountRemoteInitiatedPeers(const SystemAddress &address, unsigned int &connected, unsigned int &exchanging, unsigned int &pending, unsigned int &pendingFromAddress) const
+void RakPeer::CountRemoteInitiatedPeers(const SystemAddress &address, unsigned int &pending, unsigned int &pendingFromAddress) const
 {
-	connected = exchanging = pending = pendingFromAddress = 0;
+	pending = pendingFromAddress = 0;
 	for (unsigned int i = 0; i < activeSystemListSize; i++)
 	{
 		const RemoteSystemStruct *system = activeSystemList[i];
@@ -4598,13 +4888,7 @@ void RakPeer::CountRemoteInitiatedPeers(const SystemAddress &address, unsigned i
 
 		switch (system->connectMode)
 		{
-		case RemoteSystemStruct::CONNECTED:
-			connected++;
-			break;
 		case RemoteSystemStruct::EXCHANGING_SESSION_DATA:
-			exchanging++;
-			// A peer in the handshake is pending too.
-			[[fallthrough]];
 		case RemoteSystemStruct::UNVERIFIED_SENDER:
 		case RemoteSystemStruct::HANDLING_CONNECTION_REQUEST:
 			pending++;
@@ -4753,6 +5037,17 @@ void RakPeer::CloseConnectionInternal2(const AddressOrGUID &systemIdentifier, bo
 			{
 				if (remoteSystemList[index].isActive)
 				{
+					playerRoster->Disconnected(ToPeerGuid(remoteSystemList[index].guid), remoteSystemList[index].generation);
+					{
+						// The slot is gone, so a cancel can no longer take its acceptance back nor drop its packets.
+						const RakNetGUID closing = remoteSystemList[index].guid;
+						packetReturnMutex.Lock();
+						withdrawnConnections.erase(std::remove(withdrawnConnections.begin(), withdrawnConnections.end(), closing), withdrawnConnections.end());
+						reportedRaceAttempts.erase(std::remove_if(reportedRaceAttempts.begin(), reportedRaceAttempts.end(), [&](const std::pair<RakNetGUID, SystemAddress> &race)
+						                                          { return race.first == closing; }),
+						                           reportedRaceAttempts.end());
+						packetReturnMutex.Unlock();
+					}
 					RemoveFromActiveSystemList(target);
 
 					// Found the index to stop
@@ -4795,9 +5090,10 @@ void RakPeer::CloseConnectionInternal2(const AddressOrGUID &systemIdentifier, bo
 	}
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-bool RakPeer::SendBuffered(const char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, RemoteSystemStruct::ConnectMode connectionMode, uint32_t receipt, bool allowFragmentation)
+bool RakPeer::SendBuffered(const char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, RemoteSystemStruct::ConnectMode connectionMode, uint32_t receipt, bool allowFragmentation, uint64_t generation)
 {
 	auto bcs = std::make_unique<BufferedCommandStruct>();
+	bcs->generation = generation;
 	bcs->data = (char *) std::malloc((size_t) BITS_TO_BYTES(numberOfBitsToSend)); // Making a copy doesn't lose efficiency because I tell the reliability layer to use this allocation for its own copy
 	if (bcs->data == 0)
 		return false;
@@ -4998,6 +5294,8 @@ void RakPeer::OnConnectedPong(MafiaNet::Time sendPingTime, MafiaNet::Time sendPo
 	//	lastPing = remoteSystem->pingAndClockDifferential[ remoteSystem->pingAndClockDifferentialWriteIndex ].pingTime;
 
 	remoteSystem->pingAndClockDifferential[remoteSystem->pingAndClockDifferentialWriteIndex].pingTime = (unsigned short) ping;
+	if (remoteSystem->connectionReportedToApplication && !remoteSystem->sessionConfigIsConnectingSide)
+		playerRoster->UpdatePing(ToPeerGuid(remoteSystem->guid), remoteSystem->generation, static_cast<int>(remoteSystem->pingAndClockDifferential[remoteSystem->pingAndClockDifferentialWriteIndex].pingTime));
 	// Thanks to Chris Taylor (cat02e@fsu.edu) for the improved timestamping algorithm
 	// Divide each integer by 2, rather than the sum by 2, to prevent overflow
 	remoteSystem->pingAndClockDifferential[remoteSystem->pingAndClockDifferentialWriteIndex].clockDifferential = sendPongTime - (time / 2 + sendPingTime / 2);
@@ -5081,6 +5379,14 @@ bool RakPeer::DispatchNetworkThreadReceive(Packet *packet)
 inline void RakPeer::AddPacketToProducer(MafiaNet::Packet *p)
 {
 	packetReturnMutex.Lock();
+	// A connection whose acceptance CancelConnectionAttempt() took back is closing: the application never saw
+	// it, so nothing more of it reaches the application either.
+	if (!withdrawnConnections.empty() && std::find(withdrawnConnections.begin(), withdrawnConnections.end(), p->guid) != withdrawnConnections.end())
+	{
+		packetReturnMutex.Unlock();
+		FreeUndeliveredPacket(p);
+		return;
+	}
 	packetReturnQueue.push_back(p);
 	packetReturnCondition.notify_all();
 	packetReturnMutex.Unlock();
@@ -5145,7 +5451,7 @@ void RakPeer::GenerateGUID(void)
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 namespace MafiaNet
 {
-bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, bool *isOfflineMessage, MafiaNet::TimeUS timeRead)
+bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, bool *isOfflineMessage, MafiaNet::TimeUS timeRead, RakPeer::RemoteSystemStruct *connectedSystem)
 {
 	(void) timeRead;
 	RakPeer::RemoteSystemStruct *remoteSystem;
@@ -5153,9 +5459,7 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 	unsigned i;
 
 
-	char str1[64];
-	systemAddress.ToString(false, str1, static_cast<size_t>(64));
-	if (rakPeer->IsBanned(str1))
+	if (rakPeer->IsBannedOnNetworkThread(systemAddress, connectedSystem))
 	{
 		for (i = 0; i < rakPeer->pluginListNTS.size(); i++)
 			rakPeer->pluginListNTS[i]->OnDirectSocketReceive(data, length * 8, systemAddress);
@@ -5530,15 +5834,9 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 
 					// You might get this when already connected because of cross-connections
 					remoteSystem = rakPeer->GetRemoteSystemFromSystemAddress(systemAddress, true, true);
-					if (remoteSystem != 0 && remoteSystem->reliabilityLayer.IsEncrypted())
+					if (remoteSystem != 0)
 					{
-						// Session keys are already installed for this address while this attempt is still pending. The
-						// cross-connection tie-break (the REQUEST_2 handler) only lets that happen when we answered the
-						// other peer's attempt because its GUID is lower: those keys belong to the winning handshake.
-						// Any REPLY_2 to our own attempt -- stale, duplicated or forged -- is ignored: nothing is derived
-						// from it, the installed keys are never replaced (a second SetSessionKeys would restart the
-						// sequence on one side only), and we do not send ID_CONNECTION_REQUEST. The attempt stays queued
-						// and is dropped once the winner's ID_CONNECTION_REQUEST opens, or ends as an attempt normally does.
+						// The winning incoming handshake owns this slot. Ignore replies to the absorbed attempt.
 						rakPeer->requestedConnectionQueueMutex.Unlock();
 						return true;
 					}
@@ -5573,17 +5871,8 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 					unlock = false;
 
 					bool thisIPConnectedRecently = false;
-					if (remoteSystem == 0)
-					{
-						if (rcs->socket == 0)
-						{
-							remoteSystem = rakPeer->AssignSystemAddressToRemoteSystemList(systemAddress, RakPeer::RemoteSystemStruct::UNVERIFIED_SENDER, rakNetSocket, &thisIPConnectedRecently, bindingAddress, mtu, guid, sessionKeys, clientInfo, serverInfo, IdentityBlock());
-						}
-						else
-						{
-							remoteSystem = rakPeer->AssignSystemAddressToRemoteSystemList(systemAddress, RakPeer::RemoteSystemStruct::UNVERIFIED_SENDER, rcs->socket, &thisIPConnectedRecently, bindingAddress, mtu, guid, sessionKeys, clientInfo, serverInfo, IdentityBlock());
-						}
-					}
+					auto *socket = rcs->socket ? rcs->socket : rakNetSocket;
+					remoteSystem = rakPeer->AssignSystemAddressToRemoteSystemList(systemAddress, RakPeer::RemoteSystemStruct::UNVERIFIED_SENDER, socket, &thisIPConnectedRecently, bindingAddress, mtu, guid, sessionKeys, clientInfo, serverInfo, IdentityBlock());
 					keys.Wipe();
 					if (remoteSystem != 0 && identityVerified)
 					{
@@ -5912,7 +6201,7 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 				// Cross-connection: a peer with a lower GUID does not answer our REQUEST_2 while its own attempt to us
 				// is pending (see the tie-break below). This refusal ends that attempt, so retry ours right away
 				// instead of after a whole retry interval.
-				if (rakPeer->encryptionMode == EncryptionMode::Required && guid.g < rakPeer->myGuid.g)
+				if (guid.g < rakPeer->myGuid.g)
 				{
 					rakPeer->requestedConnectionQueueMutex.Lock();
 					for (i = 0; i < rakPeer->requestedConnectionQueue.size(); i++)
@@ -5947,7 +6236,7 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 			// normally. If our GUID is higher, answer as usual: the keys installed below are the winner's, a REPLY_2
 			// to our own attempt is ignored (the REPLY_2 handler), and the attempt is dropped once the winner's
 			// ID_CONNECTION_REQUEST opens under these keys (RunUpdateCycle, UNVERIFIED_SENDER).
-			// Plaintext has no keys to agree on and keeps converging as it always did.
+			// Plaintext uses the same tie-break so exactly one peer receives the session request.
 			// The queue lock is held until the connection is allocated: Connect() looks for a connection under the
 			// same lock, so an attempt it starts meanwhile is either refused there or seen here.
 			// Server identity: a peer whose own attempt to this address pinned the remote's identity never lets that
@@ -5957,7 +6246,6 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 			// retries its own attempt at once: the remote, no longer connecting, answers it as responder and must
 			// prove the pinned identity.
 			rakPeer->requestedConnectionQueueMutex.Lock();
-			if (rakPeer->encryptionMode == EncryptionMode::Required)
 			{
 				bool refuseForPin = false;
 				for (i = 0; i < rakPeer->requestedConnectionQueue.size(); i++)
@@ -6086,17 +6374,16 @@ void ProcessNetworkPacket(SystemAddress systemAddress, const char *data, const i
 void ProcessNetworkPacket(SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, MafiaNet::TimeUS timeRead, BitStream &updateBitStream)
 {
 	RakAssert(systemAddress.GetPort());
+	// See if this datagram came from a connected system. Looked up once, before the offline handling, which
+	// uses it to skip formatting the address for the ban check. The offline handling changes the remote
+	// system list only for offline messages, which never reach the connected path below.
+	RakPeer::RemoteSystemStruct *remoteSystem = rakPeer->GetRemoteSystemFromSystemAddress(systemAddress, true, true);
 	bool isOfflineMessage;
-	if (ProcessOfflineNetworkPacket(systemAddress, data, length, rakPeer, rakNetSocket, &isOfflineMessage, timeRead))
+	if (ProcessOfflineNetworkPacket(systemAddress, data, length, rakPeer, rakNetSocket, &isOfflineMessage, timeRead, remoteSystem))
 	{
 		return;
 	}
 
-	//	MafiaNet::Packet *packet;
-	RakPeer::RemoteSystemStruct *remoteSystem;
-
-	// See if this datagram came from a connected system
-	remoteSystem = rakPeer->GetRemoteSystemFromSystemAddress(systemAddress, true, true);
 	if (remoteSystem)
 	{
 		// Handle regular incoming data
@@ -6194,6 +6481,85 @@ bool RakPeer::RunRecvFromOnce( RakNetSocket *s )
 }
 */
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::EndConnection(RemoteSystemStruct *remoteSystem, MafiaNet::TimeUS timeNS, BitStream &updateBitStream, RNS2SendBatch *sendBatch)
+{
+	SystemAddress systemAddress = remoteSystem->systemAddress;
+	// Before the close notification logic: a held session request is not a reported connection, but
+	// the application is holding a decision for it and has to learn it will never be needed.
+	ProduceSessionAbandoned(remoteSystem);
+
+	// Failed.  Inform the user?
+	// TODO - RakNet 4.0 - Return a different message identifier for DISCONNECT_ASAP_SILENTLY and DISCONNECT_ASAP than for DISCONNECT_ON_NO_ACK
+	// The first two mean we called CloseConnection(), the last means the other system sent us ID_DISCONNECTION_NOTIFICATION
+	// A connection the application was never told about must not produce a close notification for
+	// it. On the accepting side that covers a peer refused by RejectSession() (which parks the slot
+	// in DISCONNECT_ON_NO_ACK so the refusal is delivered first) and one dropped mid-handshake.
+	// The connecting side is exempt: it has an outstanding Connect() to resolve either way.
+	const bool reportableConnection = remoteSystem->connectionReportedToApplication || remoteSystem->weInitiatedTheConnection;
+	// Our Connect() was absorbed into this incoming connection (cross-connection tie-break) and the
+	// connection dies before the application heard of it: that Connect() is still owed an answer.
+	const bool absorbedAttemptUnanswered = remoteSystem->absorbedOurConnectAttempt && !remoteSystem->connectionReportedToApplication;
+	if (absorbedAttemptUnanswered ||
+	    (reportableConnection &&
+	     (remoteSystem->connectMode == RemoteSystemStruct::CONNECTED || remoteSystem->connectMode == RemoteSystemStruct::REQUESTED_CONNECTION || remoteSystem->connectMode == RemoteSystemStruct::EXCHANGING_SESSION_DATA || remoteSystem->connectMode == RemoteSystemStruct::DISCONNECT_ASAP || remoteSystem->connectMode == RemoteSystemStruct::DISCONNECT_ON_NO_ACK)))
+	{
+
+		//					MafiaNet::BitStream undeliveredMessages;
+		//					remoteSystem->reliabilityLayer.GetUndeliveredMessages(&undeliveredMessages,remoteSystem->MTUSize);
+
+		//					packet=AllocPacket(sizeof( char ) + undeliveredMessages.GetNumberOfBytesUsed());
+		// A graceful remote disconnect (DISCONNECT_ON_NO_ACK) may carry a reason payload stashed when the
+		// notification arrived. Only ID_DISCONNECTION_NOTIFICATION carries it; ID_CONNECTION_LOST and
+		// ID_CONNECTION_ATTEMPT_FAILED are locally synthesized and stay payload-less.
+		// So may a close this peer made for a flood (DISCONNECT_ASAP, or DISCONNECT_ON_NO_ACK when the remote's
+		// notification crossed ours): the stash then holds the flood reason this peer sent.
+		const bool attachReason = !absorbedAttemptUnanswered &&
+		                          (remoteSystem->connectMode == RemoteSystemStruct::DISCONNECT_ON_NO_ACK ||
+		                           (remoteSystem->connectMode == RemoteSystemStruct::DISCONNECT_ASAP && remoteSystem->closingForInboundFlood)) &&
+		                          remoteSystem->disconnectReasonData != 0;
+		const unsigned int reasonLength = attachReason ? remoteSystem->disconnectReasonLength : 0;
+		Packet *packet = AllocPacket(sizeof(char) + reasonLength);
+		if (absorbedAttemptUnanswered || remoteSystem->connectMode == RemoteSystemStruct::REQUESTED_CONNECTION)
+			packet->data[0] = ID_CONNECTION_ATTEMPT_FAILED; // Attempted a connection and couldn't
+		else if (remoteSystem->connectMode == RemoteSystemStruct::EXCHANGING_SESSION_DATA)
+			// Dropped mid-session-handshake. The connecting side still has an attempt outstanding; the
+			// accepting side never reported anything, so a lost connection is all it can report.
+			packet->data[0] = remoteSystem->sessionConfigIsConnectingSide
+			                      ? (unsigned char) ID_CONNECTION_ATTEMPT_FAILED
+			                      : (unsigned char) ID_CONNECTION_LOST;
+		else if (remoteSystem->connectMode == RemoteSystemStruct::CONNECTED)
+			packet->data[0] = ID_CONNECTION_LOST; // DeadConnection
+		else
+			packet->data[0] = ID_DISCONNECTION_NOTIFICATION; // DeadConnection
+
+		packet->playerId = RetirePlayer(*remoteSystem);
+		packet->connectionGeneration = remoteSystem->generation;
+		if (remoteSystem->closingForInboundFlood && packet->data[0] == ID_DISCONNECTION_NOTIFICATION)
+			packet->disconnectCause = DisconnectCause::InboundFlood;
+		if (attachReason)
+			memcpy(packet->data + sizeof(unsigned char), remoteSystem->disconnectReasonData, reasonLength);
+
+		//					memcpy(packet->data+1, undeliveredMessages.GetData(), undeliveredMessages.GetNumberOfBytesUsed());
+
+		packet->guid = remoteSystem->guid;
+		packet->systemAddress = systemAddress;
+		packet->systemAddress.systemIndex = remoteSystem->remoteSystemIndex;
+		packet->guid.systemIndex = packet->systemAddress.systemIndex;
+
+		AddPacketToProducer(packet);
+	}
+	// else connection shutting down, don't bother telling the user
+
+#ifdef _DO_PRINTF
+	RAKNET_DEBUG_PRINTF("Connection dropped for player %i:%i\n", systemAddress);
+#endif
+	// we are about to close the connection to the remote system, we'd still make sure to send any outstanding ACKs, so for the remote system not unnecessarily waiting for these until its timeout
+	// (and trying to resend them unnecessarily)
+	remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream, sendBatch);
+
+	CloseConnectionInternal2(systemAddress, false, true, 0, MafiaNet::Priority::Low, *(remoteSystem->rakNetSocket));
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 {
 	RakPeer::RemoteSystemStruct *remoteSystem;
@@ -6248,6 +6614,8 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 	// Before the send queue is drained, so whatever the plugins send here leaves this cycle.
 	DispatchNetworkThreadUpdate();
 
+	ApplyCancelledAttempts();
+
 	// Only the commands queued when this cycle reached here. A user thread that keeps pushing (e.g. CloseConnection
 	// in a polling loop until the peer is gone) must not hold the network thread in this loop: the rest of the
 	// cycle, which completes that very disconnect, would never run. Later commands are handled next cycle.
@@ -6258,6 +6626,14 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 			break;
 		// Destroying the command at the end of the iteration frees its data, unless a branch handed it on.
 		BufferedCommandStruct *bcs = popped->get();
+		// A reconnect may have reused the GUID since the game queued this command.
+		if (bcs->generation)
+		{
+			const auto *target = GetRemoteSystem(bcs->systemIdentifier, true, true);
+			if (!target || target->generation != bcs->generation ||
+			    (bcs->command == BufferedCommandStruct::BCS_SEND && target->connectMode != RemoteSystemStruct::CONNECTED))
+				continue;
+		}
 		if (bcs->command == BufferedCommandStruct::BCS_SEND)
 		{
 			// GetTime is a very slow call so do it once and as late as possible
@@ -6294,21 +6670,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 				sessionSystem->sessionConfigAwaitingLocalDecision = false;
 				const unsigned int sessionPayloadLength = (unsigned int) BITS_TO_BYTES(bcs->numberOfBitsToSend);
 				if (bcs->command == BufferedCommandStruct::BCS_SESSION_ACCEPT)
-				{
-					// With a pending pool the handshake may have started while the server was full, so the
-					// incoming limit is enforced here. The application should check first; this is the backstop
-					// that keeps two accepts racing one free slot from both getting it.
-					SessionAdmission::Limits limits;
-					limits.maxIncoming = GetMaximumIncomingConnections();
-					limits.maxPending = maximumPendingSessions;
-					limits.maxPendingPerAddress = maximumPendingSessionsPerAddress;
-					SessionAdmission::Counts counts;
-					CountRemoteInitiatedPeers(UNASSIGNED_SYSTEM_ADDRESS, counts.connected, counts.exchanging, counts.pending, counts.pendingFromAddress);
-					if (SessionAdmission::MayAccept(limits, counts))
-						SendSessionConfigResponse(sessionSystem, bcs->data, sessionPayloadLength);
-					else
-						SendSessionConfigRejection(sessionSystem, 0, 0);
-				}
+					SendSessionConfigResponse(sessionSystem, bcs->data, sessionPayloadLength);
 				else
 					SendSessionConfigRejection(sessionSystem, bcs->data, sessionPayloadLength);
 			}
@@ -6341,8 +6703,26 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 			RakNetSocket2 *closeSocket = bcs->socket;
 			if (closeSocket == nullptr && socketList.size() > 0)
 				closeSocket = socketList[0];
-			if (closeSocket != nullptr)
+			remoteSystem = GetRemoteSystem(bcs->systemIdentifier, true, true);
+			if (closeSocket != nullptr && remoteSystem != nullptr)
+			{
+				// Produce the local silent-close event on the thread that owns the slot.
+				// A racing timeout or a duplicate close can then retire this join only once.
+				if (remoteSystem->connectionReportedToApplication)
+				{
+					packet = AllocPacket(sizeof(MessageID));
+					packet->data[0] = ID_CONNECTION_LOST;
+					packet->guid = remoteSystem->guid;
+					packet->systemAddress = remoteSystem->systemAddress;
+					packet->systemAddress.systemIndex = remoteSystem->remoteSystemIndex;
+					packet->guid.systemIndex = remoteSystem->remoteSystemIndex;
+					packet->playerId = RetirePlayer(*remoteSystem);
+					packet->connectionGeneration = remoteSystem->generation;
+					packet->wasGeneratedLocally = true;
+					AddPacketToProducer(packet);
+				}
 				CloseConnectionInternal2(bcs->systemIdentifier, false, true, bcs->orderingChannel, bcs->priority, *closeSocket);
+			}
 		}
 		else if (bcs->command == BufferedCommandStruct::BCS_CHANGE_SYSTEM_ADDRESS)
 		{
@@ -6535,6 +6915,24 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 		requestedConnectionQueueMutex.Unlock();
 	}
 
+	// The receive path below reads the inbound rate limit without a lock: take the application's latest one now.
+	const uint32_t rateLimitVersion = inboundRateLimitVersion.load(std::memory_order_acquire);
+	if (rateLimitVersion != inboundRateLimitInUseVersion)
+	{
+		inboundRateLimitMutex.Lock();
+		inboundRateLimitInUse = inboundRateLimit;
+		inboundRateLimitInUseVersion = inboundRateLimitVersion.load(std::memory_order_relaxed);
+		inboundRateLimitMutex.Unlock();
+	}
+
+	// Every datagram the reliability layers send below -- ACKs, NAKs and data of every connection -- goes out
+	// through this one batch: one sendmmsg per MMSG_BATCH_MAX datagrams on Linux instead of a sendto per ACK
+	// datagram and a sendmmsg per connection. Each datagram keeps its destination, and a connection's own
+	// datagrams keep their order. Flushed when full, when the socket changes, and after the loop. Every
+	// reliability-layer update in the loop must be handed this batch: a second batch on this thread would
+	// share its buffers.
+	RNS2SendBatch cycleSendBatch;
+
 	// remoteSystemList in network thread
 	for (activeSystemListIndex = 0; activeSystemListIndex < activeSystemListSize; ++activeSystemListIndex)
 	//for ( remoteSystemIndex = 0; remoteSystemIndex < remoteSystemListSize; ++remoteSystemIndex )
@@ -6577,14 +6975,14 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 
 		if (endThreads)
 			// for the final call, make sure we send out any outstanding ACKs
-			remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream); // systemAddress only used for the internet simulator test
+			remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream, &cycleSendBatch); // systemAddress only used for the internet simulator test
 		else
-			remoteSystem->reliabilityLayer.Update(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream); // systemAddress only used for the internet simulator test
+			remoteSystem->reliabilityLayer.Update(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream, &cycleSendBatch); // systemAddress only used for the internet simulator test
 
 		// The reliability layer steps the negotiated MTU down when it
 		// detects an in-session path-MTU black hole; keep the value
 		// GetMTUSize() reports in sync with what is actually on the wire.
-		// Publish changes for application-thread queries and replication batch sizing.
+		// Publish changes for application-thread queries.
 		const int reliabilityMtu = remoteSystem->reliabilityLayer.GetCurrentMtuBytes();
 		if (remoteSystem->MTUSize != reliabilityMtu)
 		{
@@ -6602,73 +7000,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 		         remoteSystem->connectMode == RemoteSystemStruct::UNVERIFIED_SENDER) &&
 		        timeMS > remoteSystem->connectionTime && timeMS - remoteSystem->connectionTime > 10000)))
 		{
-			//	RAKNET_DEBUG_PRINTF("timeMS=%i remoteSystem->connectionTime=%i\n", timeMS, remoteSystem->connectionTime );
-
-			// Before the close notification logic: a held session request is not a reported connection, but
-			// the application is holding a decision for it and has to learn it will never be needed.
-			ProduceSessionAbandoned(remoteSystem);
-
-			// Failed.  Inform the user?
-			// TODO - RakNet 4.0 - Return a different message identifier for DISCONNECT_ASAP_SILENTLY and DISCONNECT_ASAP than for DISCONNECT_ON_NO_ACK
-			// The first two mean we called CloseConnection(), the last means the other system sent us ID_DISCONNECTION_NOTIFICATION
-			// A connection the application was never told about must not produce a close notification for
-			// it. On the accepting side that covers a peer refused by RejectSession() (which parks the slot
-			// in DISCONNECT_ON_NO_ACK so the refusal is delivered first) and one dropped mid-handshake.
-			// The connecting side is exempt: it has an outstanding Connect() to resolve either way.
-			const bool reportableConnection = remoteSystem->connectionReportedToApplication || remoteSystem->weInitiatedTheConnection;
-			// Our Connect() was absorbed into this incoming connection (cross-connection tie-break) and the
-			// connection dies before the application heard of it: that Connect() is still owed an answer.
-			const bool absorbedAttemptUnanswered = remoteSystem->absorbedOurConnectAttempt && !remoteSystem->connectionReportedToApplication;
-			if (absorbedAttemptUnanswered ||
-			    (reportableConnection &&
-			     (remoteSystem->connectMode == RemoteSystemStruct::CONNECTED || remoteSystem->connectMode == RemoteSystemStruct::REQUESTED_CONNECTION || remoteSystem->connectMode == RemoteSystemStruct::EXCHANGING_SESSION_DATA || remoteSystem->connectMode == RemoteSystemStruct::DISCONNECT_ASAP || remoteSystem->connectMode == RemoteSystemStruct::DISCONNECT_ON_NO_ACK)))
-			{
-
-				//					MafiaNet::BitStream undeliveredMessages;
-				//					remoteSystem->reliabilityLayer.GetUndeliveredMessages(&undeliveredMessages,remoteSystem->MTUSize);
-
-				//					packet=AllocPacket(sizeof( char ) + undeliveredMessages.GetNumberOfBytesUsed());
-				// A graceful remote disconnect (DISCONNECT_ON_NO_ACK) may carry a reason payload stashed when the
-				// notification arrived. Only ID_DISCONNECTION_NOTIFICATION carries it; ID_CONNECTION_LOST and
-				// ID_CONNECTION_ATTEMPT_FAILED are locally synthesized and stay payload-less.
-				const bool attachReason = !absorbedAttemptUnanswered && remoteSystem->connectMode == RemoteSystemStruct::DISCONNECT_ON_NO_ACK && remoteSystem->disconnectReasonData != 0;
-				const unsigned int reasonLength = attachReason ? remoteSystem->disconnectReasonLength : 0;
-				packet = AllocPacket(sizeof(char) + reasonLength);
-				if (absorbedAttemptUnanswered || remoteSystem->connectMode == RemoteSystemStruct::REQUESTED_CONNECTION)
-					packet->data[0] = ID_CONNECTION_ATTEMPT_FAILED; // Attempted a connection and couldn't
-				else if (remoteSystem->connectMode == RemoteSystemStruct::EXCHANGING_SESSION_DATA)
-					// Dropped mid-session-handshake. The connecting side still has an attempt outstanding; the
-					// accepting side never reported anything, so a lost connection is all it can report.
-					packet->data[0] = remoteSystem->sessionConfigIsConnectingSide
-					                      ? (unsigned char) ID_CONNECTION_ATTEMPT_FAILED
-					                      : (unsigned char) ID_CONNECTION_LOST;
-				else if (remoteSystem->connectMode == RemoteSystemStruct::CONNECTED)
-					packet->data[0] = ID_CONNECTION_LOST; // DeadConnection
-				else
-					packet->data[0] = ID_DISCONNECTION_NOTIFICATION; // DeadConnection
-
-				if (attachReason)
-					memcpy(packet->data + sizeof(unsigned char), remoteSystem->disconnectReasonData, reasonLength);
-
-				//					memcpy(packet->data+1, undeliveredMessages.GetData(), undeliveredMessages.GetNumberOfBytesUsed());
-
-				packet->guid = remoteSystem->guid;
-				packet->systemAddress = systemAddress;
-				packet->systemAddress.systemIndex = remoteSystem->remoteSystemIndex;
-				packet->guid.systemIndex = packet->systemAddress.systemIndex;
-
-				AddPacketToProducer(packet);
-			}
-			// else connection shutting down, don't bother telling the user
-
-#ifdef _DO_PRINTF
-			RAKNET_DEBUG_PRINTF("Connection dropped for player %i:%i\n", systemAddress);
-#endif
-			// we are about to close the connection to the remote system, we'd still make sure to send any outstanding ACKs, so for the remote system not unnecessarily waiting for these until its timeout
-			// (and trying to resend them unnecessarily)
-			remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream);
-
-			CloseConnectionInternal2(systemAddress, false, true, 0, MafiaNet::Priority::Low, *(remoteSystem->rakNetSocket));
+			EndConnection(remoteSystem, timeNS, updateBitStream, &cycleSendBatch);
 			continue;
 		}
 
@@ -6698,7 +7030,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 				ProduceSessionAbandoned(remoteSystem);
 			}
 
-			remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream);
+			remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream, &cycleSendBatch);
 			CloseConnectionInternal2(systemAddress, false, true, 0, MafiaNet::Priority::Low, *(remoteSystem->rakNetSocket));
 			continue;
 		}
@@ -6752,7 +7084,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 					// REQUEST_2 handler). The winner's ID_CONNECTION_REQUEST just opened under these keys, so this is the
 					// connection: drop our attempt quietly, wiping its key pair.
 					// Until the connection is reported, that Connect() is answered by the failure path if it dies.
-					if (remoteSystem->connectMode == RemoteSystemStruct::HANDLING_CONNECTION_REQUEST && remoteSystem->reliabilityLayer.IsEncrypted() &&
+					if (remoteSystem->connectMode == RemoteSystemStruct::HANDLING_CONNECTION_REQUEST &&
 					    DropConnectionAttemptSupersededBy(systemAddress))
 						remoteSystem->absorbedOurConnectAttempt = true;
 				}
@@ -6901,8 +7233,10 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 					// Stash any reason payload (everything after the 1-byte ID) so it can ride along with the
 					// user-facing notification packet synthesized once outstanding ACKs are flushed. This raw
 					// reliability-layer buffer is freed with `message`, so the bytes have to be copied out now.
-					ClearDisconnectReason(remoteSystem);
-					if (byteSize > sizeof(unsigned char))
+					// A connection this peer is closing for a flood keeps its own reason instead.
+					if (!remoteSystem->closingForInboundFlood)
+						ClearDisconnectReason(remoteSystem);
+					if (byteSize > sizeof(unsigned char) && !remoteSystem->closingForInboundFlood)
 					{
 						const unsigned int reasonLength = byteSize - (unsigned int) sizeof(unsigned char);
 						remoteSystem->disconnectReasonData = (unsigned char *) std::malloc(reasonLength);
@@ -6926,31 +7260,27 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 				{
 					// Server side of the session handshake. The client's payload arrives before we answer, so a
 					// server can inspect it and refuse without ever having disclosed its own.
-					if (remoteSystem->connectMode == RemoteSystemStruct::EXCHANGING_SESSION_DATA && remoteSystem->sessionConfigAwaitingLocalDecision == false)
+					if (remoteSystem->connectMode == RemoteSystemStruct::EXCHANGING_SESSION_DATA && !remoteSystem->sessionConfigIsConnectingSide && !remoteSystem->sessionConfigAwaitingLocalDecision)
 					{
 						if (StoreRemoteSessionConfig(remoteSystem, (const unsigned char *) data + sizeof(MessageID), byteSize - (unsigned int) sizeof(MessageID)) == false)
 						{
 							// Oversized payload is a protocol violation; drop without answering.
 							SetConnectMode(*remoteSystem, RemoteSystemStruct::DISCONNECT_ASAP_SILENTLY);
 						}
-						else if (sessionConfigInteractive)
+						else
 						{
 							// Let the application decide. The connection stays unreported until it calls
 							// AcceptSession() or RejectSession(), or the handshake times out below.
 							remoteSystem->sessionConfigAwaitingLocalDecision = true;
+							playerRoster->Pending(ToPeerGuid(remoteSystem->guid), remoteSystem->generation, systemAddress);
 							packet = AllocPacket(byteSize, message.release());
+							packet->connectionGeneration = remoteSystem->generation;
 							packet->bitSize = bitSize;
 							packet->systemAddress = systemAddress;
 							packet->systemAddress.systemIndex = remoteSystem->remoteSystemIndex;
 							packet->guid = remoteSystem->guid;
 							packet->guid.systemIndex = packet->systemAddress.systemIndex;
 							AddPacketToProducer(packet);
-						}
-						else
-						{
-							rakPeerMutexes[sessionConfig_Mutex].Lock();
-							SendSessionConfigResponse(remoteSystem, (const char *) sessionConfig.GetData(), (unsigned int) sessionConfig.GetNumberOfBytesUsed());
-							rakPeerMutexes[sessionConfig_Mutex].Unlock();
 						}
 					}
 					else
@@ -6979,7 +7309,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 						{
 							SetConnectMode(*remoteSystem, RemoteSystemStruct::CONNECTED);
 							remoteSystem->sessionConfigStartTime = 0;
-							ProduceWithheldConnectionPacket(remoteSystem, (MessageID) ID_CONNECTION_REQUEST_ACCEPTED);
+							ProduceWithheldConnectionPacket(remoteSystem);
 						}
 					}
 				}
@@ -7045,16 +7375,15 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 
 						// It answers our ID_CONNECTION_REQUEST, which only the REPLY_2 handler sends, right after
 						// setting weInitiatedTheConnection (never cleared while the slot lives). So it is only ever
-						// legitimate on a connection we initiated. That includes a plaintext cross-connection, where
-						// both peers send ID_CONNECTION_REQUEST on one slot and each takes the other's accept in
-						// HANDLING_CONNECTION_REQUEST or REQUESTED_CONNECTION. On a slot created by an incoming request -- the absorbed side of
-						// an encrypted cross-connection among them, which never sends ID_CONNECTION_REQUEST -- it is
-						// forged: ignored, even with allowConnectionResponseIPMigration, so a peer that connected to
-						// us cannot switch our slot to the connecting role of the session handshake (#99).
+						// legitimate on the initiating slot, including when simultaneous attempts crossed.
+						// A closing slot (a cancelled or failed attempt) never restarts, not even with IP migration.
 						if (remoteSystem->weInitiatedTheConnection &&
 						    (remoteSystem->connectMode == RemoteSystemStruct::HANDLING_CONNECTION_REQUEST ||
 						     remoteSystem->connectMode == RemoteSystemStruct::REQUESTED_CONNECTION ||
-						     allowConnectionResponseIPMigration))
+						     (allowConnectionResponseIPMigration &&
+						      remoteSystem->connectMode != RemoteSystemStruct::DISCONNECT_ASAP &&
+						      remoteSystem->connectMode != RemoteSystemStruct::DISCONNECT_ASAP_SILENTLY &&
+						      remoteSystem->connectMode != RemoteSystemStruct::DISCONNECT_ON_NO_ACK)))
 							allowConnection = true;
 						else
 							allowConnection = false;
@@ -7195,12 +7524,15 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 					}
 					else if (remoteSystem->connectionReportedToApplication)
 					{
-						DeliverApplicationMessage(remoteSystem, message.release(), bitSize);
+						if (AdmitInboundMessage(remoteSystem, data, byteSize, timeNS))
+							DeliverApplicationMessage(remoteSystem, message.release(), bitSize);
+						// Otherwise dropped by the inbound rate limit: `message` frees it.
 					}
 				}
 			}
 		}
 	}
+	cycleSendBatch.Flush();
 
 	return true;
 }

@@ -20,6 +20,7 @@
 #define __APPLE_USE_RFC_3542 1 // IPV6_RECVHOPLIMIT / IPV6_HOPLIMIT
 #endif
 
+#include "SessionTestHelpers.h"
 #include "mafianet/guid_util.h"
 #include <gtest/gtest.h>
 
@@ -44,7 +45,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace dual_stack_default_live_tests_detail
 {
 bool IsDualStackPeer(RakPeerInterface *peer)
 {
@@ -212,7 +213,8 @@ private:
 const unsigned char SEND_TTL_FIRST_BYTE = 0;
 const int PROBE_TTL = 3;
 #endif // _WIN32
-} // namespace
+} // namespace dual_stack_default_live_tests_detail
+using namespace dual_stack_default_live_tests_detail;
 
 class DualStackDefaultLive : public ::testing::Test
 {
@@ -287,7 +289,7 @@ TEST_F(DualStackDefaultLive, DefaultSocketServesIpv4ClientAtBoundAddress)
 				accepted = true;
 			client->DeallocatePacket(p);
 		}
-		for (Packet *p = server->Receive(); p != nullptr; p = server->Receive())
+		for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(server); p != nullptr; p = SessionTestHelpers::ReceiveAndAcceptRequests(server))
 		{
 			if (p->data[0] == ID_NEW_INCOMING_CONNECTION)
 			{

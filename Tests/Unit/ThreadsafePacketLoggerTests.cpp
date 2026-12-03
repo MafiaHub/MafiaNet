@@ -18,7 +18,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace threadsafe_packet_logger_tests_detail
 {
 // Records what reaches WriteLog instead of printing it.
 class RecordingLogger : public ThreadsafePacketLogger
@@ -30,6 +30,7 @@ public:
 	std::vector<std::string> written;
 };
 }
+using namespace threadsafe_packet_logger_tests_detail;
 
 TEST(ThreadsafePacketLogger, LinesAreWrittenOnlyByUpdateInOrder)
 {

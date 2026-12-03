@@ -18,7 +18,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace network_thread_update_tests_detail
 {
 class UpdateProbe : public PluginInterface2
 {
@@ -29,7 +29,8 @@ public:
 	int networkThreadUpdates = 0;
 	int userThreadUpdates = 0;
 };
-} // namespace
+} // namespace network_thread_update_tests_detail
+using namespace network_thread_update_tests_detail;
 
 TEST(NetworkThreadUpdate, TicksEveryCycleWhileReceiveIsStalled)
 {

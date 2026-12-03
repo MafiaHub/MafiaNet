@@ -37,7 +37,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace command_parser_interface_detail
 {
 // First command not less than command (case-insensitive): where it is, or would be inserted.
 std::vector<RegisteredCommand>::const_iterator LowerBoundCommand(const std::vector<RegisteredCommand> &commandList, const char *command)
@@ -45,7 +45,8 @@ std::vector<RegisteredCommand>::const_iterator LowerBoundCommand(const std::vect
 	return std::lower_bound(commandList.begin(), commandList.end(), command, [](const RegisteredCommand &entry, const char *key)
 	                        { return RegisteredCommandComp(key, entry) > 0; });
 }
-} // namespace
+} // namespace command_parser_interface_detail
+using namespace command_parser_interface_detail;
 
 const unsigned char CommandParserInterface::VARIABLE_NUMBER_OF_PARAMETERS = 255;
 

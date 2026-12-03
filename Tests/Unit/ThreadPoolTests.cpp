@@ -18,7 +18,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace thread_pool_tests_detail
 {
 // TryLock from a second thread: it never blocks, and it is not fooled by
 // the re-entrant Windows lock the way a same-thread attempt would be.
@@ -59,6 +59,7 @@ int Dropped(int, bool *returnOutput, void *)
 	return 0;
 }
 }
+using namespace thread_pool_tests_detail;
 
 static_assert(!std::is_copy_constructible_v<ThreadPool<int, int>>, "ThreadPool owns mutexes and running threads");
 static_assert(!std::is_copy_assignable_v<ThreadPool<int, int>>, "ThreadPool owns mutexes and running threads");
@@ -179,7 +180,7 @@ TEST(ThreadPool, WorkersProcessEveryInputExactlyOnce)
 	EXPECT_FALSE(pool.HasOutputFast());
 }
 
-namespace
+namespace thread_pool_tests_detail
 {
 std::atomic<int> perThreadDataDestroyed{0};
 
@@ -196,6 +197,7 @@ void SlowPerThreadDataDestructor(void *)
 	perThreadDataDestroyed.fetch_add(1);
 }
 }
+using namespace thread_pool_tests_detail;
 
 // Once StopThreads() returns, no worker touches the pool again, so it can be destroyed. A worker used
 // to report itself stopped and only then read the pool to find and run the per-thread data destructor:

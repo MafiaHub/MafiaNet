@@ -31,7 +31,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace encrypted_handshake_tests_detail
 {
 const MessageID ID_TEST_PAYLOAD = ID_USER_PACKET_ENUM;
 
@@ -141,7 +141,8 @@ bool KeysOf(RakPeer *peer, const SystemAddress &remote, SessionKeys *out)
 {
 	return peer->GetSessionKeysForTesting(remote, out);
 }
-} // namespace
+} // namespace encrypted_handshake_tests_detail
+using namespace encrypted_handshake_tests_detail;
 
 TEST(EncryptedHandshake, DefaultPeersConnectEncrypted)
 {
@@ -514,7 +515,7 @@ TEST(EncryptedHandshake, LostReply2IsAnsweredWithTheSameServerCryptInfo)
 	EXPECT_EQ(0, std::memcmp(clientKeys.send, serverKeys.recv, sizeof(clientKeys.send)));
 }
 
-namespace
+namespace encrypted_handshake_tests_detail
 {
 // ID_OPEN_CONNECTION_REPLY_2, as a server without an identity key writes it:
 // id | offline id (16) | nonce echo (8) | server guid (8) | client address | mtu (2) | server crypt info (41).
@@ -541,7 +542,8 @@ RakPeer *StartAttemptToNowhere(SimulatedNetwork &net, SystemAddress *target)
 	net.Step(10);
 	return client;
 }
-} // namespace
+} // namespace encrypted_handshake_tests_detail
+using namespace encrypted_handshake_tests_detail;
 
 // REPLY_2 echoes the nonce of the client's crypt info, and the client drops a REPLY_2 whose echo does not
 // match its pending attempt before anything else: no key derivation, no connection, no failure reported.

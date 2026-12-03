@@ -22,7 +22,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace wait_for_packets_live_tests_detail
 {
 const MessageID ID_WAIT_TEST = ID_USER_PACKET_ENUM + 31;
 
@@ -67,7 +67,11 @@ struct WaitPair
 			for (auto pkt : client.incoming())
 				(void) pkt;
 			for (auto pkt : server.incoming())
-				serverSawClient = serverSawClient || pkt->data[0] == ID_NEW_INCOMING_CONNECTION;
+			{
+				if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+					server->AcceptSession(pkt->guid, nullptr, 0);
+				serverSawClient = serverSawClient || pkt.id() == ID_NEW_INCOMING_CONNECTION;
+			}
 			RakSleep(30);
 		}
 		return serverSawClient && client->GetConnectionState(serverAddress) == IS_CONNECTED;
@@ -76,7 +80,8 @@ struct WaitPair
 	void DrainServer()
 	{
 		for (auto pkt : server.incoming())
-			(void) pkt;
+			if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+				server->AcceptSession(pkt->guid, nullptr, 0);
 	}
 
 	void Send()
@@ -102,6 +107,7 @@ struct WaitPair
 	}
 };
 }
+using namespace wait_for_packets_live_tests_detail;
 
 TEST(WaitForPackets, ReturnsFalseAfterTimeoutWithNothingToReceive)
 {

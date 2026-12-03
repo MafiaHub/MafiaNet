@@ -26,7 +26,7 @@ using namespace MafiaNet;
 //   a type with its own operator<< / operator>>) still works through the
 //   archive without a serialize() method.
 
-namespace
+namespace archive_tests_detail
 {
 // A flat user type that describes its wire format once. The same serialize()
 // drives both the write and the read direction.
@@ -83,6 +83,7 @@ void RoundTrip(const T &in, T &out)
 	r & out;
 }
 }
+using namespace archive_tests_detail;
 
 // operator<< / operator>> for Color live in the MafiaNet namespace so the
 // archive's `bs << v` / `bs >> v` find them via ADL alongside the BitStream
@@ -185,4 +186,25 @@ TEST(Archive, BarePrimitiveRoundTrips)
 	r & restored;
 
 	EXPECT_EQ(restored, original) << "Bare primitive did not round-trip through the archive";
+}
+
+// Truncated input marks the archive failed instead of asserting: it reads what a peer sent.
+TEST(Archive, TruncatedInputMarksTheArchiveFailed)
+{
+	BitStream bsOut;
+	WriteArchive w(bsOut);
+	w &uint16_t(7);
+
+	BitStream bsIn(bsOut.GetData(), bsOut.GetNumberOfBytesUsed(), false);
+	ReadArchive r(bsIn);
+	uint16_t first = 0;
+	uint64_t missing = 99;
+	std::string text = "kept";
+	r & first;
+	EXPECT_TRUE(r.Good());
+	r & missing & text;
+	EXPECT_FALSE(r.Good());
+	EXPECT_EQ(7u, first);
+	EXPECT_EQ(99u, missing);
+	EXPECT_EQ("kept", text);
 }

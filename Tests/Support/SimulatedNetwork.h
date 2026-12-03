@@ -31,6 +31,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "SimulatedBottleneck.h"
@@ -42,6 +43,8 @@
 
 namespace MafiaNet
 {
+class Server;
+class Client;
 class SimulatedNetwork : public RakNetSocket2Factory
 {
 public:
@@ -64,6 +67,8 @@ public:
 		std::vector<unsigned char> data;
 		SystemAddress systemAddress;
 		RakNetGUID guid;
+		PlayerId playerId;
+		DisconnectCause disconnectCause;
 	};
 
 	explicit SimulatedNetwork(uint32_t seed = 1);
@@ -72,7 +77,16 @@ public:
 	SimulatedNetwork(const SimulatedNetwork &) = delete;
 	SimulatedNetwork &operator=(const SimulatedNetwork &) = delete;
 
-	// A started peer bound to 10.0.0.<n>:<port> (port 0 picks one).
+	Server &AddServer(ServerCapacity capacity);
+	// A Client owned by this network whose attempt to reach `server` is underway. Poll it like a Server.
+	Client &AddClient(const RakPeer *server, std::string_view session = {}, PublicKey *pin = nullptr);
+
+	// Test application decision for raw peers. Handshake tests can retain requests in the inbox instead.
+	std::function<void(RakPeer &, const Packet &)> onSessionRequest = [](RakPeer &peer, const Packet &request)
+	{ peer.AcceptSession(request.guid, nullptr, 0); };
+
+	// A started peer bound to 10.0.0.<n>:<port> (port 0 picks one); from the 256th
+	// host on, <n> carries into the third octet (10.0.1.0, ...).
 	RakPeer *AddPeer(unsigned int maxConnections, unsigned short maxIncoming = 0, unsigned short port = 0);
 	// Takes ownership of a peer with a custom transport enqueue implementation.
 	RakPeer *AddCustomPeer(std::unique_ptr<RakPeer> peer, unsigned int maxConnections, unsigned short maxIncoming = 0)
@@ -111,7 +125,8 @@ public:
 	}
 	// Destroys \a peer as if its process crashed -- no disconnection
 	// notification reaches anyone -- and starts a fresh peer (new GUID) bound to
-	// the same address. Returns the new peer; \a peer is gone.
+	// the same address. Returns the replacement for a plain IPv4 peer, or nullptr
+	// if the original cannot be restarted (e.g. its lifetime belongs to a Server).
 	RakPeer *RestartPeer(RakPeer *peer, unsigned int maxConnections, unsigned short maxIncoming = 0);
 	// The peer's address of that IP version (4 or 6), or UNASSIGNED_SYSTEM_ADDRESS
 	// when it has none: a dual-stack peer has both.
@@ -148,6 +163,9 @@ public:
 	// Start a connection attempt from `from` to `to` without stepping: the
 	// raw RakPeer::Connect result, for scenarios that drive the handshake.
 	ConnectionAttemptResult StartConnect(RakPeer *from, const RakPeer *to);
+	// Replaces a peer's GUID, which RakPeer draws at random, before it connects to anyone: two runs of one
+	// scenario then key everything by the same GUIDs.
+	static void SetGuid(RakPeer *peer, uint64_t guid) { peer->myGuid.g = guid; }
 
 	// Deliver raw bytes to a peer as if `from` had sent them, bypassing link
 	// rules: for fuzzing what an unconnected remote can send.
@@ -210,6 +228,8 @@ private:
 	static TimeUS VirtualClock();
 
 	std::vector<RakPeer *> peers;
+	std::map<RakPeer *, std::unique_ptr<Server>> servers;
+	std::map<RakPeer *, std::unique_ptr<Client>> clients;
 	std::set<const RakPeer *> peersInStorage;
 	std::map<const RakPeer *, std::vector<Message>> inboxes;
 	std::set<const RakPeer *> receiveDisabled;

@@ -29,7 +29,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace peer_bench_detail
 {
 struct ConnectedPair
 {
@@ -143,6 +143,7 @@ void SendReceive(benchmark::State &state, int messageBytes, int messagesPerItera
 	state.SetBytesProcessed(bytes);
 }
 }
+using namespace peer_bench_detail;
 
 // Many small reliable-ordered messages per iteration: per-Send command and
 // per-received-Packet allocation dominate the RakPeer share of the cost.

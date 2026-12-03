@@ -28,7 +28,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace reliability_layer_fuzz_detail
 {
 // Acks and resends the layer emits are discarded.
 struct NullSocket : public RakNetSocket2
@@ -39,6 +39,7 @@ struct NullSocket : public RakNetSocket2
 	}
 };
 }
+using namespace reliability_layer_fuzz_detail;
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {

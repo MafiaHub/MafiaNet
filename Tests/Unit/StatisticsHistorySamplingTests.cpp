@@ -12,7 +12,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace statistics_history_sampling_tests_detail
 {
 // An idle peer: the plugin can sample it, and it has no connections to sample.
 class StatisticsHistorySampling : public ::testing::Test
@@ -33,6 +33,7 @@ protected:
 	StatisticsHistoryPlugin plugin;
 };
 }
+using namespace statistics_history_sampling_tests_detail;
 
 TEST_F(StatisticsHistorySampling, SamplesEveryUpdateByDefault)
 {

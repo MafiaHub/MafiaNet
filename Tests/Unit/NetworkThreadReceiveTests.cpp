@@ -25,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace network_thread_receive_tests_detail
 {
 const MessageID ID_NT_CONSUMED = ID_USER_PACKET_ENUM + 20;
 const MessageID ID_NT_PASSED = ID_USER_PACKET_ENUM + 21;
@@ -118,6 +118,7 @@ struct Pair
 	bool Start() { return net.Connect(client, server); }
 };
 }
+using namespace network_thread_receive_tests_detail;
 
 TEST(NetworkThreadReceive, ConsumedMessageIsSeenWithoutReceiveAndNeverQueued)
 {
@@ -235,7 +236,7 @@ TEST(NetworkThreadReceive, ConnectionEventsAreNotRoutedThroughTheHook)
 	p.server->DetachPlugin(&probe);
 }
 
-namespace
+namespace network_thread_receive_tests_detail
 {
 // Records the order plugins are offered a message in, and does one thing to a
 // chosen id: consume it, or attach/detach a plugin from inside the hook.
@@ -272,6 +273,7 @@ private:
 	int tag;
 };
 }
+using namespace network_thread_receive_tests_detail;
 
 TEST(NetworkThreadReceive, PluginsAreOfferedInAttachOrderAndTheFirstToConsumeWins)
 {
@@ -401,7 +403,7 @@ TEST(NetworkThreadReceive, AttachFromInsideTheHookIsIgnored)
 	p.server->DetachPlugin(&attacher);
 }
 
-namespace
+namespace network_thread_receive_tests_detail
 {
 // RakPeer::packetsOutstanding counts packets allocated and not yet freed. Read
 // through a pointer-to-member formed in a derived class, which is how a protected
@@ -411,6 +413,7 @@ struct PacketCount : RakPeer
 	static unsigned int Outstanding(const RakPeer *peer) { return peer->*(&PacketCount::packetsOutstanding); }
 };
 }
+using namespace network_thread_receive_tests_detail;
 
 TEST(NetworkThreadReceive, ConsumedMessagesAreFreed)
 {
@@ -474,10 +477,12 @@ TEST(NetworkThreadReceive, HookCanSeeASenderBeforeTheApplicationSeesItConnect)
 	Pair p;
 	NetworkThreadProbe probe;
 	p.server->AttachPlugin(&probe);
-	p.net.SetReceiveEnabled(p.server, false);
 	char host[64];
 	p.net.AddressOf(p.server).ToString(false, host, sizeof(host));
 	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, p.client->Connect(host, p.net.AddressOf(p.server).GetPort(), nullptr, 0));
+	ASSERT_TRUE(p.net.RunUntil([&]
+	                           { return p.net.Received(p.server, ID_SESSION_CONFIG_REQUEST); }, 5000, 1));
+	p.net.SetReceiveEnabled(p.server, false);
 	ASSERT_TRUE(p.net.RunUntilReceived(p.client, ID_CONNECTION_REQUEST_ACCEPTED, 5000));
 
 	SendId(p.client, p.net.AddressOf(p.server), ID_NT_CONSUMED);

@@ -15,37 +15,131 @@ IDs now start at ``ID_USER_PACKET_ENUM`` (90). Update hard-coded packet
 numbers and any readers of the old string wire format. CMake consumers that
 require a 0.x package version should request MafiaNet 1.0.
 
+Replication is rewritten: ``ReplicaManager3``, ``NetworkIDManager`` and their
+replica classes are removed, and a game's Flecs world is replicated instead
+(``mafianet/ecs.h``). There is no compatibility layer; port replica classes to
+components. Flecs 4.2 and libsodium 1.0.18 or later are now dependencies.
+Every incoming session needs an application decision before it connects.
+
 **Connections and reliable UDP**
 
 * UDP connections use libsodium (1.0.18 or later) for encryption and replay
   protection by default. To authenticate a particular server, configure its
   identity key and pin its public key on clients. See :doc:`basics/secure-connections`.
 * A default socket accepts IPv4 and IPv6 on one port where dual stack is
-  available. Use ``AF_INET`` for an explicitly IPv4-only socket.
+  available. Use ``AF_INET`` for an explicitly IPv4-only socket. A dual-stack
+  socket only binds a port that is free for IPv4 too: on macOS, whose IPv4 and
+  IPv6 port spaces are separate, an OS-assigned port could equal one an
+  ``AF_INET`` socket already held. A fixed port held for IPv4 fails
+  ``Startup()`` with ``SOCKET_PORT_ALREADY_IN_USE`` on every platform.
   See :doc:`advanced/ipv6-support`.
 * ``GetMaxUnfragmentedPayload`` reports the current payload ceiling for a
   destination and reliability mode. ``SendDatagram`` lets an application
   require a single unreliable datagram. The reliable transport also handles
   reordering, bandwidth caps and recovery after ACK feedback resumes.
+* Every incoming session requires an application decision. Answer
+  ``ID_SESSION_CONFIG_REQUEST`` on a raw peer, or ``ConnectionRequested`` on a
+  ``Server``. See :doc:`guide/player-server`.
+* ``SetInboundRateLimit()`` bounds the application messages a peer accepts from
+  each connection: a sustained rate with a burst, and a flood threshold that
+  drops the rest of the second or disconnects with a reason. Excess messages
+  are dropped on the network thread before they are queued and are counted in
+  ``RakNetStatistics::rateLimitedMessages`` and ``inboundFloods``. Off by default.
+* A connection that is closing no longer holds a slot a new connection needs.
+  A full server used to refuse newcomers while kicked players waited for the
+  ack of their disconnection notification, and a ``Startup(1)`` client could
+  not connect elsewhere right after ``CloseConnection()``. The new connection
+  now ends the connection closing longest, which reports its end as before.
+  See :doc:`guide/admission-queue`.
+* ``CancelConnectionAttempt()`` also cancels an attempt that already reached
+  the server, for example while the server holds its session request. The
+  client then reports nothing, and the server reports
+  ``ID_SESSION_CONFIG_ABANDONED``, or ``ID_DISCONNECTION_NOTIFICATION`` if it
+  had already accepted.
+* A peer's network thread sends the datagrams of all its connections through
+  one send batch per update cycle: on Linux one ``sendmmsg`` per up to 64
+  datagrams, where every ACK datagram used to be its own ``sendto``. Nothing
+  changes on the wire. The ban check on received datagrams no longer formats
+  the sender's address and is skipped while the ban list is empty. With 400
+  loopback connections exchanging 30 small reliable messages per second, the
+  server's network threads make 384 send system calls per second instead of
+  20,667 (``RakPeer_NetworkThreadCpu`` benchmark).
+* ``ApplyNetworkSimulator()`` (outgoing loss, extra latency and jitter) works
+  in every build configuration. It used to be compiled into Debug builds only.
+  While nothing is set it costs one comparison per outgoing datagram.
 
-**Built-in object replication**
+**Player servers and clients**
 
-* Every UDP peer owns its replication service, including in minimal builds.
-  Register replica types through ``peer->GetReplication()`` and configure a
-  server, client or peer role. Protocol 8 assigns one message ID to replication
-  and removes retired message slots. Application message IDs start at 90.
-  Rebuild and deploy both endpoints together. See :doc:`guide/replication`.
-* Stream replicas by radius or explicit cells, cap the visible set and
-  budget construction per observer. Grant a client permission to submit
-  typed reports. Returning to a cell or transferring control starts with
-  a current snapshot. Full snapshots support explicit dirty notifications
-  and acknowledged replaceable delivery.
-* Schedule state with per-observer update intervals and byte budgets.
-  Compatible updates share batches. Receivers acknowledge applied snapshots,
-  and senders repair missing channels using each observer's ACK timing.
-* History-enabled snapshots support interpolation against a shared render
-  clock. A controlling client can reconcile ticked input against an
-  authoritative correction and replay its outstanding commands.
+* ``MafiaNet::Server`` (``mafianet/server.h``) is a listening game server: it
+  owns the peer, admits sessions, and delivers client, player and typed game
+  message events from one ``poll()``. ``accept_player()`` gives a connected
+  client a short, server-local player ID once it can join the game; the raw
+  peer exposes the same roster through ``AcceptPlayer()`` and ``GetPlayerId()``.
+  See :doc:`guide/player-server`.
+* ``Server::poll(PollBudget)`` bounds one poll to a number of packets in total
+  and per connection, so a tick ends while packets keep arriving. Packets over
+  the budget wait, in order per connection, for later polls; nothing is
+  dropped. ``last_poll()`` and ``backlog()`` report what is still waiting.
+* ``MafiaNet::Client`` is the client counterpart. It connects with a session
+  payload and an optional identity pin, and its ``poll()`` delivers queue
+  status, the accepted session's response, a typed ``ConnectionFailure`` and
+  the end of the session. A rejection and a graceful close carry an
+  application reason code on both ends. See :doc:`guide/player-session-protocol`.
+
+**ECS replication**
+
+* The game's ``flecs::world`` is the replicated state (``mafianet/ecs.h``),
+  modelled on bevy_replicon and lightyear. The library is the
+  ``ecs::Replication`` module and a protocol is a module both peers import.
+  Rules are traits on components (``Replicate``, ``Predict``, ``Interpolate``,
+  ``Validate``, ``Input``, ``Message``, ``Codec``); a server or client starts
+  by setting the ``ecs::Server`` or ``ecs::Client`` singleton. Both peers must
+  agree on the protocol: its hash is checked in the handshake.
+  See :doc:`guide/replication`.
+* Values travel through Flecs reflection as bit-packed lanes, quantized by
+  ``Quantize`` and ``SmallestThree`` and delta-encoded against the value each
+  client acknowledged (``Extrapolate``: against an extrapolation of its last
+  two). ``std::string``, ``std::vector`` (``ecs::ReflectVector<T>``), enums,
+  nested structs, arrays and entity references are supported; ``Token``
+  strings are sent once per client; ``Codec`` replaces the encoding of a type.
+* Connections are entities. Ownership and visibility are relationships:
+  ``(OwnedBy, client)``, ``(VisibleTo, client)``, ``(HiddenFrom, client)``,
+  ``(RelevantWith, parent)``. An owner writes components declared
+  ``Writer::Owner``; the server checks them with ``Validate``, can overrule
+  them with ``CorrectOwner``, and refuses writes from a previous owner.
+  ``Delegated`` lets the server hand an entity to the nearest client to
+  simulate, with per-client capacity, and takes it back from a client that
+  goes silent.
+* Interest management uses ``Spatial``, ``InterestScope`` and
+  ``InterestObserver`` over ``InterestGrid``: view radius with hysteresis,
+  dimensions, per-category limits, per-entity ranges, an optional camera
+  focus, always-relevant entities and staggered observer refresh.
+* Bandwidth is bounded per client and per pass (``ClientBudget``, accumulated
+  ``ReplicationPriority``), reduced with distance (``rateBands``), by rank in
+  the client's view (``rankTiers``) and per entity (``SendInterval``), and can
+  be entropy-coded (``compressMessages``). ``ComponentTraffic`` reports bits
+  per component. ``ServerConfig::executor`` spreads a server pass over threads.
+* Inputs are components with the ``Input`` trait, sent with the tick they
+  apply to. The simulation is the ``ecs::SimulatePhase`` systems; after a
+  misprediction the client restores the confirmed state and runs them again
+  for every tick since. Messages are components with the ``Message`` trait,
+  received as Flecs events.
+* Interpolated components are presented as ``Interpolated<T>`` on a clock of
+  their own, each entity delayed by how late and how seldom its values
+  arrive. ``Interpolate::Smooth()`` follows a curve through the surrounding
+  values, ``ExtrapolateFor()`` continues past the newest one, and a change of
+  owner or a value that resumes elsewhere is blended. Owner-written values
+  carry the time their owner read them (one byte in most updates), so remote
+  entities are presented on their owner's timeline, not the server relay's.
+  ``ecs::Presentation`` describes what is shown for each entity.
+* ``MafiaNet::Server`` / ``Client`` and replication share a peer with
+  ``ServerConfig::sharedPeer``. ``Samples/EcsReplication`` shows a session.
+
+**RakVoice**
+
+* ``RakVoice::SetEncoderComplexity()`` sets the Opus encoder complexity, 0
+  (cheapest) to 10, on every open encoding channel and on channels opened
+  later, for a load-test bot or a low-end client. See :doc:`plugins/rakvoice`.
 
 **Built-in RPC**
 
@@ -53,7 +147,22 @@ require a 0.x package version should request MafiaNet 1.0.
   The peer owns the service and runs message filters before RPC handlers.
   See :doc:`guide/rpc` for the migration from RPC4.
 
-**Removed extensions**
+**Build**
+
+* Flecs 4.2 is a public dependency, fetched at configure time or taken from
+  the parent project's ``flecs::flecs_static`` / ``flecs::flecs`` targets. The
+  static library links static Flecs and the shared library shared Flecs: a
+  process must have one Flecs runtime.
+* MafiaNet can take libsodium from a ``sodium`` target that the parent
+  project defines before ``add_subdirectory()``, or from vcpkg's
+  ``unofficial-sodium`` package with ``-DMAFIANET_USE_UNOFFICIAL_SODIUM=ON``.
+  The installed ``MafiaNetConfig.cmake`` looks for libsodium in the same
+  package as the build. See :doc:`getting-started/building`.
+
+**Removed**
+
+* Removed ``ReplicaManager3``, ``Replica3``, ``Connection_RM3``, ``VirtualWorldReplica3``, ``NetworkIDManager`` and
+  ``NetworkIDObject``, with their samples. Use ECS replication (:doc:`guide/replication`).
 
 * Removed the Autopatcher and the MySQL and PostgreSQL extensions. Applications
   that depended on these services must provide their own replacements.
@@ -85,7 +194,7 @@ require a 0.x package version should request MafiaNet 1.0.
 
 * **The ``DataStructures`` containers are gone.** The library, plugins, DependentExtensions and samples use ``std::vector``, ``std::deque``, ``std::map``, ``std::set`` and ``std::unordered_map``. Every ``ds_*.h`` header and the ``DataStructures`` namespace are removed, with no shims. ``RangeList``, ``Table`` and ``HuffmanEncodingTree`` survive in ``MafiaNet`` (``range_list.h``, ``table.h``, ``huffman_encoding_tree.h``).
 * **The custom allocator layer is gone.** The library allocates with ``new`` / ``delete`` and ``std::malloc`` / ``std::free``. ``memory_override.h``, ``SetMalloc`` and friends, ``rakMalloc`` / ``rakFree``, ``OP_NEW`` / ``OP_DELETE``, the bundled dlmalloc, every ``alloca`` and the ``_FILE_AND_LINE_`` macro with its ``file, line`` parameters are removed. Replace the global ``operator new`` / ``operator delete`` or link mimalloc/jemalloc to control allocation. ``RakNetSmartPtr`` is ``std::shared_ptr``.
-* **Public signatures take ``std::`` types.** ``DataStructures::List<T>&`` out-parameters are ``std::vector<T>&`` (``RakPeerInterface::GetSystemList``, ``GetSockets``, ``GetStatisticsList``, ReplicaManager3, FullyConnectedMesh2, FileList and more). Owned buffers come back as ``std::unique_ptr<unsigned char[]>`` (``BitStream::CopyData``, ``ReadAlignedBytesSafeAlloc``, ``DataCompressor::DecompressAndAllocate``). The built-in RPC service hands out a ``LocalSlot *`` from ``GetLocalSlot()`` for ``InvokeSignal()``. Several plugins are now non-copyable.
+* **Public signatures take ``std::`` types.** ``DataStructures::List<T>&`` out-parameters are ``std::vector<T>&`` (``RakPeerInterface::GetSystemList``, ``GetSockets``, ``GetStatisticsList``, FullyConnectedMesh2, FileList and more). Owned buffers come back as ``std::unique_ptr<unsigned char[]>`` (``BitStream::CopyData``, ``ReadAlignedBytesSafeAlloc``, ``DataCompressor::DecompressAndAllocate``). The built-in RPC service hands out a ``LocalSlot *`` from ``GetLocalSlot()`` for ``InvokeSignal()``. Several plugins are now non-copyable.
 * Replace ``LocklessUint32_t`` with ``std::atomic<uint32_t> counter{0}`` from ``<atomic>`` and ``<cstdint>``. Use ``counter.load()``, ``++counter`` and ``--counter`` for the former read, increment and decrement operations. Rebuild code using the affected socket and forwarding classes.
 * **New helpers:** ``SwapRemove`` (``vector_util.h``), ``InstancePtr`` (``instance_ptr.h``) and ``LockedQueue`` (``locked_queue.h``).
 * **Behaviour changes:** ``Table::SortTable`` keeps fully tied rows (ordered by row id) instead of dropping them; Router2 picks its forwarder deterministically; RPC4/MessageFilter match peer-supplied names verbatim; ``PacketizedTCP`` disconnects a peer whose length prefix exceeds ``SetMaxMessageLength()`` (default 64 MiB).

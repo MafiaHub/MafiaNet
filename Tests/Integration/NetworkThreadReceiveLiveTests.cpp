@@ -9,6 +9,7 @@
 // the guarantees that only mean something when the hook runs on another thread
 // than the one calling DetachPlugin() or Shutdown().
 
+#include "SessionTestHelpers.h"
 #include <gtest/gtest.h>
 
 #include "mafianet/bit_stream.h"
@@ -24,7 +25,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace network_thread_receive_live_tests_detail
 {
 const MessageID ID_LIVE_NT = ID_USER_PACKET_ENUM + 30;
 
@@ -88,6 +89,7 @@ struct LivePair
 		while (GetTimeMS() - start < 10000 &&
 		       !(server->NumberOfConnections() == 1 && client->GetConnectionState(serverAddress) == IS_CONNECTED))
 		{
+			SessionTestHelpers::DrainAndAcceptRequests(server.get());
 			for (auto pkt : client.incoming())
 				(void) pkt;
 			RakSleep(30);
@@ -103,6 +105,7 @@ struct LivePair
 	}
 };
 }
+using namespace network_thread_receive_live_tests_detail;
 
 class NetworkThreadReceiveLive : public ::testing::Test
 {

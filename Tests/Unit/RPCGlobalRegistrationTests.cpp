@@ -14,7 +14,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace rpc_global_registration_tests_detail
 {
 void DummyRpc(MafiaNet::BitStream *, Packet *, void *) {}
 
@@ -27,6 +27,7 @@ bool GlobalRegistrationLandedAs(const char *name)
 	return registered;
 }
 }
+using namespace rpc_global_registration_tests_detail;
 
 TEST(RPCGlobalRegistration, PeerCreatedBeforeRegistrationAppliesItOnce)
 {

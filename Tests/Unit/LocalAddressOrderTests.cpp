@@ -29,7 +29,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace local_address_order_tests_detail
 {
 SystemAddress Addr(const char *ip, unsigned short port = 0)
 {
@@ -60,6 +60,7 @@ std::string Ip(const SystemAddress &sa)
 	return MafiaNet::to_string(sa, false);
 }
 }
+using namespace local_address_order_tests_detail;
 
 TEST(LocalAddressOrder, Ipv4First)
 {

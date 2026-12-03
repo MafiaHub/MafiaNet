@@ -6,6 +6,8 @@
  */
 
 #include "SimulatedNetwork.h"
+#include "mafianet/server.h"
+#include "mafianet/client.h"
 
 #include <algorithm>
 #include <atomic>
@@ -25,7 +27,7 @@
 
 namespace MafiaNet
 {
-namespace
+namespace simulated_network_detail
 {
 // Starts away from zero: a time of 0 means "never" in several places.
 const TimeUS kEpochUS = 1000000;
@@ -34,6 +36,7 @@ const TimeUS kEpochUS = 1000000;
 std::atomic<TimeUS> g_virtualNowUS{kEpochUS};
 bool g_networkAlive = false;
 }
+using namespace simulated_network_detail;
 
 // A bound endpoint on the simulated network. Send() hands the datagram to
 // the network; delivery happens in SimulatedNetwork::Step.
@@ -82,6 +85,8 @@ SimulatedNetwork::~SimulatedNetwork()
 	for (RakPeer *peer : peers)
 	{
 		peer->Shutdown(0);
+		if (servers.erase(peer) || clients.erase(peer))
+			continue;
 		if (peersInStorage.count(peer) != 0)
 			peer->~RakPeer();
 		else
@@ -104,6 +109,35 @@ TimeUS SimulatedNetwork::Now() const
 RakPeer *SimulatedNetwork::AddPeer(unsigned int maxConnections, unsigned short maxIncoming, unsigned short port)
 {
 	return StartPeer(static_cast<RakPeer *>(RakPeerInterface::GetInstance()), maxConnections, maxIncoming, port);
+}
+
+Server &SimulatedNetwork::AddServer(ServerCapacity capacity)
+{
+	Peer owner;
+	auto *peer = static_cast<RakPeer *>(owner.get());
+	StartPeer(peer, capacity.connected + capacity.pending, static_cast<unsigned short>(capacity.connected), 0);
+	peer->SetMaximumIncomingConnections(static_cast<unsigned short>(capacity.connected), static_cast<unsigned short>(capacity.reserved));
+	peer->SetMaximumPendingSessions(static_cast<unsigned short>(capacity.pending), static_cast<unsigned short>(capacity.pending_per_address));
+	SetReceiveEnabled(peer, false);
+	auto inserted = servers.emplace(peer, std::make_unique<Server>(std::move(owner)));
+	return *inserted.first->second;
+}
+
+Client &SimulatedNetwork::AddClient(const RakPeer *server, std::string_view session, PublicKey *pin)
+{
+	Peer owner;
+	auto *peer = static_cast<RakPeer *>(owner.get());
+	peer->SetSessionConfig(session.data(), static_cast<unsigned int>(session.size()));
+	StartPeer(peer, 1, 0, 0);
+	SetReceiveEnabled(peer, false);
+	const SystemAddress target = AddressOf(server);
+	char host[64];
+	target.ToString(false, host, sizeof(host));
+	const ConnectionAttemptResult started = peer->Connect(host, target.GetPort(), nullptr, 0, pin);
+	RakAssert(started == CONNECTION_ATTEMPT_STARTED);
+	(void) started;
+	auto inserted = clients.emplace(peer, std::make_unique<Client>(std::move(owner)));
+	return *inserted.first->second;
 }
 
 RakPeer *SimulatedNetwork::AddPeerV6(unsigned int maxConnections, unsigned short maxIncoming, unsigned short port)
@@ -173,14 +207,18 @@ RakPeer *SimulatedNetwork::StartPeer(RakPeer *peer, unsigned int maxConnections,
 	if (hostNumber == 0)
 		hostNumber = nextHost++;
 	char host[32];
-	std::snprintf(host, sizeof(host), family == Family::V4 ? "10.0.0.%u" : "2001:db8::%x", hostNumber);
+	// 10.0.0.<n> for the first 255 hosts; larger networks carry into the third octet.
+	if (family == Family::V4)
+		std::snprintf(host, sizeof(host), "10.0.%u.%u", hostNumber / 256, hostNumber % 256);
+	else
+		std::snprintf(host, sizeof(host), "2001:db8::%x", hostNumber);
 	// Skip the OS address enumeration: the peer reports this address as
 	// its own, so handshakes carry the same bytes on every machine.
 	peer->SetInternalID(SystemAddress(host, port ? port : 60000), 0);
 	if (family == Family::DualStack)
 	{
 		char host4[32];
-		std::snprintf(host4, sizeof(host4), "10.0.0.%u", hostNumber);
+		std::snprintf(host4, sizeof(host4), "10.0.%u.%u", hostNumber / 256, hostNumber % 256);
 		pendingIpv4Alias = SystemAddress(host4, port ? port : 60000);
 		peer->SetInternalID(pendingIpv4Alias, 1);
 		ipv4Aliases[peer] = pendingIpv4Alias;
@@ -201,9 +239,11 @@ RakPeer *SimulatedNetwork::StartPeer(RakPeer *peer, unsigned int maxConnections,
 RakPeer *SimulatedNetwork::RestartPeer(RakPeer *peer, unsigned int maxConnections, unsigned short maxIncoming)
 {
 	// Only plain IPv4 peers made by AddPeer: the restarted one is rebuilt the same way.
-	RakAssert(peersInStorage.count(peer) == 0 && ipv4Aliases.count(peer) == 0);
+	if (servers.count(peer) || peersInStorage.count(peer) || ipv4Aliases.count(peer))
+		return nullptr;
 	const SystemAddress address = AddressOf(peer);
-	RakAssert(address.GetIPVersion() == 4);
+	if (address.GetIPVersion() != 4)
+		return nullptr;
 	const unsigned hostNumber = (unsigned) (ntohl(address.address.addr4.sin_addr.s_addr) & 0xFF);
 
 	// Shutdown(0) sends nothing: no disconnection notification, exactly as a crash.
@@ -422,11 +462,15 @@ void SimulatedNetwork::Step(uint32_t ms)
 				continue;
 			for (Packet *packet = peer->Receive(); packet; packet = peer->Receive())
 			{
+				if (packet->data[0] == ID_SESSION_CONFIG_REQUEST && onSessionRequest)
+					onSessionRequest(*peer, *packet);
 				Message message;
 				message.id = packet->length ? packet->data[0] : 0;
 				message.data.assign(packet->data, packet->data + packet->length);
 				message.systemAddress = packet->systemAddress;
 				message.guid = packet->guid;
+				message.playerId = packet->playerId;
+				message.disconnectCause = packet->disconnectCause;
 				inboxes[peer].push_back(std::move(message));
 				peer->DeallocatePacket(packet);
 			}

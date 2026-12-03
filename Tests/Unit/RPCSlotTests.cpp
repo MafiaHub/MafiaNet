@@ -27,7 +27,7 @@ using namespace MafiaNet;
 static_assert(!std::is_copy_constructible_v<RPC>, "RPC owns its slots");
 static_assert(!std::is_copy_assignable_v<RPC>, "RPC owns its slots");
 
-namespace
+namespace rpc_slot_tests_detail
 {
 // Each slot appends its tag and the first value it reads from the parameters.
 struct CallLog
@@ -57,7 +57,8 @@ void CountingFunction(BitStream *, Packet *, void *context)
 {
 	++*static_cast<int *>(context);
 }
-} // namespace
+} // namespace rpc_slot_tests_detail
+using namespace rpc_slot_tests_detail;
 
 TEST(RPCSlot, ReceiveConsumesMalformedRpcFramesAndDeliversFollowingPacket)
 {

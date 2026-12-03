@@ -20,7 +20,7 @@ using namespace MafiaNet;
 // the copy's destructor freed garbage. Constructing into storage filled with
 // a non-null pattern makes the old behaviour deterministic instead of relying
 // on whatever the stack held.
-namespace
+namespace table_cell_tests_detail
 {
 Table::Cell *CopyIntoDirtyStorage(void *storage, const Table::Cell &source)
 {
@@ -28,6 +28,7 @@ Table::Cell *CopyIntoDirtyStorage(void *storage, const Table::Cell &source)
 	return new (storage) Table::Cell(source);
 }
 }
+using namespace table_cell_tests_detail;
 
 TEST(TableCell, CopyOfANumericCellOwnsNoBuffer)
 {

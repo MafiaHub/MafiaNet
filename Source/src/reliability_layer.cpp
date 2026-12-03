@@ -40,7 +40,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace reliability_layer_detail
 {
 // Re-split header flags (see ReliabilityLayer::AddReSplitHeader).
 // A packet of the old copy was never sent: it cannot have been delivered.
@@ -61,7 +61,8 @@ bool IsOlderMessageNumber(MessageNumberType a, MessageNumberType b)
 	const uint32_t distance = (b.val - a.val) & 0x00FFFFFFu;
 	return distance != 0 && distance < 0x00800000u;
 }
-} // namespace
+} // namespace reliability_layer_detail
+using namespace reliability_layer_detail;
 
 // #if defined(new)
 // #pragma push_macro("new")
@@ -334,10 +335,8 @@ ReliabilityLayer::ReliabilityLayer()
 	timeoutTime = 10000;
 #endif
 
-#ifdef _DEBUG
 	minExtraPing = extraPingVariance = 0;
 	packetloss = (double) minExtraPing;
-#endif
 
 
 #ifdef PRINT_TO_FILE_RELIABLE_ORDERED_TEST
@@ -640,11 +639,9 @@ void ReliabilityLayer::FreeThreadSafeMemory(void)
 
 	outgoingPacketBuffer.clear();
 
-#ifdef _DEBUG
 	for (DataAndTime *delayed : delayList)
 		delete delayed;
 	delayList.clear();
-#endif
 
 	unreliableWithAckReceiptHistory.clear();
 
@@ -1752,26 +1749,36 @@ void ReliabilityLayer::Update(RakNetSocket2 *s, SystemAddress &systemAddress, in
                               unsigned bitsPerSecondLimit,
                               std::vector<PluginInterface2 *> &messageHandlerList,
                               RakNetRandom *rnr,
-                              BitStream &updateBitStream)
+                              BitStream &updateBitStream, RNS2SendBatch *sendBatch)
 {
-	UpdateInternal(s, systemAddress, MTUSize, time, bitsPerSecondLimit, messageHandlerList, rnr, updateBitStream, false);
+	UpdateInternal(s, systemAddress, MTUSize, time, bitsPerSecondLimit, messageHandlerList, rnr, updateBitStream, false, sendBatch);
 }
 
 void ReliabilityLayer::UpdateAndForceACKs(RakNetSocket2 *s, SystemAddress &systemAddress, int MTUSize, CCTimeType time,
                                           unsigned bitsPerSecondLimit,
                                           std::vector<PluginInterface2 *> &messageHandlerList,
                                           RakNetRandom *rnr,
-                                          BitStream &updateBitStream)
+                                          BitStream &updateBitStream, RNS2SendBatch *sendBatch)
 {
-	UpdateInternal(s, systemAddress, MTUSize, time, bitsPerSecondLimit, messageHandlerList, rnr, updateBitStream, true);
+	UpdateInternal(s, systemAddress, MTUSize, time, bitsPerSecondLimit, messageHandlerList, rnr, updateBitStream, true, sendBatch);
 }
 
 void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAddress, int MTUSize, CCTimeType time,
                                       unsigned bitsPerSecondLimit,
                                       std::vector<PluginInterface2 *> &messageHandlerList,
                                       RakNetRandom *rnr,
-                                      BitStream &updateBitStream, bool forceSendACKs)
+                                      BitStream &updateBitStream, bool forceSendACKs, RNS2SendBatch *sendBatch)
 {
+	// Every datagram this update sends -- ACKs, NAKs and data, in that order -- goes through one send batch:
+	// the caller's, which also holds other connections' datagrams, or one of our own, flushed when this
+	// update returns. On Linux a batch is one sendmmsg instead of a sendto per datagram.
+	if (sendBatch == nullptr)
+	{
+		RNS2SendBatch ownSendBatch;
+		UpdateInternal(s, systemAddress, MTUSize, time, bitsPerSecondLimit, messageHandlerList, rnr, updateBitStream, forceSendACKs, &ownSendBatch);
+		return;
+	}
+
 	(void) MTUSize;
 
 	[[maybe_unused]] MafiaNet::TimeMS timeMs; // only read by the _DEBUG simulated-lag queue below
@@ -1782,7 +1789,6 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 	timeMs = (MafiaNet::TimeMS)(time / (CCTimeType) 1000);
 #endif
 
-#ifdef _DEBUG
 	while (!delayList.empty())
 	{
 		if (delayList.front()->sendTime <= timeMs)
@@ -1804,7 +1810,6 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 			break;
 		}
 	}
-#endif
 
 	// This line is necessary because the timer isn't accurate
 	if ((!forceSendACKs) && (time <= lastUpdateTime))
@@ -1890,7 +1895,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 
 	if (forceSendACKs || congestionManager.ShouldSendACKs(time, timeSinceLastTick))
 	{
-		SendACKs(s, systemAddress, time, rnr, updateBitStream);
+		SendACKs(s, systemAddress, time, rnr, updateBitStream, sendBatch);
 	}
 
 	constexpr unsigned microsPerUnit = CC_TIME_TYPE_BYTES == 4 ? 1000 : 1;
@@ -1904,7 +1909,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 		dhfNAK.isPacketPair = false;
 		dhfNAK.Serialize(&updateBitStream);
 		NAKs.Serialize(&updateBitStream, GetMaxDatagramSizeExcludingMessageHeaderBits(), true);
-		SendBitStream(s, systemAddress, &updateBitStream, rnr, time);
+		SendBitStream(s, systemAddress, &updateBitStream, rnr, time, sendBatch);
 	}
 
 	DatagramHeaderFormat dhf;
@@ -2258,11 +2263,6 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 		}
 
 
-#if defined(__linux__)
-		// Coalesce this update's datagrams (all to the same peer) into one
-		// sendmmsg. Loop-local: flushed at the single loop exit below.
-		RNS2SendBatch sendBatch(s, systemAddress);
-#endif
 		for (unsigned int datagramIndex = 0; datagramIndex < packetsToSendThisUpdateDatagramBoundaries.size(); datagramIndex++)
 		{
 			if (datagramIndex > 0)
@@ -2341,11 +2341,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 
 			congestionManager.OnSendBytes(time, UDP_HEADER_SIZE + DatagramHeaderFormat::GetDataHeaderByteLength());
 
-#if defined(__linux__)
-			SendBitStream(s, systemAddress, &updateBitStream, rnr, time, &sendBatch);
-#else
-			SendBitStream(s, systemAddress, &updateBitStream, rnr, time);
-#endif
+			SendBitStream(s, systemAddress, &updateBitStream, rnr, time, sendBatch);
 
 			bandwidthExceededStatistic = !outgoingPacketBuffer.empty();
 			// 			bandwidthExceededStatistic=sendPacketSet[0].IsEmpty()==false ||
@@ -2359,11 +2355,6 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 			else
 				timeOfLastContinualSend = 0;
 		}
-
-#if defined(__linux__)
-		// Single flush point for the whole update's datagrams.
-		sendBatch.Flush();
-#endif
 
 		ClearPacketsAndDatagrams();
 
@@ -2389,7 +2380,6 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 {
 	(void) systemAddress;
 	(void) rnr;
-	(void) sendBatch;
 
 	unsigned int length;
 
@@ -2427,7 +2417,6 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 		length = (unsigned int) sealed;
 	}
 
-#ifdef _DEBUG
 	if (packetloss > 0.0)
 	{
 		if (frandomMT() < packetloss)
@@ -2471,7 +2460,6 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 		}
 #endif
 	}
-#endif
 
 	bpsMetrics[(int) ACTUAL_BYTES_SENT].Push1(currentTime, length);
 
@@ -2486,16 +2474,14 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 #else
 	// SocketLayer::SendTo( s, ( char* ) bitStream->GetData(), length, systemAddress);
 
-#if defined(__linux__)
 	if (sendBatch)
 	{
 		// Defer only the transmit: the datagram above is fully prepared
-		// (encrypted, metered). The batch flushes via sendmmsg at the caller's
-		// loop boundary.
-		sendBatch->Add((const char *) bitStream->GetData(), (int) length);
+		// (encrypted, metered). The batch flushes (one sendmmsg on Linux) at the
+		// owner's loop boundary.
+		sendBatch->Add(s, systemAddress, (const char *) bitStream->GetData(), (int) length);
 	}
 	else
-#endif
 	{
 		RNS2_SendParameters bsp;
 		bsp.data = (char *) bitStream->GetData();
@@ -2533,20 +2519,11 @@ bool ReliabilityLayer::AreAcksWaiting(void)
 //-------------------------------------------------------------------------------------------------------
 void ReliabilityLayer::ApplyNetworkSimulator(double _packetloss, MafiaNet::TimeMS _minExtraPing, MafiaNet::TimeMS _extraPingVariance)
 {
-#ifndef _DEBUG
-	// unused parameters
-	(void) _packetloss;
-	(void) _minExtraPing;
-	(void) _extraPingVariance;
-#endif
-
-#ifdef _DEBUG
 	packetloss = _packetloss;
 	minExtraPing = _minExtraPing;
 	extraPingVariance = _extraPingVariance;
 	//	if (ping < (unsigned int)(minExtraPing+extraPingVariance)*2)
 	//		ping=(minExtraPing+extraPingVariance)*2;
-#endif
 }
 //-------------------------------------------------------------------------------------------------------
 void ReliabilityLayer::SetSplitMessageProgressInterval(int interval)
@@ -4139,7 +4116,7 @@ bool ReliabilityLayer::IsResendQueueEmpty(void) const
 	return resendLinkedListHead == 0;
 }
 //-------------------------------------------------------------------------------------------------------
-void ReliabilityLayer::SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream)
+void ReliabilityLayer::SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch)
 {
 	BitSize_t maxDatagramPayload = GetMaxDatagramSizeExcludingMessageHeaderBits();
 
@@ -4173,7 +4150,7 @@ void ReliabilityLayer::SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, 
 		dhf.Serialize(&updateBitStream);
 		CC_DEBUG_PRINTF_1("AckSnd ");
 		acknowlegements.Serialize(&updateBitStream, maxDatagramPayload, true);
-		SendBitStream(s, systemAddress, &updateBitStream, rnr, time);
+		SendBitStream(s, systemAddress, &updateBitStream, rnr, time, sendBatch);
 		congestionManager.OnSendAck(time, updateBitStream.GetNumberOfBytesUsed());
 
 		// I think this is causing a bug where if the estimated bandwidth is very low for the recipient, only acks ever get sent

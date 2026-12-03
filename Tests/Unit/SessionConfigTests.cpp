@@ -15,7 +15,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace session_config_tests_detail
 {
 // RAII holder so a failed ASSERT_ still destroys the peer.
 class PeerFixture : public ::testing::Test
@@ -39,7 +39,8 @@ public:
 
 	RakPeerInterface *peer = 0;
 };
-} // namespace
+} // namespace session_config_tests_detail
+using namespace session_config_tests_detail;
 
 // A peer with no configured payload reports an empty one rather than a stale pointer.
 TEST_F(PeerFixture, SessionConfigDefaultsToEmpty)
@@ -134,13 +135,6 @@ TEST_F(PeerFixture, AcceptAndRejectAreNoOpsForUnknownSystem)
 {
 	peer->AcceptSession(UNASSIGNED_SYSTEM_ADDRESS, "payload", 7);
 	peer->RejectSession(UNASSIGNED_SYSTEM_ADDRESS, "nope");
-	SUCCEED();
-}
-
-TEST_F(PeerFixture, SessionConfigInteractiveTogglesWithoutStartup)
-{
-	peer->SetSessionConfigInteractive(true);
-	peer->SetSessionConfigInteractive(false);
 	SUCCEED();
 }
 

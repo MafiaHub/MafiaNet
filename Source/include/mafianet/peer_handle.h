@@ -15,10 +15,11 @@
 
 #pragma once
 
-#include <cstring>  // std::memcpy (identity keys in the builders)
-#include <optional> // std::optional (Result storage for a move-only Peer)
-#include <string>   // std::string (owned password / bind-address in the builders)
-#include <utility>  // std::move
+#include <cstring>     // std::memcpy (identity keys in the builders)
+#include <optional>    // std::optional (Result storage for a move-only Peer)
+#include <string>      // std::string (owned password / bind-address in the builders)
+#include <string_view> // std::string_view (ClientBuilder::session)
+#include <utility>     // std::move
 
 #include "mafianet/peer_interface.h"  // RakPeerInterface, Send, Receive, DeallocatePacket, GetInstance, DestroyInstance
 #include "mafianet/types.h"           // Packet, StartupResult, ConnectionAttemptResult, SocketDescriptor, AddressOrGUID
@@ -328,10 +329,25 @@ public:
 		return *this;
 	}
 
-	/// Maximum simultaneous connections; also the incoming-connection cap.
+	/// Maximum connected clients. The pending budget is allocated in addition.
 	ServerBuilder &max_connections(unsigned int n)
 	{
-		maxConnections_ = n;
+		capacity_.connected = n;
+		return *this;
+	}
+
+	/// Size the connected and waiting populations together before opening the socket.
+	ServerBuilder &capacity(ServerCapacity limits)
+	{
+		capacity_ = limits;
+		return *this;
+	}
+
+	/// Limit the messages each client may send, applied with SetInboundRateLimit() before Startup().
+	/// A limit that is not InboundRateLimit::valid() makes start() fail with STARTUP_OTHER_FAILURE.
+	ServerBuilder &inbound_rate_limit(InboundRateLimit limit)
+	{
+		inbound_ = std::move(limit);
 		return *this;
 	}
 
@@ -375,16 +391,27 @@ public:
 	/// StartupResult (PeerStage::Startup) otherwise.
 	Result<Peer> start()
 	{
+		if (!capacity_.valid())
+		{
+			PeerError e;
+			e.stage = PeerStage::Startup;
+			e.startup = INVALID_MAX_CONNECTIONS;
+			return Result<Peer>::err(e);
+		}
 		Peer peer;
 		SocketDescriptor sd(port_, host_.empty() ? nullptr : host_.c_str());
-		if (!peer->SetEncryptionMode(encryption_) || (hasIdentityKey_ && !peer->SetIdentityKey(identityKey_)))
+		if (!peer->SetEncryptionMode(encryption_) || (hasIdentityKey_ && !peer->SetIdentityKey(identityKey_)) || !peer->SetInboundRateLimit(inbound_))
 		{
 			PeerError e;
 			e.stage = PeerStage::Startup;
 			e.startup = STARTUP_OTHER_FAILURE;
 			return Result<Peer>::err(e);
 		}
-		StartupResult sr = peer->Startup(maxConnections_, &sd, 1);
+		if (!password_.empty())
+			peer->SetIncomingPassword(password_.c_str(), (int) password_.size());
+		peer->SetMaximumPendingSessions(static_cast<unsigned short>(capacity_.pending), static_cast<unsigned short>(capacity_.pending_per_address));
+		peer->SetMaximumIncomingConnections(static_cast<unsigned short>(capacity_.connected), static_cast<unsigned short>(capacity_.reserved));
+		StartupResult sr = peer->Startup(capacity_.connected + capacity_.pending, &sd, 1);
 		if (sr != RAKNET_STARTED)
 		{
 			PeerError e;
@@ -392,15 +419,13 @@ public:
 			e.startup = sr;
 			return Result<Peer>::err(e);
 		}
-		if (!password_.empty())
-			peer->SetIncomingPassword(password_.c_str(), (int) password_.size());
-		peer->SetMaximumIncomingConnections((unsigned short) maxConnections_);
 		return Result<Peer>::ok(std::move(peer));
 	}
 
 private:
 	unsigned short port_ = 0;
-	unsigned int maxConnections_ = 1;
+	ServerCapacity capacity_;
+	InboundRateLimit inbound_;
 	std::string host_;
 	std::string password_;
 	EncryptionMode encryption_ = EncryptionMode::Required;
@@ -476,6 +501,15 @@ public:
 		return *this;
 	}
 
+	/// \brief Session payload sent with the connection request (SetSessionConfig()).
+	/// \details The server reads it from ConnectionRequest::payload() before deciding. At most
+	/// MAXIMUM_SESSION_CONFIG_SIZE bytes; a longer payload makes start() fail with INVALID_PARAMETER.
+	ClientBuilder &session(std::string_view payload)
+	{
+		session_.assign(payload.data(), payload.size());
+		return *this;
+	}
+
 	/// \brief Start up and, if a target was given, begin connecting.
 	/// \return Result carrying the live Peer on success. On failure the
 	/// PeerError names the stage: PeerStage::Startup carries the StartupResult,
@@ -484,6 +518,14 @@ public:
 	{
 		Peer peer;
 		SocketDescriptor sd(port_, host_.empty() ? nullptr : host_.c_str());
+		if (session_.size() > MAXIMUM_SESSION_CONFIG_SIZE)
+		{
+			PeerError e;
+			e.stage = PeerStage::Connect;
+			e.connect = INVALID_PARAMETER;
+			return Result<Peer>::err(e);
+		}
+		peer->SetSessionConfig(session_.data(), static_cast<unsigned int>(session_.size()));
 		if (!peer->SetEncryptionMode(encryption_))
 		{
 			PeerError e;
@@ -525,6 +567,7 @@ private:
 	unsigned short connectPort_ = 0;
 	std::string connectPassword_;
 	bool wantConnect_ = false;
+	std::string session_;
 	EncryptionMode encryption_ = EncryptionMode::Required;
 	bool pinned_ = false;
 	PublicKey pin_ = {};

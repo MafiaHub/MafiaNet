@@ -12,6 +12,7 @@
  *  are larger than MMSG_BATCH_MAX so the batched send fills and flushes.
  */
 
+#include "SessionTestHelpers.h"
 #include "mafianet/guid_util.h"
 #include <gtest/gtest.h>
 
@@ -27,12 +28,13 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace dual_stack_live_tests_detail
 {
 const unsigned char ID_DUAL_STACK_TEST = ID_USER_PACKET_ENUM + 1;
 const unsigned MESSAGE_COUNT = MMSG_BATCH_MAX * 2;
 const int PAYLOAD_BYTES = 600;
 }
+using namespace dual_stack_live_tests_detail;
 
 class DualStackLive : public ::testing::Test
 {
@@ -67,7 +69,7 @@ protected:
 	// Pumps the server, recording the address each new client was seen from.
 	void PumpServer()
 	{
-		for (Packet *p = server->Receive(); p != nullptr; p = server->Receive())
+		for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(server); p != nullptr; p = SessionTestHelpers::ReceiveAndAcceptRequests(server))
 		{
 			if (p->data[0] == ID_NEW_INCOMING_CONNECTION)
 				seenFrom[p->guid.g] = p->systemAddress;

@@ -11,7 +11,7 @@
 
 #include <set>
 
-namespace
+namespace object_pool_tests_detail
 {
 // Counts live instances so a test can see what the pool frees.
 struct Tracked
@@ -23,6 +23,7 @@ struct Tracked
 };
 int Tracked::live = 0;
 }
+using namespace object_pool_tests_detail;
 
 TEST(ObjectPool, AcquireReusesReleasedObjects)
 {

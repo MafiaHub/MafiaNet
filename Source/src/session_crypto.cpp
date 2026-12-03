@@ -17,7 +17,7 @@
 namespace MafiaNet
 {
 
-namespace
+namespace session_crypto_detail
 {
 
 constexpr int kKeyBytes = 32;
@@ -76,7 +76,8 @@ static_assert(crypto_sign_ed25519_SECRETKEYBYTES == kIdentitySecretKeyBytes, "Ed
 static_assert(crypto_sign_ed25519_BYTES == kIdentitySignatureBytes, "Ed25519 signature size");
 static_assert(crypto_sign_ed25519_SEEDBYTES == 32, "Ed25519 seed size");
 
-} // namespace
+} // namespace session_crypto_detail
+using namespace session_crypto_detail;
 
 // ------------------------------------------------------------------ CryptInfo
 

@@ -5,6 +5,7 @@
  *  license.txt file in the root directory of this source tree.
  */
 
+#include "SessionTestHelpers.h"
 #include <gtest/gtest.h>
 
 #include <vector>
@@ -41,7 +42,7 @@ Failure conditions: a second OnDereference, a later plugin seeing the packet, a 
 change across Shutdown(), or a crash.
 */
 
-namespace
+namespace shutdown_during_dispatch_live_tests_detail
 {
 const int kConnectTimeoutMs = 15000;
 const int kWaitTimeoutMs = 15000;
@@ -82,7 +83,7 @@ struct PeerPair
 		const TimeMS entry = GetTimeMS();
 		while ((clientAddress == UNASSIGNED_SYSTEM_ADDRESS || serverAddress == UNASSIGNED_SYSTEM_ADDRESS) && GetTimeMS() - entry < (TimeMS) kConnectTimeoutMs)
 		{
-			for (Packet *p = server->Receive(); p; server->DeallocatePacket(p), p = server->Receive())
+			for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(server); p; server->DeallocatePacket(p), p = SessionTestHelpers::ReceiveAndAcceptRequests(server))
 				if (p->data[0] == ID_NEW_INCOMING_CONNECTION)
 					clientAddress = p->systemAddress;
 			for (Packet *p = client->Receive(); p; client->DeallocatePacket(p), p = client->Receive())
@@ -239,7 +240,8 @@ void SendProbe(PeerPair &peers)
 	out.Write((uint32_t) 0x5AFEC0DE);
 	peers.client->Send(&out, Priority::High, Reliability::ReliableOrdered, 0, peers.serverAddress, false);
 }
-} // namespace
+} // namespace shutdown_during_dispatch_live_tests_detail
+using namespace shutdown_during_dispatch_live_tests_detail;
 
 TEST(ShutdownDuringDispatch, EmptySetReceiverShutsThePeerDown)
 {

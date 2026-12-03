@@ -35,7 +35,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace server_identity_tests_detail
 {
 const MessageID ID_TEST_PAYLOAD = ID_USER_PACKET_ENUM;
 
@@ -256,7 +256,8 @@ struct HeldHandshake
 
 	void Release() { net.SetLink(server, client, SimulatedNetwork::LinkRule()); }
 };
-} // namespace
+} // namespace server_identity_tests_detail
+using namespace server_identity_tests_detail;
 
 // ============================================================ session_crypto helpers
 
@@ -1065,7 +1066,7 @@ TEST(ServerIdentity, HappyEyeballsPinnedConnect)
 
 // ------------------------------------------------------------ simultaneous connect
 
-namespace
+namespace server_identity_tests_detail
 {
 // Two peers, each with its own identity key, that accept one incoming connection each, named by GUID order.
 struct IdentityPair
@@ -1094,7 +1095,8 @@ bool BothConnected(RakPeer *a, const SystemAddress &aToB, RakPeer *b, const Syst
 {
 	return a->GetConnectionState(aToB) == IS_CONNECTED && b->GetConnectionState(bToA) == IS_CONNECTED;
 }
-} // namespace
+} // namespace server_identity_tests_detail
+using namespace server_identity_tests_detail;
 
 // The lower GUID's handshake wins; the higher peer answers it as responder and proves its identity.
 TEST(ServerIdentityCrossConnect, LowerPinsHigher)

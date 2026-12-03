@@ -21,7 +21,7 @@
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
-namespace
+namespace replay_main_detail
 {
 int RunFile(const std::filesystem::path &path)
 {
@@ -36,6 +36,7 @@ int RunFile(const std::filesystem::path &path)
 	return 0;
 }
 }
+using namespace replay_main_detail;
 
 int main(int argc, char **argv)
 {

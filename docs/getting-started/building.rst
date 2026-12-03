@@ -71,6 +71,9 @@ Configure build options with CMake:
    * - ``MAFIANET_WARNINGS_AS_ERRORS``
      - OFF
      - Treat warnings in MafiaNet's own code (``-Wall -Wextra``, ``/W4``) as errors. Fetched dependencies are never affected.
+   * - ``MAFIANET_USE_UNOFFICIAL_SODIUM``
+     - OFF
+     - Find libsodium through vcpkg's ``unofficial-sodium`` CMake package instead of ``cmake/Findsodium.cmake``. See `Providing libsodium`_.
    * - ``MAFIANET_BUILD_FUZZERS``
      - OFF
      - Build the libFuzzer harnesses (Clang only). See `Fuzzing`_.
@@ -90,13 +93,59 @@ Example with options:
 
    cmake -DMAFIANET_BUILD_SAMPLES=ON -DMAFIANET_BUILD_TESTS=ON ..
 
+Providing libsodium
+-------------------
+
+MafiaNet links libsodium as a CMake target named ``sodium``. It comes from the
+first of these that applies:
+
+1. **A target your project already defines.** When MafiaNet is added with
+   ``add_subdirectory()`` (or FetchContent) after your project has created a
+   ``sodium`` target, MafiaNet uses it and does not look for libsodium itself.
+   Use this when your build compiles libsodium or finds it its own way:
+
+   .. code-block:: cmake
+
+      add_library(sodium UNKNOWN IMPORTED)
+      set_target_properties(sodium PROPERTIES
+        IMPORTED_LOCATION "${MY_SODIUM_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${MY_SODIUM_INCLUDE_DIR}")
+      add_subdirectory(MafiaNet)
+
+   MafiaNet does not check the version of a target you provide: it must be
+   libsodium 1.0.18 or later.
+
+2. **vcpkg's package, with** ``-DMAFIANET_USE_UNOFFICIAL_SODIUM=ON``. vcpkg's
+   ``libsodium`` port installs a CMake package, ``unofficial-sodium``, rather
+   than the files ``Findsodium.cmake`` looks for. With this option MafiaNet runs
+   ``find_package(unofficial-sodium CONFIG REQUIRED)`` and links
+   ``unofficial-sodium::sodium``. A vcpkg port of MafiaNet passes it in
+   ``vcpkg_cmake_configure(OPTIONS ...)`` and depends on ``libsodium``; no patch
+   to MafiaNet's CMake files is needed.
+
+3. **Otherwise** ``cmake/Findsodium.cmake``, which uses pkg-config when it is
+   available and the default search paths otherwise. On Windows, point
+   ``sodium_DIR`` at a libsodium tree. ``-Dsodium_USE_STATIC_LIBS=ON`` selects
+   the static library.
+
+The installed ``MafiaNetConfig.cmake`` looks for libsodium in the package the
+build used: a build made with ``MAFIANET_USE_UNOFFICIAL_SODIUM`` runs
+``find_dependency(unofficial-sodium CONFIG)``, other builds use the installed
+``Findsodium.cmake``. In both cases, a ``sodium`` target that already exists
+when ``find_package(MafiaNet)`` runs is used as is. Only
+``MafiaNet::MafiaNetStatic`` needs libsodium at that point; see
+:doc:`installation`.
+
+``ci/sodium-provider`` is a parent project that provides libsodium in the
+first two ways; its ``CMakeLists.txt`` shows how to build it.
+
 Minimal builds
 --------------
 
 Every optional plugin in the core library (``FileListTransfer``, the NAT traversal plugins, ``TCPInterface`` and its
 users, and so on) is guarded by a ``_RAKNET_SUPPORT_<Name>`` flag declared in
 ``mafianet/native_feature_includes.h``. The transport itself, ``BitStream``,
-``RakPeer``, the reliability layer, ``RPC``, object replication and ``RakVoice`` are always built.
+``RakPeer``, the reliability layer, ``RPC``, ECS replication (``mafianet/ecs.h``) and ``RakVoice`` are always built.
 
 The supported way to compile plugins out is through CMake, not by editing the
 header:
@@ -202,6 +251,15 @@ median of 3 runs):
 **~31x fewer system calls.** Up to ``MMSG_BATCH_MAX`` (64) datagrams are coalesced
 per call.
 
+A peer's update cycle sends the datagrams of every connection through one batch:
+ACKs, NAKs and data, each datagram to its own destination, a connection's datagrams
+in the order the reliability layer produced them. A server with many connections
+that each send a few messages per tick therefore makes one ``sendmmsg`` per up to 64
+datagrams (the batch is also flushed at the end of each cycle and when the socket
+changes), where it used to make a ``sendto`` per ACK datagram and a ``sendmmsg``
+per connection. Other platforms queue the same batch and flush it through the
+portable ``Send()`` loop.
+
 Counts vary by a percent or two between runs -- congestion control decides how many
 datagrams are ready on each tick -- so the ratio is the result, not the exact
 figures. Reproduce with:
@@ -214,8 +272,7 @@ figures. Reproduce with:
 
 The per-datagram column is the code every non-Linux platform runs. To reproduce it
 on Linux, flip the ``#if defined(__linux__)`` batching guards in
-``socket2.cpp``, ``socket2_berkley.cpp``, ``reliability_layer.cpp`` and
-``RakNetSocket2.h`` to ``#if 0``.
+``socket2.cpp``, ``socket2_berkley.cpp`` and ``socket2.h`` to ``#if 0``.
 
 CMake presets
 -------------
@@ -361,17 +418,6 @@ suite covers the following workloads.
   low-priority reliable traffic on a separate ordering channel. Percentiles use
   simulated milliseconds. Bulk goodput counts application bytes delivered during
   the two-second send window. The CPU column measures the work of the simulation.
-* **Replication.** The construction case measures the first server tick for
-  100 replicas. Steady-state cases change zero, one or all 100 replicas per
-  tick, with one or eight clients. ``ReplicaManager3_LargeWorld`` measures a
-  warmed world of 50,000 three-float positions, with one or 20 clients and
-  zero, 500, or all 50,000 positions changed per tick. ``ReplicaManager3_LargeWorldDirtyList``
-  measures the same writes with an application-supplied candidate list. Its time
-  includes adding changed positions and copying the list for each connection.
-  ``ReplicaManager3_LargeWorldBulkFallback`` measures a known bulk rewrite that
-  uses the ordinary scan for that tick. Each case checks one position message
-  per changed replica per observer. Bytes per tick count serialized
-  RM3 messages at the peer send boundary, before transport framing.
 * **Finite path capacity.** ``RakPeer_FiniteBottleneck`` runs the same application
   workload with reliable ordered channels, no sender cap, and a shared FIFO on
   the downstream path. Propagation is 50 ms each way from the handshake. The
@@ -443,9 +489,6 @@ suite covers the following workloads.
   continues for four seconds after reopening, followed by a ten-second drain.
   Every reliable control must arrive in sequence. ``peak_peer_assembly_B``
   counts concurrent reassembly payload across streams, including output copies.
-* **Construction bandwidth.** ``ReplicaManager3_Construct1000`` compares
-  unconditional scalar serialization with a full construction snapshot and
-  subsequent dirty updates. See :doc:`../guide/replication`.
 * **Real UDP loopback.** A threaded peer sends bursts of 128 reliable 900-byte
   messages at 10, 50 or 100 bursts per second. Compare offered bytes/s with
   delivered bytes/s over the send and drain interval. The CPU column covers the

@@ -99,7 +99,7 @@ TEST(MtuBlackHole, StepsDownFromIntermediateRungs)
 // MtuBlackHoleEvidence: the size-specific half of the signature (issue #94). Packet loss hits datagrams
 // of every size, so on a lossy link some large datagrams still get through; a black hole drops them all.
 
-namespace
+namespace mtu_black_hole_tests_detail
 {
 // A failure in a resend round of its own: the transmission that failed went out after the previous
 // round's failures were detected.
@@ -109,7 +109,8 @@ void FailInANewRound(MtuBlackHoleEvidence &evidence, int requiredBytes, int mtu)
 	++g_round;
 	evidence.OnResend(requiredBytes, mtu, g_round * 1000, g_round * 1000 + 500);
 }
-} // namespace
+} // namespace mtu_black_hole_tests_detail
+using namespace mtu_black_hole_tests_detail;
 
 TEST(MtuBlackHoleEvidence, StartsWithNoEvidence)
 {

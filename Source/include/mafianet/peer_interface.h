@@ -23,10 +23,13 @@
 
 #include "mafianet/packet_priority.h"
 #include "mafianet/remote_procedure_call.h"
-#include "mafianet/replication_manager.h"
 #include "mafianet/types.h"
 #include "mafianet/session_crypto.h"
+#include "mafianet/session_admission.h"
+#include "mafianet/inbound_rate_limit.h"
 #include "mafianet/export.h"
+#include <optional>
+#include <utility>
 #include <vector>
 #include "mafianet/socket2.h"
 
@@ -38,7 +41,6 @@ class PluginInterface2;
 struct RakNetStatistics;
 struct RakNetBandwidth;
 class RouterInterface;
-class NetworkIDManager;
 
 enum class DatagramSendStatus
 {
@@ -66,8 +68,16 @@ public:
 	/// Built-in named calls and signals. Registrations last for the lifetime of this peer.
 	virtual RPC &GetRPC() = 0;
 
-	/// Built-in object replication, available before and after startup.
-	virtual ReplicationManager &GetReplication() = 0;
+	/// Accept an established incoming connection as a player. Repeated calls return its ID.
+	/// Returns nullopt for an unknown, outgoing or closing connection, or when IDs are exhausted.
+	virtual std::optional<PlayerId> AcceptPlayer(PeerGuid guid) = 0;
+
+	/// Look up an active game join. Departing players are identified by Packet::playerId.
+	virtual std::optional<PlayerId> GetPlayerId(PeerGuid guid) const = 0;
+	virtual std::optional<PeerGuid> GetPlayerGuid(PlayerId id) const = 0;
+
+	/// Replace out with a snapshot of active game joins sorted by player number.
+	virtual void GetPlayerList(std::vector<std::pair<PlayerId, PeerGuid>> &out) const = 0;
 
 	///Destructor
 	virtual ~RakPeerInterface() {}
@@ -77,7 +87,7 @@ public:
 	/// \details You must call this before calling Connect().
 	/// Multiple calls while already active are ignored.  To call this function again with different settings, you must first call Shutdown().
 	/// \note Call SetMaximumIncomingConnections if you want to accept incoming connections
-	/// \param[in] maxConnections The maximum number of connections between this instance of RakPeer and another instance of RakPeer. Required so the network can preallocate and for thread safety. A pure client would set this to 1.  A pure server would set it to the number of allowed clients.- A hybrid would set it to the sum of both types of connections
+	/// \param[in] maxConnections The maximum number of connections between this instance of RakPeer and another instance of RakPeer. Required so the network can preallocate and for thread safety. A pure client would set this to 1.  A pure server would set it to the number of allowed clients.- A hybrid would set it to the sum of both types of connections. Connections that are only closing (waiting for the ack of a disconnection notification) do not count: a new connection that needs their slot ends the one closing longest.
 	/// \param[in] localPort The port to listen for connections on. On linux the system may be set up so thast ports under 1024 are restricted for everything but the root user. Use a higher port for maximum compatibility.
 	/// \param[in] socketDescriptors An array of SocketDescriptor structures to force RakNet to listen on a particular IP address or port (or both).  Each SocketDescriptor will represent one unique socket.  Do not pass redundant structures.  To listen on a specific port, you can pass SocketDescriptor(myPort,0); such as for a server.  For a client, it is usually OK to just pass SocketDescriptor();
 	/// \param[in] socketDescriptorCount The size of the \a socketDescriptors array.  Pass 1 if you are not sure what to pass.
@@ -141,7 +151,7 @@ public:
 	/// it will be reduced to the maximum number of peers allowed.
 	/// Defaults to 0, meaning by default, nobody can connect to you
 	/// \param[in] numberAllowed Maximum number of incoming connections allowed.
-	virtual void SetMaximumIncomingConnections(unsigned short numberAllowed) = 0;
+	virtual void SetMaximumIncomingConnections(unsigned short numberAllowed, unsigned short reserved = 0) = 0;
 
 	/// Returns the value passed to SetMaximumIncomingConnections()
 	/// \return the maximum number of incoming connections, which is always <= maxConnections
@@ -179,7 +189,7 @@ public:
 	/// \param[in] timeoutTime How long to keep the connection alive before dropping it on unable to send a reliable message. 0 to use the default from SetTimeoutTime(UNASSIGNED_SYSTEM_ADDRESS);
 	/// \return CONNECTION_ATTEMPT_STARTED on successful initiation. Otherwise, an appropriate enumeration indicating failure.
 	/// \note CONNECTION_ATTEMPT_STARTED does not mean you are already connected!
-	/// \note It is possible to immediately get back ID_CONNECTION_ATTEMPT_FAILED if you exceed the maxConnections parameter passed to Startup(). This could happen if you call CloseConnection() with sendDisconnectionNotificaiton true, then immediately call Connect() before the connection has closed.
+	/// \note ID_CONNECTION_ATTEMPT_FAILED is returned at once when the maxConnections passed to Startup() are all open. A connection closed with CloseConnection() does not count: Startup(1) can Connect() to another system right after it. Connect() to the system being closed returns ALREADY_CONNECTED_TO_ENDPOINT until the close completes.
 	virtual ConnectionAttemptResult Connect(const char *host, unsigned short remotePort, const char *passwordData, int passwordDataLength, PublicKey *publicKey = 0, unsigned connectionSocketIndex = 0, unsigned sendConnectionAttemptCount = 12, unsigned timeBetweenSendConnectionAttemptsMS = 500, MafiaNet::TimeMS timeoutTime = 0) = 0;
 
 	/// \brief Connect to the specified host (ip or domain name) and server port, using a shared socket from another instance of RakNet
@@ -322,6 +332,13 @@ public:
 
 	/// Cancel a pending connection attempt
 	/// If we are already connected, the connection stays open
+	/// \details An attempt counts as pending until the application reads its ID_CONNECTION_REQUEST_ACCEPTED,
+	/// including while the server holds the session request for a decision. A cancelled attempt reports nothing:
+	/// neither ID_CONNECTION_REQUEST_ACCEPTED (one already queued but not read is taken back, with every packet the
+	/// connection queued behind it) nor ID_CONNECTION_ATTEMPT_FAILED. When the attempt already reached the server,
+	/// the server is told: it reports ID_SESSION_CONFIG_ABANDONED for a held request, or ID_DISCONNECTION_NOTIFICATION
+	/// if it accepted meanwhile. Until that closing connection is gone, Connect() to the same system returns
+	/// ALREADY_CONNECTED_TO_ENDPOINT.
 	/// \note On a threaded peer the network thread may already be sending a request for this attempt; that one request
 	/// may still go out after the call.
 	/// \param[in] target Which system to cancel
@@ -370,6 +387,16 @@ public:
 	/// This is a security measure which is disabled by default, but can be set to true to prevent attackers from using up all connection slots
 	/// \param[in] b True to limit connections from the same ip to at most 1 per 100 milliseconds.
 	virtual void SetLimitIPConnectionFrequency(bool b) = 0;
+
+	/// Limit the application messages this peer accepts from each connection (see InboundRateLimit).
+	/// \details Messages over the limit are dropped on the network thread, before they are queued for Receive(),
+	/// and counted in RakNetStatistics::rateLimitedMessages. RakPeer's own messages and those of built-in services
+	/// and plugins are never limited. Applies to every connection, established ones included, from the next
+	/// update on; each connection keeps its own budget, which starts full. A default InboundRateLimit, the
+	/// default, disables it.
+	/// \return false, changing nothing, when \a limit is not InboundRateLimit::valid().
+	virtual bool SetInboundRateLimit(const InboundRateLimit &limit) = 0;
+	virtual InboundRateLimit GetInboundRateLimit() const = 0;
 
 	// --------------------------------------------------------------------------------------------Pinging Functions - Functions dealing with the automatic ping mechanism--------------------------------------------------------------------------------------------
 	/// Send a ping to the specified connected system.
@@ -430,8 +457,8 @@ public:
 	// --------------------------------------------------------------------------------------------Session Handshake - Payloads exchanged before a connection is reported--------------------------------------------------------------------------------------------
 	/// Sets this peer's session-handshake payload.
 	/// \details The session handshake runs after the transport connection is up but before either side
-	/// reports it: a client sends this payload in ID_SESSION_CONFIG_REQUEST, a server answers with it in
-	/// ID_SESSION_CONFIG. Neither peer produces ID_CONNECTION_REQUEST_ACCEPTED / ID_NEW_INCOMING_CONNECTION
+	/// reports it. A connecting peer sends this payload in ID_SESSION_CONFIG_REQUEST. The accepting
+	/// application must call AcceptSession() with its response or RejectSession() with a reason. Neither peer produces ID_CONNECTION_REQUEST_ACCEPTED / ID_NEW_INCOMING_CONNECTION
 	/// until the exchange completes, so those packets mean "the remote's session payload is in hand".
 	/// The bytes are opaque to MafiaNet. Call before Startup()/Connect().
 	/// \param[in] data A block of data to send, or 0 for none
@@ -452,21 +479,15 @@ public:
 	/// \return Pointer to the payload owned by that connection, or 0 when there is none
 	virtual const char *GetRemoteSessionConfig(const AddressOrGUID systemIdentifier, unsigned int *length) = 0;
 
-	/// Server: decide each client's session answer individually instead of replying automatically.
-	/// \details With this on, ID_SESSION_CONFIG_REQUEST is surfaced to the application and the connection
-	/// stays unreported until AcceptSession() or RejectSession() is called for that peer. Off by default, in
-	/// which case the payload set by SetSessionConfig() answers every client and no application code is
-	/// required. A peer that is never answered is timed out like any other incomplete connection attempt.
-	/// \param[in] interactive Whether to surface ID_SESSION_CONFIG_REQUEST for a per-client decision
-	virtual void SetSessionConfigInteractive(bool interactive) = 0;
-
 	/// Server: accept a pending session request, sending \a data as this connection's payload.
 	/// \details Completes the handshake and surfaces the withheld ID_NEW_INCOMING_CONNECTION. Only
-	/// meaningful for a peer that surfaced ID_SESSION_CONFIG_REQUEST; ignored otherwise.
+	/// meaningful for a peer that surfaced ID_SESSION_CONFIG_REQUEST.
+	/// Accepted claims capacity immediately. Full leaves the same request open for status, rejection or retry.
+	/// Reserved callers can claim any available slot. Expired means the request already ended.
 	/// \param[in] systemIdentifier The peer whose request to accept
 	/// \param[in] data This connection's session payload, or 0 for none
 	/// \param[in] length The length of data in bytes, at most MAXIMUM_SESSION_CONFIG_SIZE
-	virtual void AcceptSession(const AddressOrGUID systemIdentifier, const char *data, unsigned int length) = 0;
+	virtual SessionAcceptResult AcceptSession(const AddressOrGUID systemIdentifier, const char *data, unsigned int length, ConnectionSlot slot = ConnectionSlot::Public) = 0;
 
 	/// Server: refuse a pending session request.
 	/// \details The client reports ID_CONNECTION_ATTEMPT_FAILED and neither side ever reports a connection.
@@ -474,16 +495,10 @@ public:
 	/// \param[in] reason Delivered to the client in ID_SESSION_CONFIG_REJECTED; may be 0
 	virtual void RejectSession(const AddressOrGUID systemIdentifier, const char *reason) = 0;
 
-	/// Server: hold peers in the session handshake in a pool of their own instead of in the incoming limit.
-	/// \details By default a peer mid-handshake counts against SetMaximumIncomingConnections(), so peers that
-	/// stall the handshake take the slots of the players it is meant for. With a pool, every remote-initiated
-	/// peer that is not yet CONNECTED -- from its first open-connection request until the application
-	/// answers -- counts against  total instead, and at most  perAddress of them may come from one IP.
-	/// SetMaximumIncomingConnections() then bounds CONNECTED peers only: a handshake starts even while it is
-	/// full, so an interactive server can queue, and an AcceptSession() that would exceed it refuses the peer
-	/// instead. Startup()'s maxConnections must leave room for both, i.e. at least incoming +  total.
-	/// \param[in] total Peers that may be in the handshake at once; 0 restores the default accounting
-	/// \param[in] perAddress Of those, how many may share one IP address; 0 for no per-address bound
+	/// Bound concurrent incoming handshakes from the transport exchange through the application's decision.
+	/// The default is 32 waiting peers. Set total to zero to close the waiting queue.
+	/// perAddress limits waiting peers sharing an IP (zero allows the whole pool).
+	/// With raw Startup(), allocate room for connected plus pending peers.
 	virtual void SetMaximumPendingSessions(unsigned short total, unsigned short perAddress) = 0;
 
 	/// Bounds how long a session handshake may wait for its answer, instead of the connection timeout.
@@ -683,9 +698,7 @@ public:
 	// --------------------------------------------------------------------------------------------Network Simulator Functions--------------------------------------------------------------------------------------------
 	/// Adds simulated ping and packet loss to the outgoing data flow.
 	/// To simulate bi-directional ping and packet loss, you should call this on both the sender and the recipient, with half the total ping and packetloss value on each.
-	/// You can exclude network simulator code with the _RELEASE #define to decrease code size
-	/// \deprecated Use http://www.jenkinssoftware.com/forum/index.php?topic=1671.0 instead.
-	/// \note Doesn't work past version 3.6201
+	/// Compiled into every build configuration. It applies to connections that exist now and to later ones; pass 0, 0, 0 to turn it off.
 	/// \param[in] packetloss Chance to lose a packet. Ranges from 0 to 1.
 	/// \param[in] minExtraPing The minimum time to delay sends.
 	/// \param[in] extraPingVariance The additional random time to delay sends.

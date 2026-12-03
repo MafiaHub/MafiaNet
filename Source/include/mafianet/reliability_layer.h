@@ -273,10 +273,13 @@ public:
 	/// \param[in] time current system time
 	/// \param[in] maxBitsPerSecond if non-zero, enforces that outgoing bandwidth does not exceed this amount
 	/// \param[in] messageHandlerList A list of registered plugins
+	/// \param[in] sendBatch If non-null, every datagram this update sends (ACKs, NAKs and data) is appended to
+	///            this batch, which the caller flushes; RakPeer passes one batch for all its connections. If null,
+	///            the update batches its own datagrams and flushes them before it returns.
 	void Update(RakNetSocket2 *s, SystemAddress &systemAddress, int MTUSize, CCTimeType time,
 	            unsigned bitsPerSecondLimit,
 	            std::vector<PluginInterface2 *> &messageHandlerList,
-	            RakNetRandom *rnr, BitStream &updateBitStream);
+	            RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 
 	// #med 0.2.0 - review whether we'd rather have this defined as a private method and declare RakPeer a friend of ReliabilityLayer
 	/// @since 0.2.0: added
@@ -284,7 +287,7 @@ public:
 	void UpdateAndForceACKs(RakNetSocket2 *s, SystemAddress &systemAddress, int MTUSize, CCTimeType time,
 	                        unsigned bitsPerSecondLimit,
 	                        std::vector<PluginInterface2 *> &messageHandlerList,
-	                        RakNetRandom *rnr, BitStream &updateBitStream);
+	                        RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 
 	/// Were you ever unable to deliver a packet despite retries?
 	/// \return true means the connection has been lost.  Otherwise not.
@@ -371,8 +374,7 @@ private:
 	/// \param[in] sendBatch If non-null, the fully-prepared datagram is appended
 	///            to this batch (coalesced into a sendmmsg) instead of being sent
 	///            immediately. All other processing (encryption, loss simulation,
-	///            metrics) still happens per datagram. Non-null only where the
-	///            batched syscalls exist (Linux).
+	///            metrics) still happens per datagram.
 	void SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddress, MafiaNet::BitStream *bitStream, RakNetRandom *rnr, CCTimeType currentTime, RNS2SendBatch *sendBatch = nullptr);
 
 	///Parse an internalPacket and create a bitstream to represent this data
@@ -510,7 +512,7 @@ private:
 	void UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAddress, int MTUSize, CCTimeType time,
 	                    unsigned bitsPerSecondLimit,
 	                    std::vector<PluginInterface2 *> &messageHandlerList,
-	                    RakNetRandom *rnr, BitStream &updateBitStream, bool forceSendACKs);
+	                    RakNetRandom *rnr, BitStream &updateBitStream, bool forceSendACKs, RNS2SendBatch *sendBatch);
 
 	/// Does this packet number represent a packet that was skipped (out of order?)
 	//unsigned int IsReceivedPacketHole(unsigned int input, MafiaNet::TimeMS currentTime) const;
@@ -700,7 +702,6 @@ private:
 
 	unsigned receivePacketCount;
 
-#ifdef _DEBUG
 	struct DataAndTime //<InternalPacket>
 	{
 		RakNetSocket2 *s;
@@ -715,7 +716,6 @@ private:
 	// Internet simulator
 	double packetloss;
 	MafiaNet::TimeMS minExtraPing, extraPingVariance;
-#endif
 
 	int64_t outgoingCreditBitMicros; // One bit of new payload costs one million units.
 
@@ -757,7 +757,7 @@ private:
 	void AddToListTail(InternalPacket *internalPacket, bool modifyUnacknowledgedBytes);
 	void PopListHead(bool modifyUnacknowledgedBytes);
 	bool IsResendQueueEmpty(void) const;
-	void SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream);
+	void SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 
 	std::vector<InternalPacket *> packetsToSendThisUpdate;
 	std::vector<bool> packetsToDeallocThisUpdate;

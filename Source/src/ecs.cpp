@@ -1,0 +1,872 @@
+// Copyright (c) 2026, MafiaHub. MIT license.
+//
+// ECS replication: the module, the protocol (built from traits), the lifecycle (the Server /
+// Client singletons) and packet dispatch. The server and client halves live in ecs_server.cpp
+// and ecs_client.cpp, values and reflection in ecs_values.cpp.
+
+#include "ecs_internal.h"
+
+#include "mafianet/message_identifiers.h"
+#include "mafianet/peer_interface.h"
+
+#include <algorithm>
+
+namespace MafiaNet
+{
+namespace ecs
+{
+namespace detail
+{
+void WriteVarUInt(BitStream &out, uint64_t value)
+{
+	do
+	{
+		uint8_t byte = static_cast<uint8_t>(value & 0x7f);
+		value >>= 7;
+		if (value)
+			byte |= 0x80;
+		out.Write(byte);
+	} while (value);
+}
+
+bool ReadVarUInt(BitStream &in, uint64_t &value)
+{
+	value = 0;
+	for (unsigned shift = 0; shift < 64; shift += 7)
+	{
+		uint8_t byte;
+		if (!in.Read(byte))
+			return false;
+		value |= static_cast<uint64_t>(byte & 0x7f) << shift;
+		if (!(byte & 0x80))
+			return true;
+	}
+	return false;
+}
+
+void WriteFramed(BitStream &out, BitStream &payload)
+{
+	WriteVarUInt(out, payload.GetNumberOfBitsUsed());
+	AppendStream(out, payload);
+}
+
+bool ReadFramed(BitStream &in, BitStream &payload)
+{
+	uint64_t bits;
+	if (!ReadVarUInt(in, bits) || bits > MaxRecordBits || bits > in.GetNumberOfUnreadBits())
+		return false;
+	payload.Reset();
+	if (bits && !in.Read(payload, static_cast<BitSize_t>(bits)))
+		return false;
+	payload.ResetReadPointer();
+	return true;
+}
+
+Reliability ReliabilityOf(Channel channel)
+{
+	switch (channel)
+	{
+	case Channel::Ordered:
+		return Reliability::ReliableOrdered;
+	case Channel::Unordered:
+		return Reliability::Reliable;
+	case Channel::Unreliable:
+		return Reliability::Unreliable;
+	}
+	return Reliability::ReliableOrdered;
+}
+
+void BeginRecord(BitStream &out, Kind kind)
+{
+	out.Write(static_cast<MessageID>(ID_ECS_REPLICATION));
+	out.Write(static_cast<uint8_t>(kind));
+}
+
+std::vector<flecs::entity_t> CollectWith(flecs::world_t *world, flecs::id_t id)
+{
+	std::vector<flecs::entity_t> entities;
+	ForEachWith(world, id, [&](flecs::entity_t entity)
+	            { entities.push_back(entity); });
+	return entities;
+}
+
+namespace ecs_detail
+{
+uint64_t Fnv1a(uint64_t hash, const void *data, std::size_t size)
+{
+	const auto *bytes = static_cast<const unsigned char *>(data);
+	for (std::size_t i = 0; i < size; ++i)
+	{
+		hash ^= bytes[i];
+		hash *= 1099511628211ull;
+	}
+	return hash;
+}
+
+uint64_t HashString(uint64_t hash, const std::string &text)
+{
+	const uint64_t size = text.size();
+	hash = Fnv1a(hash, &size, sizeof(size));
+	return Fnv1a(hash, text.data(), text.size());
+}
+
+uint64_t HashByte(uint64_t hash, uint8_t value)
+{
+	return Fnv1a(hash, &value, 1);
+}
+
+uint64_t HashValueType(uint64_t hash, const ValueType &type)
+{
+	hash = HashString(hash, type.name);
+	hash = HashString(hash, type.codecId);
+	hash = Fnv1a(hash, &type.codecVersion, sizeof(type.codecVersion));
+	return Fnv1a(hash, &type.layout, sizeof(type.layout));
+}
+
+template <class T>
+bool SortUnique(std::vector<T> &types, std::string &error)
+{
+	std::sort(types.begin(), types.end(), [](const T &a, const T &b)
+	          { return a.value.name < b.value.name; });
+	for (std::size_t i = 1; i < types.size(); ++i)
+		if (types[i].value.name == types[i - 1].value.name)
+		{
+			error = types[i].value.name + ": two protocol types share this name";
+			return false;
+		}
+	return true;
+}
+}
+using namespace ecs_detail;
+
+bool BuildProtocol(flecs::world &world, State &state, std::string &error)
+{
+	flecs::world_t *w = world.c_ptr();
+	state.rules.clear();
+	state.messages.clear();
+	state.inputs.clear();
+	for (flecs::entity_t component : CollectWith(w, world.id<Replicate>()))
+	{
+		flecs::entity traits(w, component);
+		Rule rule;
+		if (!ResolveValueType(w, component, rule.value, error))
+			return false;
+		rule.options = traits.get<Replicate>();
+		if (traits.has<Input>() || traits.has<Message>())
+		{
+			error = rule.value.name + ": a type is either replicated, an input or a message";
+			return false;
+		}
+		if (traits.has<Predict>())
+		{
+			if (rule.value.empty || rule.options.writer != Writer::Server)
+			{
+				error = rule.value.name + ": Predict needs a server-written component with a value";
+				return false;
+			}
+			rule.predicted = true;
+		}
+		if (const auto *interpolate = traits.try_get<Interpolate>())
+		{
+			if (rule.value.empty || !interpolate->apply)
+			{
+				error = rule.value.name + ": Interpolate needs a component with a value";
+				return false;
+			}
+			rule.interpolate = *interpolate;
+		}
+		if (traits.has<Extrapolate>())
+		{
+			if (rule.value.empty)
+			{
+				error = rule.value.name + ": Extrapolate needs a component with a value";
+				return false;
+			}
+			rule.extrapolate = true;
+		}
+		if (const auto *validate = traits.try_get<Validate>())
+		{
+			if (rule.options.writer != Writer::Owner || !validate->accept)
+			{
+				error = rule.value.name + ": Validate needs a Writer::Owner component";
+				return false;
+			}
+			rule.validate = *validate;
+		}
+		if (!rule.value.tokenLanes.empty() && rule.options.writer != Writer::Server)
+		{
+			error = rule.value.name + ": ecs::Token is for server-written components";
+			return false;
+		}
+		state.rules.push_back(std::move(rule));
+	}
+	if (state.rules.size() > MaxReplicatedComponents)
+	{
+		error = "more than MaxReplicatedComponents replicated components";
+		return false;
+	}
+	for (flecs::entity_t component : CollectWith(w, world.id<Input>()))
+	{
+		InputType input;
+		if (!ResolveValueType(w, component, input.value, error))
+			return false;
+		if (input.value.empty || flecs::entity(w, component).has<Message>())
+		{
+			error = input.value.name + ": an input needs a value, and is not a message";
+			return false;
+		}
+		if (!input.value.tokenLanes.empty())
+		{
+			error = input.value.name + ": ecs::Token is for server-written components, not inputs";
+			return false;
+		}
+		state.inputs.push_back(std::move(input));
+	}
+	for (flecs::entity_t component : CollectWith(w, world.id<Message>()))
+	{
+		MessageType message;
+		if (!ResolveValueType(w, component, message.value, error))
+			return false;
+		message.options = flecs::entity(w, component).get<Message>();
+		if (!message.value.tokenLanes.empty())
+		{
+			error = message.value.name + ": ecs::Token is for server-written components, not messages";
+			return false;
+		}
+		state.messages.push_back(std::move(message));
+	}
+	if (!SortUnique(state.rules, error) || !SortUnique(state.inputs, error) || !SortUnique(state.messages, error))
+		return false;
+	state.anyTokens = std::any_of(state.rules.begin(), state.rules.end(), [](const Rule &rule)
+	                              { return !rule.value.tokenLanes.empty(); });
+
+	state.ruleByComponent.clear();
+	state.messageByComponent.clear();
+	state.inputByComponent.clear();
+	uint64_t h = 1469598103934665603ull;
+	const char tag[] = "mafianet.ecs.8";
+	h = Fnv1a(h, tag, sizeof(tag));
+	for (uint32_t i = 0; i < state.rules.size(); ++i)
+	{
+		const Rule &rule = state.rules[i];
+		state.ruleByComponent[rule.value.id] = i;
+		h = HashValueType(h, rule.value);
+		h = HashByte(h, static_cast<uint8_t>(rule.options.audience));
+		h = HashByte(h, static_cast<uint8_t>(rule.options.writer));
+		h = HashByte(h, rule.options.once ? 1 : 0);
+		h = HashByte(h, rule.extrapolate ? 1 : 0);
+	}
+	h = HashByte(h, 0xfe);
+	for (uint32_t i = 0; i < state.messages.size(); ++i)
+	{
+		const MessageType &message = state.messages[i];
+		state.messageByComponent[message.value.id] = i;
+		h = HashValueType(h, message.value);
+		h = HashByte(h, static_cast<uint8_t>(message.options.direction));
+		h = HashByte(h, static_cast<uint8_t>(message.options.channel));
+	}
+	h = HashByte(h, 0xfd);
+	for (uint32_t i = 0; i < state.inputs.size(); ++i)
+	{
+		state.inputByComponent[state.inputs[i].value.id] = i;
+		h = HashValueType(h, state.inputs[i].value);
+	}
+	state.hash = HashByte(h, WireVersion);
+	return true;
+}
+
+// Blends keep values of the game's types: dropped before the world takes those types down.
+static void ReleasePresentedValues(ecs_world_t *world, void *)
+{
+	const flecs::world wrapper(world);
+	const auto *runtime = wrapper.try_get<Runtime>();
+	if (!runtime || !runtime->state || !runtime->state->client)
+		return;
+	for (auto &remote : runtime->state->client->remote)
+		remote.second.presentState.clear();
+}
+
+std::shared_ptr<State> StateOf(flecs::world &world)
+{
+	world.import <Replication>();
+	auto &runtime = world.ensure<Runtime>();
+	if (!runtime.state)
+	{
+		runtime.state = std::make_shared<State>();
+		world.atfini(&ReleasePresentedValues);
+	}
+	return runtime.state;
+}
+
+std::shared_ptr<State> FindState(const flecs::world &world)
+{
+	const auto *runtime = world.try_get<Runtime>();
+	return runtime ? runtime->state : nullptr;
+}
+
+void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, PeerGuid to)
+{
+	state.peer->Send(&bits, Priority::High, reliability, channel, ToGuid(to), false);
+}
+
+void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, const RakNetGUID &to)
+{
+	state.peer->Send(&bits, Priority::High, reliability, channel, to, false);
+}
+
+void EmitMessage(flecs::world &world, const MessageType &type, const void *message, flecs::entity_t entity, flecs::id_t component)
+{
+	flecs::id_t ids[] = {component};
+	ecs_type_t emitted{ids, 1};
+	ecs_event_desc_t desc{};
+	desc.event = type.value.id;
+	desc.ids = &emitted;
+	desc.entity = entity;
+	desc.param = const_cast<void *>(message);
+	ecs_emit(world.c_ptr(), &desc);
+}
+
+bool QueueServerMessage(flecs::world &world, flecs::entity_t type, const void *message, ToClients target)
+{
+	auto state = FindState(world);
+	if (!state || state->role != Role::Server)
+		return false;
+	auto found = state->messageByComponent.find(type);
+	if (found == state->messageByComponent.end())
+		return false;
+	const MessageType &messageType = state->messages[found->second];
+	if (messageType.options.direction != Direction::ServerToClient)
+		return false;
+	auto &server = *state->server;
+	if (target.mode == ToClients::Mode::Direct)
+	{
+		auto client = server.clientByEntity.find(target.client);
+		if (client == server.clientByEntity.end() || !server.clients[client->second].authorized)
+			return false;
+	}
+	BitStream body;
+	BeginRecord(body, Kind::Message);
+	WriteVarUInt(body, found->second);
+	const WriteContext context{world.c_ptr(), server.tick};
+	WriteValue(messageType.value, message, body, context);
+	for (auto &[guid, client] : server.clients)
+	{
+		if (!client.authorized)
+			continue;
+		const bool chosen = target.mode == ToClients::Mode::Broadcast ||
+		                    (target.mode == ToClients::Mode::Direct && client.entity == target.client) ||
+		                    (target.mode == ToClients::Mode::BroadcastExcept && client.entity != target.client);
+		if (!chosen)
+			continue;
+		auto outgoing = std::make_unique<OutgoingMessage>();
+		outgoing->channel = messageType.options.channel;
+		body.ResetReadPointer();
+		outgoing->bits.Write(body);
+		client.outgoing.push_back(std::move(outgoing));
+	}
+	return true;
+}
+
+bool QueueClientMessage(flecs::world &world, flecs::entity_t type, const void *message)
+{
+	auto state = FindState(world);
+	if (!state || state->role != Role::Client || state->client->state != ClientStatus::State::Authorized)
+		return false;
+	auto found = state->messageByComponent.find(type);
+	if (found == state->messageByComponent.end())
+		return false;
+	const MessageType &messageType = state->messages[found->second];
+	if (messageType.options.direction != Direction::ClientToServer)
+		return false;
+	auto outgoing = std::make_unique<OutgoingMessage>();
+	outgoing->channel = messageType.options.channel;
+	BeginRecord(outgoing->bits, Kind::Message);
+	WriteVarUInt(outgoing->bits, found->second);
+	const WriteContext context{world.c_ptr(), state->client->lastUpdateTick};
+	WriteValue(messageType.value, message, outgoing->bits, context);
+	state->client->outgoing.push_back(std::move(outgoing));
+	return true;
+}
+
+void HandlePacket(flecs::world &world, const Packet &packet)
+{
+	auto state = FindState(world);
+	if (!state || state->role == Role::None || packet.length == 0)
+		return;
+	if (state->role == Role::Server)
+		ServerHandlePacket(world, *state, packet);
+	else
+		ClientHandlePacket(world, *state, packet);
+}
+
+// std::string's opaque reflection, with the exact signatures Flecs calls.
+int SerializeString(const ecs_serializer_t *s, const void *data)
+{
+	const char *text = static_cast<const std::string *>(data)->c_str();
+	return s->value(flecs::String, &text);
+}
+
+void AssignString(void *data, const char *value)
+{
+	*static_cast<std::string *>(data) = value ? value : "";
+}
+
+void AssignNullString(void *data)
+{
+	static_cast<std::string *>(data)->clear();
+}
+
+namespace ecs_detail
+{
+void StopRole(flecs::world &world, State &state)
+{
+	if (state.tap && state.peer)
+		state.peer->DetachPlugin(state.tap.get());
+	state.tap.reset();
+	if (state.role == Role::Server)
+		ServerStop(world, state);
+	else if (state.role == Role::Client)
+		ClientStop(world, state);
+	state.role = Role::None;
+	state.peer = nullptr;
+}
+
+void Fail(flecs::world &world, State &state, RakPeerInterface *peer, std::string message)
+{
+	state.failedPeer = peer;
+	world.set(ProtocolError{std::move(message)});
+}
+
+// Starts, stops and reconfigures replication from the Server / Client singletons.
+void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
+{
+	const Server *server = world.try_get<Server>();
+	const Client *client = world.try_get<Client>();
+	if (state->role == Role::Server && (!server || server->peer != state->peer))
+		StopRole(world, *state);
+	if (state->role == Role::Client && (!client || client->peer != state->peer))
+		StopRole(world, *state);
+	RakPeerInterface *wanted = server ? server->peer : client ? client->peer
+	                                                          : nullptr;
+	if (!wanted)
+		state->failedPeer = nullptr;
+	if (state->role == Role::None && wanted && wanted != state->failedPeer)
+	{
+		if (server && client)
+		{
+			Fail(world, *state, wanted, "both ecs::Server and ecs::Client are set");
+			return;
+		}
+		std::string error;
+		if (!BuildProtocol(world, *state, error))
+		{
+			Fail(world, *state, wanted, error);
+			return;
+		}
+		if (server)
+		{
+			auto side = std::make_unique<ServerSide>();
+			side->config = server->config;
+			if (server->config.interest.cellSize > 0)
+			{
+				side->grid = std::make_unique<InterestGrid>();
+				side->grid->SetOrdered(false); // the ECS ranks the views itself (tiers, spawns)
+				if (!side->grid->Configure(server->config.interest))
+				{
+					Fail(world, *state, wanted, "ServerConfig::interest is not a valid grid");
+					return;
+				}
+			}
+			state->peer = server->peer;
+			state->role = Role::Server;
+			state->server = std::move(side);
+			if (server->config.sharedPeer)
+			{
+				state->tap = std::make_unique<SharedPeerTap>(true);
+				state->peer->AttachPlugin(state->tap.get());
+			}
+			ServerStart(world, state);
+		}
+		else
+		{
+			state->peer = client->peer;
+			state->role = Role::Client;
+			state->client = std::make_unique<ClientSide>();
+			state->client->config = client->config;
+			state->client->world = world.c_ptr();
+			if (client->config.sharedPeer)
+			{
+				state->tap = std::make_unique<SharedPeerTap>(false);
+				state->peer->AttachPlugin(state->tap.get());
+			}
+			ClientStart(world, state);
+		}
+		world.remove<ProtocolError>();
+		return;
+	}
+	// Live configuration; what is read only at start is kept.
+	if (state->role == Role::Server)
+	{
+		ServerConfig config = server->config;
+		config.interest = state->server->config.interest;
+		config.updateChannel = state->server->config.updateChannel;
+		if (config.visibility != state->server->config.visibility)
+			for (auto &entry : state->server->clients)
+				entry.second.fullScan = true;
+		state->server->config = config;
+	}
+	else if (state->role == Role::Client)
+	{
+		ClientConfig config = client->config;
+		config.updateChannel = state->client->config.updateChannel;
+		state->client->config = config;
+	}
+}
+}
+using namespace ecs_detail;
+}
+
+// -------------------------------------------------------------------------------------------
+// Public API
+// -------------------------------------------------------------------------------------------
+
+flecs::entity_t ReadContext::MapEntity(uint64_t networkId)
+{
+	if (networkId == 0 || networkId > 0xffffffffull || !world)
+		return 0;
+	if (!client)
+	{
+		// Server side: the id must name one of our live replicated entities.
+		if (!server)
+			return 0;
+		auto found = server->entityByNetId.find(static_cast<uint32_t>(networkId));
+		return found != server->entityByNetId.end() && ecs_is_alive(world, found->second) ? found->second : 0;
+	}
+	if (lookup)
+	{
+		// A value kept to be presented: what it names is not waited for, and an entity kept
+		// until its despawn is presented still names itself.
+		auto known = client->remote.find(networkId);
+		if (known != client->remote.end())
+			return known->second.local && ecs_is_alive(world, known->second.local) ? known->second.local : 0;
+		for (const auto &deferred : client->despawning)
+			if (deferred.networkId == networkId && ecs_is_alive(world, deferred.remote.local))
+				return deferred.remote.local;
+		return 0;
+	}
+	auto &remote = client->remote[networkId];
+	if (!remote.local || !ecs_is_alive(world, remote.local))
+	{
+		remote.local = ecs_new(world);
+		client->serverOf[remote.local] = networkId;
+	}
+	return remote.local;
+}
+
+void WriteEntity(BitStream &out, flecs::entity_t entity, const WriteContext &context)
+{
+	detail::WriteVarUInt(out, detail::WireEntity(context.world, entity));
+}
+
+namespace detail
+{
+uint64_t WireEntity(flecs::world_t *world, flecs::entity_t entity)
+{
+	if (!world || !entity || !ecs_is_alive(world, entity))
+		return 0;
+	flecs::world wrapper(world);
+	if (auto state = FindState(wrapper))
+	{
+		if (state->role == Role::Server)
+		{
+			auto &side = *state->server;
+			auto found = side.entities.find(entity);
+			if (found != side.entities.end())
+				return found->second.netId;
+			// Not replicated (yet): an id is reserved for it.
+			auto reserved = side.reservedNetIds.find(entity);
+			if (reserved != side.reservedNetIds.end())
+				return reserved->second;
+			const uint32_t id = AllocateNetId(side);
+			side.reservedNetIds[entity] = id;
+			return id;
+		}
+		if (state->role == Role::Client)
+		{
+			auto found = state->client->serverOf.find(entity);
+			return found == state->client->serverOf.end() ? 0 : found->second;
+		}
+	}
+	return 0;
+}
+
+void WriteRuleSet(BitStream &out, uint64_t mask, uint32_t ruleCount)
+{
+	const unsigned width = BitsFor(ruleCount > 0 ? ruleCount - 1 : 0);
+	const uint64_t count = PopCount(mask);
+	const uint64_t listBits = BitsFor(ruleCount) + count * width;
+	if (ruleCount <= listBits)
+	{
+		out.Write0();
+		WriteBitsU(out, mask, ruleCount);
+		return;
+	}
+	out.Write1();
+	WriteBitsU(out, count, BitsFor(ruleCount));
+	for (uint32_t i = 0; i < ruleCount; ++i)
+		if (mask & (uint64_t(1) << i))
+			WriteBitsU(out, i, width);
+}
+
+void WriteRuleSet(FastBitWriter &out, uint64_t mask, uint32_t ruleCount)
+{
+	const unsigned width = BitsFor(ruleCount > 0 ? ruleCount - 1 : 0);
+	const uint64_t count = PopCount(mask);
+	const uint64_t listBits = BitsFor(ruleCount) + count * width;
+	if (ruleCount <= listBits)
+	{
+		out.Bit(false);
+		out.Value(mask, ruleCount);
+		return;
+	}
+	out.Bit(true);
+	out.Value(count, BitsFor(ruleCount));
+	for (uint32_t i = 0; i < ruleCount; ++i)
+		if (mask & (uint64_t(1) << i))
+			out.Value(i, width);
+}
+
+bool ReadRuleSet(BitStream &in, uint64_t &mask, uint32_t ruleCount)
+{
+	mask = 0;
+	bool list;
+	if (!in.Read(list))
+		return false;
+	if (!list)
+		return ReadBitsU(in, mask, ruleCount);
+	const unsigned width = BitsFor(ruleCount > 0 ? ruleCount - 1 : 0);
+	uint64_t count;
+	if (!ReadBitsU(in, count, BitsFor(ruleCount)) || count > ruleCount)
+		return false;
+	for (uint64_t i = 0; i < count; ++i)
+	{
+		uint64_t index;
+		if (!ReadBitsU(in, index, width) || index >= ruleCount)
+			return false;
+		mask |= uint64_t(1) << index;
+	}
+	return true;
+}
+}
+
+Replication::Replication(flecs::world &world)
+{
+	world.module<Replication>("mafianet::ecs");
+
+	world.component<ReceivePhase>("ReceivePhase").add(flecs::Phase).depends_on(flecs::OnLoad);
+	world.component<SimulatePhase>("SimulatePhase").add(flecs::Phase).depends_on(flecs::OnUpdate);
+	world.component<SendPhase>("SendPhase").add(flecs::Phase).depends_on(flecs::OnStore);
+
+	// Traits.
+	world.component<Replicate>("Replicate");
+	world.component<Predict>("Predict");
+	world.component<Interpolate>("Interpolate");
+	world.component<Validate>("Validate");
+	world.component<Input>("Input");
+	world.component<Message>("Message");
+	world.component<Codec>("Codec");
+	world.component<Quantize>("Quantize");
+	world.component<SmallestThree>("SmallestThree");
+	world.component<Extrapolate>("Extrapolate");
+	world.component<Token>("Token");
+
+	// Roles and singletons. Server and Client are not flecs::Singleton: a client's messages are
+	// emitted on the Client singleton's entity.
+	world.component<Server>("Server");
+	world.component<Client>("Client");
+	world.component<ProtocolError>("ProtocolError").add(flecs::Singleton);
+	world.component<ReplicationTick>("ReplicationTick").add(flecs::Singleton);
+	world.component<ClientStatus>("ClientStatus").add(flecs::Singleton);
+	world.component<Timeline>("Timeline").add(flecs::Singleton);
+	world.component<ReceivedPackets>("ReceivedPackets").add(flecs::Singleton);
+	world.component<detail::Runtime>("Runtime").add(flecs::Singleton);
+	world.component<ReplicationStats>("ReplicationStats");
+	world.component<ComponentTraffic>("ComponentTraffic");
+	world.component<TokenStats>("TokenStats");
+
+	// Entities and connections.
+	world.component<Replicated>("Replicated");
+	world.component<Remote>("Remote");
+	world.component<NetworkId>("NetworkId");
+	world.component<ConnectedClient>("ConnectedClient");
+	world.component<AuthorizedClient>("AuthorizedClient");
+	world.component<VisibleTo>("VisibleTo").add(flecs::DontFragment).add(flecs::OnDeleteTarget, flecs::Remove);
+	world.component<HiddenFrom>("HiddenFrom").add(flecs::DontFragment).add(flecs::OnDeleteTarget, flecs::Remove);
+
+	// Interest.
+	world.component<Spatial>("Spatial");
+	world.component<InterestScope>("InterestScope");
+	world.component<AlwaysRelevant>("AlwaysRelevant");
+	world.component<RelevantWith>("RelevantWith").add(flecs::Exclusive).add(flecs::OnDeleteTarget, flecs::Remove);
+	world.component<InterestObserver>("InterestObserver");
+	world.component<ClientBudget>("ClientBudget");
+	world.component<ReplicationPriority>("ReplicationPriority");
+	world.component<SendInterval>("SendInterval");
+	world.component<RetainOnClients>("RetainOnClients");
+
+	// Authority.
+	world.component<OwnedBy>("OwnedBy").add(flecs::Exclusive).add(flecs::OnDeleteTarget, flecs::Remove);
+	world.component<DespawnWithOwner>("DespawnWithOwner");
+	world.component<CorrectOwner>("CorrectOwner");
+	world.component<Controlled>("Controlled");
+	world.component<Delegated>("Delegated");
+	world.component<SimulationCapacity>("SimulationCapacity");
+
+	// Time and prediction.
+	world.component<InputStatus>("InputStatus");
+	world.component<Predicted>("Predicted");
+	world.component<Despawning>("Despawning");
+	world.component<Presentation>("Presentation");
+
+	// std::string members replicate from reflection.
+	const flecs::entity_t string = world.component<std::string>().id();
+	if (!ecs_has(world.c_ptr(), string, EcsOpaque))
+	{
+		ecs_opaque_desc_t desc{};
+		desc.entity = string;
+		desc.type.as_type = flecs::String;
+		desc.type.serialize = &detail::SerializeString;
+		desc.type.assign_string = &detail::AssignString;
+		desc.type.assign_null = &detail::AssignNullString;
+		ecs_opaque_init(world.c_ptr(), &desc);
+	}
+
+	// Setting a role starts replication at once when the world can take it (otherwise at the next
+	// ReceivePhase); a failed start is retried once the role is set again.
+	auto retry = [](flecs::iter &it, size_t)
+	{
+		flecs::world world = it.world().get_world();
+		auto state = detail::StateOf(world);
+		state->failedPeer = nullptr;
+		if (!ecs_stage_is_readonly(world.c_ptr()))
+			detail::Reconcile(world, state);
+	};
+	world.observer("RetryServer").with<Server>().event(flecs::OnSet).each(retry);
+	world.observer("RetryClient").with<Client>().event(flecs::OnSet).each(retry);
+
+	world.system("Receive").kind<ReceivePhase>().immediate().run([](flecs::iter &it)
+	                                                             {
+		flecs::world real = it.world().get_world();
+		Receive(real); });
+	world.system("Send").kind<SendPhase>().immediate().run([](flecs::iter &it)
+	                                                       {
+		flecs::world real = it.world().get_world();
+		Send(real); });
+}
+
+void Receive(flecs::world &world)
+{
+	auto state = detail::StateOf(world);
+	detail::Reconcile(world, state);
+	if (state->role == detail::Role::None)
+		return;
+	if (auto *packets = world.try_get_mut<ReceivedPackets>())
+		packets->packets.clear();
+	RakPeerInterface &peer = *state->peer;
+	if (state->tap)
+	{
+		// Shared peer: another poller receives; the plugin queued what replication needs.
+		for (detail::SharedPeerTap::Received &received : state->tap->Take())
+		{
+			if (state->role == detail::Role::None)
+				break;
+			Packet packet{};
+			packet.data = received.data.data();
+			packet.length = static_cast<unsigned int>(received.data.size());
+			packet.bitSize = BYTES_TO_BITS(packet.length);
+			packet.guid = received.guid;
+			packet.systemAddress = received.address;
+			detail::HandlePacket(world, packet);
+		}
+	}
+	else
+		for (Packet *packet = peer.Receive(); packet; peer.DeallocatePacket(packet), packet = peer.Receive())
+		{
+			if (state->role == detail::Role::None)
+				continue; // stopped from inside a handler: drain the rest unprocessed
+			detail::HandlePacket(world, *packet);
+		}
+	if (state->role == detail::Role::Server)
+		detail::ServerAfterReceive(world, *state);
+	else if (state->role == detail::Role::Client)
+		detail::ClientAfterReceive(world, *state);
+}
+
+void Send(flecs::world &world)
+{
+	auto state = detail::FindState(world);
+	if (!state || state->role == detail::Role::None)
+		return;
+	if (state->role == detail::Role::Server)
+		detail::ServerSend(world, *state);
+	else
+		detail::ClientSend(world, *state);
+}
+
+uint64_t ProtocolHash(flecs::world &world)
+{
+	auto state = detail::FindState(world);
+	if (state && state->role != detail::Role::None)
+		return state->hash;
+	world.import <Replication>();
+	detail::State scratch;
+	std::string error;
+	return detail::BuildProtocol(world, scratch, error) ? scratch.hash : 0;
+}
+
+flecs::entity_t FindRemote(flecs::world &world, NetworkId id)
+{
+	auto state = detail::FindState(world);
+	if (!state || state->role != detail::Role::Client || id.value == 0)
+		return 0;
+	auto found = state->client->remote.find(id.value);
+	return found == state->client->remote.end() ? 0 : found->second.local;
+}
+
+flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity)
+{
+	if (!serverEntity.is_valid() || !serverEntity.is_alive())
+		return 0;
+	const auto *id = serverEntity.try_get<NetworkId>();
+	return id ? FindRemote(world, *id) : 0;
+}
+
+InterestGrid *GetInterestGrid(flecs::world &world)
+{
+	auto state = detail::FindState(world);
+	return state && state->role == detail::Role::Server ? state->server->grid.get() : nullptr;
+}
+}
+}
+
+MafiaNet::PluginReceiveResult MafiaNet::ecs::detail::SharedPeerTap::OnReceive(Packet *packet)
+{
+	if (!packet || packet->length == 0)
+		return RR_CONTINUE_PROCESSING;
+	const unsigned char id = packet->data[0];
+	const bool ours = id == ID_ECS_REPLICATION;
+	const bool lifecycle = id == ID_DISCONNECTION_NOTIFICATION || id == ID_CONNECTION_LOST || (server ? id == ID_NEW_INCOMING_CONNECTION : id == ID_CONNECTION_REQUEST_ACCEPTED);
+	if (!ours && !lifecycle)
+		return RR_CONTINUE_PROCESSING;
+	{
+		std::lock_guard<std::mutex> guard(lock);
+		queue.push_back({std::vector<unsigned char>(packet->data, packet->data + packet->length), packet->guid, packet->systemAddress});
+	}
+	return ours ? RR_STOP_PROCESSING_AND_DEALLOCATE : RR_CONTINUE_PROCESSING;
+}
+
+MafiaNet::ecs::detail::State::~State()
+{
+	if (tap && peer)
+		peer->DetachPlugin(tap.get());
+}

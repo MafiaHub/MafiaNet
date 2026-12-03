@@ -35,7 +35,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace mmsg_batch_live_tests_detail
 {
 // Payload large enough that each message becomes its own datagram rather than
 // being coalesced with its neighbours into one. Comfortably under the MTU so
@@ -120,7 +120,8 @@ bool ConnectLocally(Peer &server, Peer &client, unsigned maxConnections,
 	       !(server->NumberOfConnections() >= 1 && client->NumberOfConnections() >= 1))
 	{
 		for (auto pkt : server.incoming())
-			(void) pkt;
+			if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+				server->AcceptSession(pkt->guid, nullptr, 0);
 		for (auto pkt : client.incoming())
 			(void) pkt;
 		RakSleep(15);
@@ -134,6 +135,7 @@ bool ConnectLocally(Peer &server, Peer &client, unsigned maxConnections,
 	return true;
 }
 }
+using namespace mmsg_batch_live_tests_detail;
 
 // Reliable-ordered burst large enough to fill many batches. Verifies the batched
 // send path delivers every datagram, uncorrupted, in order.
@@ -249,7 +251,8 @@ TEST(MmsgBatchLive, ConcurrentSendersAreEachAttributedToTheRightPeer)
 	while (GetTimeMS() < deadline && server->NumberOfConnections() < CLIENT_COUNT)
 	{
 		for (auto pkt : server.incoming())
-			(void) pkt;
+			if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+				server->AcceptSession(pkt->guid, nullptr, 0);
 		for (unsigned c = 0; c < CLIENT_COUNT; ++c)
 			for (auto pkt : clients[c].incoming())
 				(void) pkt;

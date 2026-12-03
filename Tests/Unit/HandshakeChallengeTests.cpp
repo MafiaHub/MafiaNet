@@ -15,7 +15,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace handshake_challenge_tests_detail
 {
 
 constexpr TimeUS kSecond = 1000000;
@@ -43,7 +43,8 @@ protected:
 	HandshakeChallenge challenge;
 };
 
-} // namespace
+} // namespace handshake_challenge_tests_detail
+using namespace handshake_challenge_tests_detail;
 
 TEST_F(HandshakeChallengeTest, AcceptsFreshChallenge)
 {

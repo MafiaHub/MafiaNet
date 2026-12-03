@@ -40,7 +40,7 @@ static_assert(!std::is_copy_assignable_v<NatTypeDetectionClient>, "NatTypeDetect
 static_assert(!std::is_copy_constructible_v<NatTypeDetectionServer>, "NatTypeDetectionServer owns a LockedQueue");
 static_assert(!std::is_copy_assignable_v<NatTypeDetectionServer>, "NatTypeDetectionServer owns a LockedQueue");
 
-namespace
+namespace nat_proxy_tests_detail
 {
 class NatPunchthrough : public ::testing::Test
 {
@@ -73,7 +73,8 @@ protected:
 	RakPeer *server = nullptr;
 	RakPeer *clients[2] = {nullptr, nullptr};
 };
-} // namespace
+} // namespace nat_proxy_tests_detail
+using namespace nat_proxy_tests_detail;
 
 TEST_F(NatPunchthrough, UnknownTargetIsReportedNotConnected)
 {
@@ -153,7 +154,7 @@ TEST_F(NatPunchthrough, RepeatedConnectionNotificationKeepsTheKnownUser)
 	EXPECT_FALSE(net.Received(clients[0], ID_NAT_TARGET_NOT_CONNECTED));
 }
 
-namespace
+namespace nat_proxy_tests_detail
 {
 struct ServerResults : UDPProxyServerResultHandler
 {
@@ -231,7 +232,8 @@ protected:
 	RakPeer *serverPeers[2] = {nullptr, nullptr};
 	RakPeer *clientPeers[2] = {nullptr, nullptr};
 };
-} // namespace
+} // namespace nat_proxy_tests_detail
+using namespace nat_proxy_tests_detail;
 
 TEST_F(UdpProxy, ServerLogsInOnceWithTheRightPassword)
 {

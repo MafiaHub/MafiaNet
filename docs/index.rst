@@ -31,7 +31,6 @@ MafiaNet Documentation
    basics/network-messages
    basics/system-address
    basics/timestamping
-   basics/network-id-object
    basics/statistics
    basics/secure-connections
    basics/data-compression
@@ -41,12 +40,13 @@ MafiaNet Documentation
    :caption: Architecture Guide
 
    guide/concepts
+   guide/player-server
+   guide/player-session-protocol
    guide/client-server
    guide/admission-queue
    guide/peer-to-peer
    guide/rpc
    guide/replication
-   plugins/virtual-worlds
    guide/plugins
 
 .. toctree::
@@ -123,7 +123,7 @@ Features
 * **Cross-Platform** - Windows, Linux, macOS support
 * **Plugin System** - Extensible architecture with modular plugins
 * **Security** - Every connection encrypted and integrity-protected per datagram by default (libsodium)
-* **Replication** - Object replication system for game state synchronization
+* **Replication** - ECS-first replication of a Flecs world (components, entities, messages)
 * **Voice Chat** - RakVoice for in-game voice communication
 
 

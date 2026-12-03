@@ -15,7 +15,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace bit_stream_bench_detail
 {
 // A typical entity-state message: id, position, compressed orientation,
 // flags and a few range-packed values.
@@ -52,6 +52,7 @@ bool ReadEntityState(BitStream &bs, benchmark::State &state)
 	return true;
 }
 }
+using namespace bit_stream_bench_detail;
 
 static void BitStream_WriteEntityState(benchmark::State &state)
 {

@@ -29,7 +29,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace table_detail
 {
 // Allocates length bytes plus one zero byte that is not part of the data: a binary cell that
 // ends up compared as a string (strcmp in QueryTable/SortTable) then stops at its own buffer.
@@ -77,7 +77,8 @@ const char *StringOrEmpty(const char *s)
 {
 	return s ? s : "";
 }
-} // namespace
+} // namespace table_detail
+using namespace table_detail;
 
 Table::Cell::Cell()
 {
@@ -388,7 +389,7 @@ Table::Row *Table::AddRow(unsigned rowId, const std::vector<Cell> &initialCellVa
 	return row;
 }
 
-namespace
+namespace table_detail
 {
 template <class CellList>
 void FillCells(Table::Row &newRow, const std::vector<Table::ColumnDescriptor> &columns, const CellList &initialCellValues, bool copyCells)
@@ -408,7 +409,8 @@ void FillCells(Table::Row &newRow, const std::vector<Table::ColumnDescriptor> &c
 			newRow.cells.push_back(std::make_unique<Table::Cell>());
 	}
 }
-} // namespace
+} // namespace table_detail
+using namespace table_detail;
 
 Table::Row *Table::AddRow(unsigned rowId, const std::vector<Cell *> &initialCellValues, bool copyCells)
 {
@@ -816,7 +818,7 @@ void Table::QueryRow(const std::vector<unsigned> &inclusionFilterColumnIndices, 
 		result->AddRowColumns(key, row, columnIndicesToReturn);
 }
 
-namespace
+namespace table_detail
 {
 // Three-way comparison of two rows on the valid sort columns (columnIndices[i] == -1 skips
 // sortQueries[i]). Empty cells always go at the end.
@@ -851,7 +853,8 @@ int RowSort(const Table::Row &first, const Table::Row &second, const Table::Sort
 
 	return 0;
 }
-} // namespace
+} // namespace table_detail
+using namespace table_detail;
 
 void Table::SortTable(Table::SortQuery *sortQueries, unsigned numSortQueries, Table::Row **out)
 {

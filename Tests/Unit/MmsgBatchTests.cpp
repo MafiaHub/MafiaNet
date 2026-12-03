@@ -32,7 +32,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace mmsg_batch_tests_detail
 {
 sockaddr_storage MakeV4(const char *ip, unsigned short port)
 {
@@ -134,6 +134,7 @@ SystemAddress MakeDest(unsigned short port)
 	return a;
 }
 }
+using namespace mmsg_batch_tests_detail;
 
 // ---------------------------------------------------------------------------
 // DriveBatchedSend -- the sendmmsg partial-send resume state machine.
@@ -550,7 +551,7 @@ TEST(DispatchRecvBatch, ClampsAReceivedCountLargerThanTheAllocation)
 // everything it allocated.
 // ---------------------------------------------------------------------------
 
-namespace
+namespace mmsg_batch_tests_detail
 {
 // Distinct dummy pointers; CompactRecvSlots only moves them, never derefs.
 RNS2RecvStruct *SlotId(unsigned i)
@@ -566,6 +567,7 @@ std::vector<RNS2RecvStruct *> MakeSlots(unsigned n)
 	return v;
 }
 }
+using namespace mmsg_batch_tests_detail;
 
 TEST(CompactRecvSlots, ShiftsSurvivorsToTheFrontPreservingOrder)
 {
@@ -824,6 +826,68 @@ TEST(RNS2SendBatch, FlushesAtTheBatchBoundaryInsteadOfOverrunning)
 	for (unsigned i = 0; i < MMSG_BATCH_MAX + 3; ++i)
 		EXPECT_EQ(socket.sent[i].payload, std::string(1, (char) ('a' + (i % 26))))
 		    << "datagram " << i << " out of order or corrupted across the boundary";
+}
+
+TEST(RNS2SendBatch, KeepsEachDatagramsOwnDestination)
+{
+	// RakPeer's update cycle puts the datagrams of every connection in one batch.
+	RecordingSocket socket;
+	{
+		RNS2SendBatch batch;
+		batch.Add(&socket, MakeDest(1001), "a", 1);
+		batch.Add(&socket, MakeDest(1002), "b", 1);
+		batch.Add(&socket, MakeDest(1001), "c", 1);
+		EXPECT_TRUE(socket.sent.empty());
+	}
+	ASSERT_EQ(socket.sent.size(), 3u);
+	EXPECT_EQ(socket.sent[0].payload, "a");
+	EXPECT_EQ(socket.sent[0].port, 1001);
+	EXPECT_EQ(socket.sent[1].payload, "b");
+	EXPECT_EQ(socket.sent[1].port, 1002);
+	EXPECT_EQ(socket.sent[2].payload, "c");
+	EXPECT_EQ(socket.sent[2].port, 1001);
+}
+
+TEST(RNS2SendBatch, AnotherSocketFlushesWhatIsQueuedFirst)
+{
+	RecordingSocket first, second;
+	{
+		RNS2SendBatch batch;
+		batch.Add(&first, MakeDest(1), "1", 1);
+		batch.Add(&first, MakeDest(2), "2", 1);
+		EXPECT_TRUE(first.sent.empty());
+		batch.Add(&second, MakeDest(3), "3", 1);
+		ASSERT_EQ(first.sent.size(), 2u) << "switching sockets must flush the first socket's datagrams";
+		EXPECT_TRUE(second.sent.empty());
+		batch.Add(&first, MakeDest(4), "4", 1);
+		ASSERT_EQ(second.sent.size(), 1u);
+	}
+	ASSERT_EQ(first.sent.size(), 3u);
+	EXPECT_EQ(first.sent[0].payload, "1");
+	EXPECT_EQ(first.sent[1].payload, "2");
+	EXPECT_EQ(first.sent[2].payload, "4");
+	EXPECT_EQ(first.sent[2].port, 4);
+	EXPECT_EQ(second.sent[0].payload, "3");
+	EXPECT_EQ(second.sent[0].port, 3);
+}
+
+TEST(RNS2SendBatch, MixedDestinationsSurviveTheBatchBoundary)
+{
+	RecordingSocket socket;
+	{
+		RNS2SendBatch batch;
+		for (unsigned i = 0; i < MMSG_BATCH_MAX + 5; ++i)
+		{
+			const char byte = (char) ('a' + (i % 26));
+			batch.Add(&socket, MakeDest((unsigned short) (2000 + i)), &byte, 1);
+		}
+	}
+	ASSERT_EQ(socket.sent.size(), (size_t) MMSG_BATCH_MAX + 5);
+	for (unsigned i = 0; i < MMSG_BATCH_MAX + 5; ++i)
+	{
+		EXPECT_EQ(socket.sent[i].port, 2000 + i);
+		EXPECT_EQ(socket.sent[i].payload, std::string(1, (char) ('a' + (i % 26))));
+	}
 }
 
 TEST(RNS2SendBatch, DropsOversizedDatagramsInsteadOfTruncating)

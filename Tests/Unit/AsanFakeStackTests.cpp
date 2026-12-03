@@ -26,7 +26,7 @@
 
 #include <thread>
 
-namespace
+namespace asan_fake_stack_tests_detail
 {
 // Whether this call's local was given a frame in the fake stack, rather than on the thread's stack.
 __attribute__((noinline)) bool LocalIsInFakeStack()
@@ -35,7 +35,8 @@ __attribute__((noinline)) bool LocalIsInFakeStack()
 	void *fakeStack = __asan_get_current_fake_stack();
 	return fakeStack != nullptr && __asan_addr_is_in_fake_stack(fakeStack, const_cast<int *>(&local), nullptr, nullptr) != nullptr;
 }
-} // namespace
+} // namespace asan_fake_stack_tests_detail
+using namespace asan_fake_stack_tests_detail;
 
 TEST(AsanFakeStack, FramesAreReleasedOrNotUsed)
 {

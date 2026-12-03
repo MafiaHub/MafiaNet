@@ -188,8 +188,9 @@ enum DefaultMessageIDTypes
 	/// RakNetTransport plugin - Transport provider message, used for remote console
 	ID_TRANSPORT_STRING,
 
-	/// Built-in object replication. The envelope carries its record kind and session identity.
-	ID_REPLICATION,
+	/// ECS replication (mafianet/ecs.h): the envelope's second byte is the record kind
+	/// (hello, update, mutation, mutation ack, message).
+	ID_ECS_REPLICATION,
 
 	/// RakVoice plugin - Open a communication channel
 	ID_RAKVOICE_OPEN_CHANNEL_REQUEST,
@@ -347,8 +348,7 @@ enum DefaultMessageIDTypes
 	ID_NAT_RESPOND_BOUND_ADDRESSES,
 	ID_FCM2_UPDATE_USER_CONTEXT,
 	/// RakPeer - Client->server during the session handshake: the connecting peer's session payload
-	/// (see RakPeerInterface::SetSessionConfig). Surfaced to the server application only when
-	/// SetSessionConfigInteractive(true) was called, in which case the application must answer with
+	/// (see RakPeerInterface::SetSessionConfig). Every incoming session waits for the application to call
 	/// AcceptSession() or RejectSession().
 	ID_SESSION_CONFIG_REQUEST,
 	/// RakPeer - Server->client during the session handshake: the server's session payload. Consumed

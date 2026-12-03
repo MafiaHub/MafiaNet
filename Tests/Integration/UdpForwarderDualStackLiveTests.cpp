@@ -27,7 +27,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace udp_forwarder_dual_stack_live_tests_detail
 {
 const int NO_SOCKET = -1;
 
@@ -127,7 +127,8 @@ int SocketFamily(__UDPSOCKET__ s)
 		return AF_UNSPEC;
 	return local.ss_family;
 }
-} // namespace
+} // namespace udp_forwarder_dual_stack_live_tests_detail
+using namespace udp_forwarder_dual_stack_live_tests_detail;
 
 class UdpForwarderDualStackLive : public ::testing::Test
 {

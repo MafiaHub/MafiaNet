@@ -15,7 +15,7 @@
 #include "mafianet/peer_handle.h"
 
 using namespace MafiaNet;
-namespace
+namespace loopback_bench_detail
 {
 using Clock = std::chrono::steady_clock;
 
@@ -46,7 +46,11 @@ void RakPeer_LoopbackRate(benchmark::State &state)
 		for (auto packet : client.incoming())
 			accepted |= packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED;
 		for (auto packet : server.incoming())
-			incoming |= packet->data[0] == ID_NEW_INCOMING_CONNECTION;
+		{
+			if (packet.id() == ID_SESSION_CONFIG_REQUEST)
+				server->AcceptSession(packet->guid, nullptr, 0);
+			incoming |= packet.id() == ID_NEW_INCOMING_CONNECTION;
+		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	if (!(accepted && incoming))
@@ -93,3 +97,4 @@ void RakPeer_LoopbackRate(benchmark::State &state)
 }
 BENCHMARK(RakPeer_LoopbackRate)->ArgName("bursts_per_s")->Arg(10)->Arg(50)->Arg(100)->MeasureProcessCPUTime()->UseRealTime()->Iterations(1);
 }
+using namespace loopback_bench_detail;

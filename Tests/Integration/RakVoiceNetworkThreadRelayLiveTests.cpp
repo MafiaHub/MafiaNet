@@ -6,11 +6,12 @@
  */
 
 // A RakVoice relay host forwards voice on RakPeer's own
-// update thread. The server here never calls Receive() at all -- the shape of an
+// update thread. The server here only calls Receive() during connection setup -- the shape of an
 // application whose main thread is stalled -- and the listener must still hear the
 // talker. The unit suite proves the routing on the simulated network; this proves it
 // on the real threaded update loop.
 
+#include "SessionTestHelpers.h"
 #include <gtest/gtest.h>
 
 #include "mafianet/get_time.h"
@@ -27,7 +28,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace rak_voice_network_thread_relay_live_tests_detail
 {
 std::vector<unsigned char> RelayFrameFrom(RakNetGUID origin, unsigned short sequence)
 {
@@ -41,6 +42,7 @@ std::vector<unsigned char> RelayFrameFrom(RakNetGUID origin, unsigned short sequ
 	return f;
 }
 }
+using namespace rak_voice_network_thread_relay_live_tests_detail;
 
 class RakVoiceNetworkThreadRelayLive : public ::testing::Test
 {
@@ -83,10 +85,10 @@ TEST_F(RakVoiceNetworkThreadRelayLive, RelaysWhileTheServerNeverCallsReceive)
 	serverAddress.SetBinaryAddress("127.0.0.1");
 	serverAddress.SetPortHostOrder(serverPort);
 
-	// The server is never pumped; the handshake completes on its update thread. Wait for
-	// both clients too: the server counts a connection before the client has seen it accepted.
+	// Handle session requests during setup, then leave both voice streams to the network thread.
 	auto allConnected = [&]
 	{
+		SessionTestHelpers::DrainAndAcceptRequests(server.get());
 		return server->NumberOfConnections() == 2 && talker->GetConnectionState(serverAddress) == IS_CONNECTED &&
 		       listener->GetConnectionState(serverAddress) == IS_CONNECTED;
 	};
@@ -163,6 +165,7 @@ TEST_F(RakVoiceNetworkThreadRelayLive, ClearingTheRelayWaitsForOneThatIsMidCall)
 	TimeMS start = GetTimeMS();
 	while (GetTimeMS() - start < 10000 && talker->GetConnectionState(serverAddress) != IS_CONNECTED)
 	{
+		SessionTestHelpers::DrainAndAcceptRequests(server.get());
 		for (auto pkt : talker.incoming())
 			(void) pkt;
 		RakSleep(30);
@@ -243,7 +246,7 @@ TEST_F(RakVoiceNetworkThreadRelayLive, TogglingTheRelayWhileFramesArriveIsSafe)
 	EXPECT_EQ(after, relayed.load());
 }
 
-namespace
+namespace rak_voice_network_thread_relay_live_tests_detail
 {
 // Reaches the relay lock so a test can hold it from another thread, the way a
 // relay call in progress on the network thread would.
@@ -283,6 +286,7 @@ bool FinishesWhileTheRelayLockIsHeld(RelayLockProbe &voice, std::vector<unsigned
 	return unblocked;
 }
 }
+using namespace rak_voice_network_thread_relay_live_tests_detail;
 
 TEST_F(RakVoiceNetworkThreadRelayLive, AClientNeverWaitsOnTheRelayLock)
 {

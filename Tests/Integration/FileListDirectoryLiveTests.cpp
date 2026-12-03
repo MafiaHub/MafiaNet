@@ -18,7 +18,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace file_list_directory_live_tests_detail
 {
 struct PauseAfterOpen : FileListProgress
 {
@@ -31,7 +31,8 @@ struct PauseAfterOpen : FileListProgress
 		EXPECT_EQ(resume.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
 	}
 };
-} // namespace
+} // namespace file_list_directory_live_tests_detail
+using namespace file_list_directory_live_tests_detail;
 
 TEST(FileListDirectoryLive, ClosingTheFirstWalkLeavesTheSecondWalkUsable)
 {

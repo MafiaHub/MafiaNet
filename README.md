@@ -37,7 +37,7 @@ MafiaNet is an actively maintained networking library built for game developers 
 
 - CMake 3.21+
 - C++17 compatible compiler
-- OpenSSL 1.0.0+
+- libsodium 1.0.18+
 - Internet connection (first build fetches dependencies automatically)
 
 ### Building
@@ -112,40 +112,36 @@ The per-datagram column is what every non-Linux platform runs; to reproduce it o
 Linux, flip the `#if defined(__linux__)` batching guards in `socket2.cpp`,
 `socket2_berkley.cpp`, `reliability_layer.cpp` and `socket2.h` to `#if 0`.
 
-### Basic Usage
+### Start a game server
 
 ```cpp
-#include "mafianet/peer_interface.h"
-#include "mafianet/message_identifiers.h"
+#include "mafianet/server.h"
+#include <iostream>
 
-// Create a peer
-MafiaNet::RakPeerInterface* peer = MafiaNet::RakPeerInterface::GetInstance();
+int main()
+{
+    using namespace MafiaNet;
+    auto server = Server::listen(60000, {32});
+    if (!server)
+        return 1;
 
-// Start as server
-MafiaNet::SocketDescriptor sd(60000, 0);
-peer->Startup(32, &sd, 1);
-peer->SetMaximumIncomingConnections(32);
+    server->on<ConnectionRequested>([](const ConnectionRequest &request) {
+        if (request.accept() == SessionAcceptResult::Full)
+            request.reject("Server full");
+    });
+    server->on<ClientConnected>([](ClientConnection client) { client.accept_player(); });
+    server->on<PlayerJoined>([](Player player) {
+        std::cout << "Player " << static_cast<uint32_t>(player.id()) << " joined\n";
+    });
 
-// Or connect as client
-peer->Connect("127.0.0.1", 60000, nullptr, 0);
-
-// Process incoming packets
-MafiaNet::Packet* packet;
-while ((packet = peer->Receive()) != nullptr) {
-    switch (packet->data[0]) {
-        case ID_NEW_INCOMING_CONNECTION:
-            printf("Client connected\n");
-            break;
-        case ID_CONNECTION_REQUEST_ACCEPTED:
-            printf("Connected to server\n");
-            break;
+    for (;;) {
+        server->transport().WaitForPackets(16);
+        server->poll();
     }
-    peer->DeallocatePacket(packet);
 }
-
-// Cleanup
-MafiaNet::RakPeerInterface::DestroyInstance(peer);
 ```
+
+Every incoming connection requires an answer. Calling `accept_player()` assigns its player number. A game can wait for login or loading before making that call. Pending requests use a separate capacity budget. A full server can check a whitelist, keep a queue and admit reserved clients. See the [queue and reserved slots guide](docs/guide/admission-queue.rst). `Client` is the matching client, with typed connect outcomes and reason codes. See the [player server guide](docs/guide/player-server.rst), the [welcome example](Samples/PlayerWelcome/main.cpp), or the [complete client and server walkthrough](docs/guide/player-session-protocol.rst). For clients and peer-to-peer networking, see the [client/server guide](docs/guide/client-server.rst).
 
 ## Features
 
@@ -158,7 +154,7 @@ MafiaNet::RakPeerInterface::DestroyInstance(peer);
 - Packet ordering and sequencing
 - Automatic packet splitting for large messages
 - IPv4 and IPv6 dual-stack support
-- SSL/TLS encryption via OpenSSL
+- Encryption by default (libsodium), with optional server identity pinning
 - Connection statistics and monitoring
 
 </td>
@@ -168,7 +164,7 @@ MafiaNet::RakPeerInterface::DestroyInstance(peer);
 - Peer-to-peer and client-server architectures
 - NAT punchthrough and traversal
 - Host migration
-- Built-in object replication through `peer->GetReplication()`, with cell streaming and client authority
+- ECS-first replication of a Flecs world (`mafianet/ecs.h`), written as Flecs modules: replication traits on components, values from Flecs reflection, connections as entities, ownership and visibility as relationships, messages as events, interest management, inputs, prediction with rollback and interpolation
 - Built-in remote procedure calls through `peer->GetRPC()`
 
 </td>
@@ -248,7 +244,6 @@ MafiaNet/
 ├── Samples/                # 80 example applications
 │   ├── ChatExample/        # Simple chat application
 │   ├── Ping/               # Basic UDP communication
-│   ├── Replication/        # Streaming and driver handoff
 │   ├── NATCompleteClient/  # NAT traversal client
 │   ├── NATCompleteServer/  # NAT traversal server
 │   ├── RakVoice/           # Voice chat examples
@@ -264,7 +259,8 @@ MafiaNet automatically fetches required dependencies via CMake FetchContent:
 
 | Dependency | Version | Used For |
 |------------|---------|----------|
-| OpenSSL | 1.0.0+ | Encryption (required, system-installed) |
+| libsodium | 1.0.18+ | Encryption (required, system-installed) |
+| Flecs | 4.2.0 | ECS replication |
 | miniupnpc | - | UPnP port forwarding |
 | Opus | 1.5.2 | Voice codec (RakVoice) |
 | RNNoise | - | Noise suppression (RakVoice) |
@@ -303,11 +299,13 @@ ctest --test-dir build -C Debug --output-on-failure
 
 ### Version 1.0.0 (Latest)
 
-- **Built-in replication and RPC.** Every UDP peer exposes `GetReplication()` and `GetRPC()`, including minimal builds. Register ordinary C++ objects, stream them by radius or cell, and grant clients authority to submit updates. Per-observer budgets, batched snapshots and selective repair control bandwidth. A shared render clock supports interpolation and owner reconciliation. [Replication guide](docs/guide/replication.rst) · [RPC migration](docs/guide/rpc.rst)
+- **ECS replication.** The game's Flecs world is the replicated state (`mafianet/ecs.h`). Replication rules are traits on components, values travel through Flecs reflection as quantized, delta-encoded lanes, and ownership and visibility are relationships. Interest management, per-client bandwidth budgets, delegated simulation, inputs, prediction with rollback, and interpolation on the owner's timeline are built in. [Replication guide](docs/guide/replication.rst)
+- **Player servers and clients.** `MafiaNet::Server` and `MafiaNet::Client` own the peer, admit sessions, assign player IDs and deliver typed events and messages from one `poll()`. Every incoming session needs an application decision. [Player servers](docs/guide/player-server.rst) · [Session protocol](docs/guide/player-session-protocol.rst)
 - **Encrypted, dual-stack UDP.** Connections use libsodium 1.0.18 or later for encryption by default. Pin a server identity key when clients need to authenticate the server. Default sockets serve IPv4 and IPv6 on the same port where available. [Secure connections](docs/basics/secure-connections.rst) · [IPv6 setup](docs/advanced/ipv6-support.rst)
-- **Datagram delivery and recovery.** Query `GetMaxUnfragmentedPayload()` and use `SendDatagram()` for unreliable messages that must fit one datagram. The reliable transport handles reordered traffic and rebuilds its send window from fresh acknowledgments after an outage.
+- **Datagram delivery and recovery.** Query `GetMaxUnfragmentedPayload()` and use `SendDatagram()` for unreliable messages that must fit one datagram. The reliable transport handles reordered traffic and rebuilds its send window from fresh acknowledgments after an outage. `SetInboundRateLimit()` bounds what a peer accepts from each connection, and the network thread sends all connections' datagrams in one batch per cycle.
+- **Built-in RPC.** Every UDP peer exposes `GetRPC()`, including minimal builds. [RPC migration](docs/guide/rpc.rst)
 - **Upgrading from v0.26.0.** Rebuild clients, servers and native extensions and deploy both endpoints together. The transport protocol moves from 7 to 8. Use `ID_USER_PACKET_ENUM` (90) as the base for application packets. Replace RakNet containers, allocators and strings with standard C++ types. Windows DLL consumers must match the library's compiler toolset and CRT. CMake consumers with a 0.x version requirement should request 1.0. [Container migration](docs/advanced/migrating-to-std-containers.rst)
-- **Removed services.** Port named calls to built-in RPC. Applications that used team management, TwoWayAuthentication, Lobby2/Rooms, the Steam lobby adapter, cloud storage, Autopatcher or database extensions need replacements. The changelog lists removed APIs, string wire-format changes and fixes to packet parsing, memory ownership and concurrency. [Full changelog](docs/changelog.rst)
+- **Removed.** ReplicaManager3 and NetworkIDManager are replaced by ECS replication, with no compatibility layer. Port named calls to built-in RPC. Applications that used team management, TwoWayAuthentication, Lobby2/Rooms, the Steam lobby adapter, cloud storage, Autopatcher or database extensions need replacements. The changelog lists removed APIs, string wire-format changes and fixes to packet parsing, memory ownership and concurrency. [Full changelog](docs/changelog.rst)
 
 ### Version 0.26.0
 - **Receive on a thread of its own**: `RakPeerInterface::WaitForPackets()` blocks until a packet is waiting, and ReplicaManager3 can receive on one thread while `Update()` runs on another (per-connection locks, `WorldGuard`, `StateDelivery`)

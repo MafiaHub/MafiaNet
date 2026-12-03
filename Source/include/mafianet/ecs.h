@@ -1,0 +1,148 @@
+// Copyright (c) 2026, MafiaHub. MIT license.
+
+/// \file ecs.h
+/// \brief ECS-first replication: the game's flecs::world is the replicated state.
+///
+/// \details Modelled on bevy_replicon (replication) and lightyear (interest, authority, inputs,
+/// prediction, interpolation), written the Flecs way: the library is a module, a protocol is a
+/// module, replication rules are traits on component entities, values travel through Flecs
+/// reflection, ownership and visibility are relationships, roles are singletons, messages are
+/// events, and the game's simulation is a phase.
+///
+/// \code
+/// namespace game
+/// {
+/// struct Position { float x, y; };
+///
+/// struct Protocol                                        // imported by both peers
+/// {
+///     Protocol(flecs::world &world)
+///     {
+///         world.module<Protocol>();
+///         world.import<MafiaNet::ecs::Replication>();
+///         world.component<Position>().member<float>("x").member<float>("y").add<MafiaNet::ecs::Replicate>();
+///     }
+/// };
+/// }
+///
+/// world.import<game::Protocol>();
+/// world.set(MafiaNet::ecs::Server{peer});                // server
+/// world.entity().add<MafiaNet::ecs::Replicated>().set(game::Position{1, 2});
+///
+/// world.set(MafiaNet::ecs::Client{peer});                // client, then peer->Connect(...)
+///
+/// while (running) world.progress();                      // ReceivePhase ... SimulatePhase ... SendPhase
+/// \endcode
+///
+/// Model:
+/// - **Connections are entities.** The server creates one entity per connection (ConnectedClient),
+///   adds AuthorizedClient once the protocol hashes match and destroys it on disconnect. Per-client
+///   state (interest, budgets, stats) are components on that entity.
+/// - **Protocol.** Components with the Replicate trait replicate; Input and Message traits declare
+///   inputs and messages. Both peers import the same protocol module; a protocol hash over the
+///   names, traits and reflected layouts, checked in the handshake, rejects mismatches.
+/// - **Change detection.** A write is replicated when Flecs reports it: set<T>(), or a write
+///   through ensure<T>()/get_mut<T>() followed by modified<T>(). Insertions and removals are
+///   detected from the entity's type.
+/// - **Two streams.** Updates (spawns, despawns, insertions, removals, authority, ordered server
+///   messages) are reliable and ordered. Mutations (new values of components the client already
+///   has) are unreliable and acknowledged; the latest value is resent until acknowledged, and a
+///   mutation never applies before the update it depends on.
+/// - **Interest.** Spatial entities are streamed through an InterestGrid against InterestObserver
+///   components on client entities; (VisibleTo, client) and (HiddenFrom, client) override it.
+/// - **Authority.** (OwnedBy, client) gives a client control of an entity (it gets Controlled).
+///   Writer::Owner components are written by that client and replicated upstream, validated by
+///   the server, then to everyone else. Delegated elects the owner by proximity.
+/// - **Time.** The client Timeline estimates the server tick, presents remote entities at an
+///   interpolation tick and simulates its own at a simulation tick ahead of the server, so that
+///   inputs stamped with it reach the server in time. Inputs, prediction with rollback and
+///   interpolation build on it.
+///
+/// Threading: everything runs on the thread that calls world.progress().
+
+#pragma once
+
+#include "mafianet/ecs_codec.h"
+#include "mafianet/ecs_components.h"
+#include "mafianet/ecs_traits.h"
+#include "mafianet/export.h"
+
+#include <flecs.h>
+
+#include <cstdint>
+
+namespace MafiaNet
+{
+struct Packet;
+class InterestGrid;
+
+namespace ecs
+{
+/// The library module: registers the components, traits, relationships and phases, Flecs
+/// reflection for std::string, and the Receive / Send systems. Import it from your protocol
+/// module. Its Flecs path is mafianet.ecs.
+struct RAK_DLL_EXPORT Replication
+{
+	explicit Replication(flecs::world &world);
+};
+
+/// Server: who receives a message.
+struct ToClients
+{
+	enum class Mode : uint8_t
+	{
+		Broadcast,      ///< every authorized client
+		Direct,         ///< only \a client
+		BroadcastExcept ///< every authorized client but \a client
+	};
+	Mode mode = Mode::Broadcast;
+	flecs::entity_t client = 0;
+	static ToClients All() { return {}; }
+	static ToClients Only(flecs::entity_t client) { return {Mode::Direct, client}; }
+	static ToClients AllExcept(flecs::entity_t client) { return {Mode::BroadcastExcept, client}; }
+};
+
+namespace detail
+{
+RAK_DLL_EXPORT bool QueueServerMessage(flecs::world &world, flecs::entity_t type, const void *message, ToClients target);
+RAK_DLL_EXPORT bool QueueClientMessage(flecs::world &world, flecs::entity_t type, const void *message);
+/// Test and fuzzing seam: handles \a packet as if ReceivePhase had taken it from the peer.
+RAK_DLL_EXPORT void HandlePacket(flecs::world &world, const Packet &packet);
+}
+
+/// Server: encodes \a message (a ServerToClient Message type) for \a target now; it is sent by the
+/// next SendPhase, after that pass's updates. \return false when M is not a ServerToClient
+/// message, the server is not running, or a Direct target is not an authorized client.
+template <class M>
+bool SendToClients(flecs::world &world, const M &message, ToClients target = ToClients::All())
+{
+	return detail::QueueServerMessage(world, world.component<M>().id(), &message, target);
+}
+
+/// Client: encodes \a message (a ClientToServer Message type) now; it is sent to the server by
+/// the next SendPhase. \return false when M is not a ClientToServer message or the client is not
+/// authorized.
+template <class M>
+bool SendToServer(flecs::world &world, const M &message)
+{
+	return detail::QueueClientMessage(world, world.component<M>().id(), &message);
+}
+
+/// Client: the local entity replicating the server entity with \a id, or 0.
+RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, NetworkId id);
+/// Client: the local entity replicating \a serverEntity (a server world's entity, for a server and
+/// a client in one process: tests, tools), or 0.
+RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity);
+/// Server: the interest grid, for settings beyond the components (category limits, distance
+/// bands, observer refresh, look-ahead); null when interest is off or the server is not running.
+RAK_DLL_EXPORT InterestGrid *GetInterestGrid(flecs::world &world);
+/// The hash peers compare in the handshake, over the protocol registered so far (frozen once
+/// replication starts); 0 when it cannot be built (ProtocolError says why).
+RAK_DLL_EXPORT uint64_t ProtocolHash(flecs::world &world);
+/// The ReceivePhase and SendPhase work, for a world driven without world.progress(): call
+/// Receive() before the game's systems and Send() after them (SimulatePhase systems still run
+/// during rollbacks).
+RAK_DLL_EXPORT void Receive(flecs::world &world);
+RAK_DLL_EXPORT void Send(flecs::world &world);
+}
+}

@@ -35,7 +35,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace reliability_layer_split_packet_tests_detail
 {
 struct NullSocket : public RakNetSocket2
 {
@@ -156,6 +156,7 @@ protected:
 	}
 };
 }
+using namespace reliability_layer_split_packet_tests_detail;
 
 TEST_F(SplitPacketFixture, HonestFragmentsReassembleInAnyOrder)
 {
@@ -170,7 +171,7 @@ TEST_F(SplitPacketFixture, HonestFragmentsReassembleInAnyOrder)
 	EXPECT_EQ(Concat(Concat(a, b), c), messages[0]);
 }
 
-namespace
+namespace reliability_layer_split_packet_tests_detail
 {
 // Built over memory holding 1 in every word, as a reused heap block or stack frame may: any member the
 // layer leaves uninitialised reads 1.
@@ -186,6 +187,7 @@ public:
 	static void operator delete(void *p) { ::operator delete(p); }
 };
 }
+using namespace reliability_layer_split_packet_tests_detail;
 
 // ID_DOWNLOAD_PROGRESS is off until SetSplitMessageProgressInterval() asks for it. The interval was left
 // uninitialised, so a layer whose memory held 1 there sent a progress message after every fragment, and

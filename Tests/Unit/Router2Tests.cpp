@@ -19,7 +19,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace router2_tests_detail
 {
 // Router2's internal sub-identifiers (router2.cpp).
 constexpr unsigned char kQueryForwarding = 0;
@@ -72,7 +72,8 @@ protected:
 	RakPeer *sender = nullptr;
 	RakPeer *relays[2] = {nullptr, nullptr};
 };
-} // namespace
+} // namespace router2_tests_detail
+using namespace router2_tests_detail;
 
 TEST_F(Router2Sender, DebugCallbacksReceiveTheFullUnsignedEndpointGuid)
 {

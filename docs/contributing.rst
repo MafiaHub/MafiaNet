@@ -99,9 +99,9 @@ or replication:
 
 1. **Unit level (deterministic).** Exercise the feature's logic directly with no
    sockets, so it is fast and never flaky — a ``TEST()`` in ``Tests/Unit/``.
-   ``Tests/Unit/VirtualWorldTests.cpp`` constructs replicas/connections on the
-   stack and asserts the exact return values of the query hooks. This pins down
-   *what each decision should be*. Split independent checks into separate
+   ``Tests/Unit/EcsReplicationTests.cpp`` runs a server world and client worlds
+   over the simulated network (``Tests/Support/SimulatedNetwork.h``) with a
+   virtual clock, so whole replication scenarios stay deterministic. Split independent checks into separate
    ``TEST()`` cases with descriptive names, so each is reported and filtered
    individually.
 
@@ -116,38 +116,17 @@ or replication:
 .. warning::
 
    **Unit tests alone are not enough for replication/networking features.**
-   Many bugs only appear in a real topology, because plugins such as
-   ReplicaManager3 run the same callbacks on *every* peer (server, clients,
-   peers), and the interesting failures live in how those sides interact over
-   the wire. The virtual world feature, for example, passed every unit test but
-   had a bug where a *client* told the *server* to delete an object — something
-   only a real client/server run could surface. If your feature sends anything
-   over the network, you must exercise it end-to-end before it is "done".
+   Many bugs only appear in a real topology, because the same code runs on
+   *every* peer (server, clients, peers), and the interesting failures live in
+   how those sides interact over the wire. If your feature sends anything over
+   the network, exercise a whole server/client scenario (on the simulated
+   network, or over loopback) before it is "done".
 
 When something only fails over the wire, instrument the message boundary rather
-than guessing: temporary, env-var-guarded prints in the send path
-(``Connection_RM3::SendConstruction``) and the receive path
-(``ReplicaManager3::OnConstruction`` / ``OnSerialize``), keyed on the relevant
-NetworkID, will show exactly which peer did what. Remove the instrumentation
-before committing.
-
-ReplicaManager3: respect the authority model
---------------------------------------------
-
-Replica3 callbacks (``QueryConstruction``, ``QueryDestruction``,
-``QuerySerialization``) run on **every** system that holds the replica — the
-owner *and* every system that downloaded a copy. A copy on a non-authority must
-**defer to the topology default** (``QueryConstruction_ServerConstruction``,
-``QueryConstruction_ClientConstruction``, ``QueryConstruction_PeerToPeer``) and
-must not send construction or destruction *upstream*.
-
-A reliable test for "is this system the authority for sending this entity to this
-connection?" is whether its within-topology construction decision is
-``RM3CS_SEND_CONSTRUCTION``. Only the authority should make per-connection
-visibility decisions (such as hiding an object); a downloaded copy that applies
-such logic can, for instance, tell the owner to destroy the object. Gate any
-custom visibility/scoping logic on authority, and add a unit test for the
-non-authority case.
+than guessing: temporary, env-var-guarded prints where records are written
+(``ServeClient`` in ``Source/src/ecs_server.cpp``) and applied (``ApplyUpdate`` /
+``ApplyMutation`` in ``Source/src/ecs_client.cpp``), keyed on the relevant entity, will show exactly which
+peer did what. Remove the instrumentation before committing.
 
 Gotchas when running several peers in one process
 -------------------------------------------------
@@ -160,11 +139,9 @@ process. Two collisions to be aware of:
   and a server will drop the duplicate connection. Space out the
   ``GetInstance()`` calls (e.g. a short ``RakSleep`` between them) so each GUID
   is distinct.
-* **NetworkID collision.** Each ``NetworkIDManager`` assigns ids from the same
-  base, and ``NetworkID`` carries no creator information, so two independent
-  creators can mint the same id (the second is rejected as a duplicate on the
-  receiver). Use a single authoritative creator, or otherwise guarantee globally
-  unique ids.
+* **One world per peer.** Each replicating peer needs its own ``flecs::world``;
+  replication state lives in the world, so two peers sharing one would mix their
+  entities.
 
 Releasing
 ---------

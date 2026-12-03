@@ -1,311 +1,632 @@
-Object replication
-==================
+ECS replication
+===============
 
-Every UDP peer owns a replication manager. An ordinary C++ object can publish
-a snapshot, enter and leave a client's streaming range, and accept input from
-a server-selected player. Register the same wire type ID and codec version on
-each endpoint before connecting.
+MafiaNet replication is ECS-first. The game's ``flecs::world`` *is* the replicated state: there
+are no replica classes, no ``Serialize()`` overrides and no object registry. The core follows
+`bevy_replicon <https://github.com/simgine/bevy_replicon>`_; interest, authority, inputs,
+prediction and interpolation follow `lightyear <https://github.com/cBournhonesque/lightyear>`_.
+The API is written the Flecs way:
 
-Replicate a door
-----------------
+* the library is a Flecs module (``ecs::Replication``), and so is your protocol;
+* replication rules are **traits** on component entities (``ecs::Replicate``, ``ecs::Predict``,
+  ``ecs::Interpolate``, ``ecs::Validate``, ``ecs::Input``, ``ecs::Message``, ``ecs::Codec``);
+* values travel through **Flecs reflection** (``.member<>()``), entity references included;
+* ownership and visibility are **relationships** (``(OwnedBy, client)``, ``(VisibleTo, client)``);
+* the role is a **singleton** (``ecs::Server`` / ``ecs::Client``): set it to start, remove it to stop;
+* received messages are **Flecs events**;
+* the simulation is a **phase** (``ecs::SimulatePhase``) that rollbacks replay.
+
+Header: ``mafianet/ecs.h``. Flecs (v4.2) is a public dependency of MafiaNet; see
+:ref:`ecs-build` for how to share one Flecs with your game.
+
+Quick start
+-----------
 
 .. code-block:: cpp
 
-   #include "mafianet/peer_interface.h"
-   #include "mafianet/snapshot_replica.h"
+   #include "mafianet/ecs.h"
+   namespace ecs = MafiaNet::ecs;
 
-   struct DoorState {
-       bool open{};
-       void Write(MafiaNet::BitStream &out) const { out.Write(open); }
-       bool Read(MafiaNet::BitStream &in) { return in.Read(open); }
+   namespace game
+   {
+   struct Position { float x, y; };
+   struct Health { int32_t value; std::string label; };
+
+   // The protocol: a Flecs module that both peers import.
+   struct Protocol
+   {
+       Protocol(flecs::world &world)
+       {
+           world.module<Protocol>();
+           world.import<ecs::Replication>();
+           world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>();
+           world.component<Health>().member<int32_t>("value").member<std::string>("label").add<ecs::Replicate>();
+       }
    };
-   struct Door : MafiaNet::SnapshotReplica<DoorState> {};
-
-   bool Configure(MafiaNet::RakPeerInterface &peer, MafiaNet::ReplicationRole role) {
-       auto &replication = peer.GetReplication();
-       return replication.SetRole(role) &&
-              replication.RegisterReplica<Door>(MafiaNet::ReplicaTypeId{17}, 1);
    }
 
-Set the host role to ``Server`` and the remote role to ``Client``. On the host,
-``replication.Reference(&door)`` borrows the door. Change ``door.state.open``
-during gameplay. The usual ``Receive()`` loop drives replication. A joining client
-gets a current snapshot and can look it up with ``FindReplica(id)``. ``Destroy(&door)``
-removes it from observers and returns sole responsibility for its lifetime to
-the game. ``Dereference(&door)`` only ends local tracking. Have the object
-outlive its registration.
+   // Server
+   flecs::world world;
+   world.import<game::Protocol>();
+   world.set(ecs::Server{serverPeer});                 // a started, listening peer
+   world.entity().add<ecs::Replicated>().set(game::Position{1, 2}).set(game::Health{100, "hero"});
+   while (running)
+       world.progress();
 
-A receiver allocates each copy with the registered factory. The overload
-``RegisterReplica<T>(id, version, create, release)`` supports game pools. The
-release callback owns cleanup on a failed decode, scope exit, destruction,
-disconnect and shutdown. Store a network ID across ticks and resolve it when
-needed. A new visit to the same cell can allocate a different local copy.
-For objects already present in both levels, use ``ReferenceStatic(&room, id)``
-on the receiver. The sender may also use an ordinary reference whose construction
-query returns ``RM3CS_ALREADY_EXISTS_REMOTELY``. Implement the existing-object
-callbacks for a binding baseline, or return
-``RM3CS_ALREADY_EXISTS_REMOTELY_DO_NOT_CONSTRUCT`` to start streaming state
-to the pre-existing object without a baseline.
+   // Client
+   flecs::world world;
+   world.import<game::Protocol>();
+   world.set(ecs::Client{clientPeer});
+   clientPeer->Connect(host, port, nullptr, 0);
+   while (running)
+       world.progress();                               // replicated entities carry ecs::Remote
 
-Spatial streaming
------------------
+``ecs::Replication`` adds three phases: ``ecs::ReceivePhase`` (after ``OnLoad``) drains the peer,
+``ecs::SimulatePhase`` (after ``OnUpdate``) is where the game's fixed-tick simulation goes, and
+``ecs::SendPhase`` (after ``OnStore``) replicates what the frame changed. Setting ``ecs::Server`` or
+``ecs::Client`` outside a frame starts replication at once (inside a frame, at the next
+``ReceivePhase``); removing it stops replication and deletes the client or remote entities. If you
+do not use ``world.progress()``, call ``ecs::Receive(world)`` and ``ecs::Send(world)`` yourself.
+
+The model
+---------
+
+The protocol is a module
+   Both peers import the same protocol module. Its types are identified on the wire by their C++
+   name (the component's Flecs symbol), so registration order does not matter. Declare protocol
+   types in a named namespace: compilers spell anonymous namespaces differently.
+
+Components are the unit of replication
+   A component entity with the ``ecs::Replicate`` trait replicates. At most 64 replicated
+   components.
+
+Entities opt in
+   Only entities with ``ecs::Replicated`` are sent, with every replicated component they have.
+   Removing the tag despawns the entity on clients and keeps it on the server.
+
+Connections are entities
+   The server creates one entity per connection with ``ecs::ConnectedClient`` (its guid and
+   address). Once the client's protocol hash matches, ``ecs::AuthorizedClient`` is added and
+   replication to it starts. The entity is deleted when the connection ends, which removes every
+   relationship that targets it. Put per-client data on it: ``ecs::InterestObserver``,
+   ``ecs::ClientBudget``, your player components. ``ecs::ReplicationStats`` is kept up to date on it.
+
+Change detection
+   A component change is replicated when Flecs reports it: ``set<T>()``, or a write through
+   ``ensure<T>()`` / ``get_mut<T>()`` / a system's ``T&`` followed by ``modified<T>()``. A raw
+   write without ``modified<T>()`` is not seen (as in Bevy, where only ``DerefMut`` marks a
+   change). Insertions and removals are always detected.
+
+Protocol hash
+   Names, traits, codec ids and versions and the reflected layout of every type (member names,
+   kinds, counts) are hashed. The hash is compared in the handshake; on a mismatch the client's
+   ``ecs::ClientStatus`` becomes ``Rejected`` and the server closes the connection. A protocol
+   that cannot be built (a type with neither reflection nor a codec) sets the
+   ``ecs::ProtocolError`` singleton instead of starting.
+
+Values
+------
+
+Flecs reflection is the default codec. Every kind it describes travels: booleans, characters,
+integers, floats, enums, bitmasks, nested structs, fixed arrays, ``flecs::Entity`` members, and
+opaque types. ``ecs::Replication`` registers ``std::string``; ``ecs::ReflectVector<T>(world)``
+registers ``std::vector<T>``.
 
 .. code-block:: cpp
 
-   auto &grid = replication.GetInterestGrid();
-   if (!grid.Configure({{0, 0}, {256, 256}, 64}) ||
-       !grid.SetObserverRadius(driver, {63, 20}, 10, 15) ||
-       !grid.SetObserverCells(spectator, {{1, 0}}) ||
-       !replication.Reference(&vehicle, MafiaNet::SpatialScope{{72, 20}}))
-       return false;
+   struct Inventory { std::vector<uint32_t> items; std::string owner; flecs::entity_t holder; };
 
-The driver sees a vehicle at x=72, retains it at x=77, and loses it at x=79.
-The spectator subscribed to cell (1, 0) sees it at all three positions. Move
-either endpoint with ``SetPosition(vehicle.GetNetworkID(), point)`` or
-``SetObserverPosition(driver, point)``. Each peer can observe a logical world
-and dimension through ``SetObserverWorld``. World IDs must match. Dimensions
-follow the :doc:`../plugins/virtual-worlds` rule. Use ``SetAudience`` for a game
-permission check and ``InvalidateObserver`` when permission data changes.
+   ecs::ReflectVector<uint32_t>(world);
+   world.component<Inventory>()
+       .member<std::vector<uint32_t>>("items")
+       .member<std::string>("owner")
+       .member(flecs::Entity, "holder")                   // an entity reference, mapped
+       .add<ecs::Replicate>();
 
-Coordinates are finite game units. Cells start at the minimum corner and
-include their lower edge. The outermost cells include the maximum coordinate.
-Invalid moves and reconfigurations return false and retain the prior layout.
-A radius observer uses exact distances at both thresholds. Explicit cell
-subscriptions are replaced together. A newly connected observer initially
-sees eligible ordinary objects. Spatial objects require a subscription or an
-eligible authority grant.
-
-``SetObserverLimits(guid, visibleLimit, constructionBudget)`` bounds the
-spatial population and the number of new objects sent per tick. Zero means
-unlimited. After required objects, spatial selection uses priority, squared
-distance and network ID. Incumbents receive a five-percent distance margin.
-Older queued entries go first among ordinary construction requests. Read
-``GetStatistics(guid)`` for active-session membership, deferred construction,
-scope events and payload bytes. ``grid.GetStatistics()`` counts actual
-candidate inspections and observer rebuilds.
-
-Client ownership
-----------------
-
-The server owns the network ID and lifetime. Register one typed owner-report
-codec per vehicle type on every peer. Its version is part of the session
-schema. The game receives the sending peer's identity and a checked report.
+Quantization
+   Values travel bit-packed, as *lanes*: each reflected member becomes an integer of the bits it
+   needs. A float member of a struct with the ``ecs::Quantize{precision}`` trait (the component,
+   or a struct type it contains) travels as an integer of that precision: with bounds (the trait's
+   ``min``/``max``, else the member's Flecs ``.range(min, max)``) in ``ceil(log2((max - min) /
+   precision + 1))`` bits, clamped; without bounds as a signed integer. An integer member with a
+   Flecs range takes the bits that range needs. A struct type of four floats with
+   ``ecs::SmallestThree{bits}`` (a quaternion) travels as the index of its largest component and
+   the other three in ``bits`` each. A ``std::vector`` registered with ``ecs::ReflectVector``
+   travels element by element: a change is an edit of the list the client acknowledged, its
+   elements matched by content (the next one, one copied from elsewhere, a changed one, an
+   inserted one), or the whole list when that is smaller. An inventory of a hundred items costs
+   its new or changed elements and a bit per kept one, whether items change, move, are inserted
+   at the front or removed from the middle (Unreal's fast arrays, without element ids). Other strings, collections and opaque types travel whole, except
+   the ``std::string`` members of a component with ``ecs::Token``: each string gets an id on the
+   server and travels as that id, the string itself going to each client once, reliably, before
+   the first value that uses it (Unreal Iris's NetTokens). Worth it for model and asset paths,
+   kinds and names on entities that spawn often; only on server-written components. Strings no
+   value has used for four delta windows (at least 64 passes) are reclaimed and their ids given to
+   new strings, whose definitions go to every client again; ``ecs::TokenStats`` (a server
+   singleton) counts the live strings and the reuses. All of it
+   is part of the protocol hash.
 
 .. code-block:: cpp
 
-   if (!replication.RegisterOwnerUpdate<Vehicle, DriverInput>(1, &Vehicle::Drive))
-       return false;
+   world.component<Rotation>().member<float>("x").member<float>("y").member<float>("z")
+       .member<float>("w").set(ecs::SmallestThree{10});   // 32 bits instead of 128
+   world.component<Transform>()
+       .member<float>("x").range(-8192, 8192)               // 21 bits at 1 cm
+       .member<float>("y").range(-8192, 8192)
+       .member<float>("z").range(-512, 1536)                // 18 bits
+       .member<Rotation>("rotation")
+       .set(ecs::Quantize{0.01})                            // centimetres
+       .add<ecs::Replicate>();
 
-After admission, the host calls ``SetAuthority(vehicle, driver)``. This brings
-the vehicle into scope for that driver, delivers its baseline, and enables
-``SendOwnerUpdate(vehicle, input)`` on the client. Check
-``HasLocalAuthority(vehicle)`` before sending. The server's ``Drive`` method
-validates input and changes the fields the game permits. Other clients receive
-canonical state through the usual downstream serializer.
+Entity references
+   On the wire an entity is its *network id*: a small, dense number the server gives every
+   ``Replicated`` entity (the ``ecs::NetworkId`` component, read-only; a freed id is reused only
+   after a quarantine). Every received entity carries ``ecs::Remote{networkId}``, and
+   ``ecs::FindRemote(world, id)`` finds it (or ``FindRemote(world, serverEntity)`` with a server
+   world's entity, in-process). Reflected ``flecs::Entity`` members are mapped automatically; a
+   reference to an entity the client has not received yet (or that is not replicated yet) maps to
+   a placeholder that becomes that entity when it is spawned.
 
-Call ``SetAuthority(vehicle, nextDriver)`` for a handoff,
-``RevokeAuthority(vehicle)`` to take back control, or
-``CorrectAuthority(vehicle)`` after correcting the authoritative state.
-Each grant has its own generation and sequence. A delayed report from an
-earlier driver, including an earlier grant to the same player, is discarded.
-A grant can extend the streaming radius. Losing world, dimension or audience
-eligibility revokes it. Disconnecting releases the grant and keeps the server
-object alive. The application chooses whether to destroy a departing avatar.
+Hand-written codecs
+   The ``ecs::Codec`` trait replaces reflection for one type: ``Codec::Of<T>(write, read, id,
+   version)`` for quantization or compression, ``Codec::Archive<T>()`` for a type with
+   ``serialize(Ar&)`` (``mafianet/archive.h``), ``Codec::Bytes<T>()`` for the raw bytes of a
+   trivially copyable type. Bump the version whenever an encoding changes. Hand-written codecs map
+   entity references with ``ecs::WriteEntity`` / ``ecs::ReadEntity``. A hand-written codec's value
+   travels whole (a changed bit, then its bits with their length): prefer the quantization traits,
+   which also get per-member deltas.
 
-Scene lifecycle
+.. code-block:: cpp
+
+   // Centimetres in 16 bits.
+   world.component<Height>().set(ecs::Replicate{}).set(ecs::Codec::Of<Height>(
+       [](const Height &h, MafiaNet::BitStream &out, const ecs::WriteContext &)
+       { out.Write(static_cast<int16_t>(h.metres * 100)); },
+       [](Height &h, MafiaNet::BitStream &in, ecs::ReadContext &)
+       {
+           int16_t cm;
+           if (!in.Read(cm))
+               return false;                           // malformed: refuse, never assert
+           h.metres = cm / 100.0f;
+           return true;
+       },
+       "height-cm", 2));
+
+A read function must return ``false`` on malformed input and never assert: it reads what a peer
+sent.
+
+What travels
+------------
+
+Replication runs once per ``SendPhase`` and increments ``ecs::ReplicationTick``. For every
+authorized client it produces two streams, the same split replicon uses:
+
+Updates (reliable, ordered)
+   Spawns with every component, despawns, component insertions and removals, authority, and
+   ``Ordered`` server messages, in server order. A spawn always carries the full current state, so
+   a late joiner or a client regaining visibility starts consistent.
+
+Mutations (unreliable, acknowledged)
+   New values of components the client already has, packed into datagram-sized messages. The
+   client acknowledges every mutation message; until an acknowledgement covers a change, the
+   server keeps resending the *latest* value of every component changed since the client's last
+   acknowledged tick. A lost mutation is therefore repaired by a later one, never retransmitted
+   stale. A mutation carries the tick of the last update the server had sent, and the client
+   holds it back until that update arrived, so a mutation never lands before its entity's spawn.
+
+The encoding (Gaffer on Games' snapshot compression, Quake 3, Unity Netcode, replicon's framing):
+
+* Entities are named by network id, sorted, as gaps (a few bits each). An entry names its
+  changed components as a bitmask or an index list, whichever is smaller; there are no
+  per-component lengths.
+* Each value is written lane by lane against a *baseline*: a changed bit, then a short zigzag
+  difference (or the value). Spawns and insertions are encoded against the type's
+  default-constructed value. Mutations are encoded against the value the client acknowledged last,
+  which both sides keep for ``ServerConfig::deltaHistoryTicks`` ticks (32 by default; older, or 0,
+  against defaults). A steadily moving position costs a few bits per axis.
+* ``ecs::Extrapolate`` on a component encodes it against a linear extrapolation of the client's
+  last two acknowledged values (Unity Netcode's predictive delta compression): constant motion
+  costs a bit per lane.
+* An encoded entry is shared by every client that acknowledged the same ticks.
+
+Visibility
+----------
+
+``ecs::ServerConfig::visibility`` sets the default: ``All`` (everything visible unless hidden)
+or ``Whitelist`` (nothing visible unless revealed). Override it per client with relationships on
+the entity; they do not fragment tables and go away with the client:
+
+.. code-block:: cpp
+
+   secretDoor.add<ecs::HiddenFrom>(clientEntity);
+   questItem.add<ecs::VisibleTo>(clientEntity);
+
+An entity that becomes invisible is despawned on that client; when it becomes visible again it is
+spawned with its current state. With ``ecs::RetainOnClients`` it stays on the client instead,
+paused, and catches up from what the client holds when it comes back (worth it for entities that
+come and go often); ``HiddenFrom`` still despawns it.
+
+Messages
+--------
+
+A message is a component type with the ``ecs::Message`` trait (part of the protocol hash). A
+received message is emitted as a Flecs event of its type, with the message as the parameter: on
+the sender's ``ConnectedClient`` entity on a server, on the ``ecs::Client`` singleton on a client.
+
+.. code-block:: cpp
+
+   world.component<Chat>().member<std::string>("text").set(ecs::Message{ecs::Direction::ClientToServer});
+   world.component<Notice>().member<uint32_t>("code").set(ecs::Message{ecs::Direction::ServerToClient});
+
+   // Send
+   ecs::SendToServer(clientWorld, Chat{"hi"});
+   ecs::SendToClients(serverWorld, Notice{1});                              // everyone
+   ecs::SendToClients(serverWorld, Notice{2}, ecs::ToClients::Only(client));
+   ecs::SendToClients(serverWorld, Notice{3}, ecs::ToClients::AllExcept(client));
+
+   // Receive
+   serverWorld.observer<const ecs::ConnectedClient>().event<Chat>().each(
+       [](flecs::iter &it, size_t row, const ecs::ConnectedClient &) {
+           const Chat &chat = *it.param<Chat>();     // sent by it.entity(row)
+       });
+   clientWorld.observer<const ecs::Client>().event<Notice>().each(
+       [](flecs::iter &it, size_t, const ecs::Client &) { const Notice &notice = *it.param<Notice>(); });
+
+``Channel::Ordered`` server messages travel on the update stream after the spawns of the same
+pass, so they never arrive before the entities they name. ``Unordered`` and ``Unreliable`` are
+available for messages that do not need that.
+
+Packets that replication does not consume (connection lifecycle and other message ids) are left
+in the ``ecs::ReceivedPackets`` singleton for the frame, with the sender's client entity.
+
+.. _ecs-build:
+
+Build: one Flecs per process
+----------------------------
+
+Flecs keeps process state (its OS API table, component ids), so the game and MafiaNet must use
+the same Flecs runtime:
+
+* ``MafiaNet::MafiaNetStatic`` links ``flecs::flecs_static``; ``MafiaNet::MafiaNet`` (shared)
+  links the shared ``flecs::flecs``. Link your game against the same flavour.
+* A parent project that already provides ``flecs::flecs_static`` / ``flecs::flecs`` (for example
+  vcpkg's ``flecs`` package) before ``add_subdirectory(MafiaNet)`` is used as is; otherwise
+  MafiaNet fetches Flecs v4.2.0 and bundles it in its install.
+
+Interest management
+-------------------
+
+Enable it with a grid in ``ServerConfig::interest`` (bounds and cell size). Entities with
+``ecs::Spatial`` are then streamed through an ``InterestGrid`` against the ``ecs::InterestObserver``
+on each client entity; entities without ``Spatial`` follow the visibility policy.
+
+.. code-block:: cpp
+
+   ecs::ServerConfig config;
+   config.interest = {{0, 0}, {4096, 4096}, 64};              // min, max, cell size
+   world.set(ecs::Server{peer, config});
+
+   car.set(ecs::Spatial{{x, y}});                               // move it: set it again
+   car.set(ecs::InterestScope{dimension, category, range, priority});
+   beacon.add<ecs::AlwaysRelevant>();                          // any distance, same dimension
+   passenger.add<ecs::RelevantWith>(car);                      // visible wherever the car is
+   clientEntity.set(ecs::InterestObserver{{x, y}, 150, 180});  // enter / leave radius
+
+* ``InterestObserver::camera`` (optional) is a second place the client sees from, with the same
+  radii: a spectator, drone, free or scope camera away from the avatar (FiveM's camera focus).
+  Rates and tiers measure distances from the nearer of the two.
+* A client without ``InterestObserver`` sees no spatial entity. ``InterestObserver::dimension``
+  and ``InterestScope::dimension`` separate virtual worlds (``VIRTUAL_WORLD_GLOBAL`` sees all).
+* ``VisibleTo`` / ``HiddenFrom`` still win, and a client always sees what it owns.
+* ``ecs::GetInterestGrid(world)`` exposes the grid for category limits, distance bands
+  (``SetDistanceIntervals``: far entities get mutations less often), observer refresh and look-ahead.
+* ``ClientBudget::spawnsPerPass`` (or ``ServerConfig::spawnsPerPass``) spreads spawns over passes,
+  owned and nearest first. ``ServerConfig::executor`` rebuilds observers on your thread pool.
+
+Authority
+---------
+
+Following lightyear's ``ControlledBy``/``Controlled``, the server gives a client control of an
+entity with the ``(ecs::OwnedBy, clientEntity)`` relationship (exclusive); the owner's copy gets
+``ecs::Controlled``. Every change of owner (and every correction) starts a new authority epoch.
+
+The ``Replicate`` trait decides who writes and who receives a component:
+
+.. code-block:: cpp
+
+   world.component<Steering>().member<float>("angle").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner});
+   world.component<Wallet>().member<int32_t>("coins").set(ecs::Replicate{ecs::Audience::Owner, ecs::Writer::Server});
+
+   // Server: refuse what the owner may not write.
+   world.component<Steering>().set(ecs::Validate::With<Steering>(
+       [](flecs::entity car, const Steering &s, flecs::entity client) { return std::abs(s.angle) <= 45; }));
+
+   car.add<ecs::OwnedBy>(clientEntity);                        // hand it over
+   avatar.add<ecs::OwnedBy>(clientEntity).add<ecs::DespawnWithOwner>();
+   car.add<ecs::CorrectOwner>();                               // teleport / anti-cheat correction
+
+   // Client: just write it, in any system.
+   car.set(Steering{12});
+
+* ``Writer::Owner`` components written by the owner (``set`` / ``modified``) are sent upstream
+  unreliably, acknowledged, and resent with the latest value until acknowledged. The server
+  accepts them only from the current owner with the current epoch, runs the validator, applies
+  them, and replicates them to everyone else; they are not echoed back to the owner.
+* ``Audience::Owner`` components reach only the owner; they are inserted and removed as the
+  owner changes.
+* ``ecs::CorrectOwner`` starts a new epoch as soon as it is added (owner writes in flight are
+  refused) and the next pass makes the owner adopt the server's values of its owner-written
+  components; then the tag is removed.
+* When the owner disconnects, Flecs removes the ``OwnedBy`` pair and the server has authority
+  again; entities with ``ecs::DespawnWithOwner`` are deleted instead.
+* ``ecs::Delegated{policy}`` on a spatial entity lets the server elect its owner among nearby
+  observers with ``ElectSimulator`` (acquire and release ranges, stickiness, weights), re-elected
+  every ``ServerConfig::delegationInterval`` passes; ``ecs::SimulationCapacity`` on a client entity
+  caps the weight it may simulate. A client the server has not heard from for
+  ``DelegationPolicy::graceMs`` (its replication loop froze: clients send a keepalive every second)
+  loses what it simulates at the next election and is not elected until it is heard again, as
+  FiveM force-migrates entities whose owner went silent.
+
+Time and inputs
 ---------------
 
-Install a receiving peer's ``SetReplicaCallback`` to attach scene objects and input
-controllers. Each event carries the network ID and the source peer. At
-``EnteredScope``, ``FindReplica(event.id)`` resolves the initialized copy.
-``AuthorityGranted`` and ``AuthorityCorrected`` follow application of the
-server baseline. A correction retains local control. ``AuthorityLost``
-precedes a removal when the object still has a grant.
+The client keeps an ``ecs::Timeline`` singleton, updated every ``ReceivePhase``:
 
-``LeftScope`` ends one visit and allows re-entry with the same ID. ``Destroyed``
-ends a visible object's server lifetime. A client outside scope receives no
-second removal. ``Released`` reports an explicit local ``ReleaseRemote``, and
-``Disconnected`` ends remaining visits from a departing peer. Downloaded
-copies have already been returned to the registered pool when the removal
-callback runs. A static binding stays owned by the application.
+* ``serverTick``: the server tick as received now, from the measured tick duration (``tickMs``) and
+  every tick that arrives (the server sends a small heartbeat when nothing else carries the tick).
+* ``interpolationTick``: a clock of its own that follows ``serverTick`` from
+  ``ClientConfig::interpolationDelayTicks`` and twice the measured jitter behind. It advances with
+  time at a rate within ``ClientConfig::interpolationSlew`` (5%) of 1
+  (``Timeline::interpolationScale``) and never steps or goes back, short of a resync: corrections
+  of the server estimate do not show as hitches. Remote entities are presented there, or earlier
+  (see below).
+* ``simulationTick``: the tick the client simulates this frame, ahead of the server by the round
+  trip plus ``ClientConfig::inputMarginTicks``. The server reports how early inputs actually
+  arrive and the client steers this tick to keep that margin (skipping or holding a tick, or
+  snapping on a large error). With ``ClientConfig::stretchTime`` it stretches time instead:
+  ``Timeline::tickScale`` (0.9 to 1.1) says how much longer or shorter the game should make its
+  next fixed steps, and a tick is repeated or skipped only past a 6-tick drift
+  (``Timeline::adjustedTicks`` counts them), as lightyear and Unity Netcode do::
 
-Callbacks run on the thread processing the transition, under the replication
-world guard. A callback can submit input, release a copy or replace the
-callback. Events generated by the handler are delivered after it returns.
-Pass an empty callback to unsubscribe before its captured state expires.
+     accumulator += frameSeconds;
+     while (accumulator >= step * timeline.tickScale)
+     {
+         accumulator -= step * timeline.tickScale;
+         world.progress();
+     }
 
-Delivery and scheduling
------------------------
 
-Construction, removal, grants and default snapshots use reliable ordered
-delivery. Lifecycle records use ordering channel 0. A custom serializer can
-set ``SerializeParameters::pro[channel].orderingChannel`` for state.
-A state channel accepts up to 1 MiB. A larger write increments
-``Replica3::GetRejectedStateCount()`` and leaves the previous send cache
-intact. Correct the payload and mark the object again when using explicit tracking.
-Each dynamic visit starts with a current baseline. State messages identify
-the visit and carry a sequence, tracked separately per channel. Full snapshots
-decode into a temporary before replacing the previous state.
-
-Within each tick the service batches consecutive state updates for the same
-recipient, priority, reliability and ordering channel. A batch holds up to
-32 records and 1,200 bytes, with a lower ceiling on smaller negotiated MTUs.
-Each record identifies the object and its current visit, and preserves the
-exact payload bit length. Immediate, sequenced and receipt-bearing sends keep individual
-message boundaries, as do oversized records. A single pending update goes
-out in the same tick.
-
-After registering a snapshot type, use
-``SetSnapshotPolicy(type, ChangeDetection::Explicit, SnapshotDelivery::Replaceable)``
-for frequently changing state. Mark changed objects with ``MarkDirty(object)``
-or use ``MarkAllDirty()`` after a bulk edit. An entering observer always gets
-current state. Replaceable snapshots go out unreliably with application
-acknowledgment. In replication wire version 7, the handshake exchanges a short
-receive-context number in each direction on encrypted connections. Snapshot
-updates and acknowledgments carry the receiver's context. A reconnect gets a
-fresh context, and the encrypted transport authenticates the datagram. Plaintext
-connections carry both full session tokens on each message.
-
-Snapshots address an object by the visit handle assigned when it enters scope. A batch of consecutive snapshot
-sequences with the same timestamp carries the first sequence and timestamp once.
-The receiver confirms one applied sequence with a single receipt. To confirm
-several it sends a base sequence and a 32-bit mask. Both go out at the end
-of the incoming message, including when ticking manually. A clear
-bit leaves that snapshot eligible for repair. Each reply fits the reverse
-path's unreliable datagram budget. For each object, a newer update supersedes
-only the channels it carries. The sender initially waits 250 ms before reissuing
-still-unconfirmed channels on the reliable lifecycle channel. Each observer then
-gets its own repair delay based on the time from sending a snapshot to processing
-its acknowledgment and how much that time varies. The delay is bounded to
-32–2000 ms and repairs run on the next replication tick after the deadline.
-If the sampled snapshot needed a reliable repair, its reply backs off the
-next delay, since either transmission may have produced it. A refused
-transport enqueue of a handshake, grant, revocation or
-removal is retried on a subsequent tick. ``SendOwnerUpdate`` returns false
-when the report could not be queued, allowing the client to retry.
-Both modes progress while the application drives replication.
-
-A state callback can request peer shutdown. Delivery stops at that record,
-and the peer shuts down after the callback releases its locks and before
-the enclosing receive call returns.
-
-``SetAutomaticAdmission(false)`` lets the game call ``Admit(guid)`` after its
-login checks. Check ``GetPeerStatus(guid)`` for activation or schema rejection.
-Use ``SetTickMode(ReplicationTickMode::Manual)`` and call ``Tick()`` after
-simulation when the game owns the update schedule. Keep draining ``Receive()``
-for connections, inputs and inbound state. For multi-threaded games, guard
-replica membership and grid edits with ``ReplicationManager::WorldGuard``.
-Incoming state callbacks run on the receiving thread under the source
-connection's lock and can overlap the simulation thread. Read and apply
-``SnapshotReplica::state`` on one thread, or use a custom serializer that
-hands decoded state to the simulation through a synchronized queue. Queue
-world mutations from state callbacks. Grid audience predicates are read-only.
-An attempt to mutate or reevaluate the same grid from its predicate throws
-``std::logic_error``.
-
-Observer update rates
----------------------
-
-On an active connection, use ``SetUpdateInterval(observer, vehicle, 4)`` to
-consider a visible vehicle once every four serialization passes for that
-observer. One is the default. ``SetObserverStateBudget(observer, 768)``
-allows 768 bytes of ordinary state per serialization pass. Zero removes the
-budget. Both setters return false if the observer is unknown. Intervals are
-local to the observer and replica; the connection drops its settings at
-disconnect. Grid visibility and construction limits still apply.
-
-The scheduler ranks due objects by how many of their update periods they
-have waited. It charges whole state envelopes before batching. The last
-indivisible object can exceed the allowance and its excess is deducted from
-subsequent passes. Construction, removal, grants, requested owner corrections
-and repair traffic progress independently. ``GetStatistics(observer).deferredState``
-counts eligible candidates held back by the budget on the last serialization
-pass. The streaming benchmark reports delivered state age in server ticks
-for the frequent and infrequent groups.
-
-Interpolation and driver prediction
------------------------------------
-
-Use ``SnapshotReplica<VehicleState, 16>`` on both peers to keep the latest
-16 authoritative samples. Choose matching type IDs, codec versions and
-history-enabled codecs on both peers. In a fixed-step game, select manual
-tick mode, set the serialization interval to zero, and call
-``replication.Tick(simulationTick)`` after each simulation step. It returns
-false for a zero, repeated or decreasing tick. The parameterless tick advances
-the counter by one. Automatic mode advances it as the receive loop drives
-replication.
-
-On the spectator, ask the replication manager for a fractional render tick
-and pass it to the vehicle's interpolator. During warmup, display its current
-state. All objects from the same source share the clock.
+Inputs are lightyear's ``ActionState``: a component type with the ``ecs::Input`` trait, set by the
+client on an entity it controls and set by the server on the same entity for the tick it was
+stamped for.
 
 .. code-block:: cpp
 
-   auto tick = replication.GetRenderTick(3);
-   auto pose = tick ? vehicle.SampleAt(*tick, interpolate) : vehicle.state;
+   world.component<Drive>().member<float>("throttle").member<float>("steer").add<ecs::Input>();
 
-A client defaults to its server. In peer mode, specify the source with
-``GetRenderTick(sourceGuid, 3)``. The delay is in simulation ticks (default
-two). Choose at least the update interval of the objects you want to blend.
-The clock anchors ticks at local arrival, so delivery latency is already
-included. It estimates the simulation rate and adds a buffer based on
-observed jitter. The cursor advances between arrivals and never moves
-backward for the same delay within a session. After a prolonged gap it holds
-its position until fresh samples arrive. ``SampleAt`` clamps at the ends of
-each object's history.
+   // Client: give the entity its input when it gains control, then write it every frame before
+   // SimulatePhase (in place: the simulation reads it the same frame).
+   world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each(
+       [](flecs::iter &it, size_t row) { it.entity(row).set(Drive{}); });
+   world.system<Drive>().with<ecs::Controlled>().kind(flecs::OnUpdate).each(
+       [](Drive &drive) { drive = ReadPad(); });
 
-Servers and symmetric peers with a history-enabled type send at most one
-unreliable clock sample per connection every 100 ms while ticking, including
-when every replica is idle. At least two samples are needed. Disconnect and
-reconnect start a fresh clock. ``GetStatistics().clockBytes`` counts outgoing
-replication clock payload bytes. Sample on the same thread as snapshot
-delivery or synchronize reads of the object's state and history.
+   // Both: the simulation reads it like any component.
+   world.system<Position, const Drive>().kind<ecs::SimulatePhase>().each(
+       [](flecs::entity e, Position &p, const Drive &d) { p.x += d.throttle; e.modified<Position>(); });
 
-For a teleport, change the canonical state and call ``MarkTeleport()`` on
-the server. Explicitly tracked types also need ``MarkDirty(vehicle)``.
-The next received sample snaps to the new position even if the first
-teleport packet was lost. A fresh scope visit starts a new history.
+On the server, ``ecs::InputStatus{tick, fresh}`` on the entity says whether the inputs of the tick
+being simulated arrived (``fresh`` is false when one was late or lost and the previous value is
+kept). Each input message repeats the last ``inputRedundancy`` inputs, so a lost datagram is
+covered by the next one; each tick of ``inputMarginTicks`` survives one more consecutive loss.
+Inputs for an entity the client does not own are ignored.
 
-For a locally controlled vehicle, keep a separate predicted state and an
-``OwnerInputHistory<DriverInput>`` per local copy. Its default capacity is
-64 commands. On successful ``inputs.Send(replication, vehicle, command)``,
-apply that command immediately to predicted state. A full history or a
-refused send returns false so the game can avoid predicting unsent input.
-These tracked reports opt that grant into reliable, coalesced owner
-corrections. The unchanged public two-argument ``SendOwnerUpdate`` continues
-to submit ordinary reports. The server's report handler decides which inputs
-affect canonical state. Once processed, even a rejected command retires from
-prediction. Other observers receive ordinary snapshots at their own cadence.
+Prediction and interpolation
+----------------------------
 
-In the existing replica callback, resolve ``event.id`` and handle
-``ReplicaEventKind::InputProcessed`` with
-``predicted = inputs.Reconcile(event.input, vehicle.state, Simulate)``.
-The helper retires commands through the server's sequence in that grant and
-replays the rest using your simulation function. Clear the history and seed
-prediction from canonical state on authority grant, loss or forced correction.
-New submissions automatically discard entries from an earlier epoch.
+Both are client-side, opt-in per component, as traits on the same replicated components:
 
-Build and run the ``Replication`` sample for a scripted loopback drive.
-Pass ``--drive`` for interactive acceleration, braking, teleport and driver
-handoff. The sample configures debug transport latency and jitter. The
-deterministic ``ReplicationMotion`` tests also run delayed links in Release.
+.. code-block:: cpp
 
-Moving an RM3 game to the built-in service
-------------------------------------------
+   world.component<Position>()
+       .add<ecs::Predict>()                                 // Predicted entities keep their own value
+       .set(ecs::Interpolate::With(&LerpPosition));         // remote entities: Interpolated<Position>
 
-===============================  ============================================================
-Game requirement                 Built-in API
-===============================  ============================================================
-Peer setup                       ``GetReplication()`` and ``SetRole()``
-Object factory and pooling       ``RegisterReplica<T>(id, version, create, release)``
-Recipient visibility             ``GetInterestGrid()`` and the replica's construction hooks
-Custom serialization             ``Replica3`` callbacks and per-channel send parameters
-Application tick / worker pool   ``SetTickMode()``, ``SetTickCallbacks()``, ``SetSerializeExecutor()``
-Application change queue         ``MarkDirty()`` or ``SetSerializationList()``
-Connection notification          ``SetConnectionCallback()``
-Symmetric peer creation          ``ReplicationRole::Peer`` on both ends
-===============================  ============================================================
+   ecs::ClientConfig config;
+   config.predictControlled = true;                         // what we control is Predicted
+   world.set(ecs::Client{peer, config});
 
-Build and run ``Samples/Replication/Replication`` for a host, two observers,
-a vehicle handoff and a room change. ``Samples/ReplicaManager3`` demonstrates
-the lower-level callbacks.
+* **Interpolation.** Every received value of an interpolated component is kept; each
+  ``ReceivePhase`` sets ``ecs::Interpolated<T>`` sampled at the entity's presented tick.
+  Render ``Interpolated<T>``; ``T`` holds the newest value. Controlled and Predicted entities are
+  not interpolated.
+
+  * **Origin time.** A value written by an owner (``Writer::Owner``: a game that simulates the
+    entity, as in a multiplayer mod) is dated by its owner: each owner update says when the owner
+    read the values, on a clock that follows server time, and the server relays that time with
+    them. The other clients place the value there, so an entity moving at a constant speed is
+    presented at a constant speed whatever the owner's uplink did to each datagram. The server
+    keeps origin times within ``ServerConfig::maxOwnerLagTicks`` of its tick, never in its future
+    and never going back for one owner (``ReplicationStats::originAdjusted`` counts what it had to
+    adjust); a value the server writes itself (a correction, a teleport) is dated by its tick.
+    The origin time costs one byte per relayed update of an entity with owner-written values
+    (``Ecs_OwnedAvatars`` measures it: 5.9 bytes per avatar update instead of 4.9).
+  * **Per-entity delay.** An entity is presented at ``interpolationTick`` less its own delay: how
+    late its values are when they arrive (an owner's uplink) plus
+    ``ClientConfig::interpolationIntervalRatio`` (1.2) of its update interval (rate bands, tiers,
+    ``SendInterval``), beyond the delay everything has. The delay moves slowly, like the clock,
+    and is capped by ``ClientConfig::interpolationMaxDelayTicks`` (16): an entity updated less
+    often than that allows is not smoothed across its whole interval. An entity the server
+    writes every tick has none.
+  * **Rests and gaps.** A value is moved to from the moment it was known, not from the previous
+    value's time: after a rest (or lost updates) the entity moves over the ticks that are left
+    and shows no jump.
+  * **Teleports.** ``ecs::Interpolate::With(&Lerp, &Discontinuous)`` takes a second function,
+    ``bool(const T &from, const T &to, float ticks)``: when it says two consecutive values are
+    not a motion, the older one is presented until the newer one's time.
+  * **Despawns.** An interpolated entity that is despawned (or leaves the client's view) is
+    presented in the past: it stays, tagged ``ecs::Despawning`` and still interpolated, until what
+    is presented reaches the despawn, then it is deleted. ``ecs::FindRemote`` no longer returns
+    it; if the entity comes back meanwhile, the waiting one is deleted at once and a new one
+    spawned.
+  * **Curved motion.** ``ecs::Interpolate::With(&Lerp).Smooth()`` presents the path as a curve
+    through its values instead of straight lines between them: between two values it follows
+    the parabola through them and the value before. A vehicle cornering at a low update rate
+    (a far rate band, ``SendInterval``) stays on its lane: on a circle with a value every 23
+    degrees, the path is four times closer to the circle than its chords. It costs nothing on
+    the wire and adds no delay. The lerp is called with fractions outside ``[0, 1]`` and must
+    extrapolate for them.
+  * **Extrapolation.** ``.ExtrapolateFor(ticks)`` keeps an entity moving when the presented time
+    passes its newest value (updates lost, an owner whose connection stalled): on, the way it
+    reached that value, for at most ``ticks``, then back to the newest value over as many, where
+    it stays. A few lost updates are not seen at all. An entity that stops does not overshoot:
+    its owner (or the server) says it is at rest with the same value at a later time. When
+    values come again, what is shown joins them over ``ClientConfig::interpolationBlendTicks``
+    (6): the values are followed at once, offset by what is left of the distance, so nothing
+    jumps and nothing lags. The lerp is called with fractions above 1.
+  * **A new owner.** An owner's times only go forward, so a newer value dated before the last
+    ones comes from another owner whose clock or uplink differs. What the previous owner said
+    from that time on is dropped, and what is shown joins the new owner's values with the same
+    blend (``ReplicationStats::presentedHandoffs``). The lerp given to ``Interpolate::With`` must
+    therefore go on along the same line outside ``[0, 1]`` and never clamp its fraction.
+  * **Entities the game moves itself.** In a multiplayer mod the engine runs each remote
+    entity's physics and animation, and the mod steers it instead of setting its transform.
+    ``Interpolated<T>`` is then the target, and ``ecs::Presentation``, set on every presented
+    entity each frame, says how to get there:
+
+    .. code-block:: cpp
+
+       world.system<const ecs::Interpolated<Transform>, const ecs::Presentation>("Steer")
+           .each([](flecs::entity e, const ecs::Interpolated<Transform> &target, const ecs::Presentation &how) {
+               if (how.snapped)
+                   Game::Place(e, target.value);        // a first value, a teleport: no motion to it
+               else
+                   Game::SteerTo(e, target.value);      // velocity toward it; the engine does the rest
+               if (how.staleTicks > 30)
+                   Game::Idle(e);                       // nothing heard for a while: at rest, or gone quiet
+           });
+
+    ``snapped`` also covers a teleport passed within one long frame.
+
+    ``tick`` is the server time presented, ``delayTicks`` the entity's own delay,
+    ``extrapolatedTicks`` how much of what is shown is a guess, ``blending`` whether a blend is
+    running. ``ReplicationStats`` counts extrapolated entity-frames, placed values and handoffs
+    (``presentedExtrapolated``, ``presentedSnaps``, ``presentedHandoffs``).
+  * **Clock resyncs.** When the server's tick is far from where the client has it (the 32-bit
+    tick wrapped, or the client stalled for long), the interpolation clock is set to it
+    (``Timeline::interpolationResyncs``). The times of the values kept mean nothing on the new
+    clock: every entity keeps its newest value, is placed on it (``snapped``), and its delay is
+    measured afresh.
+  * **A server that hitches.** A server whose game stops for a moment and goes on from the tick
+    it was at, or runs the ticks it missed at once, moves its ticks against its time. The client
+    takes a tick more than 8 ticks ahead of the others at once, and ticks behind once they have
+    stayed behind for 4 frames (one late datagram is the network's doing): the tick rate it
+    measured stands, and the presentation restarts once, as above.
+  * **Cost.** Presenting is client work only: about 0.2 microseconds per interpolated entity per
+    frame, 0.3 with a curve and extrapolation (``Ecs_ClientPresent``: 2,000 entities moving every
+    tick add 0.4 to 0.6 ms to a frame).
+* **Prediction.** On a ``Predicted`` entity, ``T`` is the client's own simulation: the
+  ``SimulatePhase`` systems run on it every frame at ``Timeline::simulationTick``. Confirmed
+  server values are kept aside, and the value predicted for each tick is recorded. When a
+  confirmed value encodes differently from the prediction for its tick, the client restores the
+  confirmed state and runs the ``SimulatePhase`` systems again for every tick since, with each
+  tick's recorded inputs (``Timeline::rollingBack`` is true meanwhile); beyond
+  ``maxRollbackTicks``, or without ``SimulatePhase`` systems, it snaps to the newest confirmed
+  value. Keep in ``SimulatePhase`` only what may run several times a frame.
+
+Bandwidth
+---------
+
+Quantize what you replicate and keep deltas on (the default) first: they do the most. Then:
+
+Send rates
+   ``ServerConfig::rateBands`` (``{distance, everyTicks}``, sorted) slows far entities down for each
+   client: an entity with ``Spatial`` at that distance or farther from the client's
+   ``InterestObserver`` sends its changes once every ``everyTicks`` ticks (the latest value, due
+   ticks staggered), with or without the interest grid. ``ecs::SendInterval{ticks}`` caps one
+   entity (Unity Netcode's ``MaxSendRate``). Clients interpolate between updates.
+
+Proximity tiers
+   ``ServerConfig::rankTiers`` (``{count, everyTicks}``) ranks each client's view by distance (with
+   the interest grid) and updates its tiers at their own rates: ``{{32, 1}, {64, 2}, {0, 4}}`` sends
+   the 32 nearest every tick, the next 64 every 2nd, the rest every 4th. Unlike distance bands, a
+   crowd costs the same whatever its density: in ``Ecs_CityServer`` with 1,000 players crowded in a
+   300 m square, tiers halve the bandwidth (249 to 136 kbit/s per player) and the server time
+   (140 to 62 ms on 8 threads).
+   The ranking is a score, not just the distance: the client's own entities come first,
+   ``ReplicationPriority`` divides the distance, and with ``ServerConfig::rankFacing`` and
+   ``InterestObserver::facing`` what the player looks at goes before what is behind them (an entity
+   straight behind counts ``1 + rankFacing`` times as far), as Unreal Iris's field-of-view
+   prioritizer does. Same bytes, spent where the player looks.
+
+Budgets
+   ``ClientBudget::mutationBytesPerPass`` (or ``ServerConfig::mutationBytesPerPass``) caps the
+   mutation bytes a client gets per pass. Entities that wait accumulate priority every pass by their
+   ``ecs::ReplicationPriority`` (1 by default) and the highest accumulated go first, so nothing
+   starves and important entities update more often. Unchanged entities send nothing once
+   acknowledged.
+
+Compression
+   ``ServerConfig::compressMessages`` entropy-codes update and mutation messages (an adaptive range
+   coder over their bits) and sends them that way only when smaller: a third less on top of the
+   rest, at a CPU cost per client and message. Measure before turning it on for many clients.
+
+Inputs
+   Each redundant input repeated in an input message costs one bit when it equals the newer one.
+
+Measuring
+   ``ecs::ReplicationStats`` counts messages and bytes per client. With
+   ``ServerConfig::componentStats``, ``ecs::ComponentTraffic`` adds, per replicated component, the
+   values sent and the bits they took (changes, and spawns or insertions), on each
+   ``ConnectedClient`` and summed as a world singleton: the component to quantize harder is the one
+   at the top. What the messages carry beyond the values (ids, masks, baselines, headers) is the
+   difference with ``ReplicationStats``. It costs about 5% of the pass; leave it off in production.
+
+Many clients
+   A pass costs, per client, what that client has due. A changed value is offered only to the
+   clients that know the entity (a reverse index) and waits in each client's send wheel for the
+   tick its rate makes it due (the Replication Graph's frequency buckets): what is not due costs
+   nothing. With ``ServerConfig::executor`` each client's whole pass (its view, spawns, update and
+   mutations), the recording of changed values and the interest grid's rebuilds run on your
+   threads. With thousands of moving observers, let them rebuild their visible sets every few
+   passes on small moves (``ecs::GetInterestGrid(world)->SetObserverRefresh(4, 0.5f)``).
+   Acknowledgements are applied by each client's own pass and changed values offered by shards
+   of clients, so the serial part of a pass stays small; the server's grid skips sorting views it
+   does not need ordered (``InterestGrid::SetOrdered(false)``).
+   ``Ecs_CityServer``, 5,000 players on an 8 km map (300 m view), 500 vehicles, 1,000 static
+   meshes, particle effects, 8 threads, proximity tiers: spread out (~30 visible each) 13 ms per
+   pass and 47 kbit/s per player at 30 Hz; with 500 of them in a 300 m square, 19 ms and 71 kbit/s;
+   with 1,000 there (~1,000 visible each for them), about 40 ms and 136 kbit/s. ``Ecs_GameServer`` (300
+   players who all see each other) takes 2.7 ms per pass on 8 threads, 12 ms on one.
+
+``Benchmarks/ecs_replication_bench.cpp``'s ``Ecs_GameServer`` (300 players who all see each other,
+100 vehicles, 500 static objects, 200 NPCs, ~534 moving per tick) measures it: 15.2 KB per client
+per tick with plain floats, 7.3 KB with the quantization traits, 3.2 KB with deltas, 2.1 KB with
+``Extrapolate`` (547 kbit/s at 30 Hz), 1.5 KB with rate bands, 1.2 KB compressed (the first wire
+format took 24.7 KB with plain floats).
+
+Sample
+------
+
+``Samples/EcsReplication`` is a small arena written as modules: ``arena::Protocol`` (types, traits
+and the simulation, imported by both peers), ``arena::ServerGame`` and ``arena::ClientGame``.
+Avatars are owned by their client and driven by inputs, predicted by their owner and interpolated
+by the others; crates are streamed by distance; the nickname is owner-written and validated; the
+server greets each client with a message. Run it with no argument for a server and two clients in
+one process, or as ``server [port]`` and ``client host [port]``.
+
+Limits
+------
+
+* By default ``ecs::Receive`` drains the peer itself. Beside ``MafiaNet::Server`` /
+  ``MafiaNet::Client`` (or any other poller), set ``ServerConfig::sharedPeer`` /
+  ``ClientConfig::sharedPeer`` on ``&server.transport()``: replication then takes its own packets
+  through a peer plugin as the session layer polls, sees connections come and go alongside it,
+  and leaves session admission to it.
+* A server pass costs what changed since the last one: observers collect the entities whose
+  values, components, owner or visibility changed, and each client's pass visits only those,
+  what entered or left its view, and what it has not acknowledged yet. Encoded entries are shared
+  by every client that acknowledged the same ticks.
+* Delta baselines cost memory: the server keeps each changing component's quantized values for
+  ``deltaHistoryTicks`` ticks, a client those it received for twice that.
+* Replication is server-authoritative with owner writes; there is no peer-to-peer replication.

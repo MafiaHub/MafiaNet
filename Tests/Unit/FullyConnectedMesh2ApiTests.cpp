@@ -28,7 +28,7 @@ using namespace MafiaNet;
 static_assert(!std::is_copy_constructible<ConnectionGraph2>::value, "ConnectionGraph2 must not be copy-constructible");
 static_assert(!std::is_copy_assignable<ConnectionGraph2>::value, "ConnectionGraph2 must not be copy-assignable");
 
-namespace
+namespace fully_connected_mesh2_api_tests_detail
 {
 constexpr int kPeers = 3;
 
@@ -98,7 +98,8 @@ protected:
 	SimulatedNetwork net;
 	RakPeer *peers[kPeers] = {};
 };
-} // namespace
+} // namespace fully_connected_mesh2_api_tests_detail
+using namespace fully_connected_mesh2_api_tests_detail;
 
 TEST_F(FCM2Api, GetParticipantListMatchesConnectedPeers)
 {

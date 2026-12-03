@@ -14,7 +14,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace locked_queue_tests_detail
 {
 // Counts its destructions so a test can see which items the queue freed.
 struct Tracked
@@ -27,6 +27,7 @@ struct Tracked
 	int *destroyed;
 };
 }
+using namespace locked_queue_tests_detail;
 
 TEST(LockedQueue, PopsInFifoOrder)
 {

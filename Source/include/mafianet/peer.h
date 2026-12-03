@@ -51,6 +51,12 @@ namespace MafiaNet
 class HuffmanEncodingTree;
 class RakNetSocket2Factory;
 class PluginInterface2;
+class PlayerRoster;
+namespace detail
+{
+class ServerState;
+enum class SessionDecision;
+}
 
 // Sucks but this struct has to be outside the class.  Inside and DevCPP won't let you refer to the struct as RakPeer::RemoteSystemIndex while GCC
 // forces you to do RakPeer::RemoteSystemIndex
@@ -74,7 +80,10 @@ public:
 	///Constructor
 	RakPeer();
 	RPC &GetRPC();
-	ReplicationManager &GetReplication() { return replication; }
+	std::optional<PlayerId> AcceptPlayer(PeerGuid guid);
+	std::optional<PlayerId> GetPlayerId(PeerGuid guid) const;
+	std::optional<PeerGuid> GetPlayerGuid(PlayerId id) const;
+	void GetPlayerList(std::vector<std::pair<PlayerId, PeerGuid>> &out) const;
 
 	/// Delay between starting successive candidates of a raced Connect() on a
 	/// dual-stack socket (RFC 8305 section 5, "Connection Attempt Delay").
@@ -146,7 +155,7 @@ public:
 	///
 	/// Defaults to 0, meaning by default, nobody can connect to you
 	/// \param[in] numberAllowed Maximum number of incoming connections allowed.
-	void SetMaximumIncomingConnections(unsigned short numberAllowed);
+	void SetMaximumIncomingConnections(unsigned short numberAllowed, unsigned short reserved = 0);
 
 	/// \brief Returns the value passed to SetMaximumIncomingConnections().
 	/// \return Maximum number of incoming connections, which is always <= maxConnections
@@ -388,6 +397,11 @@ public:
 	/// \param[in] b True to limit connections from the same ip to at most 1 per 100 milliseconds.
 	void SetLimitIPConnectionFrequency(bool b);
 
+	/// \brief Limit the application messages accepted from each connection.
+	/// \details See RakPeerInterface::SetInboundRateLimit.
+	bool SetInboundRateLimit(const InboundRateLimit &limit);
+	InboundRateLimit GetInboundRateLimit() const;
+
 	// --------------------------------------------------------------------------------------------Pinging Functions - Functions dealing with the automatic ping mechanism--------------------------------------------------------------------------------------------
 	/// Send a ping to the specified connected system.
 	/// \pre The sender and recipient must already be started via a successful call to Startup()
@@ -450,7 +464,7 @@ public:
 	// --------------------------------------------------------------------------------------------------------------
 	/// \brief Sets this peer's session-handshake payload.
 	/// \details Exchanged before either side reports a connection: a client sends it in
-	/// ID_SESSION_CONFIG_REQUEST, a server answers with it in ID_SESSION_CONFIG. The bytes are opaque to
+	/// ID_SESSION_CONFIG_REQUEST. The accepting application supplies its own reply to AcceptSession(). The bytes are opaque to
 	/// MafiaNet. Call before Startup()/Connect().
 	/// \param[in] data Payload to send, or 0 for none.
 	/// \param[in] length Length of \a data in bytes; must not exceed MAXIMUM_SESSION_CONFIG_SIZE.
@@ -467,17 +481,10 @@ public:
 	/// \return Pointer to the payload owned by the connection, or 0 when there is none.
 	const char *GetRemoteSessionConfig(const AddressOrGUID systemIdentifier, unsigned int *length);
 
-	/// \brief Server: decide each client's session answer individually instead of replying automatically.
-	/// \details With this on, ID_SESSION_CONFIG_REQUEST is surfaced to the application and the connection
-	/// stays unreported until AcceptSession() or RejectSession() is called for that peer. Off by default,
-	/// in which case the payload set by SetSessionConfig() answers every client and no application code is
-	/// required.
-	void SetSessionConfigInteractive(bool interactive);
-
 	/// \brief Server: accept a pending session request, sending \a data as this connection's payload.
 	/// \details Only meaningful for a peer that surfaced ID_SESSION_CONFIG_REQUEST. Completes the
 	/// handshake and surfaces the withheld ID_NEW_INCOMING_CONNECTION.
-	void AcceptSession(const AddressOrGUID systemIdentifier, const char *data, unsigned int length);
+	SessionAcceptResult AcceptSession(const AddressOrGUID systemIdentifier, const char *data, unsigned int length, ConnectionSlot slot = ConnectionSlot::Public);
 
 	/// \brief Server: refuse a pending session request.
 	/// \details The client reports ID_CONNECTION_ATTEMPT_FAILED and neither side ever reports a
@@ -692,9 +699,7 @@ public:
 	// --------------------------------------------------------------------------------------------Network Simulator Functions--------------------------------------------------------------------------------------------
 	/// Adds simulated ping and packet loss to the outgoing data flow.
 	/// To simulate bi-directional ping and packet loss, you should call this on both the sender and the recipient, with half the total ping and packetloss value on each.
-	/// You can exclude network simulator code with the _RELEASE #define to decrease code size
-	/// \deprecated Use http://www.jenkinssoftware.com/forum/index.php?topic=1671.0 instead.
-	/// \note Doesn't work past version 3.6201
+	/// Compiled into every build configuration. It applies to connections that exist now and to later ones; pass 0, 0, 0 to turn it off.
 	/// \param[in] packetloss Chance to lose a packet. Ranges from 0 to 1.
 	/// \param[in] minExtraPing The minimum time to delay sends.
 	/// \param[in] extraPingVariance The additional random time to delay sends.
@@ -779,6 +784,10 @@ public:
 		                                                                          //		int connectionSocketIndex; // index into connectionSockets to send back on.
 		RakNetGUID guid;
 		std::atomic<int> MTUSize;
+		// Network thread only: notBannedAddress was found not banned at ban-list generation
+		// notBannedAtBanListGeneration (0: never checked). See IsBannedOnNetworkThread.
+		uint64_t notBannedAtBanListGeneration = 0;
+		SystemAddress notBannedAddress;
 		// Reference counted socket to send back on
 		RakNetSocket2 *rakNetSocket;
 		SystemIndex remoteSystemIndex;
@@ -820,8 +829,7 @@ public:
 		unsigned char *remoteSessionConfigData;
 		unsigned int remoteSessionConfigLength;
 
-		// Set while connectMode==EXCHANGING_SESSION_DATA and SetSessionConfigInteractive(true) is in effect:
-		// the server surfaced ID_SESSION_CONFIG_REQUEST and is waiting for AcceptSession()/RejectSession().
+		// An interactive request was delivered and still awaits an application decision.
 		bool sessionConfigAwaitingLocalDecision;
 
 		// True when WE initiated this connection, i.e. we are the peer that will report
@@ -892,16 +900,28 @@ public:
 		// Written only by the network thread, but read lock-free from user threads (Send()'s
 		// session-handshake gate, GetConnectionState, GetSystemList...), hence atomic.
 		std::atomic<ConnectMode> connectMode;
+		// Network thread only. Captured when a connection leaves CONNECTED.
+		PlayerId departingPlayerId{};
+		uint64_t generation = 0;
+		// Network thread only, except its counters, which GetStatistics() reads. Reset when the slot is assigned.
+		InboundRateLimiter inboundRateLimiter;
+		// This peer is closing the connection because the remote flooded it (FloodAction::Disconnect): its
+		// application messages are dropped, and the local close notification carries the flood reason and
+		// DisconnectCause::InboundFlood. Network thread only; cleared when the slot is assigned.
+		bool closingForInboundFlood = false;
+		// Network thread only. GetTimeMS() when the slot started closing (IsClosing()), so ReclaimClosingSlot()
+		// can take the connection that has been closing longest.
+		MafiaNet::TimeMS closingSince = 0;
 	};
 
 protected:
-	friend class ReplicationManager;
+	friend class detail::ServerState;
 	friend class SimulatedNetwork; // inspects a manual peer between updates
 	friend RAK_THREAD_DECLARATION(UpdateNetworkLoop);
 	//friend RAK_THREAD_DECLARATION(RecvFromLoop);
 	friend RAK_THREAD_DECLARATION(UDTConnect);
 
-	friend bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, bool *isOfflineMessage, MafiaNet::TimeUS timeRead);
+	friend bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, bool *isOfflineMessage, MafiaNet::TimeUS timeRead, RemoteSystemStruct *connectedSystem);
 	friend void ProcessNetworkPacket(const SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, MafiaNet::TimeUS timeRead, BitStream &updateBitStream);
 	friend void ProcessNetworkPacket(const SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket2 *rakNetSocket, MafiaNet::TimeUS timeRead, BitStream &updateBitStream);
 
@@ -969,18 +989,9 @@ protected:
 	//05/02/06 Just using maximumNumberOfPeers instead
 	///Store the maximum number of peers able to connect, including reserved connection slots for pings, etc.
 	//unsigned short remoteSystemListSize;
-	///Store the maximum incoming connection allowed
-	unsigned int maximumIncomingConnections;
 	MafiaNet::BitStream offlinePingResponse;
-	/// Our own session-handshake payload (see SetSessionConfig). On a client it is sent in
-	/// ID_SESSION_CONFIG_REQUEST; on a server it is the default answer in ID_SESSION_CONFIG.
+	/// Payload sent with outgoing ID_SESSION_CONFIG_REQUEST (see SetSessionConfig).
 	MafiaNet::BitStream sessionConfig;
-	/// When true a server surfaces ID_SESSION_CONFIG_REQUEST and waits for AcceptSession()/RejectSession()
-	/// instead of answering automatically with sessionConfig.
-	bool sessionConfigInteractive;
-	/// SetMaximumPendingSessions(). 0 total keeps peers mid-handshake in the incoming limit.
-	unsigned short maximumPendingSessions;
-	unsigned short maximumPendingSessionsPerAddress;
 	/// SetSessionTimeout(). 0 uses the connection timeout.
 	MafiaNet::TimeMS sessionTimeout;
 	///Local Player ID
@@ -1009,8 +1020,22 @@ protected:
 	ConnectedSystem FindDatagramTarget(const AddressOrGUID target) const;
 	DatagramSendResult QueueDatagram(const char *data, uint64_t bits, Priority priority, Reliability reliability, char orderingChannel, const AddressOrGUID target);
 	std::shared_ptr<const ConnectedSystems> connectedSystems;
+	std::unique_ptr<PlayerRoster> playerRoster;
+	uint64_t lastConnectionGeneration = 0; // Network thread only, retained across Startup.
 	void SetConnectMode(RemoteSystemStruct &system, RemoteSystemStruct::ConnectMode mode);
+	/// A connection being torn down (DISCONNECT_*): it only waits to deliver or acknowledge its last messages.
+	static bool IsClosing(RemoteSystemStruct::ConnectMode mode);
+	/// Active slots that are not closing. Startup()'s maxConnections bounds these; closing connections may
+	/// occupy the remaining slots until a new connection needs one (ReclaimClosingSlot()).
+	unsigned int CountOpenSystems(void) const;
+	/// Free the slot of the connection that has been closing longest, ending it as its normal teardown would
+	/// (notification to the application, final acks). False when no connection is closing. Network thread only.
+	bool ReclaimClosingSlot(void);
+	/// End a connection now: report it to the application if it was reported or is our pending Connect(),
+	/// flush outstanding acks and free the slot. Network thread only.
+	void EndConnection(RemoteSystemStruct *remoteSystem, MafiaNet::TimeUS timeNS, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 	void PublishConnectedSystems();
+	PlayerId RetirePlayer(const RemoteSystemStruct &system);
 
 	// Use a hash, with binaryAddress plus port mod length as the index
 	RemoteSystemIndex **remoteSystemLookup;
@@ -1110,6 +1135,15 @@ protected:
 	};
 
 	std::vector<BanStruct *> banList;
+	// banList.size(), readable without banListMutex. Written under it after every change to banList.
+	std::atomic<size_t> banListEntries{0};
+	// Bumped under banListMutex by every AddToBanList, the only change that can ban an address that was not
+	// banned before. A "not banned" result stays valid for as long as the generation it was computed at.
+	std::atomic<uint64_t> banListGeneration{1};
+	// Whether a datagram from \a address is refused by the ban list: IsBanned() on the address's string form,
+	// without formatting it when the list is empty or \a remoteSystem (the connected system at \a address,
+	// or null) was already found not banned at the current generation. Network thread only.
+	bool IsBannedOnNetworkThread(const SystemAddress &address, RemoteSystemStruct *remoteSystem);
 	// Threadsafe, and not thread safe
 	std::vector<PluginInterface2 *> pluginListTS, pluginListNTS;
 	// Every attached plugin again, for OnReceiveNetworkThread. The mutex lets AttachPlugin and
@@ -1154,6 +1188,7 @@ protected:
 	struct BufferedCommandStruct
 	{
 		BufferedCommandStruct() = default;
+		uint64_t generation = 0; // A nonzero value binds this command to a specific connection.
 		~BufferedCommandStruct() { std::free(data); }
 		BufferedCommandStruct(const BufferedCommandStruct &) = delete;
 		BufferedCommandStruct &operator=(const BufferedCommandStruct &) = delete;
@@ -1226,7 +1261,7 @@ protected:
 	void PingInternal(const SystemAddress target, bool performImmediate, MafiaNet::Reliability reliability);
 	// This stores the user send calls to be handled by the update thread.  This way we don't have thread contention over systemAddresss
 	void CloseConnectionInternal(const AddressOrGUID &systemIdentifier, bool sendDisconnectionNotification, bool performImmediate, unsigned char orderingChannel, MafiaNet::Priority disconnectionNotificationPriority);
-	bool SendBuffered(const char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, RemoteSystemStruct::ConnectMode connectionMode, uint32_t receipt, bool allowFragmentation = true);
+	bool SendBuffered(const char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, RemoteSystemStruct::ConnectMode connectionMode, uint32_t receipt, bool allowFragmentation = true, uint64_t generation = 0);
 	void SendBufferedList(const char **data, const int *lengths, const int numParameters, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, RemoteSystemStruct::ConnectMode connectionMode, uint32_t receipt);
 	bool SendImmediate(char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, bool useCallerDataAllocation, MafiaNet::TimeUS currentTime, uint32_t receipt, bool allowFragmentation = true);
 	//bool HandleBufferedRPC(BufferedCommandStruct *bcs, MafiaNet::TimeMS time);
@@ -1235,6 +1270,9 @@ protected:
 	void ClearSocketQueryOutput(void);
 	void ClearRequestedConnectionList(void);
 	void AddPacketToProducer(MafiaNet::Packet *p);
+	// Frees a packet AllocPacket() made that never reached the application (DeallocatePacket's legacy single-block
+	// branch does not apply to those).
+	void FreeUndeliveredPacket(MafiaNet::Packet *p);
 	unsigned int GenerateSeedFromGuid(void);
 	MafiaNet::Time GetClockDifferentialInt(RemoteSystemStruct *remoteSystem) const;
 
@@ -1259,11 +1297,9 @@ protected:
 
 	unsigned maxOutgoingBPS;
 
-	// Nobody would use the internet simulator in a final build.
-#ifdef _DEBUG
+	// Network simulator settings (ApplyNetworkSimulator), applied to every connection.
 	double _packetloss;
 	unsigned short _minExtraPing, _extraPingVariance;
-#endif
 
 	///How long it has been since things were updated by a call to receiveUpdate thread uses this to determine how long to sleep for
 	//unsigned int lastUserUpdateCycle;
@@ -1287,6 +1323,13 @@ protected:
 
 	SignaledEvent quitAndDataEvents;
 	bool limitConnectionFrequencyFromTheSameIP;
+	// SetInboundRateLimit() writes inboundRateLimit under its mutex and bumps the version; the network thread
+	// copies it into inboundRateLimitInUse when the version changed, so the receive path takes no lock.
+	mutable SimpleMutex inboundRateLimitMutex;
+	InboundRateLimit inboundRateLimit;
+	std::atomic<uint32_t> inboundRateLimitVersion{0};
+	InboundRateLimit inboundRateLimitInUse;    // Network thread only
+	uint32_t inboundRateLimitInUseVersion = 0; // Network thread only
 	// Key exchanges run in the ID_OPEN_CONNECTION_REQUEST_2 handler (network thread). See GetServerKeyExchangeCountForTesting.
 	uint64_t serverKeyExchangeCount = 0;
 
@@ -1297,6 +1340,15 @@ protected:
 
 	SimpleMutex packetReturnMutex;
 	std::deque<Packet *> packetReturnQueue;
+	// CancelConnectionAttempt() for attempts that already hold a connection slot, guarded by packetReturnMutex.
+	// cancelledAttempts: targets the network thread has yet to abandon (ApplyCancelledAttempts()).
+	// withdrawnConnections: connections whose queued ID_CONNECTION_REQUEST_ACCEPTED the cancel took back before the
+	// application read it. AddPacketToProducer() drops their packets until the slot is freed.
+	// reportedRaceAttempts: GUID and first address of each Happy Eyeballs attempt whose acceptance was queued, so a
+	// cancel by the race's first address finds it.
+	std::vector<SystemAddress> cancelledAttempts;
+	std::vector<RakNetGUID> withdrawnConnections;
+	std::vector<std::pair<RakNetGUID, SystemAddress>> reportedRaceAttempts;
 	// Wakes WaitForPackets. Notified under packetReturnMutex at every push and by Shutdown().
 	std::condition_variable_any packetReturnCondition;
 	Packet *AllocPacket(unsigned dataSize);
@@ -1333,7 +1385,6 @@ protected:
 
 private:
 	RPC rpc{*this};
-	ReplicationManager replication{*this};
 	// internal helpers
 	void CloseConnectionInternal2(const AddressOrGUID &systemIdentifier, bool sendDisconnectionNotification, bool performImmediate, unsigned char orderingChannel, MafiaNet::Priority disconnectionNotificationPriority, RakNetSocket2 &socket, const MafiaNet::BitStream *reasonData = nullptr);
 	// Free and null any stashed disconnect-reason payload for the given remote system (safe on null).
@@ -1350,20 +1401,17 @@ private:
 	void SendSessionConfigResponse(RemoteSystemStruct *remoteSystem, const char *data, unsigned int length);
 	/// Refuse a pending session request and drop the connection once the refusal is acknowledged.
 	void SendSessionConfigRejection(RemoteSystemStruct *remoteSystem, const char *reason, unsigned int reasonLength);
-	/// Queue an application session decision for the network thread (see BCS_SESSION_ACCEPT).
-	void QueueSessionDecision(const AddressOrGUID systemIdentifier, bool accept, const char *data, unsigned int length);
-	/// Queue any session command (accept, reject, status) with a copy of its payload.
 	/// Server: tell the application a session request it was holding is gone (ID_SESSION_CONFIG_ABANDONED).
 	void ProduceSessionAbandoned(RemoteSystemStruct *remoteSystem);
-	void QueueSessionCommand(const AddressOrGUID systemIdentifier, int command, const char *data, unsigned int length);
+	SessionAcceptResult QueueSessionCommand(const AddressOrGUID systemIdentifier, detail::SessionDecision decision, const char *data, unsigned int length, uint64_t generation = 0, ConnectionSlot slot = ConnectionSlot::Public);
 	/// Counts remote-initiated peers for SessionAdmission; pendingFromAddress is for \a address, or 0 when unassigned.
-	void CountRemoteInitiatedPeers(const SystemAddress &address, unsigned int &connected, unsigned int &exchanging, unsigned int &pending, unsigned int &pendingFromAddress) const;
+	void CountRemoteInitiatedPeers(const SystemAddress &address, unsigned int &pending, unsigned int &pendingFromAddress) const;
 	/// True when a directed application send must be refused because the target is still running the
 	/// session handshake and so has not been reported to the application yet.
 	bool IsExchangingSessionData(const AddressOrGUID systemIdentifier);
 	/// Produce the connection packet that was withheld while the session handshake ran, then the
 	/// application messages held behind it.
-	void ProduceWithheldConnectionPacket(RemoteSystemStruct *remoteSystem, MessageID messageId);
+	void ProduceWithheldConnectionPacket(RemoteSystemStruct *remoteSystem);
 	/// Connecting side, EXCHANGING_SESSION_DATA: take ownership of an application message until the
 	/// connection is reported. Returns false, having freed \a data, when holding it would exceed
 	/// MAXIMUM_HELD_SESSION_MESSAGES or MAXIMUM_HELD_SESSION_BYTES.
@@ -1373,9 +1421,21 @@ private:
 	/// Connecting side: end a session handshake the remote broke (held-message limit exceeded). Reports
 	/// ID_CONNECTION_ATTEMPT_FAILED, tells the remote it is disconnected and closes the slot.
 	void FailSessionHandshakeAsConnectingSide(RemoteSystemStruct *remoteSystem);
+	/// Connecting side: drop a connection attempt the application cancelled. Reports nothing, tells the remote it
+	/// is disconnected (a server holding the request reports ID_SESSION_CONFIG_ABANDONED) and closes the slot.
+	void AbandonConnectionAttempt(RemoteSystemStruct *remoteSystem);
+	/// Network thread: abandon the attempts CancelConnectionAttempt() named that hold a slot.
+	void ApplyCancelledAttempts(void);
+	/// True when CancelConnectionAttempt() named this slot's attempt. Call with packetReturnMutex held.
+	bool IsAttemptCancelled_NoLock(const RemoteSystemStruct &remoteSystem) const;
 	/// Hand an application message a connected remote sent to the network-thread plugins, then to the
 	/// application queue. Takes ownership of \a data.
 	void DeliverApplicationMessage(RemoteSystemStruct *remoteSystem, unsigned char *data, BitSize_t bitSize);
+	/// Network thread: whether an application message a connected remote sent passes SetInboundRateLimit().
+	/// Acts on a flood, closing the connection under FloodAction::Disconnect.
+	bool AdmitInboundMessage(RemoteSystemStruct *remoteSystem, const unsigned char *data, unsigned int byteSize, MafiaNet::TimeUS now);
+	/// The connection's statistics: the reliability layer's and this peer's own counters.
+	void FillStatistics(RemoteSystemStruct &remoteSystem, RakNetStatistics *rns);
 };
 
 } // namespace MafiaNet

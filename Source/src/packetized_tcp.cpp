@@ -31,7 +31,7 @@ typedef uint32_t PTCPHeader;
 
 STATIC_FACTORY_DEFINITIONS(PacketizedTCP, PacketizedTCP);
 
-namespace
+namespace packetized_tcp_detail
 {
 constexpr std::size_t HEADER_LENGTH = sizeof(PTCPHeader);
 constexpr unsigned int PROGRESS_CHUNK_SIZE = 65536;
@@ -45,7 +45,8 @@ PTCPHeader ReadLengthPrefix(const unsigned char *header)
 		MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) &length, sizeof(length));
 	return length;
 }
-} // namespace
+} // namespace packetized_tcp_detail
+using namespace packetized_tcp_detail;
 
 PacketizedTCP::PacketizedTCP()
     : maxMessageLength(DEFAULT_MAX_MESSAGE_LENGTH)

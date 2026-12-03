@@ -14,7 +14,7 @@
 namespace MafiaNet
 {
 
-namespace
+namespace handshake_challenge_detail
 {
 
 #pragma pack(push, 1)
@@ -32,7 +32,8 @@ static_assert(crypto_shorthash_BYTES == 8, "hash size");
 
 constexpr uint64_t kHashMask = 0xFFFFFFFFFFFF0000ull;
 
-} // namespace
+} // namespace handshake_challenge_detail
+using namespace handshake_challenge_detail;
 
 HandshakeChallenge::HandshakeChallenge()
 {

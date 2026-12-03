@@ -23,7 +23,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace disconnect_reason_tests_detail
 {
 const uint32_t kNotificationBudgetMs = 2000;
 
@@ -51,6 +51,7 @@ const SimulatedNetwork::Message *KickWithReason(SimulatedNetwork &net, RakPeer *
 	return note;
 }
 }
+using namespace disconnect_reason_tests_detail;
 
 TEST(DisconnectReason, ReasonPayloadRoundTripsInTheNotification)
 {

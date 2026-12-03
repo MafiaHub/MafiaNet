@@ -18,7 +18,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace maximum_connect_tests_detail
 {
 const int kPeerNum = 8;
 const unsigned short kMaxConnections = 4;
@@ -31,6 +31,7 @@ int ConnectionCount(RakPeer *peer)
 	return (int) guidList.size();
 }
 }
+using namespace maximum_connect_tests_detail;
 
 TEST(MaximumConnectSim, GetMaximumIncomingConnectionsReturnsTheSetValue)
 {

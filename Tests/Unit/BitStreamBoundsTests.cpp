@@ -22,7 +22,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace bit_stream_bounds_tests_detail
 {
 // 0x20000001 << 3 wraps to 8 in 32 bits: the old bounds checks compared
 // against 8 bits, passed, and copied 512 MB.
@@ -34,6 +34,7 @@ void FillSixteenBytes(BitStream &bs)
 		bs.Write((unsigned char) i);
 }
 }
+using namespace bit_stream_bounds_tests_detail;
 
 TEST(BitStreamBounds, AlignedReadLongerThanTheStreamWhoseBitCountWrapsIsRejected)
 {
@@ -98,7 +99,7 @@ TEST(BitStreamBounds, ReadDeltaAtTheEndOfTheStreamFailsAndLeavesTheValue)
 	EXPECT_EQ(1234u, value);
 }
 
-namespace
+namespace bit_stream_bounds_tests_detail
 {
 SystemAddress ParseAddress(const char *text)
 {
@@ -117,6 +118,7 @@ void WriteV6(BitStream &bs, const unsigned char (&bytes)[16], unsigned char port
 	bs.Write(portLo);
 }
 }
+using namespace bit_stream_bounds_tests_detail;
 
 TEST(BitStreamSystemAddress, Ipv6EncodesNineteenBytes)
 {

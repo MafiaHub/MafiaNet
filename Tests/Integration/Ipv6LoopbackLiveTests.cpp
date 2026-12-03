@@ -11,6 +11,7 @@
  *  MMSG_BATCH_MAX so the batched send fills and flushes on Linux.
  */
 
+#include "SessionTestHelpers.h"
 #include "mafianet/guid_util.h"
 #include <gtest/gtest.h>
 
@@ -26,7 +27,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace ipv6_loopback_live_tests_detail
 {
 const unsigned char ID_V6_TEST = ID_USER_PACKET_ENUM + 1;
 const unsigned MESSAGE_COUNT = MMSG_BATCH_MAX * 2;
@@ -42,6 +43,7 @@ void BuildMessage(std::vector<char> &out, uint32_t sequence)
 		out[i] = (char) ((sequence + i) & 0xFF);
 }
 }
+using namespace ipv6_loopback_live_tests_detail;
 
 class Ipv6LoopbackLive : public ::testing::Test
 {
@@ -72,7 +74,7 @@ protected:
 
 	void Drain(RakPeerInterface *peer)
 	{
-		for (Packet *p = peer->Receive(); p != nullptr; p = peer->Receive())
+		for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(peer); p != nullptr; p = SessionTestHelpers::ReceiveAndAcceptRequests(peer))
 			peer->DeallocatePacket(p);
 	}
 

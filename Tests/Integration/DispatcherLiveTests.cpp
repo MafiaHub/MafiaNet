@@ -16,7 +16,7 @@
 
 using namespace MafiaNet;
 
-namespace
+namespace dispatcher_live_tests_detail
 {
 // One typed message, registered identically on both ends so encode()/dispatch()
 // agree on its auto-assigned id (ID_USER_PACKET_ENUM).
@@ -31,6 +31,7 @@ struct ChatMessage
 	bool operator==(const ChatMessage &o) const { return text == o.text && channel == o.channel; }
 };
 }
+using namespace dispatcher_live_tests_detail;
 
 class DispatcherLive : public ::testing::Test
 {
@@ -70,6 +71,8 @@ TEST_F(DispatcherLive, RoutesTypedTimestampedAndSystemMessages)
 	           {
 		sawIncomingConnection = true;
 		incomingFrom = s.address(); });
+	serverD.on(ID_SESSION_CONFIG_REQUEST, [&](const Sender &from)
+	           { server->AcceptSession(from.guid(), nullptr, 0); });
 	MessageID serverChatId = serverD.on<ChatMessage>([&](const ChatMessage &m, const Sender &from)
 	                                                 {
 		++chatReceived;

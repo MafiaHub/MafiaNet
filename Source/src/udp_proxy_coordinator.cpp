@@ -58,7 +58,7 @@ int UDPProxyCoordinator::ForwardingRequestComp(const SenderAndTargetAddress &key
 	return 0;
 }
 
-namespace
+namespace udp_proxy_coordinator_detail
 {
 // Where \a sata is, or belongs, in the list kept sorted by ForwardingRequestComp.
 unsigned int FindForwardingRequest(const std::vector<UDPProxyCoordinator::ForwardingRequest *> &list, const UDPProxyCoordinator::SenderAndTargetAddress &sata, int (*comp)(const UDPProxyCoordinator::SenderAndTargetAddress &, UDPProxyCoordinator::ForwardingRequest *const &), bool *exists)
@@ -68,7 +68,8 @@ unsigned int FindForwardingRequest(const std::vector<UDPProxyCoordinator::Forwar
 	*exists = it != list.end() && comp(sata, *it) == 0;
 	return static_cast<unsigned int>(it - list.begin());
 }
-} // namespace
+} // namespace udp_proxy_coordinator_detail
+using namespace udp_proxy_coordinator_detail;
 
 STATIC_FACTORY_DEFINITIONS(UDPProxyCoordinator, UDPProxyCoordinator);
 

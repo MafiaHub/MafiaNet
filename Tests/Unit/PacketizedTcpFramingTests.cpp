@@ -30,7 +30,7 @@ static_assert(!std::is_copy_assignable_v<PacketizedTCP>, "PacketizedTCP owns con
 static_assert(!std::is_copy_constructible_v<TCPInterface>, "TCPInterface owns sockets, threads and LockedQueues");
 static_assert(!std::is_copy_assignable_v<TCPInterface>, "TCPInterface owns sockets, threads and LockedQueues");
 
-namespace
+namespace packetized_tcp_framing_tests_detail
 {
 using Bytes = std::vector<unsigned char>;
 
@@ -151,7 +151,8 @@ Expected ReferenceParse(const Bytes &stream, uint32_t limit)
 	}
 	return expected;
 }
-} // namespace
+} // namespace packetized_tcp_framing_tests_detail
+using namespace packetized_tcp_framing_tests_detail;
 
 TEST(PacketizedTcpFraming, RpcDispatchesCompleteFramesOnlyOnEnabledEndpoints)
 {
