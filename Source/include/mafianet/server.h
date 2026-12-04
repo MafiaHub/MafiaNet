@@ -187,6 +187,10 @@ public:
 	/// connection with no parked packets are handled in the call that reaches them: parked packets of other
 	/// connections never delay them, and the call stops taking packets from the transport only once
 	/// maxPackets were handled or as many were parked, so an event waits behind at most about 9 * maxPackets packets of other connections.
+	/// A closure parked behind its connection's packets is reported (PlayerLeft, ClientDisconnected) by the call
+	/// that reaches it, and its packet is deallocated only then: ECS replication sharing the transport
+	/// (ecs::ServerConfig::sharedPeer) keeps the connection's ConnectedClient entity alive until both handlers
+	/// have run, as it does without a budget.
 	void poll(PollBudget budget);
 	/// Counters of the last completed poll.
 	PollStats last_poll() const;

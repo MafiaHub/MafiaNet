@@ -134,6 +134,28 @@ Every incoming session needs an application decision before it connects.
   ``ecs::Presentation`` describes what is shown for each entity.
 * ``MafiaNet::Server`` / ``Client`` and replication share a peer with
   ``ServerConfig::sharedPeer``. ``Samples/EcsReplication`` shows a session.
+* ``ecs::FindClient(world, guid)`` returns a server's ``ConnectedClient``
+  entity for a connection's guid (constant time), the server-side sibling of
+  ``ecs::FindRemote``: it leads from a ``MafiaNet::Server`` player's
+  ``ConnectionKey::guid`` to its entity.
+* On a shared server peer the ``ConnectedClient`` entity outlives the leave:
+  replication deletes it in the first ``ReceivePhase`` after the poller has
+  deallocated the closure's packet, which ``Server::poll()`` does once
+  ``PlayerLeft`` and ``ClientDisconnected`` have run, with any ``PollBudget``.
+  Until then the entity has no ``AuthorizedClient``. Plugins get the same
+  facility: ``RakPeerInterface::NotifyOnDeallocate(packet, plugin)`` has
+  ``PluginInterface2::OnPacketDeallocated()`` called when the application
+  gives a packet back.
+* ``ecs::ServerConfig::messageRateLimit`` bounds the ``ClientToServer``
+  messages a server accepts from each client, with the meaning of
+  ``SetInboundRateLimit()`` (which does not count them): a token bucket and a
+  flood threshold that drops or disconnects with a reason. A message over the
+  limit is dropped before it is decoded, without telling the sender, and
+  counted in ``ReplicationStats``. ``ecs::ClientMessageLimit`` overrides it
+  for one client. A flood disconnect is reported like the peer's own
+  (``LeaveReason::InboundFlood``), through the new
+  ``RakPeerInterface::CloseConnectionForFlood()``. Owner updates and inputs
+  are not limited. Off by default. See :doc:`guide/replication`.
 
 **RakVoice**
 

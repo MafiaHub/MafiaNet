@@ -436,7 +436,9 @@ enum class DisconnectCause : uint8_t
 {
 	/// The remote disconnected, the connection was lost, or the application closed it.
 	Unspecified,
-	/// The remote exceeded InboundRateLimit::flood_per_second with FloodAction::Disconnect.
+	/// The remote exceeded InboundRateLimit::flood_per_second with FloodAction::Disconnect: the peer's own limit
+	/// (SetInboundRateLimit), or one above it that closed the connection with CloseConnectionForFlood()
+	/// (ecs::ServerConfig::messageRateLimit).
 	InboundFlood
 };
 

@@ -398,6 +398,17 @@ public:
 	virtual bool SetInboundRateLimit(const InboundRateLimit &limit) = 0;
 	virtual InboundRateLimit GetInboundRateLimit() const = 0;
 
+	/// Close a connection for flooding, the way FloodAction::Disconnect does: for a limiter that runs above the
+	/// peer, on messages SetInboundRateLimit() does not count (ECS replication's ServerConfig::messageRateLimit).
+	/// \details The remote receives \a reason in ID_DISCONNECTION_NOTIFICATION. This peer reports
+	/// ID_DISCONNECTION_NOTIFICATION with the same reason and Packet::disconnectCause set to
+	/// DisconnectCause::InboundFlood, once the remote has acknowledged the notification or the connection timed
+	/// out, and delivers nothing more the remote sends meanwhile. Applied by the next network update, to a
+	/// connection that is still established then; otherwise nothing happens.
+	/// \param[in] target Which connection to close.
+	/// \param[in] reason Sent with the notification; opaque to MafiaNet. May be empty.
+	virtual void CloseConnectionForFlood(const AddressOrGUID target, const std::string &reason) = 0;
+
 	// --------------------------------------------------------------------------------------------Pinging Functions - Functions dealing with the automatic ping mechanism--------------------------------------------------------------------------------------------
 	/// Send a ping to the specified connected system.
 	/// \pre The sender and recipient must already be started via a successful call to Startup()
@@ -647,6 +658,16 @@ public:
 	/// If the plugin returns false from PluginInterface::UsesReliabilityLayer(), which is the case for all plugins except PacketLogger, you can call AttachPlugin() and DetachPlugin() for this plugin while RakPeer is active.
 	/// \param[in] messageHandler Pointer to a plugin to detach.
 	virtual void DetachPlugin(PluginInterface2 *messageHandler) = 0;
+
+	/// \brief For an attached plugin, from its OnReceive(): call PluginInterface2::OnPacketDeallocated() when \a packet is deallocated.
+	/// \details A plugin sees a packet when the application takes it from Receive(), which can be well before the
+	/// application acts on it (MafiaNet::Server parks packets over a poll budget). This tells the plugin when the
+	/// application is done. Detaching the plugin cancels it. Asking twice for the same packet (it was pushed back
+	/// and received again) notifies once.
+	/// \param[in] packet The packet OnReceive() was called with.
+	/// \param[in] plugin The attached plugin to notify.
+	/// \return false when \a plugin already follows \a packet.
+	virtual bool NotifyOnDeallocate(const Packet *packet, PluginInterface2 *plugin) = 0;
 
 	// --------------------------------------------------------------------------------------------Miscellaneous Functions--------------------------------------------------------------------------------------------
 	/// Put a message back at the end of the receive queue in case you don't want to deal with it immediately

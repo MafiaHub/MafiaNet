@@ -41,6 +41,7 @@
 #include <cstdlib>
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -401,6 +402,8 @@ public:
 	/// \details See RakPeerInterface::SetInboundRateLimit.
 	bool SetInboundRateLimit(const InboundRateLimit &limit);
 	InboundRateLimit GetInboundRateLimit() const;
+	/// \details See RakPeerInterface::CloseConnectionForFlood.
+	void CloseConnectionForFlood(const AddressOrGUID target, const std::string &reason);
 
 	// --------------------------------------------------------------------------------------------Pinging Functions - Functions dealing with the automatic ping mechanism--------------------------------------------------------------------------------------------
 	/// Send a ping to the specified connected system.
@@ -632,6 +635,12 @@ public:
 	/// If the plugin returns false from PluginInterface::UsesReliabilityLayer(), which is the case for all plugins except PacketLogger, you can call AttachPlugin() and DetachPlugin() for this plugin while RakPeer is active.
 	/// \param[in] messageHandler Pointer to a plugin to detach.
 	void DetachPlugin(PluginInterface2 *messageHandler);
+
+	/// \brief For an attached plugin, from its OnReceive(): call PluginInterface2::OnPacketDeallocated() when \a packet is deallocated.
+	/// \param[in] packet The packet OnReceive() was called with.
+	/// \param[in] plugin The attached plugin to notify.
+	/// \return false when \a plugin already follows \a packet.
+	bool NotifyOnDeallocate(const Packet *packet, PluginInterface2 *plugin);
 
 	// --------------------------------------------------------------------------------------------Miscellaneous Functions--------------------------------------------------------------------------------------------
 	/// \brief Puts a message back in the receive queue in case you don't want to deal with it immediately.
@@ -1223,6 +1232,8 @@ protected:
 			/* BCS_USE_USER_SOCKET, BCS_REBIND_SOCKET_ADDRESS, BCS_RPC, BCS_RPC_SHIFT,*/ BCS_SESSION_ACCEPT,
 			BCS_SESSION_REJECT,
 			BCS_SESSION_STATUS,
+			// CloseConnectionForFlood(): data holds the reason and numberOfBitsToSend its length.
+			BCS_CLOSE_FOR_FLOOD,
 			BCS_DO_NOTHING
 		} command;
 	};
@@ -1335,6 +1346,13 @@ protected:
 
 	// Packets AllocPacket handed out and DeallocatePacket has not freed yet (leak accounting).
 	std::atomic<unsigned int> packetsOutstanding;
+	// NotifyOnDeallocate: the packets plugins follow until they are deallocated. Few at a time (connection
+	// closures), so a list. The count lets DeallocatePacket skip the lock when it is empty, which is nearly always.
+	std::vector<std::pair<const Packet *, PluginInterface2 *>> followedPackets;
+	std::mutex followedPacketsMutex;
+	std::atomic<unsigned int> followedPacketCount{0};
+	// Tells the plugins following \a packet that it is being deallocated.
+	void ReleaseFollowedPacket(const Packet *packet);
 	// Bumped by every Shutdown(), so Receive can tell its dispatch was cut short by one.
 	unsigned int shutdownGeneration;
 
@@ -1434,6 +1452,9 @@ private:
 	/// Network thread: whether an application message a connected remote sent passes SetInboundRateLimit().
 	/// Acts on a flood, closing the connection under FloodAction::Disconnect.
 	bool AdmitInboundMessage(RemoteSystemStruct *remoteSystem, const unsigned char *data, unsigned int byteSize, MafiaNet::TimeUS now);
+	/// Network thread: close an established connection whose remote flooded this peer, sending \a reason. The
+	/// local close notification carries the reason and DisconnectCause::InboundFlood.
+	void CloseForInboundFlood(RemoteSystemStruct *remoteSystem, const char *reason, std::size_t reasonLength);
 	/// The connection's statistics: the reliability layer's and this peer's own counters.
 	void FillStatistics(RemoteSystemStruct &remoteSystem, RakNetStatistics *rns);
 };

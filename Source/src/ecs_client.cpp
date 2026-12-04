@@ -1089,6 +1089,7 @@ void KeepPacket(flecs::world &world, const Packet &packet)
 	kept.guid = ToPeerGuid(packet.guid);
 	kept.address = packet.systemAddress;
 	kept.data.assign(packet.data, packet.data + packet.length);
+	kept.disconnectCause = packet.disconnectCause;
 	world.ensure<ReceivedPackets>().packets.push_back(std::move(kept));
 }
 

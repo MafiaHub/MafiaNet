@@ -88,8 +88,24 @@ Connections are entities
    The server creates one entity per connection with ``ecs::ConnectedClient`` (its guid and
    address). Once the client's protocol hash matches, ``ecs::AuthorizedClient`` is added and
    replication to it starts. The entity is deleted when the connection ends, which removes every
-   relationship that targets it. Put per-client data on it: ``ecs::InterestObserver``,
+   relationship that targets it (beside ``MafiaNet::Server``, after ``PlayerLeft`` and
+   ``ClientDisconnected``: see ``sharedPeer`` under Limits). Put per-client data on it: ``ecs::InterestObserver``,
    ``ecs::ClientBudget``, your player components. ``ecs::ReplicationStats`` is kept up to date on it.
+
+   ``ecs::FindClient(world, guid)`` returns the entity of the connection with that guid, or 0, in
+   constant time: use it when the guid comes from somewhere else (a packet, a plugin, a
+   ``MafiaNet::Server`` player) instead of keeping your own map or scanning the clients. It finds
+   the entity from the moment ``ecs::ConnectedClient`` is added, so also inside ``OnAdd`` and
+   ``OnSet`` observers of ``ecs::ConnectedClient``, until replication handles the disconnect (with
+   ``sharedPeer``, once the peer's poller has: see Limits). It
+   returns 0 while replication deletes the entity (``OnRemove`` observers), once the server stopped,
+   in a world that is not a running server, and for a client entity the game deleted itself.
+
+   .. code-block:: cpp
+
+      flecs::entity client(world, ecs::FindClient(world, guid));
+      if (client)
+          client.set(Account{name});                      // your per-client component
 
 Change detection
    A component change is replicated when Flecs reports it: ``set<T>()``, or a write through
@@ -278,6 +294,53 @@ available for messages that do not need that.
 
 Packets that replication does not consume (connection lifecycle and other message ids) are left
 in the ``ecs::ReceivedPackets`` singleton for the frame, with the sender's client entity.
+
+Limiting client messages
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Every client message is decoded and emitted as an event on the game thread, so a server should
+bound how many each client may send. ``ServerConfig::messageRateLimit`` is an ``InboundRateLimit``,
+the type and meaning of the peer's limit on application messages (:doc:`player-server`), applied
+by replication to its own messages, which the peer's limit never counts:
+
+.. code-block:: cpp
+
+   ecs::ServerConfig config;
+   config.messageRateLimit.messages_per_second = 20;   // sustained rate, per client
+   config.messageRateLimit.burst = 40;                 // accepted at once above it
+   config.messageRateLimit.flood_per_second = 200;     // more than this in one second is a flood
+   config.messageRateLimit.flood_action = FloodAction::Disconnect;
+   config.messageRateLimit.flood_reason = "flood";     // sent to the client, opaque to MafiaNet
+   world.set(ecs::Server{peer, config});
+
+   // One client on other terms: its limit replaces the server's (a default one exempts it).
+   client.set(ecs::ClientMessageLimit{trusted});
+
+* Each client has a token bucket: it starts full with ``burst`` messages (``messages_per_second``
+  when ``burst`` is zero) and refills at ``messages_per_second``. ``flood_per_second`` counts the
+  client's messages in a one-second window, dropped ones included; the message that crosses it
+  starts a flood, which drops the rest of that window.
+* Every ``ClientToServer`` message counts, of any type and channel, one budget for all of a
+  client's message types. Server messages, owner updates, inputs and acknowledgements do not.
+* The limit is checked before the message is decoded. A message over it is dropped: no event is
+  emitted, and **the sender is not told**. That holds on ``Ordered`` and ``Unordered`` channels
+  too: reliable delivery ends at the transport, which had delivered the message, so it is not
+  resent, and later ``Ordered`` messages are still emitted in order. Size the limit above what an
+  honest client sends, or have the server answer what must not be lost so the client can retry.
+* ``ReplicationStats::messagesRateLimited`` counts the messages a client lost and
+  ``messageFloods`` the floods it started, on its ``ConnectedClient`` entity.
+* With ``FloodAction::Disconnect`` a flood also closes the connection, as the peer's limit does:
+  the client receives ``ID_DISCONNECTION_NOTIFICATION`` followed by ``flood_reason``; the server's
+  peer reports ``ID_DISCONNECTION_NOTIFICATION`` with the same reason and
+  ``DisconnectCause::InboundFlood`` (``ReceivedPacket::disconnectCause`` in ``ReceivedPackets``),
+  and on a shared peer ``MafiaNet::Server`` reports ``PlayerLeft`` and ``ClientDisconnected`` with
+  ``LeaveReason::InboundFlood`` and the reason as their detail. From the flood on nothing the
+  client sends is applied. Its ``ConnectedClient`` entity, and what it owns, stay until the peer
+  reports the close: when the client acknowledged the notification, or the connection timed out
+  (with ``sharedPeer``, until the peer's poller has handled that close: see Limits). A later
+  connection of the same GUID is a new client, with a full budget.
+* The limit is off at zero (the default) and may be changed while the server runs, by setting
+  ``ecs::Server`` again; a client's budget carries over. A ``burst`` without a rate is ignored.
 
 .. _ecs-build:
 
@@ -622,7 +685,34 @@ Limits
   ``MafiaNet::Client`` (or any other poller), set ``ServerConfig::sharedPeer`` /
   ``ClientConfig::sharedPeer`` on ``&server.transport()``: replication then takes its own packets
   through a peer plugin as the session layer polls, sees connections come and go alongside it,
-  and leaves session admission to it.
+  and leaves session admission to it. Replication handles what the plugin took in its next
+  ``ReceivePhase``: a connection's entity exists, and ``ecs::FindClient`` finds it, from the first
+  ``world.progress()`` after the ``poll()`` that reported the connection. Inside that poll's
+  ``PlayerJoined`` the new connection is therefore not found yet: ``ecs::FindClient`` returns 0,
+  or, for a GUID that was connected before and whose previous entity is not deleted yet (its leave
+  was reported earlier in the same poll), that previous connection's entity.
+
+  On a server the two layers let go of a connection in a fixed order: the ``ConnectedClient``
+  entity is deleted by the first ``ReceivePhase`` after the poller has deallocated the closure's
+  packet (``ID_DISCONNECTION_NOTIFICATION`` or ``ID_CONNECTION_LOST``), never before.
+  ``MafiaNet::Server`` deallocates it when ``PlayerLeft`` and ``ClientDisconnected`` have run, so
+  both handlers find the entity alive and can put the leave reason on it, whatever the
+  ``PollBudget``. While a budgeted ``poll()`` keeps the closure parked behind the connection's
+  earlier packets, the entity stays without ``AuthorizedClient``: replication to the connection
+  stopped when it closed, ``Delegated`` entities it simulated go to another client or back to
+  the server, what else it owned stays owned until the entity goes, and ``ReplicationStats``
+  keeps its last values. ``ecs::FindClient`` returns that entity all the while, in every frame
+  the closure is parked and inside ``PlayerLeft`` and ``ClientDisconnected``, and 0 from the
+  ``ReceivePhase`` that deletes it (also in the entity's ``OnRemove`` observers). If the same
+  GUID connects again meanwhile, the new
+  connection gets its entity (and its replication handshake is answered) once the old one is
+  deleted: there is at most one ``ConnectedClient`` per GUID, and ``ecs::FindClient`` returns the
+  old connection's entity until that ``ReceivePhase``, which deletes it and creates the new one,
+  and the new connection's after it. A connection closed for a message flood
+  (``ServerConfig::messageRateLimit``) leaves the same way, with ``LeaveReason::InboundFlood``.
+  A poller of your own gets the same
+  order by deallocating a closure's packet after it has acted on it; one that deallocates it
+  first sees the entity deleted by the next ``ReceivePhase``.
 * A server pass costs what changed since the last one: observers collect the entities whose
   values, components, owner or visibility changed, and each client's pass visits only those,
   what entered or left its view, and what it has not acknowledged yet. Encoded entries are shared
@@ -630,3 +720,11 @@ Limits
 * Delta baselines cost memory: the server keeps each changing component's quantized values for
   ``deltaHistoryTicks`` ticks, a client those it received for twice that.
 * Replication is server-authoritative with owner writes; there is no peer-to-peer replication.
+* What a client may make the server do is bounded per record, and per second only for messages
+  (``ServerConfig::messageRateLimit``, off by default). Owner updates and inputs have no rate
+  limit of their own. An input record is decoded into a buffer of at most ``maxInputLeadTicks``
+  ticks per owned entity and input type, and one input is applied per tick whatever was sent. An
+  owner update applies its values when it arrives: each one accepted runs the component's
+  validator and the game's ``OnSet`` observers, as often as the owner sends them, though only
+  the latest value is replicated at the next pass. Bound what a validator and those observers
+  cost, or count updates per client there (``ReplicationStats::ownerWrites``).

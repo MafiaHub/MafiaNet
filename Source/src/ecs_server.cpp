@@ -194,7 +194,7 @@ void Accept(flecs::world &world, State &state, const Packet &packet)
 	const PeerGuid guid = ToPeerGuid(packet.guid);
 	if (server.clients.count(guid))
 		return;
-	flecs::entity entity = world.entity().set<ConnectedClient>({guid, packet.systemAddress});
+	flecs::entity entity = world.entity();
 	ClientRecord record;
 	record.entity = entity.id();
 	record.guid = guid;
@@ -210,6 +210,9 @@ void Accept(flecs::world &world, State &state, const Packet &packet)
 	}
 	server.clientByEntity[entity.id()] = guid;
 	server.clients.emplace(guid, std::move(record));
+	// Set once the connection is indexed: observers of ConnectedClient find the entity by guid
+	// (FindClient).
+	entity.set<ConnectedClient>({guid, packet.systemAddress});
 }
 
 // The first tick at or after \a from when an entity with this network id is due at this interval
@@ -254,6 +257,17 @@ void Unknow(EntityRecord &record, ClientRecord &client)
 		}
 }
 
+// Makes every entity unknown to \a client.
+void ForgetKnown(ServerSide &server, ClientRecord &client)
+{
+	for (const auto &known : client.known)
+	{
+		auto record = server.entities.find(known.first);
+		if (record != server.entities.end())
+			Unknow(record->second, client);
+	}
+}
+
 void Drop(flecs::world &world, State &state, PeerGuid guid)
 {
 	auto &server = *state.server;
@@ -268,12 +282,7 @@ void Drop(flecs::world &world, State &state, PeerGuid guid)
 			ecs_delete(world.c_ptr(), owned);
 	if (server.grid)
 		server.grid->RemoveObserver(guid);
-	for (const auto &known : found->second.known)
-	{
-		auto record = server.entities.find(known.first);
-		if (record != server.entities.end())
-			Unknow(record->second, found->second);
-	}
+	ForgetKnown(server, found->second);
 	server.observerDirty.erase(entity);
 	server.clientByEntity.erase(entity);
 	server.clients.erase(found);
@@ -452,6 +461,37 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 	buffer.seen = true;
 }
 
+// Whether a message \a client sent passes its limit (its ClientMessageLimit, else
+// ServerConfig::messageRateLimit). Counts the message either way, and closes the connection when
+// it starts a flood under FloodAction::Disconnect.
+bool AdmitMessage(flecs::world &world, State &state, ClientRecord &client)
+{
+	const InboundRateLimit *limit = &state.server->config.messageRateLimit;
+	if (ecs_is_alive(world.c_ptr(), client.entity))
+		if (const auto *own = flecs::entity(world, client.entity).try_get<ClientMessageLimit>())
+			limit = &own->limit;
+	if (!limit->enabled())
+		return true;
+	if (!client.messageLimiter)
+		client.messageLimiter = std::make_unique<InboundRateLimiter>();
+	const InboundRateLimiter::Verdict verdict = client.messageLimiter->OnMessage(*limit, GetTimeUS());
+	if (verdict == InboundRateLimiter::Verdict::Accept)
+		return true;
+	++client.stats.messagesRateLimited;
+	if (verdict != InboundRateLimiter::Verdict::Flood)
+		return false;
+	++client.stats.messageFloods;
+	if (limit->flood_action == FloodAction::Disconnect)
+	{
+		// The peer reports the close (ID_DISCONNECTION_NOTIFICATION with the reason and
+		// DisconnectCause::InboundFlood), which is when the client entity goes: the game, and a
+		// session layer sharing the peer, see this client leave once and for this reason.
+		client.closingForMessageFlood = true;
+		state.peer->CloseConnectionForFlood(client.rakGuid, limit->flood_reason);
+	}
+	return false;
+}
+
 void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitStream &in, Kind kind)
 {
 	auto &server = *state.server;
@@ -459,6 +499,13 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 	if (found == server.clients.end())
 		return;
 	ClientRecord &client = found->second;
+	if (client.closingForMessageFlood)
+	{
+		// What the client had sent before the peer stopped delivering it.
+		if (kind == Kind::Message)
+			++client.stats.messagesRateLimited;
+		return;
+	}
 	if (kind != Kind::Hello && !client.authorized)
 	{
 		++client.stats.rejected;
@@ -520,6 +567,9 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 	}
 	case Kind::Message:
 	{
+		// Before anything of the message is read: one over the limit costs nothing more.
+		if (!AdmitMessage(world, state, client))
+			return;
 		uint64_t index;
 		if (!ReadVarUInt(in, index) || index >= state.messages.size())
 		{
@@ -557,6 +607,7 @@ void KeepPacket(flecs::world &world, const Packet &packet, flecs::entity_t clien
 	kept.address = packet.systemAddress;
 	kept.client = client;
 	kept.data.assign(packet.data, packet.data + packet.length);
+	kept.disconnectCause = packet.disconnectCause;
 	world.ensure<ReceivedPackets>().packets.push_back(std::move(kept));
 }
 
@@ -1803,6 +1854,33 @@ uint32_t AllocateNetId(ServerSide &side)
 		return id;
 	}
 	return side.nextNetId++;
+}
+
+void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid)
+{
+	auto &server = *state.server;
+	auto found = server.clients.find(guid);
+	if (found == server.clients.end())
+		return;
+	// Back to a connected client that was never authorized, which is not served and whose records are
+	// refused: nothing more is sent to its GUID, which a new connection may take before the closure
+	// comes. The entity, what it owns and its last statistics stay until Drop. Its message limiter
+	// and flood mark go now: nothing of this connection is handled any more (the tap keeps what the
+	// GUID sends next behind the closure), and the GUID's next connection is a new record.
+	ClientRecord &client = found->second;
+	ForgetKnown(server, client);
+	ClientRecord closed;
+	closed.entity = client.entity;
+	closed.guid = client.guid;
+	closed.rakGuid = client.rakGuid;
+	closed.address = client.address;
+	closed.shard = client.shard;
+	closed.lastHeardMs = client.lastHeardMs;
+	closed.stats = client.stats;
+	closed.traffic = std::move(client.traffic);
+	client = std::move(closed);
+	if (ecs_is_alive(world.c_ptr(), client.entity))
+		flecs::entity(world, client.entity).remove<AuthorizedClient>();
 }
 
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid)
