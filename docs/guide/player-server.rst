@@ -156,8 +156,32 @@ Inside a message handler, ``server.connection(sender)`` resolves the sending
 session while it is still current. A typed send returns its queued receipt, or
 zero if the handle expired, the type was unregistered, or queueing failed.
 
-Replication (:doc:`replication`) runs on a Flecs world over a raw peer and drains that
-peer itself, so it is not combined with ``Server::poll()`` on the same peer. For an existing server with custom bind or
+Replication (:doc:`replication`) runs on a Flecs world over a raw peer and by default drains that
+peer itself, so it is not combined with ``Server::poll()`` on the same peer unless
+``ecs::ServerConfig::sharedPeer`` is set on ``&server.transport()``. In that mode the ECS entity
+of a ``Player`` or a ``ConnectionKey`` is ``ecs::FindClient(world, key.guid)``. Replication
+creates it in the first ``world.progress()`` after the ``poll()`` that reported the connection,
+so resolve it after that, not inside ``PlayerJoined``:
+
+.. code-block:: cpp
+
+   std::vector<Player> joined;
+   server.on<PlayerJoined>([&](Player player) { joined.push_back(player); });
+
+   server.poll();
+   world.progress();
+   for (const Player &player : joined)
+   {
+       // Still the same connection: it may have left, and its GUID reconnected, in that poll.
+       const std::optional<Player> current = server.player(player.id());
+       if (!current || current->key() != player.key())
+           continue;
+       if (flecs::entity client{world, ecs::FindClient(world, player.key().guid)})
+           client.set(PlayerNumber{player.id()});         // your per-client component
+   }
+   joined.clear();
+
+For an existing server with custom bind or
 identity settings, move the ``Peer`` returned by ``Peer::server().start()`` into
 ``Server`` before receiving its first packet.
 

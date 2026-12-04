@@ -194,7 +194,7 @@ void Accept(flecs::world &world, State &state, const Packet &packet)
 	const PeerGuid guid = ToPeerGuid(packet.guid);
 	if (server.clients.count(guid))
 		return;
-	flecs::entity entity = world.entity().set<ConnectedClient>({guid, packet.systemAddress});
+	flecs::entity entity = world.entity();
 	ClientRecord record;
 	record.entity = entity.id();
 	record.guid = guid;
@@ -210,6 +210,9 @@ void Accept(flecs::world &world, State &state, const Packet &packet)
 	}
 	server.clientByEntity[entity.id()] = guid;
 	server.clients.emplace(guid, std::move(record));
+	// Set once the connection is indexed: observers of ConnectedClient find the entity by guid
+	// (FindClient).
+	entity.set<ConnectedClient>({guid, packet.systemAddress});
 }
 
 // The first tick at or after \a from when an entity with this network id is due at this interval

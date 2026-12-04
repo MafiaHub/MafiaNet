@@ -6,6 +6,14 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* ``ecs::FindClient(world, guid)`` returns a server's ``ecs::ConnectedClient`` entity for the connection with that
+  guid, or 0, from the index replication already keeps (constant time). It is the server-side sibling of
+  ``ecs::FindRemote``: a game that learns of a connection by guid (a packet, a plugin, a ``MafiaNet::Server`` player's
+  ``ConnectionKey::guid`` with ``ServerConfig::sharedPeer``) no longer keeps its own guid-to-entity map or scans the
+  clients. The entity is found from the moment ``ecs::ConnectedClient`` is added, including inside ``OnAdd`` and
+  ``OnSet`` observers of ``ecs::ConnectedClient`` (the connection is now indexed before the component is set), and no
+  longer once replication handles the disconnect, the server stops, or the game deletes the entity. Nothing changes
+  on the wire or in the protocol hash.
 * A peer's network thread sends the datagrams of all its connections through one send batch per update cycle: ACKs,
   NAKs and data, each to its own destination, each connection's in the order the reliability layer produced them. On
   Linux that is one ``sendmmsg`` per up to 64 datagrams (also flushed at the end of each cycle and on a socket change), where every ACK datagram used to be its own ``sendto`` and every
