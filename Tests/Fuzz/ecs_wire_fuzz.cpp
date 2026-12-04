@@ -15,8 +15,11 @@
  *  An even target delivers the bytes to the client world as if the server sent them, an odd one
  *  to the server world as if the client did. The bytes follow the ID_ECS_REPLICATION byte (the
  *  first one is the record kind). Every eighth record runs a frame of both worlds, so applied
- *  records are replicated, acknowledged and timed out like real ones. The harness only needs
- *  every record to be refused or applied without asserting, crashing or leaking.
+ *  records are replicated, acknowledged and timed out like real ones. The server limits the
+ *  client's messages (ServerConfig::messageRateLimit): a long run of message records is dropped by
+ *  the token bucket, a longer one is a flood that closes the client, and the records after it
+ *  come from a client being closed. The harness only needs every record to be refused or applied
+ *  without asserting, crashing or leaking.
  */
 
 #include <cstddef>
@@ -167,6 +170,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	config.interest = {{0, 0}, {1000, 1000}, 50};
 	config.compressMessages = true; // compressed and plain records both reach the client
 	config.rateBands = {{300, 2}};
+	// Eight records per 10 ms frame: 64 messages in a row empty the bucket, 200 are a flood.
+	config.messageRateLimit.messages_per_second = 400;
+	config.messageRateLimit.burst = 64;
+	config.messageRateLimit.flood_per_second = 200;
+	config.messageRateLimit.flood_action = FloodAction::Disconnect;
+	config.messageRateLimit.flood_reason = "flood";
 	ecs::ClientConfig clientConfig;
 	clientConfig.predictControlled = true;
 	server.set(ecs::Server{serverPeer, config});

@@ -374,3 +374,74 @@ TEST(InboundRateLimit, ServerBuilderRejectsAnInvalidLimit)
 	ASSERT_FALSE(started);
 	EXPECT_EQ(started.error().startup, STARTUP_OTHER_FAILURE);
 }
+
+// CloseConnectionForFlood(): a limiter above the peer (ECS replication's message limit) closes a connection the
+// way FloodAction::Disconnect does.
+TEST(InboundRateLimit, CloseConnectionForFloodReportsLikeAFloodDisconnect)
+{
+	SimulatedNetwork net;
+	auto *server = net.AddPeer(1, 1);
+	auto *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	EXPECT_FALSE(server->GetInboundRateLimit().enabled());
+
+	server->CloseConnectionForFlood(net.AddressOf(client), "flood");
+	// Sent after the close was asked for: never delivered.
+	SendGameMessages(client, server, net, 5);
+	ASSERT_TRUE(net.RunUntilReceived(server, ID_DISCONNECTION_NOTIFICATION, 5000));
+	ASSERT_TRUE(net.RunUntilReceived(client, ID_DISCONNECTION_NOTIFICATION, 5000));
+	const auto *local = net.Find(server, ID_DISCONNECTION_NOTIFICATION);
+	EXPECT_EQ(local->disconnectCause, DisconnectCause::InboundFlood);
+	EXPECT_EQ(std::string(local->data.begin() + 1, local->data.end()), "flood");
+	const auto *remote = net.Find(client, ID_DISCONNECTION_NOTIFICATION);
+	EXPECT_EQ(remote->disconnectCause, DisconnectCause::Unspecified);
+	EXPECT_EQ(std::string(remote->data.begin() + 1, remote->data.end()), "flood");
+
+	net.Step(2000);
+	EXPECT_EQ(CountReceived(net, server, ID_DISCONNECTION_NOTIFICATION), 1u);
+	EXPECT_EQ(CountGameMessages(net, server), 0u);
+	EXPECT_EQ(server->GetConnectionState(net.AddressOf(client)), IS_DISCONNECTED);
+	// The transport limiter's own counters are not involved.
+	RakNetStatistics total{};
+	ASSERT_NE(server->GetStatistics(UNASSIGNED_SYSTEM_ADDRESS, &total), nullptr);
+	EXPECT_EQ(total.inboundFloods, 0u);
+}
+
+TEST(InboundRateLimit, CloseConnectionForFloodByGuidWithoutAReason)
+{
+	SimulatedNetwork net;
+	auto *server = net.AddPeer(1, 1);
+	auto *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	server->CloseConnectionForFlood(client->GetMyGUID(), {});
+	ASSERT_TRUE(net.RunUntilReceived(server, ID_DISCONNECTION_NOTIFICATION, 5000));
+	ASSERT_TRUE(net.RunUntilReceived(client, ID_DISCONNECTION_NOTIFICATION, 5000));
+	const auto *local = net.Find(server, ID_DISCONNECTION_NOTIFICATION);
+	EXPECT_EQ(local->disconnectCause, DisconnectCause::InboundFlood);
+	EXPECT_EQ(local->data.size(), 1u);
+	EXPECT_EQ(net.Find(client, ID_DISCONNECTION_NOTIFICATION)->data.size(), 1u);
+}
+
+TEST(InboundRateLimit, CloseConnectionForFloodIgnoresAnUnknownOrClosingConnection)
+{
+	SimulatedNetwork net;
+	auto *server = net.AddPeer(2, 2);
+	auto *client = net.AddPeer(1);
+	auto *stranger = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	server->CloseConnectionForFlood(net.AddressOf(stranger), "flood");
+	server->CloseConnectionForFlood(UNASSIGNED_SYSTEM_ADDRESS, "flood");
+	net.Step(200);
+	EXPECT_EQ(server->GetConnectionState(net.AddressOf(client)), IS_CONNECTED);
+	EXPECT_EQ(CountReceived(net, server, ID_DISCONNECTION_NOTIFICATION), 0u);
+
+	// A connection the application is already closing keeps that close: not a flood.
+	server->CloseConnection(net.AddressOf(client), true);
+	server->CloseConnectionForFlood(net.AddressOf(client), "flood");
+	ASSERT_TRUE(net.RunUntilReceived(server, ID_DISCONNECTION_NOTIFICATION, 5000));
+	const auto *local = net.Find(server, ID_DISCONNECTION_NOTIFICATION);
+	EXPECT_EQ(local->disconnectCause, DisconnectCause::Unspecified);
+	EXPECT_EQ(local->data.size(), 1u);
+	net.Step(2000);
+	EXPECT_EQ(CountReceived(net, server, ID_DISCONNECTION_NOTIFICATION), 1u);
+}

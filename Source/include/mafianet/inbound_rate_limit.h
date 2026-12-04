@@ -27,6 +27,10 @@ enum class FloodAction : uint8_t
 /// Receive(), so a dropped message never reaches the application, its plugins or the queue. RakPeer's own
 /// messages and those of built-in services and plugins are never counted or dropped.
 ///
+/// ECS replication is one of those services. It limits the messages its clients send (the ecs::Message trait)
+/// with a limit of this type and meaning of its own, ecs::ServerConfig::messageRateLimit, counted in
+/// ecs::ReplicationStats.
+///
 /// Every limit is off at zero; a default-constructed limit disables the feature.
 struct InboundRateLimit
 {

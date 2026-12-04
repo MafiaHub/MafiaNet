@@ -122,7 +122,9 @@ bool SendToClients(flecs::world &world, const M &message, ToClients target = ToC
 
 /// Client: encodes \a message (a ClientToServer Message type) now; it is sent to the server by
 /// the next SendPhase. \return false when M is not a ClientToServer message or the client is not
-/// authorized.
+/// authorized. True says the message was queued, not that the server will act on it: a server
+/// with a ServerConfig::messageRateLimit drops the messages over it without telling the client,
+/// on any channel.
 template <class M>
 bool SendToServer(flecs::world &world, const M &message)
 {
