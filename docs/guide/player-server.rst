@@ -171,8 +171,14 @@ so resolve it after that, not inside ``PlayerJoined``:
    server.poll();
    world.progress();
    for (const Player &player : joined)
+   {
+       // Still the same connection: it may have left, and its GUID reconnected, in that poll.
+       const std::optional<Player> current = server.player(player.id());
+       if (!current || current->key() != player.key())
+           continue;
        if (flecs::entity client{world, ecs::FindClient(world, player.key().guid)})
            client.set(PlayerNumber{player.id()});         // your per-client component
+   }
    joined.clear();
 
 For an existing server with custom bind or

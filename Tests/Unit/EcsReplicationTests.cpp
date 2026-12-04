@@ -656,18 +656,30 @@ TEST_F(EcsReplication, FindClientFindsTheEntityInsideItsConnectedClientObservers
 	RakPeer *expected = nullptr;
 	int added = 0, set = 0, removed = 0;
 	flecs::entity_t foundOnAdd = 0, foundOnSet = 0, foundOnRemove = 0, entityOnAdd = 0, entityOnSet = 0;
-	server.observer<ecs::ConnectedClient>().event(flecs::OnAdd).each([&](flecs::entity entity, ecs::ConnectedClient &)
-	                                                                 {
+	// The observers capture the locals above: they are deleted before those go out of scope on every
+	// path, a failed ASSERT included (the fixture's world, deleted later, still holds the client).
+	struct Observers
+	{
+		flecs::entity onAdd, onSet, onRemove;
+		~Observers()
+		{
+			onAdd.destruct();
+			onSet.destruct();
+			onRemove.destruct();
+		}
+	} observers;
+	observers.onAdd = server.observer<ecs::ConnectedClient>().event(flecs::OnAdd).each([&](flecs::entity entity, ecs::ConnectedClient &)
+	                                                                                   {
 		++added;
 		entityOnAdd = entity.id();
 		foundOnAdd = ecs::FindClient(server, ToPeerGuid(expected->GetMyGUID())); });
-	server.observer<const ecs::ConnectedClient>().event(flecs::OnSet).each([&](flecs::entity entity, const ecs::ConnectedClient &connected)
-	                                                                       {
+	observers.onSet = server.observer<const ecs::ConnectedClient>().event(flecs::OnSet).each([&](flecs::entity entity, const ecs::ConnectedClient &connected)
+	                                                                                         {
 		++set;
 		entityOnSet = entity.id();
 		foundOnSet = ecs::FindClient(server, connected.guid); });
-	server.observer<const ecs::ConnectedClient>().event(flecs::OnRemove).each([&](flecs::entity, const ecs::ConnectedClient &connected)
-	                                                                          {
+	observers.onRemove = server.observer<const ecs::ConnectedClient>().event(flecs::OnRemove).each([&](flecs::entity, const ecs::ConnectedClient &connected)
+	                                                                                               {
 		++removed;
 		foundOnRemove = ecs::FindClient(server, connected.guid); });
 
