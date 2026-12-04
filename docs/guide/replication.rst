@@ -88,14 +88,16 @@ Connections are entities
    The server creates one entity per connection with ``ecs::ConnectedClient`` (its guid and
    address). Once the client's protocol hash matches, ``ecs::AuthorizedClient`` is added and
    replication to it starts. The entity is deleted when the connection ends, which removes every
-   relationship that targets it. Put per-client data on it: ``ecs::InterestObserver``,
+   relationship that targets it (beside ``MafiaNet::Server``, after ``PlayerLeft`` and
+   ``ClientDisconnected``: see ``sharedPeer`` under Limits). Put per-client data on it: ``ecs::InterestObserver``,
    ``ecs::ClientBudget``, your player components. ``ecs::ReplicationStats`` is kept up to date on it.
 
    ``ecs::FindClient(world, guid)`` returns the entity of the connection with that guid, or 0, in
    constant time: use it when the guid comes from somewhere else (a packet, a plugin, a
    ``MafiaNet::Server`` player) instead of keeping your own map or scanning the clients. It finds
    the entity from the moment ``ecs::ConnectedClient`` is added, so also inside ``OnAdd`` and
-   ``OnSet`` observers of ``ecs::ConnectedClient``, until replication handles the disconnect. It
+   ``OnSet`` observers of ``ecs::ConnectedClient``, until replication handles the disconnect (with
+   ``sharedPeer``, once the peer's poller has: see Limits). It
    returns 0 while replication deletes the entity (``OnRemove`` observers), once the server stopped,
    in a world that is not a running server, and for a client entity the game deleted itself.
 
@@ -334,7 +336,9 @@ by replication to its own messages, which the peer's limit never counts:
   and on a shared peer ``MafiaNet::Server`` reports ``PlayerLeft`` and ``ClientDisconnected`` with
   ``LeaveReason::InboundFlood`` and the reason as their detail. From the flood on nothing the
   client sends is applied. Its ``ConnectedClient`` entity, and what it owns, stay until the peer
-  reports the close: when the client acknowledged the notification, or the connection timed out.
+  reports the close: when the client acknowledged the notification, or the connection timed out
+  (with ``sharedPeer``, until the peer's poller has handled that close: see Limits). A later
+  connection of the same GUID is a new client, with a full budget.
 * The limit is off at zero (the default) and may be changed while the server runs, by setting
   ``ecs::Server`` again; a client's budget carries over. A ``burst`` without a rate is ignored.
 
@@ -683,10 +687,32 @@ Limits
   through a peer plugin as the session layer polls, sees connections come and go alongside it,
   and leaves session admission to it. Replication handles what the plugin took in its next
   ``ReceivePhase``: a connection's entity exists, and ``ecs::FindClient`` finds it, from the first
-  ``world.progress()`` after the ``poll()`` that reported the connection, and is deleted by the
-  first one after the ``poll()`` that reported its end. Inside that poll's handlers
-  (``PlayerJoined``, ``PlayerLeft``) a new connection is therefore not found yet and an ended one
-  still is.
+  ``world.progress()`` after the ``poll()`` that reported the connection. Inside that poll's
+  ``PlayerJoined`` the new connection is therefore not found yet: ``ecs::FindClient`` returns 0,
+  or, for a GUID that was connected before and whose previous entity is not deleted yet (its leave
+  was reported earlier in the same poll), that previous connection's entity.
+
+  On a server the two layers let go of a connection in a fixed order: the ``ConnectedClient``
+  entity is deleted by the first ``ReceivePhase`` after the poller has deallocated the closure's
+  packet (``ID_DISCONNECTION_NOTIFICATION`` or ``ID_CONNECTION_LOST``), never before.
+  ``MafiaNet::Server`` deallocates it when ``PlayerLeft`` and ``ClientDisconnected`` have run, so
+  both handlers find the entity alive and can put the leave reason on it, whatever the
+  ``PollBudget``. While a budgeted ``poll()`` keeps the closure parked behind the connection's
+  earlier packets, the entity stays without ``AuthorizedClient``: replication to the connection
+  stopped when it closed, ``Delegated`` entities it simulated go to another client or back to
+  the server, what else it owned stays owned until the entity goes, and ``ReplicationStats``
+  keeps its last values. ``ecs::FindClient`` returns that entity all the while, in every frame
+  the closure is parked and inside ``PlayerLeft`` and ``ClientDisconnected``, and 0 from the
+  ``ReceivePhase`` that deletes it (also in the entity's ``OnRemove`` observers). If the same
+  GUID connects again meanwhile, the new
+  connection gets its entity (and its replication handshake is answered) once the old one is
+  deleted: there is at most one ``ConnectedClient`` per GUID, and ``ecs::FindClient`` returns the
+  old connection's entity until that ``ReceivePhase``, which deletes it and creates the new one,
+  and the new connection's after it. A connection closed for a message flood
+  (``ServerConfig::messageRateLimit``) leaves the same way, with ``LeaveReason::InboundFlood``.
+  A poller of your own gets the same
+  order by deallocating a closure's packet after it has acted on it; one that deallocates it
+  first sees the entity deleted by the next ``ReceivePhase``.
 * A server pass costs what changed since the last one: observers collect the entities whose
   values, components, owner or visibility changed, and each client's pass visits only those,
   what entered or left its view, and what it has not acknowledged yet. Encoded entries are shared

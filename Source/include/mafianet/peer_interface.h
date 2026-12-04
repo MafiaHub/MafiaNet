@@ -659,6 +659,16 @@ public:
 	/// \param[in] messageHandler Pointer to a plugin to detach.
 	virtual void DetachPlugin(PluginInterface2 *messageHandler) = 0;
 
+	/// \brief For an attached plugin, from its OnReceive(): call PluginInterface2::OnPacketDeallocated() when \a packet is deallocated.
+	/// \details A plugin sees a packet when the application takes it from Receive(), which can be well before the
+	/// application acts on it (MafiaNet::Server parks packets over a poll budget). This tells the plugin when the
+	/// application is done. Detaching the plugin cancels it. Asking twice for the same packet (it was pushed back
+	/// and received again) notifies once.
+	/// \param[in] packet The packet OnReceive() was called with.
+	/// \param[in] plugin The attached plugin to notify.
+	/// \return false when \a plugin already follows \a packet.
+	virtual bool NotifyOnDeallocate(const Packet *packet, PluginInterface2 *plugin) = 0;
+
 	// --------------------------------------------------------------------------------------------Miscellaneous Functions--------------------------------------------------------------------------------------------
 	/// Put a message back at the end of the receive queue in case you don't want to deal with it immediately
 	/// \param[in] packet The packet you want to push back.

@@ -1002,6 +1002,13 @@ enum class Role : uint8_t
 // With ServerConfig / ClientConfig::sharedPeer: a plugin on the peer that takes replication's
 // packets as another poller receives (they stop there) and copies the connection events it
 // needs (they go on to that poller). ReceivePhase handles what it queued.
+//
+// On a server, a closed connection is handed to ReceivePhase only once the poller has deallocated
+// the closure's packet, that is, once it has acted on it: MafiaNet::Server parks packets over its
+// poll budget and reports the leave in a later poll(), and the client entity must live until then.
+// Until the poller lets go, ReceivePhase is told only that the connection is closing, and what the
+// same GUID sends afterwards (it reconnected) waits behind the closure, so that the old client is
+// dropped before the new one is accepted.
 class SharedPeerTap : public PluginInterface2
 {
 public:
@@ -1010,22 +1017,24 @@ public:
 		std::vector<unsigned char> data;
 		RakNetGUID guid;
 		SystemAddress address;
+		// Server: the connection closed and its closure is still with the poller (no data).
+		bool closing = false;
+		// The closure's packet while the poller has it; never dereferenced.
+		const Packet *held = nullptr;
+		bool announced = false; // its `closing` was handed out
 	};
 	explicit SharedPeerTap(bool server)
 	    : server(server) {}
 	PluginReceiveResult OnReceive(Packet *packet) override;
-	std::vector<Received> Take()
-	{
-		std::lock_guard<std::mutex> guard(lock);
-		std::vector<Received> taken;
-		taken.swap(queue);
-		return taken;
-	}
+	void OnPacketDeallocated(const Packet *packet) override;
+	// What ReceivePhase handles now, in the order it was received.
+	std::vector<Received> Take();
 
 private:
 	const bool server;
 	std::mutex lock;
 	std::vector<Received> queue;
+	std::size_t heldCount = 0; // entries of queue with a held packet
 };
 
 struct State
@@ -1118,6 +1127,9 @@ std::vector<flecs::entity_t> CollectWith(flecs::world_t *world, flecs::id_t id);
 void ServerStart(flecs::world &world, const std::shared_ptr<State> &state);
 void ServerStop(flecs::world &world, State &state);
 void ServerHandlePacket(flecs::world &world, State &state, const Packet &packet);
+// The connection of \a guid is gone and its closure will follow (shared peer): replication to it
+// stops, its client entity stays.
+void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid);
 void ServerAfterReceive(flecs::world &world, State &state);
 void ServerSend(flecs::world &world, State &state);
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid);

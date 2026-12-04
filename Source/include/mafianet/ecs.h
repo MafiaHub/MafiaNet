@@ -142,9 +142,14 @@ RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, flecs::entity ser
 /// OnSet observers of ConnectedClient find it) until replication handles the disconnect: it is
 /// no longer returned while replication deletes the entity (OnRemove observers get 0), after the
 /// server stopped, or if the game deleted the entity itself. Replication sees a connection, and its
-/// end, in ReceivePhase. With ServerConfig::sharedPeer that is the first ReceivePhase after the
-/// poll that reported it: inside that poll's handlers (MafiaNet::Server's PlayerJoined,
-/// PlayerLeft) a new connection is not found yet and an ended one still is.
+/// end, in ReceivePhase. With ServerConfig::sharedPeer a connection is found from the first
+/// ReceivePhase after the poll that reported it, so not yet inside that poll's handlers
+/// (MafiaNet::Server's PlayerJoined), and an ended one until the first ReceivePhase after the poller
+/// deallocated the closure's packet: MafiaNet::Server does that once PlayerLeft and
+/// ClientDisconnected have run, so both find the entity, also when a PollBudget made the leave wait
+/// several polls (the entity is then returned all that time, without AuthorizedClient). A guid
+/// that connects again while its previous connection's entity lives gives that entity until the
+/// ReceivePhase that deletes it and creates the new connection's, and the new one from then on.
 RAK_DLL_EXPORT flecs::entity_t FindClient(flecs::world &world, PeerGuid guid);
 /// Server: the interest grid, for settings beyond the components (category limits, distance
 /// bands, observer refresh, look-ahead); null when interest is off or the server is not running.

@@ -51,6 +51,13 @@ share keeps one flooding connection from using the whole budget. ``Server::last_
 tell the game how much is waiting. Connection events do not count against the budget and are never reordered with their
 own connection's packets.
 
+A connection that closes with packets still parked is therefore reported by a later call, after those packets:
+``PlayerLeft`` and ``ClientDisconnected`` can come several polls after the transport lost the connection. ECS replication
+on the same peer (``ecs::ServerConfig::sharedPeer``) waits for them: the connection's ``ConnectedClient`` entity is
+alive in both handlers, with or without a budget, and is deleted by the next ``ReceivePhase``. Until then
+``ecs::FindClient`` returns it for the connection's GUID, and it has lost
+``AuthorizedClient``, because replication to a closed connection has stopped. See the limits in :doc:`replication`.
+
 Admission and game join
 -----------------------
 

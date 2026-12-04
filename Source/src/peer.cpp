@@ -1716,6 +1716,9 @@ void RakPeer::DeallocatePacket(Packet *packet)
 	if (packet == 0)
 		return;
 
+	if (followedPacketCount.load())
+		ReleaseFollowedPacket(packet);
+
 	if (packet->deleteData)
 	{
 		std::free(packet->data);
@@ -1725,6 +1728,37 @@ void RakPeer::DeallocatePacket(Packet *packet)
 	else
 	{
 		std::free(packet);
+	}
+}
+
+bool RakPeer::NotifyOnDeallocate(const Packet *packet, PluginInterface2 *plugin)
+{
+	if (packet == 0 || plugin == 0)
+		return false;
+	std::lock_guard<std::mutex> guard(followedPacketsMutex);
+	const std::pair<const Packet *, PluginInterface2 *> entry(packet, plugin);
+	if (std::find(followedPackets.begin(), followedPackets.end(), entry) != followedPackets.end())
+		return false;
+	followedPackets.push_back(entry);
+	++followedPacketCount;
+	return true;
+}
+
+void RakPeer::ReleaseFollowedPacket(const Packet *packet)
+{
+	// Called under the lock DetachPlugin clears a plugin's entries under: a detached plugin is never called.
+	std::lock_guard<std::mutex> guard(followedPacketsMutex);
+	for (std::size_t i = 0; i < followedPackets.size();)
+	{
+		if (followedPackets[i].first != packet)
+		{
+			++i;
+			continue;
+		}
+		PluginInterface2 *plugin = followedPackets[i].second;
+		followedPackets.erase(followedPackets.begin() + static_cast<std::ptrdiff_t>(i));
+		--followedPacketCount;
+		plugin->OnPacketDeallocated(packet);
 	}
 }
 
@@ -3235,6 +3269,15 @@ void RakPeer::DetachPlugin(PluginInterface2 *plugin)
 	if (networkThreadIt != pluginListNetworkThread.end())
 		SwapRemove(pluginListNetworkThread, (std::size_t)(networkThreadIt - pluginListNetworkThread.begin()));
 	pluginListNetworkThreadMutex.Unlock();
+
+	{
+		// The packets it follows (NotifyOnDeallocate) are no longer its concern.
+		std::lock_guard<std::mutex> guard(followedPacketsMutex);
+		const auto kept = std::remove_if(followedPackets.begin(), followedPackets.end(), [plugin](const std::pair<const Packet *, PluginInterface2 *> &entry)
+		                                 { return entry.second == plugin; });
+		followedPacketCount -= static_cast<unsigned int>(followedPackets.end() - kept);
+		followedPackets.erase(kept, followedPackets.end());
+	}
 
 	plugin->OnDetach();
 	plugin->SetRakPeerInterface(0);

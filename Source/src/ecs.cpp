@@ -781,6 +781,12 @@ void Receive(flecs::world &world)
 		{
 			if (state->role == detail::Role::None)
 				break;
+			if (received.closing)
+			{
+				if (state->role == detail::Role::Server)
+					detail::ServerConnectionClosing(world, *state, ToPeerGuid(received.guid));
+				continue;
+			}
 			Packet packet{};
 			packet.data = received.data.data();
 			packet.length = static_cast<unsigned int>(received.data.size());
@@ -869,11 +875,76 @@ MafiaNet::PluginReceiveResult MafiaNet::ecs::detail::SharedPeerTap::OnReceive(Pa
 	const bool lifecycle = id == ID_DISCONNECTION_NOTIFICATION || id == ID_CONNECTION_LOST || (server ? id == ID_NEW_INCOMING_CONNECTION : id == ID_CONNECTION_REQUEST_ACCEPTED);
 	if (!ours && !lifecycle)
 		return RR_CONTINUE_PROCESSING;
+	Received received;
+	received.data.assign(packet->data, packet->data + packet->length);
+	received.guid = packet->guid;
+	received.address = packet->systemAddress;
+	if (server && (id == ID_DISCONNECTION_NOTIFICATION || id == ID_CONNECTION_LOST))
+	{
+		// Asked before taking the lock: the peer notifies under its own. A closure already followed was
+		// pushed back and received again.
+		if (!rakPeerInterface->NotifyOnDeallocate(packet, this))
+			return RR_CONTINUE_PROCESSING;
+		received.held = packet;
+	}
 	{
 		std::lock_guard<std::mutex> guard(lock);
-		queue.push_back({std::vector<unsigned char>(packet->data, packet->data + packet->length), packet->guid, packet->systemAddress});
+		if (received.held)
+			++heldCount;
+		queue.push_back(std::move(received));
 	}
 	return ours ? RR_STOP_PROCESSING_AND_DEALLOCATE : RR_CONTINUE_PROCESSING;
+}
+
+void MafiaNet::ecs::detail::SharedPeerTap::OnPacketDeallocated(const Packet *packet)
+{
+	std::lock_guard<std::mutex> guard(lock);
+	for (Received &received : queue)
+		if (received.held == packet)
+		{
+			received.held = nullptr;
+			--heldCount;
+			return;
+		}
+}
+
+std::vector<MafiaNet::ecs::detail::SharedPeerTap::Received> MafiaNet::ecs::detail::SharedPeerTap::Take()
+{
+	std::lock_guard<std::mutex> guard(lock);
+	std::vector<Received> taken;
+	if (heldCount == 0)
+	{
+		taken.swap(queue);
+		return taken;
+	}
+	// A held closure stays, with everything its GUID sent after it; the rest goes, in order.
+	std::vector<Received> kept;
+	std::vector<RakNetGUID> waiting;
+	for (Received &received : queue)
+	{
+		const bool behind = std::find(waiting.begin(), waiting.end(), received.guid) != waiting.end();
+		if (!behind && !received.held)
+		{
+			taken.push_back(std::move(received));
+			continue;
+		}
+		if (!behind)
+		{
+			if (!received.announced)
+			{
+				Received closing;
+				closing.guid = received.guid;
+				closing.address = received.address;
+				closing.closing = true;
+				taken.push_back(std::move(closing));
+				received.announced = true;
+			}
+			waiting.push_back(received.guid);
+		}
+		kept.push_back(std::move(received));
+	}
+	queue.swap(kept);
+	return taken;
 }
 
 MafiaNet::ecs::detail::State::~State()
