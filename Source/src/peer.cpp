@@ -2265,6 +2265,26 @@ InboundRateLimit RakPeer::GetInboundRateLimit() const
 	inboundRateLimitMutex.Unlock();
 	return limit;
 }
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::CloseConnectionForFlood(const AddressOrGUID target, const std::string &reason)
+{
+	if (target.IsUndefined() || remoteSystemList == 0 || endThreads == true)
+		return;
+	// The connection's flood state and its stashed reason belong to the network thread.
+	auto bcs = std::make_unique<BufferedCommandStruct>();
+	bcs->command = BufferedCommandStruct::BCS_CLOSE_FOR_FLOOD;
+	bcs->systemIdentifier = target;
+	bcs->numberOfBitsToSend = BYTES_TO_BITS((BitSize_t) reason.size());
+	if (!reason.empty())
+	{
+		bcs->data = (char *) std::malloc(reason.size());
+		if (bcs->data == 0)
+			return;
+		memcpy(bcs->data, reason.data(), reason.size());
+	}
+	bufferedCommands.Push(std::move(bcs));
+	quitAndDataEvents.SetEvent();
+}
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // Description:
@@ -4234,27 +4254,31 @@ bool RakPeer::AdmitInboundMessage(RemoteSystemStruct *remoteSystem, const unsign
 	if (inboundRateLimitInUse.flood_action != FloodAction::Disconnect)
 		return false;
 
+	CloseForInboundFlood(remoteSystem, inboundRateLimitInUse.flood_reason.data(), inboundRateLimitInUse.flood_reason.size());
+	return false;
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::CloseForInboundFlood(RemoteSystemStruct *remoteSystem, const char *reason, std::size_t reasonLength)
+{
 	// Kept for the local close notification. The remote's own ID_DISCONNECTION_NOTIFICATION, if it races ours,
 	// must not replace it: the application is told why this peer closed the connection.
 	remoteSystem->closingForInboundFlood = true;
 	ClearDisconnectReason(remoteSystem);
-	const std::string &reason = inboundRateLimitInUse.flood_reason;
 	MafiaNet::BitStream reasonData;
-	if (!reason.empty())
+	if (reason != nullptr && reasonLength != 0)
 	{
-		reasonData.Write(reason.data(), (unsigned int) reason.size());
-		remoteSystem->disconnectReasonData = (unsigned char *) std::malloc(reason.size());
+		reasonData.Write(reason, (unsigned int) reasonLength);
+		remoteSystem->disconnectReasonData = (unsigned char *) std::malloc(reasonLength);
 		if (remoteSystem->disconnectReasonData != 0)
 		{
-			memcpy(remoteSystem->disconnectReasonData, reason.data(), reason.size());
-			remoteSystem->disconnectReasonLength = (unsigned int) reason.size();
+			memcpy(remoteSystem->disconnectReasonData, reason, reasonLength);
+			remoteSystem->disconnectReasonLength = (unsigned int) reasonLength;
 		}
 	}
 	// Sent now; the slot closes once the remote has acknowledged everything or the connection times out, and
 	// either way reports ID_DISCONNECTION_NOTIFICATION locally.
 	NotifyAndFlagForShutdown(remoteSystem->systemAddress, true, 0, MafiaNet::Priority::Immediate, &reasonData);
 	quitAndDataEvents.SetEvent();
-	return false;
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::ProduceSessionAbandoned(RemoteSystemStruct *remoteSystem)
@@ -6693,6 +6717,13 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 				SendImmediate((char *) statusStream.GetData(), statusStream.GetNumberOfBitsUsed(), MafiaNet::Priority::Immediate, MafiaNet::Reliability::ReliableOrdered, 0, sessionSystem->systemAddress, false, false, MafiaNet::GetTimeUS(), 0);
 				sessionSystem->sessionConfigStartTime = MafiaNet::GetTimeMS();
 			}
+		}
+		else if (bcs->command == BufferedCommandStruct::BCS_CLOSE_FOR_FLOOD)
+		{
+			// Only a connection that is still established: one already closing reports how it ended itself.
+			remoteSystem = GetRemoteSystem(bcs->systemIdentifier, true, true);
+			if (remoteSystem && remoteSystem->isActive && remoteSystem->connectMode == RemoteSystemStruct::CONNECTED && !remoteSystem->closingForInboundFlood)
+				CloseForInboundFlood(remoteSystem, bcs->data, (std::size_t) BITS_TO_BYTES(bcs->numberOfBitsToSend));
 		}
 		else if (bcs->command == BufferedCommandStruct::BCS_CLOSE_CONNECTION)
 		{

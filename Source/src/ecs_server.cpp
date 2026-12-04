@@ -452,6 +452,37 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 	buffer.seen = true;
 }
 
+// Whether a message \a client sent passes its limit (its ClientMessageLimit, else
+// ServerConfig::messageRateLimit). Counts the message either way, and closes the connection when
+// it starts a flood under FloodAction::Disconnect.
+bool AdmitMessage(flecs::world &world, State &state, ClientRecord &client)
+{
+	const InboundRateLimit *limit = &state.server->config.messageRateLimit;
+	if (ecs_is_alive(world.c_ptr(), client.entity))
+		if (const auto *own = flecs::entity(world, client.entity).try_get<ClientMessageLimit>())
+			limit = &own->limit;
+	if (!limit->enabled())
+		return true;
+	if (!client.messageLimiter)
+		client.messageLimiter = std::make_unique<InboundRateLimiter>();
+	const InboundRateLimiter::Verdict verdict = client.messageLimiter->OnMessage(*limit, GetTimeUS());
+	if (verdict == InboundRateLimiter::Verdict::Accept)
+		return true;
+	++client.stats.messagesRateLimited;
+	if (verdict != InboundRateLimiter::Verdict::Flood)
+		return false;
+	++client.stats.messageFloods;
+	if (limit->flood_action == FloodAction::Disconnect)
+	{
+		// The peer reports the close (ID_DISCONNECTION_NOTIFICATION with the reason and
+		// DisconnectCause::InboundFlood), which is when the client entity goes: the game, and a
+		// session layer sharing the peer, see this client leave once and for this reason.
+		client.closingForMessageFlood = true;
+		state.peer->CloseConnectionForFlood(client.rakGuid, limit->flood_reason);
+	}
+	return false;
+}
+
 void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitStream &in, Kind kind)
 {
 	auto &server = *state.server;
@@ -459,6 +490,13 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 	if (found == server.clients.end())
 		return;
 	ClientRecord &client = found->second;
+	if (client.closingForMessageFlood)
+	{
+		// What the client had sent before the peer stopped delivering it.
+		if (kind == Kind::Message)
+			++client.stats.messagesRateLimited;
+		return;
+	}
 	if (kind != Kind::Hello && !client.authorized)
 	{
 		++client.stats.rejected;
@@ -520,6 +558,9 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 	}
 	case Kind::Message:
 	{
+		// Before anything of the message is read: one over the limit costs nothing more.
+		if (!AdmitMessage(world, state, client))
+			return;
 		uint64_t index;
 		if (!ReadVarUInt(in, index) || index >= state.messages.size())
 		{
@@ -557,6 +598,7 @@ void KeepPacket(flecs::world &world, const Packet &packet, flecs::entity_t clien
 	kept.address = packet.systemAddress;
 	kept.client = client;
 	kept.data.assign(packet.data, packet.data + packet.length);
+	kept.disconnectCause = packet.disconnectCause;
 	world.ensure<ReceivedPackets>().packets.push_back(std::move(kept));
 }
 

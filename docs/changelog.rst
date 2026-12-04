@@ -6,6 +6,21 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* ``ecs::ServerConfig::messageRateLimit`` bounds the ``ClientToServer`` messages (``ecs::Message``,
+  ``ecs::SendToServer()``) a replication server accepts from each client. The peer's ``SetInboundRateLimit()`` never
+  counted them, so a client could send as many as it liked, each one decoded and emitted as an event on the game
+  thread. The setting is an ``InboundRateLimit`` with the same meaning: a token bucket (``messages_per_second``,
+  ``burst``) and a flood threshold (``flood_per_second``) that drops the rest of the second or, with
+  ``FloodAction::Disconnect``, closes the connection with ``flood_reason``. Every message of a client counts, on any
+  channel, before it is decoded; one over the limit is dropped without telling the sender, reliable or not, and
+  counted in ``ReplicationStats::messagesRateLimited`` (floods in ``messageFloods``). ``ecs::ClientMessageLimit`` on a
+  ``ConnectedClient`` entity replaces the limit for that client. A flood disconnect is reported like the peer's own:
+  ``DisconnectCause::InboundFlood`` on the server's ``ID_DISCONNECTION_NOTIFICATION`` (now also in
+  ``ecs::ReceivedPacket::disconnectCause``) and ``LeaveReason::InboundFlood`` from ``MafiaNet::Server`` on a shared
+  peer. For that, ``RakPeerInterface::CloseConnectionForFlood(target, reason)`` closes a connection the way
+  ``FloodAction::Disconnect`` does. Owner updates and inputs are not limited. Off by default; nothing changes on the
+  wire or in the protocol hash. Rebuild applications: ``RakPeerInterface``, ``ecs::ServerConfig``,
+  ``ecs::ReplicationStats`` and ``ecs::ReceivedPacket`` changed. See :doc:`guide/replication`.
 * A peer's network thread sends the datagrams of all its connections through one send batch per update cycle: ACKs,
   NAKs and data, each to its own destination, each connection's in the order the reliability layer produced them. On
   Linux that is one ``sendmmsg`` per up to 64 datagrams (also flushed at the end of each cycle and on a socket change), where every ACK datagram used to be its own ``sendto`` and every

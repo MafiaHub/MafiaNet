@@ -141,10 +141,18 @@ thread enforces it before a message is queued, so a flooding client costs the ga
 
 Only application messages count: identifiers from ``ID_USER_PACKET_ENUM`` up, also behind an
 ``ID_TIMESTAMP``. Connection upkeep, the session handshake, RPC, replication and plugin traffic are
-never limited. Each limit is off at zero. ``RakNetStatistics::rateLimitedMessages`` and
-``inboundFloods`` count what each connection lost. A raw peer recognizes its own flood close by
+never limited by this limit. Replication has its own for the messages clients send with
+``ecs::SendToServer()``: ``ecs::ServerConfig::messageRateLimit``, an ``InboundRateLimit`` with the same
+fields and meaning, enforced by the replication server on the game thread before a message is decoded
+and counted in ``ecs::ReplicationStats`` (see :doc:`replication`, "Limiting client messages"). Its
+flood disconnect is reported here the same way, as ``LeaveReason::InboundFlood`` with the reason as
+detail. Set both on a server that takes game messages and replication messages.
+Each limit is off at zero. ``RakNetStatistics::rateLimitedMessages`` and
+``inboundFloods`` count what each connection lost to the peer's limit. A raw peer recognizes its own flood close by
 ``Packet::disconnectCause == DisconnectCause::InboundFlood`` on the local ``ID_DISCONNECTION_NOTIFICATION``.
 ``SetInboundRateLimit()`` may be called at any time and applies from the next network update.
+``CloseConnectionForFlood(target, reason)`` closes a connection the way ``FloodAction::Disconnect``
+does, for a limiter of your own that runs above the peer.
 
 Messages and replication
 ------------------------

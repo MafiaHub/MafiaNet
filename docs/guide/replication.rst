@@ -279,6 +279,51 @@ available for messages that do not need that.
 Packets that replication does not consume (connection lifecycle and other message ids) are left
 in the ``ecs::ReceivedPackets`` singleton for the frame, with the sender's client entity.
 
+Limiting client messages
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Every client message is decoded and emitted as an event on the game thread, so a server should
+bound how many each client may send. ``ServerConfig::messageRateLimit`` is an ``InboundRateLimit``,
+the type and meaning of the peer's limit on application messages (:doc:`player-server`), applied
+by replication to its own messages, which the peer's limit never counts:
+
+.. code-block:: cpp
+
+   ecs::ServerConfig config;
+   config.messageRateLimit.messages_per_second = 20;   // sustained rate, per client
+   config.messageRateLimit.burst = 40;                 // accepted at once above it
+   config.messageRateLimit.flood_per_second = 200;     // more than this in one second is a flood
+   config.messageRateLimit.flood_action = FloodAction::Disconnect;
+   config.messageRateLimit.flood_reason = "flood";     // sent to the client, opaque to MafiaNet
+   world.set(ecs::Server{peer, config});
+
+   // One client on other terms: its limit replaces the server's (a default one exempts it).
+   client.set(ecs::ClientMessageLimit{trusted});
+
+* Each client has a token bucket: it starts full with ``burst`` messages (``messages_per_second``
+  when ``burst`` is zero) and refills at ``messages_per_second``. ``flood_per_second`` counts the
+  client's messages in a one-second window, dropped ones included; the message that crosses it
+  starts a flood, which drops the rest of that window.
+* Every ``ClientToServer`` message counts, of any type and channel, one budget for all of a
+  client's message types. Server messages, owner updates, inputs and acknowledgements do not.
+* The limit is checked before the message is decoded. A message over it is dropped: no event is
+  emitted, and **the sender is not told**. That holds on ``Ordered`` and ``Unordered`` channels
+  too: reliable delivery ends at the transport, which had delivered the message, so it is not
+  resent, and later ``Ordered`` messages are still emitted in order. Size the limit above what an
+  honest client sends, or have the server answer what must not be lost so the client can retry.
+* ``ReplicationStats::messagesRateLimited`` counts the messages a client lost and
+  ``messageFloods`` the floods it started, on its ``ConnectedClient`` entity.
+* With ``FloodAction::Disconnect`` a flood also closes the connection, as the peer's limit does:
+  the client receives ``ID_DISCONNECTION_NOTIFICATION`` followed by ``flood_reason``; the server's
+  peer reports ``ID_DISCONNECTION_NOTIFICATION`` with the same reason and
+  ``DisconnectCause::InboundFlood`` (``ReceivedPacket::disconnectCause`` in ``ReceivedPackets``),
+  and on a shared peer ``MafiaNet::Server`` reports ``PlayerLeft`` and ``ClientDisconnected`` with
+  ``LeaveReason::InboundFlood`` and the reason as their detail. From the flood on nothing the
+  client sends is applied. Its ``ConnectedClient`` entity, and what it owns, stay until the peer
+  reports the close: when the client acknowledged the notification, or the connection timed out.
+* The limit is off at zero (the default) and may be changed while the server runs, by setting
+  ``ecs::Server`` again; a client's budget carries over. A ``burst`` without a rate is ignored.
+
 .. _ecs-build:
 
 Build: one Flecs per process
@@ -630,3 +675,11 @@ Limits
 * Delta baselines cost memory: the server keeps each changing component's quantized values for
   ``deltaHistoryTicks`` ticks, a client those it received for twice that.
 * Replication is server-authoritative with owner writes; there is no peer-to-peer replication.
+* What a client may make the server do is bounded per record, and per second only for messages
+  (``ServerConfig::messageRateLimit``, off by default). Owner updates and inputs have no rate
+  limit of their own. An input record is decoded into a buffer of at most ``maxInputLeadTicks``
+  ticks per owned entity and input type, and one input is applied per tick whatever was sent. An
+  owner update applies its values when it arrives: each one accepted runs the component's
+  validator and the game's ``OnSet`` observers, as often as the owner sends them, though only
+  the latest value is replicated at the next pass. Bound what a validator and those observers
+  cost, or count updates per client there (``ReplicationStats::ownerWrites``).

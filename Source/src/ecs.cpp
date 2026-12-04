@@ -710,6 +710,7 @@ Replication::Replication(flecs::world &world)
 	world.component<RelevantWith>("RelevantWith").add(flecs::Exclusive).add(flecs::OnDeleteTarget, flecs::Remove);
 	world.component<InterestObserver>("InterestObserver");
 	world.component<ClientBudget>("ClientBudget");
+	world.component<ClientMessageLimit>("ClientMessageLimit");
 	world.component<ReplicationPriority>("ReplicationPriority");
 	world.component<SendInterval>("SendInterval");
 	world.component<RetainOnClients>("RetainOnClients");
