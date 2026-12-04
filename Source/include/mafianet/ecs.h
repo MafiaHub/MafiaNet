@@ -37,7 +37,8 @@
 /// Model:
 /// - **Connections are entities.** The server creates one entity per connection (ConnectedClient),
 ///   adds AuthorizedClient once the protocol hashes match and destroys it on disconnect. Per-client
-///   state (interest, budgets, stats) are components on that entity.
+///   state (interest, budgets, stats) are components on that entity; FindClient() gives it from
+///   the connection's guid.
 /// - **Protocol.** Components with the Replicate trait replicate; Input and Message traits declare
 ///   inputs and messages. Both peers import the same protocol module; a protocol hash over the
 ///   names, traits and reflected layouts, checked in the handshake, rejects mismatches.
@@ -135,6 +136,16 @@ RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, NetworkId id);
 /// Client: the local entity replicating \a serverEntity (a server world's entity, for a server and
 /// a client in one process: tests, tools), or 0.
 RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity);
+/// Server: the ConnectedClient entity of the connection with \a guid, or 0: the world is not a
+/// running server, no such connection, or it ended. A lookup in the index replication keeps, in
+/// constant time. The entity is returned from the moment its ConnectedClient is added (OnAdd and
+/// OnSet observers of ConnectedClient find it) until replication handles the disconnect: it is
+/// no longer returned while replication deletes the entity (OnRemove observers get 0), after the
+/// server stopped, or if the game deleted the entity itself. Replication sees a connection, and its
+/// end, in ReceivePhase. With ServerConfig::sharedPeer that is the first ReceivePhase after the
+/// poll that reported it: inside that poll's handlers (MafiaNet::Server's PlayerJoined,
+/// PlayerLeft) a new connection is not found yet and an ended one still is.
+RAK_DLL_EXPORT flecs::entity_t FindClient(flecs::world &world, PeerGuid guid);
 /// Server: the interest grid, for settings beyond the components (category limits, distance
 /// bands, observer refresh, look-ahead); null when interest is off or the server is not running.
 RAK_DLL_EXPORT InterestGrid *GetInterestGrid(flecs::world &world);

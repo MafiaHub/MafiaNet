@@ -91,6 +91,20 @@ Connections are entities
    relationship that targets it. Put per-client data on it: ``ecs::InterestObserver``,
    ``ecs::ClientBudget``, your player components. ``ecs::ReplicationStats`` is kept up to date on it.
 
+   ``ecs::FindClient(world, guid)`` returns the entity of the connection with that guid, or 0, in
+   constant time: use it when the guid comes from somewhere else (a packet, a plugin, a
+   ``MafiaNet::Server`` player) instead of keeping your own map or scanning the clients. It finds
+   the entity from the moment ``ecs::ConnectedClient`` is added, so also inside ``OnAdd`` and
+   ``OnSet`` observers of ``ecs::ConnectedClient``, until replication handles the disconnect. It
+   returns 0 while replication deletes the entity (``OnRemove`` observers), once the server stopped,
+   in a world that is not a running server, and for a client entity the game deleted itself.
+
+   .. code-block:: cpp
+
+      flecs::entity client(world, ecs::FindClient(world, guid));
+      if (client)
+          client.set(Account{name});                      // your per-client component
+
 Change detection
    A component change is replicated when Flecs reports it: ``set<T>()``, or a write through
    ``ensure<T>()`` / ``get_mut<T>()`` / a system's ``T&`` followed by ``modified<T>()``. A raw
@@ -667,7 +681,12 @@ Limits
   ``MafiaNet::Client`` (or any other poller), set ``ServerConfig::sharedPeer`` /
   ``ClientConfig::sharedPeer`` on ``&server.transport()``: replication then takes its own packets
   through a peer plugin as the session layer polls, sees connections come and go alongside it,
-  and leaves session admission to it.
+  and leaves session admission to it. Replication handles what the plugin took in its next
+  ``ReceivePhase``: a connection's entity exists, and ``ecs::FindClient`` finds it, from the first
+  ``world.progress()`` after the ``poll()`` that reported the connection, and is deleted by the
+  first one after the ``poll()`` that reported its end. Inside that poll's handlers
+  (``PlayerJoined``, ``PlayerLeft``) a new connection is therefore not found yet and an ended one
+  still is.
 * A server pass costs what changed since the last one: observers collect the entities whose
   values, components, owner or visibility changed, and each client's pass visits only those,
   what entered or left its view, and what it has not acknowledged yet. Encoded entries are shared

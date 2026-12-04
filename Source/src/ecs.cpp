@@ -842,6 +842,16 @@ flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity)
 	return id ? FindRemote(world, *id) : 0;
 }
 
+flecs::entity_t FindClient(flecs::world &world, PeerGuid guid)
+{
+	auto state = detail::FindState(world);
+	if (!state || state->role != detail::Role::Server)
+		return 0;
+	const flecs::entity_t entity = detail::ServerClientEntity(*state, guid);
+	// A client entity the game deleted itself is not a connection's entity any more.
+	return entity && ecs_is_alive(world.c_ptr(), entity) ? entity : 0;
+}
+
 InterestGrid *GetInterestGrid(flecs::world &world)
 {
 	auto state = detail::FindState(world);
