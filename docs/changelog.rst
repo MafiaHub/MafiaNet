@@ -13,8 +13,9 @@ Unreleased
   only after the connection's parked packets. Replication on a shared server peer now drops a client in the first
   ``ReceivePhase`` after the poller has deallocated the closure's packet, which ``Server::poll()`` does once both
   handlers have run, so they find the entity alive with any budget. Until then the entity has no
-  ``AuthorizedClient`` (nothing is replicated to a closed connection), and a new connection of the same GUID gets its
-  entity once the old one is deleted. An unbudgeted ``poll()``, replication that drains the peer itself and the client
+  ``AuthorizedClient`` (nothing is replicated to a closed connection), ``ecs::FindClient`` still returns it, and a new
+  connection of the same GUID gets its entity once the old one is deleted. A connection closed by
+  ``ecs::ServerConfig::messageRateLimit`` leaves the same way, reported as ``LeaveReason::InboundFlood``. An unbudgeted ``poll()``, replication that drains the peer itself and the client
   side behave as before; nothing changes on the wire. A poller of your own that deallocates a closure's packet before
   acting on it sees the entity deleted by the next ``ReceivePhase``, as before.
 * New plugin facility, used by the above: ``RakPeerInterface::NotifyOnDeallocate(packet, plugin)``, called from
@@ -23,6 +24,29 @@ Unreleased
   packet it saw. ``DetachPlugin()`` cancels it. API change: ``RakPeerInterface`` gains a pure virtual, so a class
   implementing it outside the library must add the method. ``DeallocatePacket()`` pays one atomic load when no packet
   is followed.
+* ``ecs::ServerConfig::messageRateLimit`` bounds the ``ClientToServer`` messages (``ecs::Message``,
+  ``ecs::SendToServer()``) a replication server accepts from each client. The peer's ``SetInboundRateLimit()`` never
+  counted them, so a client could send as many as it liked, each one decoded and emitted as an event on the game
+  thread. The setting is an ``InboundRateLimit`` with the same meaning: a token bucket (``messages_per_second``,
+  ``burst``) and a flood threshold (``flood_per_second``) that drops the rest of the second or, with
+  ``FloodAction::Disconnect``, closes the connection with ``flood_reason``. Every message of a client counts, on any
+  channel, before it is decoded; one over the limit is dropped without telling the sender, reliable or not, and
+  counted in ``ReplicationStats::messagesRateLimited`` (floods in ``messageFloods``). ``ecs::ClientMessageLimit`` on a
+  ``ConnectedClient`` entity replaces the limit for that client. A flood disconnect is reported like the peer's own:
+  ``DisconnectCause::InboundFlood`` on the server's ``ID_DISCONNECTION_NOTIFICATION`` (now also in
+  ``ecs::ReceivedPacket::disconnectCause``) and ``LeaveReason::InboundFlood`` from ``MafiaNet::Server`` on a shared
+  peer. For that, ``RakPeerInterface::CloseConnectionForFlood(target, reason)`` closes a connection the way
+  ``FloodAction::Disconnect`` does. Owner updates and inputs are not limited. Off by default; nothing changes on the
+  wire or in the protocol hash. Rebuild applications: ``RakPeerInterface``, ``ecs::ServerConfig``,
+  ``ecs::ReplicationStats`` and ``ecs::ReceivedPacket`` changed. See :doc:`guide/replication`.
+* ``ecs::FindClient(world, guid)`` returns a server's ``ecs::ConnectedClient`` entity for the connection with that
+  guid, or 0, from the index replication already keeps (constant time). It is the server-side sibling of
+  ``ecs::FindRemote``: a game that learns of a connection by guid (a packet, a plugin, a ``MafiaNet::Server`` player's
+  ``ConnectionKey::guid`` with ``ServerConfig::sharedPeer``) no longer keeps its own guid-to-entity map or scans the
+  clients. The entity is found from the moment ``ecs::ConnectedClient`` is added, including inside ``OnAdd`` and
+  ``OnSet`` observers of ``ecs::ConnectedClient`` (the connection is now indexed before the component is set), and no
+  longer once replication handles the disconnect, the server stops, or the game deletes the entity. Nothing changes
+  on the wire or in the protocol hash.
 * A peer's network thread sends the datagrams of all its connections through one send batch per update cycle: ACKs,
   NAKs and data, each to its own destination, each connection's in the order the reliability layer produced them. On
   Linux that is one ``sendmmsg`` per up to 64 datagrams (also flushed at the end of each cycle and on a socket change), where every ACK datagram used to be its own ``sendto`` and every

@@ -710,6 +710,7 @@ Replication::Replication(flecs::world &world)
 	world.component<RelevantWith>("RelevantWith").add(flecs::Exclusive).add(flecs::OnDeleteTarget, flecs::Remove);
 	world.component<InterestObserver>("InterestObserver");
 	world.component<ClientBudget>("ClientBudget");
+	world.component<ClientMessageLimit>("ClientMessageLimit");
 	world.component<ReplicationPriority>("ReplicationPriority");
 	world.component<SendInterval>("SendInterval");
 	world.component<RetainOnClients>("RetainOnClients");
@@ -845,6 +846,16 @@ flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity)
 		return 0;
 	const auto *id = serverEntity.try_get<NetworkId>();
 	return id ? FindRemote(world, *id) : 0;
+}
+
+flecs::entity_t FindClient(flecs::world &world, PeerGuid guid)
+{
+	auto state = detail::FindState(world);
+	if (!state || state->role != detail::Role::Server)
+		return 0;
+	const flecs::entity_t entity = detail::ServerClientEntity(*state, guid);
+	// A client entity the game deleted itself is not a connection's entity any more.
+	return entity && ecs_is_alive(world.c_ptr(), entity) ? entity : 0;
 }
 
 InterestGrid *GetInterestGrid(flecs::world &world)

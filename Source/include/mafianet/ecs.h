@@ -37,7 +37,8 @@
 /// Model:
 /// - **Connections are entities.** The server creates one entity per connection (ConnectedClient),
 ///   adds AuthorizedClient once the protocol hashes match and destroys it on disconnect. Per-client
-///   state (interest, budgets, stats) are components on that entity.
+///   state (interest, budgets, stats) are components on that entity; FindClient() gives it from
+///   the connection's guid.
 /// - **Protocol.** Components with the Replicate trait replicate; Input and Message traits declare
 ///   inputs and messages. Both peers import the same protocol module; a protocol hash over the
 ///   names, traits and reflected layouts, checked in the handshake, rejects mismatches.
@@ -121,7 +122,9 @@ bool SendToClients(flecs::world &world, const M &message, ToClients target = ToC
 
 /// Client: encodes \a message (a ClientToServer Message type) now; it is sent to the server by
 /// the next SendPhase. \return false when M is not a ClientToServer message or the client is not
-/// authorized.
+/// authorized. True says the message was queued, not that the server will act on it: a server
+/// with a ServerConfig::messageRateLimit drops the messages over it without telling the client,
+/// on any channel.
 template <class M>
 bool SendToServer(flecs::world &world, const M &message)
 {
@@ -133,6 +136,21 @@ RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, NetworkId id);
 /// Client: the local entity replicating \a serverEntity (a server world's entity, for a server and
 /// a client in one process: tests, tools), or 0.
 RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity);
+/// Server: the ConnectedClient entity of the connection with \a guid, or 0: the world is not a
+/// running server, no such connection, or it ended. A lookup in the index replication keeps, in
+/// constant time. The entity is returned from the moment its ConnectedClient is added (OnAdd and
+/// OnSet observers of ConnectedClient find it) until replication handles the disconnect: it is
+/// no longer returned while replication deletes the entity (OnRemove observers get 0), after the
+/// server stopped, or if the game deleted the entity itself. Replication sees a connection, and its
+/// end, in ReceivePhase. With ServerConfig::sharedPeer a connection is found from the first
+/// ReceivePhase after the poll that reported it, so not yet inside that poll's handlers
+/// (MafiaNet::Server's PlayerJoined), and an ended one until the first ReceivePhase after the poller
+/// deallocated the closure's packet: MafiaNet::Server does that once PlayerLeft and
+/// ClientDisconnected have run, so both find the entity, also when a PollBudget made the leave wait
+/// several polls (the entity is then returned all that time, without AuthorizedClient). A guid
+/// that connects again while its previous connection's entity lives gives that entity until the
+/// ReceivePhase that deletes it and creates the new connection's, and the new one from then on.
+RAK_DLL_EXPORT flecs::entity_t FindClient(flecs::world &world, PeerGuid guid);
 /// Server: the interest grid, for settings beyond the components (category limits, distance
 /// bands, observer refresh, look-ahead); null when interest is off or the server is not running.
 RAK_DLL_EXPORT InterestGrid *GetInterestGrid(flecs::world &world);

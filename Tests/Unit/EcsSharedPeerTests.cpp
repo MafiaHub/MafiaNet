@@ -173,6 +173,74 @@ TEST_F(SharedPeer, ReconnectingGuidWaitsBehindItsHeldClosure)
 	EXPECT_FALSE(flecs::entity(world, first).is_alive());
 }
 
+// ecs::FindClient follows the client record: the closed connection's entity, no longer authorized,
+// while the poller has the closure, and nothing from the moment replication drops it.
+TEST_F(SharedPeer, FindClientGivesTheEntityWhileTheClosureIsHeld)
+{
+	const PeerGuid client = ToPeerGuid(guid);
+	const flecs::entity_t entity = connect();
+	ASSERT_NE(0u, entity);
+	ASSERT_EQ(entity, ecs::FindClient(world, client));
+	// What an OnRemove observer of the client entity is given for its guid.
+	std::vector<flecs::entity_t> foundWhenRemoved;
+	flecs::observer removed = world.observer<const ecs::ConnectedClient>().event(flecs::OnRemove).each([&](flecs::entity, const ecs::ConnectedClient &connected)
+	                                                                                                   { foundWhenRemoved.push_back(ecs::FindClient(world, connected.guid)); });
+	Packet *closure = receive(ID_DISCONNECTION_NOTIFICATION);
+	EXPECT_EQ(entity, ecs::FindClient(world, client)) << "replication has not run yet";
+	for (int i = 0; i < 3; ++i)
+	{
+		world.progress();
+		EXPECT_EQ(entity, ecs::FindClient(world, client)) << "the poller still has the closure";
+		EXPECT_TRUE(flecs::entity(world, entity).is_alive());
+		EXPECT_FALSE(flecs::entity(world, entity).has<ecs::AuthorizedClient>());
+	}
+	peer->DeallocatePacket(closure);
+	EXPECT_EQ(entity, ecs::FindClient(world, client)) << "dropped by the next ReceivePhase, not by the poller";
+	world.progress();
+	EXPECT_EQ(0u, ecs::FindClient(world, client));
+	EXPECT_EQ(std::vector<flecs::entity_t>{0}, foundWhenRemoved);
+	removed.destruct(); // before what it captures
+}
+
+// A GUID that reconnected behind its held closure: FindClient gives the old connection's entity until
+// it is deleted, then the new connection's, and never a deleted entity.
+TEST_F(SharedPeer, FindClientGivesTheOldEntityThenTheNewOneForAReconnectingGuid)
+{
+	const PeerGuid client = ToPeerGuid(guid);
+	const flecs::entity_t first = connect();
+	ASSERT_NE(0u, first);
+	// What observers are given for the guid as the old entity goes and the new one comes.
+	std::vector<flecs::entity_t> foundWhenRemoved, foundWhenSet;
+	flecs::observer removed = world.observer<const ecs::ConnectedClient>().event(flecs::OnRemove).each([&](flecs::entity, const ecs::ConnectedClient &connected)
+	                                                                                                   { foundWhenRemoved.push_back(ecs::FindClient(world, connected.guid)); });
+	flecs::observer set = world.observer<const ecs::ConnectedClient>().event(flecs::OnSet).each([&](flecs::entity, const ecs::ConnectedClient &connected)
+	                                                                                            { foundWhenSet.push_back(ecs::FindClient(world, connected.guid)); });
+	Packet *closure = receive(ID_DISCONNECTION_NOTIFICATION);
+	world.progress();
+	peer->DeallocatePacket(receive(ID_NEW_INCOMING_CONNECTION));
+	for (int i = 0; i < 3; ++i)
+	{
+		world.progress();
+		EXPECT_EQ(first, ecs::FindClient(world, client)) << "the new connection waits for the old one to be dropped";
+	}
+	EXPECT_TRUE(foundWhenRemoved.empty());
+	EXPECT_TRUE(foundWhenSet.empty());
+	peer->DeallocatePacket(closure);
+	EXPECT_EQ(first, ecs::FindClient(world, client));
+	world.progress();
+	const flecs::entity_t second = ecs::FindClient(world, client);
+	ASSERT_NE(0u, second);
+	EXPECT_NE(first, second);
+	EXPECT_TRUE(flecs::entity(world, second).is_alive());
+	EXPECT_FALSE(flecs::entity(world, first).is_alive());
+	EXPECT_EQ(std::vector<flecs::entity_t>{second}, clients());
+	EXPECT_EQ(std::vector<flecs::entity_t>{0}, foundWhenRemoved) << "the old entity is not found while it is deleted";
+	EXPECT_EQ(std::vector<flecs::entity_t>{second}, foundWhenSet);
+	// Before what they capture: the world outlives this test's locals.
+	removed.destruct();
+	set.destruct();
+}
+
 TEST_F(SharedPeer, SecondClosureOfAGuidIsHeldInItsTurn)
 {
 	const flecs::entity_t first = connect();

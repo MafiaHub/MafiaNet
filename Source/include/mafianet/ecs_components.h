@@ -7,6 +7,7 @@
 #pragma once
 
 #include "mafianet/delegation.h"
+#include "mafianet/inbound_rate_limit.h"
 #include "mafianet/interest_grid.h"
 #include "mafianet/parallel_executor.h"
 #include "mafianet/types.h"
@@ -104,6 +105,19 @@ struct ServerConfig
 	bool tickHeartbeat = true;
 	/// Inputs further ahead of the server than this many ticks are refused.
 	uint32_t maxInputLeadTicks = 128;
+	/// Limits the ClientToServer messages (the Message trait, SendToServer()) the server accepts from
+	/// each client, with the fields and meaning of the peer's InboundRateLimit, which never counts
+	/// them: a token bucket (messages_per_second, burst) and a flood threshold (flood_per_second,
+	/// flood_action, flood_reason). Every message a client sends counts, of any type and channel,
+	/// before it is decoded: one over the limit costs no decoding and emits no event. It is dropped
+	/// without a word to its sender, also on a reliable channel (the transport had delivered it), and
+	/// counted in ReplicationStats::messagesRateLimited. A flood is counted in
+	/// ReplicationStats::messageFloods; with FloodAction::Disconnect the connection is closed with
+	/// flood_reason (RakPeerInterface::CloseConnectionForFlood) and nothing more the client sends is
+	/// applied. Owner updates, inputs and acknowledgements are not counted. Each client has its own
+	/// budget, which starts full; ClientMessageLimit replaces the limit for one client. A burst
+	/// without a rate is ignored. Off at zero (the default); may be changed while the server runs.
+	InboundRateLimit messageRateLimit{};
 	/// An owner update says when its owner read the values (its origin time, relayed to the other
 	/// clients so they present the entity on the owner's time, not on the arrival's). Origin times
 	/// older than this many ticks, or in the server's future, are clamped
@@ -254,7 +268,7 @@ struct Remote
 
 /// Server: one entity per connected peer, from ID_NEW_INCOMING_CONNECTION to its disconnect (with
 /// ServerConfig::sharedPeer, until the peer's poller has handled the disconnect).
-/// Client messages are emitted on it as events (see Message).
+/// Client messages are emitted on it as events (see Message). FindClient() finds it by guid.
 struct ConnectedClient
 {
 	PeerGuid guid{};
@@ -308,6 +322,10 @@ struct ReceivedPacket
 	SystemAddress address;
 	flecs::entity_t client = 0;
 	std::vector<unsigned char> data;
+	/// Packet::disconnectCause: on a server's ID_DISCONNECTION_NOTIFICATION, InboundFlood when this
+	/// end closed the connection for a flood (the peer's InboundRateLimit or
+	/// ServerConfig::messageRateLimit); the configured reason follows the id in \a data.
+	DisconnectCause disconnectCause = DisconnectCause::Unspecified;
 };
 
 /// Singleton: the packets of the current frame that replication did not consume. Cleared at the
@@ -365,6 +383,9 @@ struct ReplicationStats
 	uint64_t ownerWrites = 0, ownerWritesRefused = 0;
 	/// Inputs: sent (client) or received in time (server), and missed (server: kept the last).
 	uint64_t inputs = 0, inputsMissed = 0;
+	/// Server: the client's messages dropped by ServerConfig::messageRateLimit (or its
+	/// ClientMessageLimit) before they were decoded, and the times it crossed flood_per_second.
+	uint64_t messagesRateLimited = 0, messageFloods = 0;
 	/// Server: owner updates whose origin time was out of bounds or not newer than the last, and
 	/// was adjusted (the values were applied all the same).
 	uint64_t originAdjusted = 0;
@@ -433,6 +454,14 @@ struct ClientBudget
 	uint32_t spawnsPerPass = 0;
 	/// Bytes of mutation data per pass; entities over it wait, ranked by accumulated priority.
 	uint32_t mutationBytesPerPass = 0;
+};
+
+/// Server, on a ConnectedClient entity: the limit on the ClientToServer messages of that client,
+/// in place of ServerConfig::messageRateLimit (all of it: a default-constructed one exempts the
+/// client). Remove it to return the client to the server's limit. The client's budget carries over.
+struct ClientMessageLimit
+{
+	InboundRateLimit limit{};
 };
 
 /// Server, on a replicated entity: when it leaves a client's view (interest, the visibility policy,

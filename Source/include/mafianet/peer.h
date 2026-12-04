@@ -402,6 +402,8 @@ public:
 	/// \details See RakPeerInterface::SetInboundRateLimit.
 	bool SetInboundRateLimit(const InboundRateLimit &limit);
 	InboundRateLimit GetInboundRateLimit() const;
+	/// \details See RakPeerInterface::CloseConnectionForFlood.
+	void CloseConnectionForFlood(const AddressOrGUID target, const std::string &reason);
 
 	// --------------------------------------------------------------------------------------------Pinging Functions - Functions dealing with the automatic ping mechanism--------------------------------------------------------------------------------------------
 	/// Send a ping to the specified connected system.
@@ -1230,6 +1232,8 @@ protected:
 			/* BCS_USE_USER_SOCKET, BCS_REBIND_SOCKET_ADDRESS, BCS_RPC, BCS_RPC_SHIFT,*/ BCS_SESSION_ACCEPT,
 			BCS_SESSION_REJECT,
 			BCS_SESSION_STATUS,
+			// CloseConnectionForFlood(): data holds the reason and numberOfBitsToSend its length.
+			BCS_CLOSE_FOR_FLOOD,
 			BCS_DO_NOTHING
 		} command;
 	};
@@ -1448,6 +1452,9 @@ private:
 	/// Network thread: whether an application message a connected remote sent passes SetInboundRateLimit().
 	/// Acts on a flood, closing the connection under FloodAction::Disconnect.
 	bool AdmitInboundMessage(RemoteSystemStruct *remoteSystem, const unsigned char *data, unsigned int byteSize, MafiaNet::TimeUS now);
+	/// Network thread: close an established connection whose remote flooded this peer, sending \a reason. The
+	/// local close notification carries the reason and DisconnectCause::InboundFlood.
+	void CloseForInboundFlood(RemoteSystemStruct *remoteSystem, const char *reason, std::size_t reasonLength);
 	/// The connection's statistics: the reliability layer's and this peer's own counters.
 	void FillStatistics(RemoteSystemStruct &remoteSystem, RakNetStatistics *rns);
 };

@@ -54,7 +54,8 @@ own connection's packets.
 A connection that closes with packets still parked is therefore reported by a later call, after those packets:
 ``PlayerLeft`` and ``ClientDisconnected`` can come several polls after the transport lost the connection. ECS replication
 on the same peer (``ecs::ServerConfig::sharedPeer``) waits for them: the connection's ``ConnectedClient`` entity is
-alive in both handlers, with or without a budget, and is deleted by the next ``ReceivePhase``. Until then it has lost
+alive in both handlers, with or without a budget, and is deleted by the next ``ReceivePhase``. Until then
+``ecs::FindClient`` returns it for the connection's GUID, and it has lost
 ``AuthorizedClient``, because replication to a closed connection has stopped. See the limits in :doc:`replication`.
 
 Admission and game join
@@ -147,10 +148,18 @@ thread enforces it before a message is queued, so a flooding client costs the ga
 
 Only application messages count: identifiers from ``ID_USER_PACKET_ENUM`` up, also behind an
 ``ID_TIMESTAMP``. Connection upkeep, the session handshake, RPC, replication and plugin traffic are
-never limited. Each limit is off at zero. ``RakNetStatistics::rateLimitedMessages`` and
-``inboundFloods`` count what each connection lost. A raw peer recognizes its own flood close by
+never limited by this limit. Replication has its own for the messages clients send with
+``ecs::SendToServer()``: ``ecs::ServerConfig::messageRateLimit``, an ``InboundRateLimit`` with the same
+fields and meaning, enforced by the replication server on the game thread before a message is decoded
+and counted in ``ecs::ReplicationStats`` (see :doc:`replication`, "Limiting client messages"). Its
+flood disconnect is reported here the same way, as ``LeaveReason::InboundFlood`` with the reason as
+detail. Set both on a server that takes game messages and replication messages.
+Each limit is off at zero. ``RakNetStatistics::rateLimitedMessages`` and
+``inboundFloods`` count what each connection lost to the peer's limit. A raw peer recognizes its own flood close by
 ``Packet::disconnectCause == DisconnectCause::InboundFlood`` on the local ``ID_DISCONNECTION_NOTIFICATION``.
 ``SetInboundRateLimit()`` may be called at any time and applies from the next network update.
+``CloseConnectionForFlood(target, reason)`` closes a connection the way ``FloodAction::Disconnect``
+does, for a limiter of your own that runs above the peer.
 
 Messages and replication
 ------------------------
@@ -162,8 +171,32 @@ Inside a message handler, ``server.connection(sender)`` resolves the sending
 session while it is still current. A typed send returns its queued receipt, or
 zero if the handle expired, the type was unregistered, or queueing failed.
 
-Replication (:doc:`replication`) runs on a Flecs world over a raw peer and drains that
-peer itself, so it is not combined with ``Server::poll()`` on the same peer. For an existing server with custom bind or
+Replication (:doc:`replication`) runs on a Flecs world over a raw peer and by default drains that
+peer itself, so it is not combined with ``Server::poll()`` on the same peer unless
+``ecs::ServerConfig::sharedPeer`` is set on ``&server.transport()``. In that mode the ECS entity
+of a ``Player`` or a ``ConnectionKey`` is ``ecs::FindClient(world, key.guid)``. Replication
+creates it in the first ``world.progress()`` after the ``poll()`` that reported the connection,
+so resolve it after that, not inside ``PlayerJoined``:
+
+.. code-block:: cpp
+
+   std::vector<Player> joined;
+   server.on<PlayerJoined>([&](Player player) { joined.push_back(player); });
+
+   server.poll();
+   world.progress();
+   for (const Player &player : joined)
+   {
+       // Still the same connection: it may have left, and its GUID reconnected, in that poll.
+       const std::optional<Player> current = server.player(player.id());
+       if (!current || current->key() != player.key())
+           continue;
+       if (flecs::entity client{world, ecs::FindClient(world, player.key().guid)})
+           client.set(PlayerNumber{player.id()});         // your per-client component
+   }
+   joined.clear();
+
+For an existing server with custom bind or
 identity settings, move the ``Peer`` returned by ``Peer::server().start()`` into
 ``Server`` before receiving its first packet.
 

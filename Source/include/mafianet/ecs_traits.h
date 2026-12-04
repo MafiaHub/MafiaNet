@@ -235,8 +235,10 @@ enum class Channel : uint8_t
 
 enum class Direction : uint8_t
 {
-	ClientToServer, ///< SendToServer(); emitted on the sender's ConnectedClient entity
-	ServerToClient  ///< SendToClients(); emitted on the client world's Client singleton
+	/// SendToServer(); emitted on the sender's ConnectedClient entity. A server may limit how many
+	/// each client sends (ServerConfig::messageRateLimit); one over the limit is dropped, not emitted.
+	ClientToServer,
+	ServerToClient ///< SendToClients(); emitted on the client world's Client singleton
 };
 
 /// Trait, on a component entity: the type is a message. A received message is emitted as a

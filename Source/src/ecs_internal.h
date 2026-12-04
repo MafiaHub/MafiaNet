@@ -761,6 +761,12 @@ struct ClientRecord
 	std::map<std::pair<flecs::entity_t, uint32_t>, InputBuffer> inputs;
 	// Smallest (newest input tick - tick being simulated) seen since the last InputLead report.
 	int32_t minInputLead = INT32_MAX;
+	// The accounting of the client's messages against ServerConfig::messageRateLimit (or its
+	// ClientMessageLimit); made with the first message a limit applies to.
+	std::unique_ptr<InboundRateLimiter> messageLimiter;
+	// The connection is being closed for a message flood (FloodAction::Disconnect): its records are
+	// ignored until the peer reports the close.
+	bool closingForMessageFlood = false;
 	ReplicationStats stats;
 };
 
