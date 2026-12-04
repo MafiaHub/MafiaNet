@@ -249,7 +249,7 @@ struct Remote
 };
 
 /// Server: one entity per connected peer, from ID_NEW_INCOMING_CONNECTION to its disconnect.
-/// Client messages are emitted on it as events (see Message).
+/// Client messages are emitted on it as events (see Message). FindClient() finds it by guid.
 struct ConnectedClient
 {
 	PeerGuid guid{};

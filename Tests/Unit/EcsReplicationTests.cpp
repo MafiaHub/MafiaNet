@@ -20,6 +20,7 @@
 #include "mafianet/message_identifiers.h"
 
 using namespace MafiaNet;
+using MafiaNet::ecstest::ClientNode;
 using MafiaNet::ecstest::EcsNet;
 
 namespace replication_test
@@ -570,6 +571,162 @@ TEST_F(EcsReplication, DisconnectCleansBothSides)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return !ClientEntity(0).is_valid() && !client.is_alive(mirror); }));
 	EXPECT_EQ(ecs::ClientStatus::State::Disconnected, client.get<ecs::ClientStatus>().state);
+}
+
+TEST_F(EcsReplication, FindClientReturnsZeroForAnUnknownGuid)
+{
+	EXPECT_EQ(0u, ecs::FindClient(server, PeerGuid{}));
+	EXPECT_EQ(0u, ecs::FindClient(server, ToPeerGuid(serverPeer->GetMyGUID())));
+	// A peer that never connected.
+	RakPeer *stranger = net.AddPeer(1);
+	EXPECT_EQ(0u, ecs::FindClient(server, ToPeerGuid(stranger->GetMyGUID())));
+	AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ClientEntity(0).is_valid(); }));
+	EXPECT_EQ(0u, ecs::FindClient(server, PeerGuid{}));
+	EXPECT_EQ(0u, ecs::FindClient(server, ToPeerGuid(stranger->GetMyGUID())));
+}
+
+TEST_F(EcsReplication, FindClientReturnsZeroInAWorldThatIsNotARunningServer)
+{
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	const PeerGuid clientGuid = ToPeerGuid(clients[0].peer->GetMyGUID());
+	ASSERT_NE(0u, ecs::FindClient(server, clientGuid));
+
+	// A client world, asked for itself and for its server.
+	EXPECT_EQ(0u, ecs::FindClient(client, clientGuid));
+	EXPECT_EQ(0u, ecs::FindClient(client, ToPeerGuid(serverPeer->GetMyGUID())));
+	// A world without replication, and one with the module but no role: nothing is imported or started.
+	flecs::world plain;
+	EXPECT_EQ(0u, ecs::FindClient(plain, clientGuid));
+	flecs::world idle;
+	idle.import <Protocol>();
+	EXPECT_EQ(0u, ecs::FindClient(idle, clientGuid));
+	EXPECT_FALSE(idle.has<ecs::Server>());
+
+	// A server that stopped (the role's removal takes effect at the next ReceivePhase).
+	server.remove<ecs::Server>();
+	Frame();
+	EXPECT_EQ(0u, ecs::FindClient(server, clientGuid));
+}
+
+TEST_F(EcsReplication, FindClientFindsTheEntityOfAConnection)
+{
+	flecs::world &client = AddClient();
+	const PeerGuid guid = ToPeerGuid(clients[0].peer->GetMyGUID());
+	EXPECT_EQ(0u, ecs::FindClient(server, guid)) << "not connected yet";
+	// From the connection, before the protocol hashes were compared.
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ClientEntity(0).is_valid(); }));
+	EXPECT_EQ(ClientEntity(0).id(), ecs::FindClient(server, guid));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	const flecs::entity found(server, ecs::FindClient(server, guid));
+	ASSERT_TRUE(found.is_alive());
+	EXPECT_EQ(ClientEntity(0), found);
+	EXPECT_EQ(guid, found.get<ecs::ConnectedClient>().guid);
+	EXPECT_TRUE(found.has<ecs::AuthorizedClient>());
+}
+
+TEST_F(EcsReplication, FindClientMapsEachGuidToItsOwnEntity)
+{
+	AddClient();
+	AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return AllAuthorized(); }));
+	const PeerGuid first = ToPeerGuid(clients[0].peer->GetMyGUID());
+	const PeerGuid second = ToPeerGuid(clients[1].peer->GetMyGUID());
+	ASSERT_NE(first, second);
+	const flecs::entity_t firstEntity = ecs::FindClient(server, first);
+	const flecs::entity_t secondEntity = ecs::FindClient(server, second);
+	ASSERT_NE(0u, firstEntity);
+	ASSERT_NE(0u, secondEntity);
+	EXPECT_NE(firstEntity, secondEntity);
+	EXPECT_EQ(ClientEntity(0).id(), firstEntity);
+	EXPECT_EQ(ClientEntity(1).id(), secondEntity);
+	EXPECT_EQ(first, flecs::entity(server, firstEntity).get<ecs::ConnectedClient>().guid);
+	EXPECT_EQ(second, flecs::entity(server, secondEntity).get<ecs::ConnectedClient>().guid);
+}
+
+TEST_F(EcsReplication, FindClientFindsTheEntityInsideItsConnectedClientObservers)
+{
+	// The guid the connection will have is known before it exists: OnAdd runs before the value is set.
+	RakPeer *expected = nullptr;
+	int added = 0, set = 0, removed = 0;
+	flecs::entity_t foundOnAdd = 0, foundOnSet = 0, foundOnRemove = 0, entityOnAdd = 0, entityOnSet = 0;
+	server.observer<ecs::ConnectedClient>().event(flecs::OnAdd).each([&](flecs::entity entity, ecs::ConnectedClient &)
+	                                                                 {
+		++added;
+		entityOnAdd = entity.id();
+		foundOnAdd = ecs::FindClient(server, ToPeerGuid(expected->GetMyGUID())); });
+	server.observer<const ecs::ConnectedClient>().event(flecs::OnSet).each([&](flecs::entity entity, const ecs::ConnectedClient &connected)
+	                                                                       {
+		++set;
+		entityOnSet = entity.id();
+		foundOnSet = ecs::FindClient(server, connected.guid); });
+	server.observer<const ecs::ConnectedClient>().event(flecs::OnRemove).each([&](flecs::entity, const ecs::ConnectedClient &connected)
+	                                                                          {
+		++removed;
+		foundOnRemove = ecs::FindClient(server, connected.guid); });
+
+	ClientNode node;
+	node.peer = expected = net.AddPeer(1);
+	net.SetReceiveEnabled(node.peer, false);
+	node.world = std::make_unique<flecs::world>();
+	RegisterClient(*node.world);
+	node.world->set(ecs::Client{node.peer});
+	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(node.peer, serverPeer));
+	clients.push_back(std::move(node));
+
+	ASSERT_TRUE(RunUntil([&]
+	                     { return set > 0; }));
+	EXPECT_EQ(1, added);
+	EXPECT_EQ(1, set);
+	ASSERT_NE(0u, entityOnSet);
+	EXPECT_EQ(entityOnAdd, entityOnSet);
+	EXPECT_EQ(entityOnAdd, foundOnAdd) << "findable from OnAdd";
+	EXPECT_EQ(entityOnSet, foundOnSet) << "findable from OnSet";
+
+	// Once the connection ended the entity is being deleted: it is no longer returned.
+	foundOnRemove = entityOnSet;
+	clients[0].peer->CloseConnection(net.AddressOf(serverPeer), true);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return removed > 0; }));
+	EXPECT_EQ(0u, foundOnRemove);
+}
+
+TEST_F(EcsReplication, FindClientForgetsAConnectionThatEnded)
+{
+	AddClient();
+	AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return AllAuthorized(); }));
+	const PeerGuid gone = ToPeerGuid(clients[0].peer->GetMyGUID());
+	const PeerGuid kept = ToPeerGuid(clients[1].peer->GetMyGUID());
+	const flecs::entity_t goneEntity = ecs::FindClient(server, gone);
+	const flecs::entity_t keptEntity = ecs::FindClient(server, kept);
+	ASSERT_NE(0u, goneEntity);
+	clients[0].peer->CloseConnection(net.AddressOf(serverPeer), true);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !server.is_alive(goneEntity); }));
+	EXPECT_EQ(0u, ecs::FindClient(server, gone));
+	EXPECT_EQ(keptEntity, ecs::FindClient(server, kept)) << "the other connection is untouched";
+}
+
+TEST_F(EcsReplication, FindClientDoesNotReturnAClientEntityTheGameDeleted)
+{
+	AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return AllAuthorized(); }));
+	const PeerGuid guid = ToPeerGuid(clients[0].peer->GetMyGUID());
+	const flecs::entity entity(server, ecs::FindClient(server, guid));
+	ASSERT_TRUE(entity.is_alive());
+	entity.destruct();
+	EXPECT_EQ(0u, ecs::FindClient(server, guid));
+	Frames(5);
+	EXPECT_EQ(0u, ecs::FindClient(server, guid));
 }
 
 TEST_F(EcsReplication, RemovingTheRoleStopsReplication)
