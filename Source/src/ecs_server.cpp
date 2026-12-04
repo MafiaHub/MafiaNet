@@ -254,6 +254,17 @@ void Unknow(EntityRecord &record, ClientRecord &client)
 		}
 }
 
+// Makes every entity unknown to \a client.
+void ForgetKnown(ServerSide &server, ClientRecord &client)
+{
+	for (const auto &known : client.known)
+	{
+		auto record = server.entities.find(known.first);
+		if (record != server.entities.end())
+			Unknow(record->second, client);
+	}
+}
+
 void Drop(flecs::world &world, State &state, PeerGuid guid)
 {
 	auto &server = *state.server;
@@ -268,12 +279,7 @@ void Drop(flecs::world &world, State &state, PeerGuid guid)
 			ecs_delete(world.c_ptr(), owned);
 	if (server.grid)
 		server.grid->RemoveObserver(guid);
-	for (const auto &known : found->second.known)
-	{
-		auto record = server.entities.find(known.first);
-		if (record != server.entities.end())
-			Unknow(record->second, found->second);
-	}
+	ForgetKnown(server, found->second);
 	server.observerDirty.erase(entity);
 	server.clientByEntity.erase(entity);
 	server.clients.erase(found);
@@ -1803,6 +1809,31 @@ uint32_t AllocateNetId(ServerSide &side)
 		return id;
 	}
 	return side.nextNetId++;
+}
+
+void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid)
+{
+	auto &server = *state.server;
+	auto found = server.clients.find(guid);
+	if (found == server.clients.end())
+		return;
+	// Back to a connected client that was never authorized, which is not served and whose records are
+	// refused: nothing more is sent to its GUID, which a new connection may take before the closure
+	// comes. The entity, what it owns and its last statistics stay until Drop.
+	ClientRecord &client = found->second;
+	ForgetKnown(server, client);
+	ClientRecord closed;
+	closed.entity = client.entity;
+	closed.guid = client.guid;
+	closed.rakGuid = client.rakGuid;
+	closed.address = client.address;
+	closed.shard = client.shard;
+	closed.lastHeardMs = client.lastHeardMs;
+	closed.stats = client.stats;
+	closed.traffic = std::move(client.traffic);
+	client = std::move(closed);
+	if (ecs_is_alive(world.c_ptr(), client.entity))
+		flecs::entity(world, client.entity).remove<AuthorizedClient>();
 }
 
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid)

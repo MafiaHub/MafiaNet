@@ -41,6 +41,7 @@
 #include <cstdlib>
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -632,6 +633,12 @@ public:
 	/// If the plugin returns false from PluginInterface::UsesReliabilityLayer(), which is the case for all plugins except PacketLogger, you can call AttachPlugin() and DetachPlugin() for this plugin while RakPeer is active.
 	/// \param[in] messageHandler Pointer to a plugin to detach.
 	void DetachPlugin(PluginInterface2 *messageHandler);
+
+	/// \brief For an attached plugin, from its OnReceive(): call PluginInterface2::OnPacketDeallocated() when \a packet is deallocated.
+	/// \param[in] packet The packet OnReceive() was called with.
+	/// \param[in] plugin The attached plugin to notify.
+	/// \return false when \a plugin already follows \a packet.
+	bool NotifyOnDeallocate(const Packet *packet, PluginInterface2 *plugin);
 
 	// --------------------------------------------------------------------------------------------Miscellaneous Functions--------------------------------------------------------------------------------------------
 	/// \brief Puts a message back in the receive queue in case you don't want to deal with it immediately.
@@ -1335,6 +1342,13 @@ protected:
 
 	// Packets AllocPacket handed out and DeallocatePacket has not freed yet (leak accounting).
 	std::atomic<unsigned int> packetsOutstanding;
+	// NotifyOnDeallocate: the packets plugins follow until they are deallocated. Few at a time (connection
+	// closures), so a list. The count lets DeallocatePacket skip the lock when it is empty, which is nearly always.
+	std::vector<std::pair<const Packet *, PluginInterface2 *>> followedPackets;
+	std::mutex followedPacketsMutex;
+	std::atomic<unsigned int> followedPacketCount{0};
+	// Tells the plugins following \a packet that it is being deallocated.
+	void ReleaseFollowedPacket(const Packet *packet);
 	// Bumped by every Shutdown(), so Receive can tell its dispatch was cut short by one.
 	unsigned int shutdownGeneration;
 

@@ -260,6 +260,16 @@ public:
 		(void) remoteSystemAddress;
 	}
 
+	/// Called when a packet this plugin named to RakPeerInterface::NotifyOnDeallocate() from OnReceive() is
+	/// given back with DeallocatePacket(): whoever received it has finished with it. Runs once per packet, on
+	/// the thread that deallocates, before the packet is freed. Do not call NotifyOnDeallocate(), AttachPlugin()
+	/// or DetachPlugin() from here.
+	/// \param[in] packet The packet being deallocated
+	virtual void OnPacketDeallocated(const Packet *packet)
+	{
+		(void) packet;
+	}
+
 	RakPeerInterface *GetRakPeerInterface(void) const { return rakPeerInterface; }
 
 	RakNetGUID GetMyGUIDUnified(void) const;

@@ -88,7 +88,8 @@ Connections are entities
    The server creates one entity per connection with ``ecs::ConnectedClient`` (its guid and
    address). Once the client's protocol hash matches, ``ecs::AuthorizedClient`` is added and
    replication to it starts. The entity is deleted when the connection ends, which removes every
-   relationship that targets it. Put per-client data on it: ``ecs::InterestObserver``,
+   relationship that targets it (beside ``MafiaNet::Server``, after ``PlayerLeft`` and
+   ``ClientDisconnected``: see ``sharedPeer`` under Limits). Put per-client data on it: ``ecs::InterestObserver``,
    ``ecs::ClientBudget``, your player components. ``ecs::ReplicationStats`` is kept up to date on it.
 
 Change detection
@@ -623,6 +624,21 @@ Limits
   ``ClientConfig::sharedPeer`` on ``&server.transport()``: replication then takes its own packets
   through a peer plugin as the session layer polls, sees connections come and go alongside it,
   and leaves session admission to it.
+
+  On a server the two layers let go of a connection in a fixed order: the ``ConnectedClient``
+  entity is deleted by the first ``ReceivePhase`` after the poller has deallocated the closure's
+  packet (``ID_DISCONNECTION_NOTIFICATION`` or ``ID_CONNECTION_LOST``), never before.
+  ``MafiaNet::Server`` deallocates it when ``PlayerLeft`` and ``ClientDisconnected`` have run, so
+  both handlers find the entity alive and can put the leave reason on it, whatever the
+  ``PollBudget``. While a budgeted ``poll()`` keeps the closure parked behind the connection's
+  earlier packets, the entity stays without ``AuthorizedClient``: replication to the connection
+  stopped when it closed, ``Delegated`` entities it simulated go to another client or back to
+  the server, what else it owned stays owned until the entity goes, and ``ReplicationStats``
+  keeps its last values. If the same GUID connects again meanwhile, the new
+  connection gets its entity (and its replication handshake is answered) once the old one is
+  deleted: there is at most one ``ConnectedClient`` per GUID. A poller of your own gets the same
+  order by deallocating a closure's packet after it has acted on it; one that deallocates it
+  first sees the entity deleted by the next ``ReceivePhase``.
 * A server pass costs what changed since the last one: observers collect the entities whose
   values, components, owner or visibility changed, and each client's pass visits only those,
   what entered or left its view, and what it has not acknowledged yet. Encoded entries are shared

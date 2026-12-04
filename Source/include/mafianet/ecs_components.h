@@ -140,7 +140,11 @@ struct ServerConfig
 	bool componentStats = false;
 	/// Another poller drains the peer (MafiaNet::Server, or the game): replication then takes its
 	/// own packets from the peer through a plugin as that poller receives (they never reach it),
-	/// sees connections come and go alongside it, and leaves session admission to it. Read when
+	/// sees connections come and go alongside it, and leaves session admission to it. A closed
+	/// connection's ConnectedClient entity is deleted by the first ReceivePhase after that poller
+	/// deallocated the closure's packet (MafiaNet::Server: after PlayerLeft and ClientDisconnected,
+	/// whatever its PollBudget), never before; while the poller keeps the closure, the entity only
+	/// loses AuthorizedClient, and a new connection of the same GUID waits for it to go. Read when
 	/// the server starts.
 	bool sharedPeer = false;
 };
@@ -248,7 +252,8 @@ struct Remote
 	uint32_t networkId = 0;
 };
 
-/// Server: one entity per connected peer, from ID_NEW_INCOMING_CONNECTION to its disconnect.
+/// Server: one entity per connected peer, from ID_NEW_INCOMING_CONNECTION to its disconnect (with
+/// ServerConfig::sharedPeer, until the peer's poller has handled the disconnect).
 /// Client messages are emitted on it as events (see Message).
 struct ConnectedClient
 {

@@ -6,6 +6,23 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* Fixed: with ``ecs::ServerConfig::sharedPeer`` and a ``PollBudget`` whose per-connection share is below ``maxPackets``,
+  ECS replication could delete a client's ``ConnectedClient`` entity one or more frames before ``MafiaNet::Server``
+  dispatched ``PlayerLeft`` / ``ClientDisconnected`` for it (`#197 <https://github.com/MafiaHub/MafiaNet/issues/197>`_):
+  replication learned of the closure when ``poll()`` took it from the transport, while the session layer reported it
+  only after the connection's parked packets. Replication on a shared server peer now drops a client in the first
+  ``ReceivePhase`` after the poller has deallocated the closure's packet, which ``Server::poll()`` does once both
+  handlers have run, so they find the entity alive with any budget. Until then the entity has no
+  ``AuthorizedClient`` (nothing is replicated to a closed connection), and a new connection of the same GUID gets its
+  entity once the old one is deleted. An unbudgeted ``poll()``, replication that drains the peer itself and the client
+  side behave as before; nothing changes on the wire. A poller of your own that deallocates a closure's packet before
+  acting on it sees the entity deleted by the next ``ReceivePhase``, as before.
+* New plugin facility, used by the above: ``RakPeerInterface::NotifyOnDeallocate(packet, plugin)``, called from
+  ``PluginInterface2::OnReceive()``, has ``PluginInterface2::OnPacketDeallocated(packet)`` called when the application
+  gives that packet back with ``DeallocatePacket()``, so a plugin can tell when the application has finished with a
+  packet it saw. ``DetachPlugin()`` cancels it. API change: ``RakPeerInterface`` gains a pure virtual, so a class
+  implementing it outside the library must add the method. ``DeallocatePacket()`` pays one atomic load when no packet
+  is followed.
 * A peer's network thread sends the datagrams of all its connections through one send batch per update cycle: ACKs,
   NAKs and data, each to its own destination, each connection's in the order the reliability layer produced them. On
   Linux that is one ``sendmmsg`` per up to 64 datagrams (also flushed at the end of each cycle and on a socket change), where every ACK datagram used to be its own ``sendto`` and every
