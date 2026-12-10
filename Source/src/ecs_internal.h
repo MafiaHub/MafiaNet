@@ -685,7 +685,9 @@ struct EntityRecord
 		std::unique_ptr<Scratch> value;
 		bool owner = false;
 	};
-	std::vector<std::deque<RewindSample>> rewind;
+	// A vector, not a deque: MSVC's std::deque move is not noexcept, so a vector of deques of
+	// move-only samples would be copied when it grows (and does not compile). The window is short.
+	std::vector<std::vector<RewindSample>> rewind;
 };
 
 // What one client knows about one entity.

@@ -62,13 +62,15 @@ void KeepRewind(flecs::world_t *w, const State &s, const ServerSide &side, Entit
 		if (samples.size() > 1 && samples[1].time <= oldest)
 		{
 			storage = std::move(samples.front().value);
-			samples.pop_front();
+			samples.erase(samples.begin());
 		}
 		if (!storage)
 			storage = std::make_unique<Scratch>(rule.value);
 		samples.push_back({time, std::move(storage), owner});
-		while (samples.size() > 1 && samples[1].time <= oldest)
-			samples.pop_front();
+		std::size_t expired = 0;
+		while (samples.size() - expired > 1 && samples[expired + 1].time <= oldest)
+			++expired;
+		samples.erase(samples.begin(), samples.begin() + static_cast<std::ptrdiff_t>(expired));
 	}
 	samples.back().owner = owner;
 	samples.back().value->Assign(value);

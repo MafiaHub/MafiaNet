@@ -286,6 +286,10 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
 - Replication hot paths (anything run per entity per tick, per input, per owner update) do not heap-allocate in
   steady state: recycle storage (`KeepRewind` reuses the slot that left the window), keep per-tick data in one
   container entry rather than parallel maps, and prefer `std::unique_ptr` to `std::shared_ptr` when nothing shares.
+- MSVC's `std::deque` (and `std::list`, `std::map`) move constructors are not `noexcept`: a `std::vector` of them is
+  copied, not moved, when it grows, so a `std::vector<std::deque<T>>` with a move-only `T` (a `unique_ptr` member)
+  fails to compile on Windows only. libc++ and libstdc++ accept it, so a macOS or Linux build proves nothing: use a
+  `std::vector<std::vector<T>>` (or keep `T` copyable).
 - Every per-tick record the client sends describes the tick it is for, not the message: the client repeats or skips
   ticks while steering its simulation tick, and a repeated input keeps what it was made with (its view tick).
   Integration-style unit tests must run long enough to cross a skipped tick (`Timeline::adjustedTicks`).
