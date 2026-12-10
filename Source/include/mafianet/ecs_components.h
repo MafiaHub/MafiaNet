@@ -588,6 +588,12 @@ struct InputStatus
 {
 	uint32_t tick = 0;
 	bool fresh = false;
+	/// The server tick the client presented remote entities at when it made these inputs
+	/// (its Timeline::interpolationTick; \a tick when it is not known): rewind what it aimed at to
+	/// it with ecs::Rewind(). An entity the client presents further back (one written by another
+	/// client, or updated seldom: Presentation::delayTicks) is better rewound to the
+	/// Presentation::tick the client sends itself, in an input or a message.
+	double viewTick = 0;
 };
 
 /// Set on an entity spawned by simulation code both peers run (a projectile fired by an input), on

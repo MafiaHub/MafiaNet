@@ -71,6 +71,7 @@
 #include <flecs.h>
 
 #include <cstdint>
+#include <optional>
 
 namespace MafiaNet
 {
@@ -109,6 +110,21 @@ RAK_DLL_EXPORT bool QueueServerMessage(flecs::world &world, flecs::entity_t type
 RAK_DLL_EXPORT bool QueueClientMessage(flecs::world &world, flecs::entity_t type, const void *message);
 /// Test and fuzzing seam: handles \a packet as if ReceivePhase had taken it from the peer.
 RAK_DLL_EXPORT void HandlePacket(flecs::world &world, const Packet &packet);
+RAK_DLL_EXPORT bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t component, double tick, void *out);
+}
+
+/// Server: the value of \a entity's T (a replicated component with the LagCompensate trait) as it
+/// was at server tick \a tick, which may be fractional: interpolated with the Interpolate lerp
+/// when T has one, else the value it held then. Empty when the server is not running, T is not
+/// kept, or \a tick is further back than LagCompensate::ticks or before the entity had T. A tick
+/// at or past the newest value gives the current one.
+template <class T>
+std::optional<T> Rewind(flecs::world &world, flecs::entity entity, double tick)
+{
+	T value{};
+	if (detail::RewindValue(world, entity.id(), world.component<T>().id(), tick, &value))
+		return value;
+	return std::nullopt;
 }
 
 /// Server: encodes \a message (a ServerToClient Message type) for \a target now; it is sent by the

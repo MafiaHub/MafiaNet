@@ -9,6 +9,7 @@
 #include "mafianet/message_identifiers.h"
 #include "mafianet/peer_interface.h"
 
+#include <cstring>
 #include <algorithm>
 #include <iterator>
 #include <cmath>
@@ -43,6 +44,25 @@ uint32_t NetIdQuarantine(const ServerSide &side)
 	return std::max<uint32_t>(256, side.config.deltaHistoryTicks * 4);
 }
 
+// Keeps the entity's value of LagCompensate rule \a ruleIndex as of \a time (ecs::Rewind).
+void KeepRewind(flecs::world_t *w, const State &s, const ServerSide &side, EntityRecord &record, flecs::entity_t entity, uint32_t ruleIndex, double time, bool owner)
+{
+	const Rule &rule = s.rules[ruleIndex];
+	const void *value = ecs_get_id(w, entity, rule.value.id);
+	if (!value)
+		return;
+	record.rewind.resize(s.rules.size());
+	auto &samples = record.rewind[ruleIndex];
+	if (!samples.empty() && samples.back().time >= time)
+		samples.pop_back(); // set again for the same time
+	auto copy = std::make_shared<Scratch>(rule.value);
+	copy->Assign(value);
+	samples.push_back({time, std::move(copy), owner});
+	const double oldest = static_cast<double>(side.tick + 1) - rule.rewindTicks;
+	while (samples.size() > 1 && samples[1].time <= oldest)
+		samples.pop_front();
+}
+
 void TrackEntity(flecs::world_t *w, State &s, ServerSide &side, flecs::entity_t entity, uint32_t changeTick)
 {
 	EntityRecord record;
@@ -66,6 +86,9 @@ void TrackEntity(flecs::world_t *w, State &s, ServerSide &side, flecs::entity_t 
 	}
 	// The NetworkId component is set at the next pass (not from inside an observer).
 	side.unnamed.push_back(entity);
+	for (uint32_t i = 0; i < s.rules.size(); ++i)
+		if (s.rules[i].rewindTicks)
+			KeepRewind(w, s, side, record, entity, i, changeTick, false);
 	side.entities[entity] = std::move(record);
 	side.interestDirty.insert(entity);
 	side.ownerDirty.insert(entity);
@@ -80,6 +103,7 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 	auto keep = [&](flecs::entity_t id)
 	{ server.observers.push_back(id); };
 
+	flecs::world_t *wptr = world.c_ptr();
 	auto markStructure = [](State &, ServerSide &side, flecs::entity_t entity)
 	{
 		if (side.entities.count(entity))
@@ -101,12 +125,14 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		// A tag has no value: only its addition matters.
 		if (rule.value.empty)
 			continue;
-		keep(Observe(world, rule.value.id, flecs::OnSet, weak, [ruleIndex](State &, ServerSide &side, flecs::entity_t entity)
+		keep(Observe(world, rule.value.id, flecs::OnSet, weak, [ruleIndex, wptr](State &s, ServerSide &side, flecs::entity_t entity)
 		             {
 			auto record = side.entities.find(entity);
 			if (record == side.entities.end())
 				return;
 			const uint32_t tick = side.tick + 1;
+			if (s.rules[ruleIndex].rewindTicks)
+				KeepRewind(wptr, s, side, record->second, entity, ruleIndex, tick, side.applyingOwnerEntity == entity);
 			record->second.changeTick[ruleIndex] = tick;
 			record->second.lastChange = tick;
 			// Written by the server (not by its owner's update): the value is dated by the server.
@@ -115,7 +141,6 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			side.valueDirty.insert(entity); }));
 	}
 	// Tracking starts when the tag is added; values set before count as changed then.
-	flecs::world_t *wptr = world.c_ptr();
 	keep(Observe(world, world.id<Replicated>(), flecs::OnAdd, weak, [wptr](State &s, ServerSide &side, flecs::entity_t entity)
 	             { TrackEntity(wptr, s, side, entity, side.tick + 1); }));
 	// The NetworkId stays on an entity that stops being Replicated (removing it from an OnRemove
@@ -417,6 +442,19 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			record->second.origin = record->second.originFloor = origin;
 			record->second.hasOrigin = record->second.hasOriginFloor = true;
 		}
+		// The values kept for ecs::Rewind go on the owner's time, where the other clients present
+		// them (without an origin time, the tick they were set for).
+		if (record != server.entities.end())
+			for (auto &samples : record->second.rewind)
+				if (!samples.empty() && samples.back().owner)
+				{
+					samples.back().owner = false;
+					if (!kept || !wrote || !record->second.hasOrigin)
+						continue;
+					samples.back().time = static_cast<double>(record->second.origin.tick) + static_cast<double>(record->second.origin.fraction) / OriginFraction;
+					while (samples.size() > 1 && samples[samples.size() - 2].time >= samples.back().time)
+						samples.erase(samples.end() - 2);
+				}
 		if (malformed)
 		{
 			++client.stats.rejected;
@@ -454,10 +492,11 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 	BitStream payload;
 	Encoded current;
 	auto &buffer = client.inputs[{entity, static_cast<uint32_t>(index)}];
+	uint64_t viewLag = 0;
 	for (uint64_t i = 0; i < count; ++i)
 	{
 		// Newest first; "same" repeats the input of the newer tick.
-		bool same;
+		bool same, sameLag;
 		if (!in.Read(same) || (same && i == 0) || (!same && !ReadFramed(in, payload)))
 		{
 			++client.stats.rejected;
@@ -465,12 +504,20 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 		}
 		if (!same)
 			current = Encoded::From(payload);
+		if (!in.Read(sameLag) || (sameLag && i == 0) || (!sameLag && (!ReadVarBits(in, viewLag) || viewLag > MaxOriginAge)))
+		{
+			++client.stats.rejected;
+			return;
+		}
 		const uint32_t tick = newest - static_cast<uint32_t>(i);
+		if (i == 0)
+			buffer.viewLag = static_cast<double>(viewLag) / OriginFraction;
 		if (TickNewer(first, tick) || TickNewer(tick, first + server.config.maxInputLeadTicks))
 			continue; // too late, or implausibly early
 		if (buffer.ticks.count(tick))
 			continue;
 		buffer.ticks.emplace(tick, current);
+		buffer.viewLags.emplace(tick, static_cast<double>(viewLag) / OriginFraction);
 	}
 	buffer.seen = true;
 }
@@ -1908,6 +1955,55 @@ void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid)
 		flecs::entity(world, client.entity).remove<AuthorizedClient>();
 }
 
+// Copies a value of \a type (a constructed destination).
+static void CopyValue(const ValueType &type, void *destination, const void *source)
+{
+	if (type.info->hooks.copy)
+		type.info->hooks.copy(destination, source, 1, type.info);
+	else
+		std::memcpy(destination, source, static_cast<std::size_t>(type.info->size));
+}
+
+bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t component, double tick, void *out)
+{
+	auto state = FindState(world);
+	if (!state || state->role != Role::Server || !out)
+		return false;
+	auto ruleIndex = state->ruleByComponent.find(component);
+	if (ruleIndex == state->ruleByComponent.end())
+		return false;
+	const Rule &rule = state->rules[ruleIndex->second];
+	const ServerSide &server = *state->server;
+	auto record = server.entities.find(entity);
+	if (!rule.rewindTicks || record == server.entities.end() || !(tick == tick))
+		return false;
+	if (static_cast<double>(server.tick + 1) - tick > rule.rewindTicks)
+		return false; // further back than kept: a client may not ask for any past it likes
+	if (ruleIndex->second >= record->second.rewind.size())
+		return false;
+	const auto &samples = record->second.rewind[ruleIndex->second];
+	// The newest value at or before the tick, and the one after it.
+	std::size_t at = samples.size();
+	for (std::size_t i = samples.size(); i-- > 0;)
+		if (samples[i].time <= tick)
+		{
+			at = i;
+			break;
+		}
+	if (at == samples.size())
+		return false; // before the entity had it
+	const EntityRecord::RewindSample &before = samples[at];
+	if (at + 1 < samples.size() && rule.interpolate.mix)
+	{
+		const EntityRecord::RewindSample &after = samples[at + 1];
+		const double fraction = (tick - before.time) / (after.time - before.time);
+		rule.interpolate.mix(before.value->Get(), after.value->Get(), static_cast<float>(fraction), out);
+	}
+	else
+		CopyValue(rule.value, out, before.value->Get());
+	return true;
+}
+
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid)
 {
 	auto found = state.server->clients.find(guid);
@@ -1964,6 +2060,7 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			continue;
 		ReadContext context = State::MakeReadContext(w, nullptr, simulated, &server);
 		std::map<flecs::entity_t, bool> fresh;
+		std::map<flecs::entity_t, double> viewLag;
 		for (auto it = client.inputs.begin(); it != client.inputs.end();)
 		{
 			const flecs::entity_t entity = it->first.first;
@@ -1987,14 +2084,17 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			}
 			else if (buffer.seen)
 				++client.stats.inputsMissed;
+			auto view = buffer.viewLags.find(simulated);
+			viewLag[entity] = view != buffer.viewLags.end() ? view->second : buffer.viewLag;
 			auto entry = fresh.emplace(entity, arrived);
 			if (!entry.second)
 				entry.first->second = entry.first->second && arrived;
 			buffer.ticks.erase(buffer.ticks.begin(), buffer.ticks.upper_bound(simulated));
+			buffer.viewLags.erase(buffer.viewLags.begin(), buffer.viewLags.upper_bound(simulated));
 			++it;
 		}
 		for (const auto &[entity, allFresh] : fresh)
-			flecs::entity(w, entity).set<InputStatus>({simulated, allFresh});
+			flecs::entity(w, entity).set<InputStatus>({simulated, allFresh, static_cast<double>(simulated) - viewLag[entity]});
 	}
 }
 

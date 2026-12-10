@@ -193,6 +193,15 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 			}
 			rule.validate = *validate;
 		}
+		if (const auto *lagCompensate = traits.try_get<LagCompensate>())
+		{
+			if (rule.value.empty)
+			{
+				error = rule.value.name + ": LagCompensate needs a component with a value";
+				return false;
+			}
+			rule.rewindTicks = std::max<uint32_t>(1, lagCompensate->ticks);
+		}
 		if (!rule.value.tokenLanes.empty() && rule.options.writer != Writer::Server)
 		{
 			error = rule.value.name + ": ecs::Token is for server-written components";
@@ -679,6 +688,7 @@ Replication::Replication(flecs::world &world)
 	world.component<SmallestThree>("SmallestThree");
 	world.component<Extrapolate>("Extrapolate");
 	world.component<Token>("Token");
+	world.component<LagCompensate>("LagCompensate").member<uint32_t>("ticks");
 
 	// Roles and singletons. Server and Client are not flecs::Singleton: a client's messages are
 	// emitted on the Client singleton's entity.

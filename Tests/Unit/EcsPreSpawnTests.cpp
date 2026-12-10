@@ -79,13 +79,13 @@ uint64_t ShooterId(flecs::entity shooter)
 void AddSimulation(flecs::world &world, float speed = 1)
 {
 	world.system<const Fire, const Position>("FireShots").kind<ecs::SimulatePhase>().each([speed](flecs::entity shooter, const Fire &fire, const Position &p)
-	                                                                                    {
+	                                                                                      {
 		flecs::world w = shooter.world();
 		if (fire.at == 0 || fire.at != SimulatedTick(w))
 			return;
 		w.entity().add<ecs::Replicated>().set(ecs::PreSpawned{ShooterId(shooter)}).set(Position{p.x}).set(Shot{speed}); });
 	world.system<Position, const Shot>("MoveShots").kind<ecs::SimulatePhase>().each([](flecs::entity e, Position &p, const Shot &shot)
-	                                                                               {
+	                                                                                {
 		p.x += shot.speed;
 		e.modified<Position>(); });
 }
@@ -255,7 +255,7 @@ TEST_F(EcsPreSpawn, AReplayOfAnAdoptedSpawnSpawnsNothing)
 	flecs::entity again;
 	// Spawned from a system, as a replay's ecs_run of FireShots does (deferred).
 	Client().system("ReplayedFire").kind(0).run([&](flecs::iter &it)
-	                                           { again = it.world().entity().add<ecs::Replicated>().set(ecs::PreSpawned{salt}).set(Position{}).set(Shot{1}); })
+	                                            { again = it.world().entity().add<ecs::Replicated>().set(ecs::PreSpawned{salt}).set(Position{}).set(Shot{1}); })
 	    .run();
 	Client().ensure<ecs::Timeline>().simulationTick = now;
 	Frame(); // a replay is over by the end of the ReceivePhase it runs in

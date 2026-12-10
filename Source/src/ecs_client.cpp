@@ -1240,6 +1240,8 @@ void RecordInputs(flecs::world &world, State &state, uint32_t tick)
 		return;
 	const uint32_t capacity = client.config.maxRollbackTicks + std::max<uint32_t>(client.config.inputRedundancy, 1) + 8;
 	const WriteContext context{world.c_ptr(), tick};
+	// Where the others are presented now (InputStatus::viewTick).
+	const double viewTick = world.get<Timeline>().interpolationTick;
 	for (uint64_t serverEntity : client.controlled)
 	{
 		auto found = client.remote.find(serverEntity);
@@ -1250,6 +1252,7 @@ void RecordInputs(flecs::world &world, State &state, uint32_t tick)
 		for (uint32_t i = 0; i < state.inputs.size(); ++i)
 			if (ecs_has_id(world.c_ptr(), remote.local, state.inputs[i].value.id))
 				PushSample(remote.inputs[i], tick, EncodeComponent(world.c_ptr(), remote.local, state.inputs[i].value, context), capacity);
+		PushSample(remote.viewTicks, tick, viewTick, capacity);
 	}
 }
 
@@ -1879,6 +1882,7 @@ void SendInputs(flecs::world &world, State &state)
 			// Newest first; an input equal to the one after it (the newer tick) is a single bit
 			// (lightyear's SameAsPrecedent): held inputs cost almost nothing to repeat.
 			const Encoded *newer = nullptr;
+			uint64_t newerLag = 0;
 			for (uint32_t back = 0; back < count; ++back)
 			{
 				// A tick without its own input repeats the newest older one (or the oldest kept).
@@ -1894,6 +1898,18 @@ void SendInputs(flecs::world &world, State &state)
 					WriteFramed(message, value);
 				}
 				newer = input;
+				// The view of the input sent (a repeated one keeps its own) as a lag behind this
+				// tick: a bit when it is the newer tick's.
+				const double *view = SampleAtOrBefore(remote.viewTicks, newest - back);
+				if (!view && !remote.viewTicks.empty())
+					view = &remote.viewTicks.front().second;
+				const double lagTicks = view ? static_cast<double>(newest - back) - *view : 0;
+				const uint64_t lag = lagTicks > 0 ? std::min<uint64_t>(static_cast<uint64_t>(lagTicks * OriginFraction + 0.5), MaxOriginAge) : 0;
+				const bool sameLag = back > 0 && newerLag == lag;
+				message.Write(sameLag);
+				if (!sameLag)
+					WriteVarBits(message, lag);
+				newerLag = lag;
 			}
 			SendBits(state, message, Reliability::Unreliable, 0, client.server);
 			++client.stats.inputs;

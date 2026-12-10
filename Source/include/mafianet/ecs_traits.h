@@ -198,6 +198,16 @@ struct Interpolate
 	}
 };
 
+/// Trait, on a replicated component entity: the server keeps its values for the last \a ticks ticks,
+/// on the time clients present them at (an owner's values on their owner's time, the server's on
+/// the tick it set them for), so that ecs::Rewind() gives what a client saw (lag compensation:
+/// check a hit against where the target was on the shooter's screen). Not part of the wire; read
+/// when the server starts.
+struct LagCompensate
+{
+	uint32_t ticks = 32;
+};
+
 /// Trait, on a Writer::Owner component entity (server): accepts or refuses each owner write
 /// before it is applied, given the entity, the proposed value and the writing client entity.
 /// Refusals are counted in ReplicationStats::ownerWritesRefused.

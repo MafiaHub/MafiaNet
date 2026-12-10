@@ -42,7 +42,8 @@ enum class Kind : uint8_t
 	Message,     // either way: varuint message index, payload
 	OwnerUpdate, // client -> server, unreliable: u32 sequence, owned entities' Writer::Owner values
 	OwnerAck,    // server -> client, reliable: owner update sequences
-	Input,       // client -> server, unreliable: varuint input index, varuint entity, u32 newest tick, framed inputs
+	Input,       // client -> server, unreliable: varuint input index, varuint entity, u32 newest tick, framed inputs,
+	             // each with its view lag (1 / OriginFraction ticks)
 	Tick,        // server -> client, unreliable: u32 tick (heartbeat for the timeline)
 	InputLead,   // server -> client, unreliable: i32 smallest lead of the client's inputs lately
 	Tokens,      // server -> client, reliable ordered (update channel): u32 tick, (id, string) definitions
@@ -585,6 +586,7 @@ struct Rule
 	Replicate options;
 	bool predicted = false;
 	bool extrapolate = false; // ecs::Extrapolate
+	uint32_t rewindTicks = 0; // ecs::LagCompensate (server: values kept for ecs::Rewind)
 	Interpolate interpolate;
 	Validate validate;
 };
@@ -674,6 +676,16 @@ struct EntityRecord
 	// Per rule: the quantized values by the tick they were set (the newest is the current one);
 	// ticks within the delta window, plus the newest older one. Cleared when the component goes.
 	std::vector<std::deque<std::pair<uint32_t, Lanes>>> history;
+	// Per LagCompensate rule: its values on the time clients present them at (ticks), oldest
+	// first, within LagCompensate::ticks plus the newest older one (ecs::Rewind). \a owner: set by
+	// the owner update being applied, dated by its origin time once that is known.
+	struct RewindSample
+	{
+		double time = 0;
+		std::shared_ptr<Scratch> value;
+		bool owner = false;
+	};
+	std::vector<std::deque<RewindSample>> rewind;
 };
 
 // What one client knows about one entity.
@@ -708,6 +720,10 @@ struct InputBuffer
 {
 	std::map<uint32_t, Encoded> ticks;
 	bool seen = false;
+	// By input tick: ticks between it and the tick the client presented the others at
+	// (InputStatus::viewTick); the newest one received, for a tick without its own.
+	std::map<uint32_t, double> viewLags;
+	double viewLag = 0;
 };
 
 struct ClientRecord
@@ -884,6 +900,9 @@ struct RemoteEntity
 	std::vector<LaneHistory> received, predicted;
 	// Per input type: the local inputs by simulation tick (controlled entities).
 	std::vector<History> inputs;
+	// By simulation tick: the tick the others were presented at when its inputs were made
+	// (InputStatus::viewTick).
+	std::deque<std::pair<uint32_t, double>> viewTicks;
 	// Per interpolated rule: the values to present, ordered by origin time.
 	std::vector<std::deque<PresentSample>> present;
 	std::vector<PresentState> presentState;
