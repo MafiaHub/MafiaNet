@@ -13,6 +13,7 @@
 #include "mafianet/plugin_interface2.h"
 
 #include <algorithm>
+#include <memory>
 
 using namespace MafiaNet;
 using namespace MafiaNet::ecstest;
@@ -41,6 +42,11 @@ struct Fuel
 struct LastShot
 {
 	flecs::entity_t shot = 0;
+};
+
+// The client's own relationship to the shot its shooter last fired (not replicated).
+struct Aims
+{
 };
 
 // An input: fire at this simulation tick (0: no).
@@ -288,6 +294,130 @@ TEST_F(EcsPreSpawn, AnUnadoptedPredictionGoesWhenTheClientStops)
 	Client().remove<ecs::Client>();
 	Frame();
 	EXPECT_EQ(0, Count(Client())) << "it belonged to the session";
+}
+
+TEST_F(EcsPreSpawn, PredictionsSpawnedWhileTheClientStopsGoToo)
+{
+	// A game observer of a shot's removal spawns predictions of its own while the session's are
+	// deleted (enough to grow the list being cleaned): they belong to the session too.
+	clientSetUp = [](flecs::world &world)
+	{
+		auto once = std::make_shared<bool>(false);
+		world.observer<const Shot>().event(flecs::OnRemove).each([once](flecs::entity e, const Shot &)
+		                                                         {
+			if (*once)
+				return;
+			*once = true;
+			for (uint64_t i = 0; i < 64; ++i)
+				e.world().entity().set(ecs::PreSpawned{2000 + i}); });
+	};
+	StartGame(false);
+	FireSoon();
+	ASSERT_EQ(1, Count(Client()));
+	Client().remove<ecs::Client>();
+	Frame();
+	EXPECT_EQ(0, Count(Client()));
+	int left = 0;
+	Client().each([&](flecs::entity, const ecs::PreSpawned &)
+	              { ++left; });
+	EXPECT_EQ(0, left) << "predictions spawned by the cleanup outlive the session";
+}
+
+TEST_F(EcsPreSpawn, ExpiryRunsObserversThatSpawnPredictions)
+{
+	// The server never makes the shot: when its prediction expires, a game observer of its removal
+	// spawns predictions (enough to grow the list being expired). They expire in turn.
+	clientSetUp = [](flecs::world &world)
+	{
+		auto once = std::make_shared<bool>(false);
+		world.observer<const Shot>().event(flecs::OnRemove).each([once](flecs::entity e, const Shot &)
+		                                                         {
+			if (*once)
+				return;
+			*once = true;
+			for (uint64_t i = 0; i < 64; ++i)
+				e.world().entity().set(ecs::PreSpawned{4000 + i}); });
+	};
+	StartGame(false);
+	FireSoon();
+	ASSERT_EQ(1, Count(Client()));
+	const ecs::ClientConfig config;
+	Frames(static_cast<int>(config.preSpawnTimeoutTicks) * 3 + 20);
+	EXPECT_EQ(0, Count(Client()));
+	int left = 0;
+	Client().each([&](flecs::entity, const ecs::PreSpawned &)
+	              { ++left; });
+	EXPECT_EQ(0, left);
+}
+
+TEST_F(EcsPreSpawn, ARollbackRunsObserversThatSpawnPredictions)
+{
+	// While the unconfirmed shot is restored for a replay (its Position goes back), a game observer
+	// of its Position spawns predictions (enough to grow the list being restored from).
+	auto spawned = std::make_shared<bool>(false);
+	clientSetUp = [spawned](flecs::world &world)
+	{
+		auto last = std::make_shared<float>(0.0f);
+		world.observer<const Position>().event(flecs::OnSet).each([spawned, last](flecs::entity e, const Position &p)
+		                                                          {
+			if (!e.has<Shot>())
+				return;
+			const bool restored = p.x < *last - 0.5f;
+			*last = p.x;
+			if (*spawned || !restored)
+				return;
+			*spawned = true;
+			for (uint64_t i = 0; i < 64; ++i)
+				e.world().entity().set(ecs::PreSpawned{5000 + i}); });
+	};
+	StartGame(false);
+	fireAt = Client().get<ecs::Timeline>().simulationTick + 3;
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Count(Client()) == 1; }));
+	Frames(3);
+	const uint32_t before = Client().get<ecs::Timeline>().rollbacks;
+	bump = true;
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Client().get<ecs::Timeline>().rollbacks > before; }));
+	ASSERT_TRUE(*spawned) << "the observer never saw the shot restored";
+	ASSERT_EQ(1, Count(Client()));
+	const uint32_t tick = Client().get<ecs::Timeline>().simulationTick;
+	Client().each([&](flecs::entity, const Position &p, const Shot &)
+	              { EXPECT_NEAR(static_cast<float>(tick - 1 - fireAt), p.x, 1.01f); });
+}
+
+TEST_F(EcsPreSpawn, AdoptionSurvivesObserversOfThePlaceholdersDeletion)
+{
+	// The client's game relates the shooter to the placeholder LastShot names: deleting the
+	// placeholder removes that pair, and a game observer of the removal spawns predictions (enough
+	// to grow the list adoption is reading from). The shot must still be adopted for good.
+	linkShots = true;
+	clientSetUp = [](flecs::world &world)
+	{
+		world.component<Aims>();
+		world.observer<const LastShot>().event(flecs::OnSet).each([](flecs::entity e, const LastShot &last)
+		                                                          {
+			if (last.shot && e.world().is_alive(last.shot))
+				e.add<Aims>(flecs::entity(e.world(), last.shot)); });
+		auto once = std::make_shared<bool>(false);
+		world.observer().with<Aims>(flecs::Wildcard).event(flecs::OnRemove).each([once](flecs::iter &it, size_t)
+		                                                                         {
+			if (*once)
+				return;
+			*once = true;
+			for (uint64_t i = 0; i < 64; ++i)
+				it.world().entity().set(ecs::PreSpawned{3000 + i}); });
+	};
+	StartGame();
+	FireSoon();
+	ASSERT_EQ(1u, made.size());
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
+	const ecs::ClientConfig config;
+	Frames(static_cast<int>(config.preSpawnTimeoutTicks + config.maxRollbackTicks) + 10);
+	ASSERT_TRUE(Client().is_alive(made[0])) << "the adopted shot was taken for an expired prediction";
+	EXPECT_EQ(made[0], ecs::FindRemote(Client(), ServerShot()));
+	EXPECT_EQ(1, Count(Client()));
 }
 
 TEST_F(EcsPreSpawn, AdoptionSurvivesObserversThatSpawnPredictions)

@@ -145,14 +145,17 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 	{
 		const Rule &rule = state->rules[ruleIndex];
 		// Additions and removals change the entity's component mask (read at the next pass); an
-		// addition starts the component's value history afresh.
-		keep(Observe(world, rule.value.id, flecs::OnAdd, weak, [ruleIndex](State &, ServerSide &side, flecs::entity_t entity)
+		// addition starts the component's value history afresh, and its rewind history with the
+		// value it is constructed with (add<T>() alone sets nothing).
+		keep(Observe(world, rule.value.id, flecs::OnAdd, weak, [ruleIndex, wptr](State &s, ServerSide &side, flecs::entity_t entity)
 		             {
 			auto record = side.entities.find(entity);
 			if (record == side.entities.end())
 				return;
 			record->second.addedSincePass |= uint64_t(1) << ruleIndex;
-			side.structureDirty.insert(entity); }));
+			side.structureDirty.insert(entity);
+			if (s.rules[ruleIndex].rewindTicks)
+				KeepRewind(wptr, s, side, record->second, entity, ruleIndex, side.tick + 1, false); }));
 		keep(Observe(world, rule.value.id, flecs::OnRemove, weak, markStructure));
 		// A removal is kept too: the entity had no value from then on (ecs::Rewind).
 		if (rule.rewindTicks)
@@ -2099,8 +2102,17 @@ void ServerAfterReceive(flecs::world &world, State &state)
 		if (!client.authorized)
 			continue;
 		ReadContext context = State::MakeReadContext(w, nullptr, simulated, &server);
-		std::map<flecs::entity_t, bool> fresh;
-		std::map<flecs::entity_t, double> viewTick;
+		// Per entity: whether all its inputs arrived, and the view of its status. The inputs that
+		// arrived were all made at this tick, with one view: it is the status's. Without any, the
+		// newest view of those kept. Never the order the input types were registered in.
+		struct Status
+		{
+			bool allFresh = true;
+			bool anyFresh = false;
+			double view = 0;
+			bool hasView = false;
+		};
+		std::map<flecs::entity_t, Status> statuses;
 		for (auto it = client.inputs.begin(); it != client.inputs.end();)
 		{
 			const flecs::entity_t entity = it->first.first;
@@ -2130,15 +2142,25 @@ void ServerAfterReceive(flecs::world &world, State &state)
 				buffer.appliedView = static_cast<double>(simulated) - found->second.viewLag;
 				buffer.hasAppliedView = true;
 			}
-			viewTick[entity] = buffer.hasAppliedView ? buffer.appliedView : static_cast<double>(simulated) - buffer.viewLag;
-			auto entry = fresh.emplace(entity, arrived);
-			if (!entry.second)
-				entry.first->second = entry.first->second && arrived;
+			const double view = buffer.hasAppliedView ? buffer.appliedView : static_cast<double>(simulated) - buffer.viewLag;
+			Status &status = statuses[entity];
+			status.allFresh = status.allFresh && arrived;
+			if (arrived && !status.anyFresh)
+			{
+				status.anyFresh = true;
+				status.view = view;
+				status.hasView = true;
+			}
+			else if (!status.anyFresh && (!status.hasView || TickOffset(view, simulated) > TickOffset(status.view, simulated)))
+			{
+				status.view = view;
+				status.hasView = true;
+			}
 			buffer.ticks.erase(buffer.ticks.begin(), buffer.ticks.upper_bound(simulated));
 			++it;
 		}
-		for (const auto &[entity, allFresh] : fresh)
-			flecs::entity(w, entity).set<InputStatus>({simulated, allFresh, viewTick[entity]});
+		for (const auto &[entity, status] : statuses)
+			flecs::entity(w, entity).set<InputStatus>({simulated, status.allFresh, status.view});
 	}
 }
 

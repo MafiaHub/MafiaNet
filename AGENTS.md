@@ -296,8 +296,11 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
 - Client entity identity: a value can name an entity before its spawn arrives (a placeholder is made for it), and a
   rollback can replay ticks before a predicted entity existed. Code that binds a local entity to a server one
   (adoption) must handle a live placeholder, and replays must not simulate entities before their first confirmed
-  tick (they are disabled until it). Never keep a pointer into client bookkeeping across calls that run game
-  observers (`set`, `add`): they may spawn entities and grow it.
+  tick (they are disabled until it). Never keep a pointer, reference or iterator into client bookkeeping across calls that run
+  game observers (`set`, `add`, `remove`, `ecs_delete`, including a placeholder's deletion, which removes
+  pairs that target it): they may spawn predictions and grow it. Finish with an entry before the call,
+  index rather than iterate, or take the batch out of the list first (`DeletePreSpawned`). Tests prove
+  it with a game observer that spawns 64 predictions, run under ASan.
 - Values that cross the public API or the wire as doubles are checked with `std::isfinite`, never `x == x` (removed
   under `/fp:fast`); infinities count as malformed.
 - End-to-end tests compare what a client showed with what the server computed only once presentation settled: the

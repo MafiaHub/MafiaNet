@@ -11,6 +11,8 @@
 
 #include "EcsFixture.h"
 #include "../../Source/src/ecs_internal.h"
+#include "mafianet/message_identifiers.h"
+#include "mafianet/plugin_interface2.h"
 
 #include <cmath>
 #include <memory>
@@ -45,6 +47,12 @@ struct Aim
 	double seenTick = 0;
 };
 
+// A second input type of the shooter.
+struct Crouch
+{
+	int32_t on = 0;
+};
+
 Position LerpPosition(const Position &a, const Position &b, float t)
 {
 	return {a.x + (b.x - a.x) * t};
@@ -65,6 +73,7 @@ struct Protocol
 		world.component<Level>().member<int32_t>("value").add<ecs::Replicate>().set(ecs::LagCompensate{16});
 		world.component<Body>().member<float>("x").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner}).set(ecs::Interpolate::With(&LerpBody)).set(ecs::LagCompensate{32});
 		world.component<Aim>().member<float>("seenX").member<double>("seenTick").add<ecs::Input>();
+		world.component<Crouch>().member<int32_t>("on").add<ecs::Input>();
 	}
 };
 }
@@ -310,9 +319,9 @@ TEST_F(EcsLagCompensation, RewindIsEmptyWhileTheComponentWasAbsent)
 	goneFrom = Now() + 1;
 	Frames(10);
 	EXPECT_FALSE(ecs::Rewind<Position>(server, body, goneFrom + 1.0).has_value()) << "it had no Position then";
-	EXPECT_FALSE(ecs::Rewind<Position>(server, body, goneFrom - 0.5).has_value() &&
-	             ecs::Rewind<Position>(server, body, goneFrom - 0.5)->x > goneFrom - 1.0f)
-	    << "not interpolated towards the value after the gap";
+	auto lastHeld = ecs::Rewind<Position>(server, body, goneFrom - 0.5);
+	ASSERT_TRUE(lastHeld.has_value()) << "it still had its Position then";
+	EXPECT_EQ(goneFrom - 1.0f, lastHeld->x) << "not interpolated towards the absence after it";
 	auto before = ecs::Rewind<Position>(server, body, goneFrom - 2.0);
 	ASSERT_TRUE(before.has_value());
 	EXPECT_EQ(goneFrom - 2.0f, before->x);
@@ -356,4 +365,83 @@ TEST_F(EcsLagCompensation, AMissedInputKeepsTheViewItWasMadeWith)
 	Frames(300);
 	ASSERT_GT(kept, 0) << "no input was ever missed";
 	EXPECT_EQ(0, wrong);
+}
+
+TEST_F(EcsLagCompensation, RewindHasTheValueAComponentIsAddedBackWith)
+{
+	// The hitbox comes back with add<>(): the value it is constructed with, never set.
+	StartServer();
+	flecs::entity body = server.entity().add<ecs::Replicated>().set(Position{5});
+	Frames(5);
+	body.remove<Position>();
+	Frames(3);
+	const double back = Now() + 1.0;
+	body.add<Position>();
+	Frames(3);
+	EXPECT_FALSE(ecs::Rewind<Position>(server, body, back - 1.0).has_value()) << "it had no Position then";
+	auto rewound = ecs::Rewind<Position>(server, body, back + 1.0);
+	ASSERT_TRUE(rewound.has_value()) << "it had one again";
+	EXPECT_EQ(0.0f, rewound->x);
+}
+
+namespace ecs_lagcomp_tests_detail
+{
+// Drops the inputs of one type the server receives: they never arrive, the other type's do.
+class InputDrop : public PluginInterface2
+{
+public:
+	uint64_t index = ~uint64_t(0);
+	PluginReceiveResult OnReceive(Packet *packet) override
+	{
+		if (packet->length < 3 || packet->data[0] != ID_ECS_REPLICATION || packet->data[1] != static_cast<uint8_t>(ecs::detail::Kind::Input))
+			return RR_CONTINUE_PROCESSING;
+		BitStream in(packet->data, packet->length, false);
+		in.IgnoreBytes(2);
+		uint64_t type = 0;
+		if (ecs::detail::ReadVarUInt(in, type) && type == index)
+			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		return RR_CONTINUE_PROCESSING;
+	}
+};
+}
+
+TEST_F(EcsLagCompensation, TheViewIsTheOneOfTheInputsThatArrived)
+{
+	// The shooter has two input types and one stops getting through: it is kept, with the view it
+	// was made with long ago. The status gives the view of the input that arrived, whatever order
+	// the types were registered in.
+	StartMovingTarget();
+	flecs::entity shooter = server.entity().add<ecs::Replicated>();
+	static InputDrop drop; // outlives the peers it is attached to
+	const auto &inputs = ecs::detail::FindState(server)->inputs;
+	for (uint64_t i = 0; i < inputs.size(); ++i)
+		if (inputs[i].value.id == server.id<Crouch>())
+			drop.index = i;
+	ASSERT_NE(~uint64_t(0), drop.index);
+	double worst = 0;
+	int checked = 0;
+	bool measuring = false;
+	server.system<const ecs::InputStatus>("Check").kind<ecs::SimulatePhase>().each([&](const ecs::InputStatus &status)
+	                                                                               {
+		if (!measuring)
+			return;
+		worst = std::max(worst, static_cast<double>(status.tick) - status.viewTick);
+		++checked; });
+	flecs::world &client = AddClient({}, [](flecs::world &world)
+	                                 {
+		world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
+		                                                                  { it.entity(row).set(Aim{}).set(Crouch{}); });
+		world.system<Aim>("Aim").with<ecs::Controlled>().kind(flecs::OnUpdate).each([](flecs::iter &it, size_t, Aim &aim)
+		                                                                          { aim.seenX = static_cast<float>(it.world().get<ecs::Timeline>().simulationTick); }); });
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, shooter); }));
+	shooter.add<ecs::OwnedBy>(ClientEntity(0));
+	Frames(30);
+	serverPeer->AttachPlugin(&drop);
+	Frames(60);
+	measuring = true;
+	Frames(30);
+	serverPeer->DetachPlugin(&drop);
+	EXPECT_GT(checked, 20);
+	EXPECT_LT(worst, 20.0) << "the view of the input kept since it stopped arriving";
 }

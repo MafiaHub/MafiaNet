@@ -80,16 +80,31 @@ void SetStatus(flecs::world &world, ClientSide &client, ClientStatus::State next
 	status.server = client.server;
 }
 
+// Deletes what this client spawned in its prediction (adopted ones are remote entities, deleted
+// with them). Deleting runs game observers, which may spawn predictions of their own: each batch is
+// taken out of the lists before its entities go, until no prediction is left.
+static void DeletePreSpawned(flecs::world_t *w, ClientSide &client)
+{
+	std::vector<ClientSide::PreSpawn> batch;
+	std::vector<flecs::entity_t> repeats;
+	while (!client.preSpawned.empty() || !client.preSpawnRepeats.empty())
+	{
+		batch.clear();
+		repeats.clear();
+		batch.swap(client.preSpawned);
+		repeats.swap(client.preSpawnRepeats);
+		for (const ClientSide::PreSpawn &entry : batch)
+			if (!entry.adopted && ecs_is_alive(w, entry.entity))
+				ecs_delete(w, entry.entity);
+		for (flecs::entity_t repeat : repeats)
+			if (ecs_is_alive(w, repeat))
+				ecs_delete(w, repeat);
+	}
+}
+
 void ResetSession(flecs::world &world, ClientSide &client)
 {
-	// What this client spawned in its prediction belongs to the session; adopted ones are remote
-	// entities, deleted below.
-	for (const ClientSide::PreSpawn &entry : client.preSpawned)
-		if (!entry.adopted && ecs_is_alive(world.c_ptr(), entry.entity))
-			ecs_delete(world.c_ptr(), entry.entity);
-	for (flecs::entity_t repeat : client.preSpawnRepeats)
-		if (ecs_is_alive(world.c_ptr(), repeat))
-			ecs_delete(world.c_ptr(), repeat);
+	DeletePreSpawned(world.c_ptr(), client);
 	for (auto &[serverEntity, remote] : client.remote)
 		if (ecs_is_alive(world.c_ptr(), remote.local))
 			ecs_delete(world.c_ptr(), remote.local);
@@ -98,6 +113,7 @@ void ResetSession(flecs::world &world, ClientSide &client)
 		if (ecs_is_alive(world.c_ptr(), deferred.remote.local))
 			ecs_delete(world.c_ptr(), deferred.remote.local);
 	client.despawning.clear();
+	DeletePreSpawned(world.c_ptr(), client); // spawned by the observers of the deletions above
 	client.interpolationClock = SlewedClock{};
 	client.originClock = SlewedClock{};
 	client.lastClockMs = 0;
@@ -612,20 +628,26 @@ bool Adopt(flecs::world &world, State &state, uint64_t networkId, uint32_t tick,
 	{
 		if (entry.adopted || entry.tick != tick || entry.salt != salt || !ecs_is_alive(w, entry.entity))
 			continue;
+		flecs::entity_t placeholder = 0;
 		auto found = client.remote.find(networkId);
 		if (found != client.remote.end() && found->second.local && ecs_is_alive(w, found->second.local))
 		{
-			const flecs::entity_t placeholder = found->second.local;
+			placeholder = found->second.local;
 			if (ecs_has_id(w, placeholder, world.id<Remote>()))
 				return false; // spawned already: not a placeholder
-			RepointReferences(world, state, placeholder, entry.entity);
-			client.serverOf.erase(placeholder);
-			ecs_delete(w, placeholder);
 		}
-		client.remote[networkId].local = entry.entity;
+		// Done with the entry before the placeholder goes: its deletion runs game observers.
+		const flecs::entity_t adopted = entry.entity;
 		entry.adopted = true;
 		predicted = std::move(entry.predicted);
 		entry.predicted.clear();
+		if (placeholder)
+		{
+			RepointReferences(world, state, placeholder, adopted);
+			client.serverOf.erase(placeholder);
+			ecs_delete(w, placeholder);
+		}
+		client.remote[networkId].local = adopted;
 		return true;
 	}
 	return false;
@@ -1226,60 +1248,71 @@ void RecordPredictions(flecs::world &world, State &state, const std::vector<std:
 // adopted keys once no replay can run their tick again.
 void ExpirePreSpawned(flecs::world &world, ClientSide &client)
 {
-	for (flecs::entity_t repeat : client.preSpawnRepeats)
-		if (ecs_is_alive(world.c_ptr(), repeat))
-			ecs_delete(world.c_ptr(), repeat);
-	client.preSpawnRepeats.clear();
+	// Deleting runs game observers, which may spawn predictions: entries are taken out of the
+	// lists before their entities go, and the lists are indexed, never iterated, across it.
+	flecs::world_t *w = world.c_ptr();
+	std::vector<flecs::entity_t> repeats;
+	repeats.swap(client.preSpawnRepeats);
+	for (flecs::entity_t repeat : repeats)
+		if (ecs_is_alive(w, repeat))
+			ecs_delete(w, repeat);
 	const uint32_t latest = world.get<Timeline>().latestServerTick;
 	auto &list = client.preSpawned;
-	for (auto it = list.begin(); it != list.end();)
+	for (std::size_t i = 0; i < list.size();)
 	{
-		const bool alive = ecs_is_alive(world.c_ptr(), it->entity);
+		const ClientSide::PreSpawn &entry = list[i];
+		const bool alive = ecs_is_alive(w, entry.entity);
 		bool expired;
-		if (it->adopted)
-			expired = TickNewer(latest, it->tick + client.config.preSpawnTimeoutTicks + client.config.maxRollbackTicks);
+		if (entry.adopted)
+			expired = TickNewer(latest, entry.tick + client.config.preSpawnTimeoutTicks + client.config.maxRollbackTicks);
 		else
-			expired = !alive || TickNewer(latest, it->tick + client.config.preSpawnTimeoutTicks);
+			expired = !alive || TickNewer(latest, entry.tick + client.config.preSpawnTimeoutTicks);
 		if (!expired)
 		{
-			++it;
+			++i;
 			continue;
 		}
-		if (!it->adopted && alive)
-			ecs_delete(world.c_ptr(), it->entity);
-		it = list.erase(it);
+		const flecs::entity_t entity = !entry.adopted && alive ? entry.entity : 0;
+		list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+		if (entity)
+			ecs_delete(w, entity);
 	}
 }
 
 // A rollback to \a from: what this client spawned after it is deleted (the replay spawns it
-// again), the rest is restored to what it predicted for \a from.
+// again), the rest is restored to what it predicted for \a from. Deleting and restoring run game
+// observers, which may spawn predictions: the list is indexed, never iterated, across them, and
+// what they spawn (after the entries there were) is left alone.
 void RewindPreSpawned(flecs::world &world, State &state, uint32_t from)
 {
 	auto &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
 	ReadContext context = State::MakeReadContext(w, &client, from);
-	for (auto it = client.preSpawned.begin(); it != client.preSpawned.end();)
+	std::size_t end = client.preSpawned.size();
+	for (std::size_t i = 0; i < end;)
 	{
-		if (it->adopted || !ecs_is_alive(w, it->entity))
+		const flecs::entity_t entity = client.preSpawned[i].entity;
+		if (client.preSpawned[i].adopted || !ecs_is_alive(w, entity))
 		{
-			++it;
+			++i;
 			continue;
 		}
-		if (TickNewer(it->tick, from))
+		if (TickNewer(client.preSpawned[i].tick, from))
 		{
-			ecs_delete(w, it->entity);
-			it = client.preSpawned.erase(it);
+			client.preSpawned.erase(client.preSpawned.begin() + static_cast<std::ptrdiff_t>(i));
+			--end;
+			ecs_delete(w, entity);
 			continue;
 		}
-		for (uint32_t i = 0; i < state.rules.size() && i < it->predicted.size(); ++i)
-			if (state.rules[i].predicted && ecs_has_id(w, it->entity, state.rules[i].value.id))
-				if (const Lanes *value = SampleAtOrBefore(it->predicted[i], from))
+		for (uint32_t r = 0; r < state.rules.size() && r < client.preSpawned[i].predicted.size(); ++r)
+			if (state.rules[r].predicted && ecs_has_id(w, entity, state.rules[r].value.id))
+				if (const Lanes *value = SampleAtOrBefore(client.preSpawned[i].predicted[r], from))
 				{
-					Scratch restored(state.rules[i].value);
-					if (DequantizeValue(state.rules[i].value, *value, restored.Get(), context))
-						SetComponent(w, it->entity, state.rules[i].value, restored.Get());
+					Scratch restored(state.rules[r].value);
+					if (DequantizeValue(state.rules[r].value, *value, restored.Get(), context))
+						SetComponent(w, entity, state.rules[r].value, restored.Get());
 				}
-		++it;
+		++i;
 	}
 }
 

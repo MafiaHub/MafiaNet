@@ -692,8 +692,12 @@ the component's ``Interpolate`` lerp (without one, the value it held then).
   the entity did not have the component (removed, not added yet) is empty too, and a rewind never
   interpolates across such a gap. Ticks wrap like ``ReplicationTick``; a view tick from before the
   wrap may be below zero.
-* A missed input keeps the previous one, and ``InputStatus::viewTick`` stays that input's. Values are
-  kept as set, not quantized, and the rewind interpolates between them in a straight line: a
+* A missed input keeps the previous one, and ``InputStatus::viewTick`` stays that input's. An
+  entity with several input types has one view: that of the inputs that arrived for the tick (all
+  made at that tick, with the same view), or, when none did, the newest of those kept.
+* An entity that gets the component back with ``add<T>()`` rewinds to the value it was constructed
+  with from then on, like one given it with ``set()``.
+* Values are kept as set, not quantized, and the rewind interpolates between them in a straight line: a
   client that showed the entity curved (``Smooth()``), extrapolated or blending sees it a little
   elsewhere.
 
