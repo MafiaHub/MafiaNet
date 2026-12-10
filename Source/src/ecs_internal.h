@@ -16,6 +16,7 @@
 #include <mutex>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -60,6 +61,8 @@ constexpr uint32_t InputLeadInterval = 10;
 // Bounds on what a remote peer may make us allocate or loop over.
 constexpr uint64_t MaxRecordBits = 8ull * 1024 * 1024;
 constexpr uint64_t MaxListLength = 1u << 20;
+// Hierarchy levels a visibility check climbs (Flecs keeps hierarchies acyclic; this bounds the walk).
+constexpr uint32_t MaxHierarchyDepth = 64;
 constexpr uint64_t MaxInputsPerMessage = 64;
 constexpr uint64_t MaxCollectionLength = 1u << 16;
 constexpr uint64_t MaxStringLength = 1u << 20;
@@ -542,6 +545,15 @@ private:
 	void *pointer = nullptr;
 };
 
+// Copies a value of \a type (one Flecs can copy) over another.
+inline void CopyValue(const ValueType &type, void *destination, const void *source)
+{
+	if (type.info->hooks.copy)
+		type.info->hooks.copy(destination, source, 1, type.info);
+	else
+		std::memcpy(destination, source, static_cast<std::size_t>(type.info->size));
+}
+
 // A default-constructed value of any type with type info (size 0: no storage).
 class TypedScratch
 {
@@ -637,6 +649,9 @@ struct EntityRecord
 	OriginTime origin, originFloor;
 	// Tracked in the interest grid.
 	bool spatial = false;
+	// Its parent (ChildOf or Flecs' Parent) when that is replicated too (0: none): sent with its
+	// spawn and structure, and the entity is visible to a client only with it.
+	flecs::entity_t parent = 0;
 	// PreSpawned: its salt and the tick being simulated when it was set (sent with its spawns, so
 	// the client that predicted the entity adopts its own).
 	bool preSpawned = false;
@@ -700,11 +715,13 @@ struct KnownEntity
 	// Baselines before this tick are not used (the client may not hold the server's values for
 	// owner-written components it wrote itself).
 	uint32_t baseFloor = 0;
-	uint32_t epochSent = 0;   // the authority epoch the client was told about
-	bool owned = false;       // the client was told it owns the entity
-	bool paused = false;      // out of view but kept by the client (RetainOnClients)
-	uint8_t tierInterval = 1; // its proximity tier's send interval for this client (rankTiers)
-	uint32_t netId = 0;       // the entity's network id (staggers due ticks without a lookup)
+	uint32_t epochSent = 0;     // the authority epoch the client was told about
+	bool owned = false;         // the client was told it owns the entity
+	bool paused = false;        // out of view but kept by the client (RetainOnClients)
+	uint8_t tierInterval = 1;   // its proximity tier's send interval for this client (rankTiers)
+	uint32_t netId = 0;         // the entity's network id (staggers due ticks without a lookup)
+	bool hasParentSent = false; // the parent the client was told about (its network id)
+	uint32_t parentSent = 0;
 	// Queued in the client's send wheel for dueTick (values it has not acknowledged).
 	bool queued = false;
 	uint32_t dueTick = 0;
@@ -840,6 +857,10 @@ struct ServerSide
 	std::unordered_set<flecs::entity_t> valueDirty;
 	std::unordered_set<flecs::entity_t> visibilityDirty;
 	std::unordered_set<flecs::entity_t> corrections;
+	// Hierarchy: entities whose parent may have changed (taken up before the pass), and the
+	// replicated children of each replicated parent (EntityRecord::parent the other way).
+	std::unordered_set<flecs::entity_t> parentDirty;
+	std::unordered_map<flecs::entity_t, std::vector<flecs::entity_t>> children;
 	bool shareEncodings = false;                       // more than one authorized client this pass
 	bool anySendInterval = false, anyPriority = false; // this pass
 	// Rule masks by option.
@@ -901,6 +922,9 @@ struct RemoteEntity
 {
 	flecs::entity_t local = 0;
 	uint32_t mutationTick = 0; // tick of the newest mutation applied
+	// Its parent on the server (a network id), attached as ChildOf once that entity is spawned here.
+	bool hasParent = false;
+	uint64_t parent = 0;
 	bool controlled = false;
 	uint32_t epoch = 0;
 	// Owner writes: per rule, the owner clock of the last local write; and the newest clock the
@@ -1026,6 +1050,9 @@ struct ClientSide
 	SlewedClock interpolationClock, originClock;
 	double lastClockMs = 0, frameTicks = 0;
 	std::vector<DeferredDespawn> despawning;
+	// Children waiting for their parent's spawn (not spawned yet, or gone from this client's view
+	// while they stayed): parent network id -> child network id.
+	std::unordered_multimap<uint64_t, uint64_t> orphans;
 	// Rules written by owners (they may carry an origin time).
 	uint64_t ownerWriterMask = 0;
 
@@ -1046,6 +1073,32 @@ struct ClientSide
 	// Spawned again by a replay (their key is known): deleted once the replay is over, never from
 	// the observer that finds them (the game is still setting their components).
 	std::vector<flecs::entity_t> preSpawnRepeats;
+	// Frame interpolation (ClientConfig::frameInterpolation): per presented entity and interpolated
+	// rule, what the last tick showed and what the one before did. `blended`: PresentFrame wrote
+	// Interpolated<T> since, and the next tick puts its own value back first.
+	struct FrameSample
+	{
+		uint32_t rule = 0;
+		std::unique_ptr<Scratch> previous, current;
+		bool hasPrevious = false, hasCurrent = false, blended = false;
+		uint32_t seen = 0; // the generation (tick) it was last shown in
+	};
+	struct FrameEntity
+	{
+		std::vector<FrameSample> samples;
+		uint32_t seen = 0; // the generation (tick) it was last shown in
+	};
+	std::unordered_map<flecs::entity_t, FrameEntity> frames;
+	uint32_t frameGeneration = 0;
+	bool framesBlended = false;
+	// PredictedDespawn: added this frame (entity, simulation tick), taken at its end; and the
+	// entities replication knows that this client's prediction despawned, by that tick, until the
+	// server despawns them or says otherwise.
+	std::vector<std::pair<flecs::entity_t, uint32_t>> despawnRequests;
+	std::unordered_map<flecs::entity_t, uint32_t> predictedDespawns;
+	// Of those, the ones not predicted that the server sent a value of for the despawn's tick or
+	// later (it still had them): undone after the packets are handled.
+	std::vector<flecs::entity_t> despawnsContradicted;
 };
 
 // -------------------------------------------------------------------------------------------
@@ -1193,6 +1246,8 @@ void ServerHandlePacket(flecs::world &world, State &state, const Packet &packet)
 void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid);
 void ServerAfterReceive(flecs::world &world, State &state);
 void ServerSend(flecs::world &world, State &state);
+// PredictedDespawn on a world that is not a client: the entities with it are deleted (end of frame).
+void DeleteDespawned(flecs::world &world);
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid);
 uint32_t AllocateNetId(ServerSide &side);
 
@@ -1202,6 +1257,12 @@ void ClientStop(flecs::world &world, State &state);
 void ClientHandlePacket(flecs::world &world, State &state, const Packet &packet);
 void ClientAfterReceive(flecs::world &world, State &state);
 void ClientSend(flecs::world &world, State &state);
+// Frame interpolation: Interpolated<T> between the last two ticks' values, and back on the last
+// tick's before the next tick reads it.
+void ClientPresentFrame(flecs::world &world, State &state, float fraction);
+void ClientRestoreFrame(flecs::world &world, State &state);
+// The PredictedDespawn tags added this frame: kept (an entity replication knows) or deleted.
+void ClientTakeDespawns(flecs::world &world, State &state);
 // After SimulatePhase: what Predicted entities present (ClientConfig::correctionTicks).
 void ClientPresentPredicted(flecs::world &world, State &state);
 // Corrections were turned off: what Predicted entities presented goes.

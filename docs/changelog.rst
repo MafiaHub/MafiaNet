@@ -10,7 +10,7 @@ Unreleased
   ``ecs::PreSpawned{salt}`` shows on the predicting client at once, and when the server's spawn of it arrives the
   client's entity becomes the server's (``Remote``, ``Predicted``) instead of a second one appearing (lightyear's
   ``PreSpawned``). The two are matched by the tick being simulated when ``PreSpawned`` was set and the salt (the
-  shooter's network id). A prediction the server never spawns is deleted after ``ClientConfig::preSpawnTimeoutTicks``
+  shooter's network id). A prediction the server never spawns is deleted after ``ClientConfig::predictionTimeoutTicks``
   (16). Rollbacks delete what was spawned after the restored tick, which the replay spawns again, and restore the rest.
   See :doc:`guide/replication`.
 * Lag compensation: with the ``ecs::LagCompensate{ticks}`` trait on a replicated component the server keeps its values
@@ -22,9 +22,26 @@ Unreleased
 * ``ClientConfig::correctionTicks`` smooths mispredictions: the ``Predict`` components that also have ``Interpolate``
   get ``Interpolated<T>`` on ``Predicted`` entities, the prediction plus what is left of the last rollback's error,
   which shrinks to nothing over those ticks (lightyear's correction). Off by default: a rollback shows at once.
-* Wire change (ECS ``WireVersion`` 3, part of the protocol hash): spawns carry a ``PreSpawned`` bit and each input its
-  view tick. Rebuild and deploy clients and servers together. ``InputStatus`` and ``ClientConfig`` gained members:
-  rebuild applications.
+* Hierarchies replicate: a replicated entity's replicated parent (``ChildOf``, or Flecs' ``Parent`` component) is
+  its parent on the clients. It travels with the entity's spawn and when it changes; a child whose parent's spawn has
+  not arrived yet has no parent until it does (no placeholder). A child is visible to a client exactly when its parent
+  is (lightyear's ``ReplicateLike``): up the hierarchy an entity the client owns is visible and one ``HiddenFrom`` it
+  is not, and the root's rules decide the rest. A client that keeps a child whose parent leaves its view (its own
+  entity) keeps it without a parent until the parent comes back. See :doc:`guide/replication`.
+* Predicted despawns: ``ecs::PredictedDespawn``, added where simulation code both peers run despawns an entity (a shot
+  that hit), brings ``flecs::Disabled`` with it. The server deletes the entity at the end of its tick; the predicting
+  client hides it at once and deletes it with the server's despawn, or brings it back when the server disagrees: a
+  rollback replaying from before the despawn, a value from the server for that tick or later, or no despawn within
+  ``ClientConfig::predictionTimeoutTicks`` (lightyear's prediction despawn).
+* Frame interpolation: with ``ClientConfig::frameInterpolation``, a game that renders more often than it ticks calls
+  ``ecs::PresentFrame(world, fraction)`` between ticks, and every ``Interpolated<T>`` is that fraction of the way from
+  what the tick before showed to what the last tick showed (lightyear's ``FrameInterpolate``). ``Predicted`` entities
+  and the entities a client spawned with ``PreSpawned`` then have ``Interpolated<T>`` too.
+* Fixed: an entity that was interpolated before its client took control of it (or the other way round) kept the
+  ``Interpolated<T>`` it had, frozen. It is removed when control changes; what presents the entity next sets it again.
+* Wire change (ECS ``WireVersion`` 3, part of the protocol hash): spawns carry a ``PreSpawned`` bit and their parent,
+  structure changes a parent bit, and each input its view tick. Rebuild and deploy clients and servers together.
+  ``InputStatus`` and ``ClientConfig`` gained members: rebuild applications.
 
 * Fixed: with ``ecs::ServerConfig::sharedPeer`` and a ``PollBudget`` whose per-connection share is below ``maxPackets``,
   ECS replication could delete a client's ``ConnectedClient`` entity one or more frames before ``MafiaNet::Server``
