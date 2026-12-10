@@ -185,8 +185,16 @@ TEST_F(EcsLagCompensation, InputsSayWhenTheirClientSawTheOthers)
 	shooter.add<ecs::OwnedBy>(ClientEntity(0));
 	Frames(30);
 	measuring = true;
+	Frames(50);
+	// The latency rises while measuring: the client must simulate further ahead and skips ticks
+	// to get there, and inputs repeated for a skipped tick must keep the view they were made with.
+	const uint32_t adjusted = client.get<ecs::Timeline>().adjustedTicks;
+	SimulatedNetwork::LinkRule slower;
+	slower.delayMs = 25;
+	net.SetLinkBothWays(clients[0].peer, serverPeer, slower);
 	Frames(150);
-	EXPECT_GT(checked, 50);
+	EXPECT_GT(client.get<ecs::Timeline>().adjustedTicks, adjusted) << "no tick was skipped while measuring";
+	EXPECT_GT(checked, 100);
 	EXPECT_LT(worst, 0.6f);
 }
 
