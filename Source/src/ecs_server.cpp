@@ -58,7 +58,12 @@ void TrackEntity(flecs::world_t *w, State &s, ServerSide &side, flecs::entity_t 
 	else
 		record.netId = AllocateNetId(side);
 	side.entityByNetId[record.netId] = entity;
-	(void) w;
+	if (const auto *preSpawned = flecs::entity(w, entity).try_get<PreSpawned>())
+	{
+		record.preSpawned = true;
+		record.preSpawnSalt = preSpawned->salt;
+		record.preSpawnTick = side.tick + 1;
+	}
 	// The NetworkId component is set at the next pass (not from inside an observer).
 	side.unnamed.push_back(entity);
 	side.entities[entity] = std::move(record);
@@ -134,6 +139,15 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		side.corrections.erase(entity);
 		if (side.grid)
 			side.grid->Remove(entity); }));
+	// Set after Replicated: the key is the tick being simulated now.
+	keep(Observe(world, world.id<PreSpawned>(), flecs::OnSet, weak, [wptr](State &, ServerSide &side, flecs::entity_t entity)
+	             {
+		auto record = side.entities.find(entity);
+		if (record == side.entities.end())
+			return;
+		record->second.preSpawned = true;
+		record->second.preSpawnSalt = flecs::entity(wptr, entity).get<PreSpawned>().salt;
+		record->second.preSpawnTick = side.tick + 1; }));
 	auto markVisibility = [](State &, ServerSide &side, flecs::entity_t entity)
 	{
 		if (side.entities.count(entity))
@@ -1456,6 +1470,17 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			update.Write(change.spawn);
 			if (!change.spawn)
 				WriteRuleSet(update, change.removed, ruleCount);
+			else
+			{
+				// Its PreSpawned key: the salt, and the tick it was spawned in as an age.
+				const EntityRecord &record = RecordOf(server, change.entity);
+				update.Write(record.preSpawned);
+				if (record.preSpawned)
+				{
+					WriteVarBits(update, record.preSpawnSalt);
+					WriteVarBits(update, static_cast<uint32_t>(tick - record.preSpawnTick));
+				}
+			}
 			WriteInserted(update, state, RecordOf(server, change.entity), change.inserted, OriginAge(RecordOf(server, change.entity), tick),
 			              client.traffic.empty() ? nullptr : client.traffic.data());
 		}

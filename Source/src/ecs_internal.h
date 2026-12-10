@@ -75,7 +75,7 @@ inline bool TickNewer(uint32_t a, uint32_t b)
 }
 // Bumped when the records change shape without the registered components changing (part of the
 // protocol hash, so peers of different versions refuse each other).
-constexpr uint8_t WireVersion = 2;
+constexpr uint8_t WireVersion = 3;
 
 // Origin time: when an owner read the values of an update from its game, as server-tick time in
 // 1 / OriginFraction ticks. The server relays it with owner-written values as an age (units back
@@ -635,6 +635,11 @@ struct EntityRecord
 	OriginTime origin, originFloor;
 	// Tracked in the interest grid.
 	bool spatial = false;
+	// PreSpawned: its salt and the tick being simulated when it was set (sent with its spawns, so
+	// the client that predicted the entity adopts its own).
+	bool preSpawned = false;
+	uint64_t preSpawnSalt = 0;
+	uint32_t preSpawnTick = 0;
 	uint32_t netId = 0;
 	// Rules added since the last pass (their histories start afresh).
 	uint64_t addedSincePass = 0;
@@ -995,6 +1000,21 @@ struct ClientSide
 
 	// Prediction.
 	std::vector<RollbackCheck> rollbackChecks;
+	// Entities this client spawned in its prediction (PreSpawned), until the server's spawn of the
+	// same key adopts them or they time out; adopted ones are kept a while to tell a replay's
+	// second spawn of them.
+	struct PreSpawn
+	{
+		flecs::entity_t entity = 0;
+		uint32_t tick = 0;
+		uint64_t salt = 0;
+		bool adopted = false;
+		std::vector<LaneHistory> predicted; // per rule, by simulation tick
+	};
+	std::vector<PreSpawn> preSpawned;
+	// Spawned again by a replay (their key is known): deleted once the replay is over, never from
+	// the observer that finds them (the game is still setting their components).
+	std::vector<flecs::entity_t> preSpawnRepeats;
 };
 
 // -------------------------------------------------------------------------------------------

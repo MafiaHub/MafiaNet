@@ -726,6 +726,7 @@ Replication::Replication(flecs::world &world)
 	// Time and prediction.
 	world.component<InputStatus>("InputStatus");
 	world.component<Predicted>("Predicted");
+	world.component<PreSpawned>("PreSpawned").member<uint64_t>("salt");
 	world.component<Despawning>("Despawning");
 	world.component<Presentation>("Presentation");
 

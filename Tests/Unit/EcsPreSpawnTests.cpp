@@ -1,0 +1,264 @@
+/*
+ *  Copyright (c) 2026, MafiaHub
+ *
+ *  This source code is licensed under the MIT-style license found in the
+ *  license.txt file in the root directory of this source tree.
+ *
+ *  ECS replication: entities a client spawns in its prediction (PreSpawned), matched with the
+ *  server's spawn of the same entity instead of appearing twice.
+ */
+
+#include "EcsFixture.h"
+
+#include <algorithm>
+
+using namespace MafiaNet;
+using namespace MafiaNet::ecstest;
+
+namespace prespawn_test
+{
+struct Position
+{
+	float x = 0;
+};
+
+// A projectile, moving by its speed every tick.
+struct Shot
+{
+	float speed = 0;
+};
+
+// Predicted, written by nothing but the server's Bump: a misprediction that leaves positions alone.
+struct Fuel
+{
+	float value = 0;
+};
+
+// An input: fire at this simulation tick (0: no).
+struct Fire
+{
+	uint32_t at = 0;
+};
+
+Position Lerp(const Position &a, const Position &b, float t)
+{
+	return {a.x + (b.x - a.x) * t};
+}
+
+struct Protocol
+{
+	Protocol(flecs::world &world)
+	{
+		world.module<Protocol>();
+		world.import <ecs::Replication>();
+		world.component<Position>().member<float>("x").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp));
+		world.component<Shot>().member<float>("speed").add<ecs::Replicate>();
+		world.component<Fuel>().member<float>("value").add<ecs::Replicate>().add<ecs::Predict>();
+		world.component<Fire>().member<uint32_t>("at").add<ecs::Input>();
+	}
+};
+
+// The tick being simulated: the server's next pass, the client's simulation tick.
+uint32_t SimulatedTick(flecs::world world)
+{
+	if (const auto *timeline = world.try_get<ecs::Timeline>(); timeline && world.has<ecs::Client>())
+		return timeline->simulationTick;
+	return world.get<ecs::ReplicationTick>().value + 1;
+}
+
+// The shooter's id on both peers: the salt that tells its shots from another shooter's.
+uint64_t ShooterId(flecs::entity shooter)
+{
+	if (const auto *id = shooter.try_get<ecs::NetworkId>())
+		return id->value;
+	return shooter.get<ecs::Remote>().networkId;
+}
+
+// The game simulation, run by both peers: a shooter fires at the tick its input says, shots move.
+// \a speed: of the shots this peer fires (a server that disagrees with the client's prediction).
+void AddSimulation(flecs::world &world, float speed = 1)
+{
+	world.system<const Fire, const Position>("FireShots").kind<ecs::SimulatePhase>().each([speed](flecs::entity shooter, const Fire &fire, const Position &p)
+	                                                                                    {
+		flecs::world w = shooter.world();
+		if (fire.at == 0 || fire.at != SimulatedTick(w))
+			return;
+		w.entity().add<ecs::Replicated>().set(ecs::PreSpawned{ShooterId(shooter)}).set(Position{p.x}).set(Shot{speed}); });
+	world.system<Position, const Shot>("MoveShots").kind<ecs::SimulatePhase>().each([](flecs::entity e, Position &p, const Shot &shot)
+	                                                                               {
+		p.x += shot.speed;
+		e.modified<Position>(); });
+}
+}
+
+using namespace prespawn_test;
+
+namespace ecs_prespawn_tests_detail
+{
+class EcsPreSpawn : public EcsNet
+{
+protected:
+	flecs::entity avatar;
+	uint32_t fireAt = 0;               // the client fires at this simulation tick
+	std::vector<flecs::entity_t> made; // the shots the client spawned itself
+	bool bump = false;                 // the server alone refuels the avatar (a rollback)
+
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
+	void StartGame(bool serverFires = true, float serverSpeed = 1, ecs::ClientConfig config = {})
+	{
+		StartServer();
+		if (serverFires)
+			AddSimulation(server, serverSpeed);
+		server.system("Bump").kind<ecs::SimulatePhase>().run([this](flecs::iter &)
+		                                                     {
+			if (!bump)
+				return;
+			avatar.set(Fuel{avatar.get<Fuel>().value + 100});
+			bump = false; });
+		avatar = server.entity().add<ecs::Replicated>().set(Position{}).set(Fuel{});
+		config.predictControlled = true;
+		AddClient(config, [this](flecs::world &world)
+		          {
+			AddSimulation(world);
+			world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
+			                                                                  { it.entity(row).set(Fire{}); });
+			world.system<Fire>("Trigger").with<ecs::Controlled>().kind(flecs::OnUpdate).each([this](Fire &fire)
+			                                                                                { fire.at = fireAt; });
+			world.observer<const ecs::PreSpawned>().event(flecs::OnAdd).each([this](flecs::entity e, const ecs::PreSpawned &)
+			                                                                 { made.push_back(e.id()); }); });
+		flecs::world &client = Client();
+		ASSERT_TRUE(RunUntil([&]
+		                     { return Spawned(client, avatar) && client.get<ecs::Timeline>().synced; }));
+		avatar.add<ecs::OwnedBy>(ClientEntity(0));
+		ASSERT_TRUE(RunUntil([&]
+		                     { return Mirror(client, avatar).has<ecs::Predicted>(); }));
+		Frames(60);
+	}
+
+	flecs::world &Client() { return *clients[0].world; }
+
+	// Fires a few ticks from now and runs until the client simulated that tick.
+	void FireSoon()
+	{
+		fireAt = Client().get<ecs::Timeline>().simulationTick + 3;
+		ASSERT_TRUE(RunUntil([&]
+		                     { return static_cast<int32_t>(Client().get<ecs::Timeline>().simulationTick - fireAt) > 0; }));
+	}
+
+	static int Count(flecs::world &world)
+	{
+		int count = 0;
+		world.each([&](flecs::entity, const Shot &)
+		           { ++count; });
+		return count;
+	}
+
+	flecs::entity ServerShot()
+	{
+		flecs::entity found;
+		server.each([&](flecs::entity e, const Shot &)
+		            { found = e; });
+		return found;
+	}
+};
+}
+using namespace ecs_prespawn_tests_detail;
+
+TEST_F(EcsPreSpawn, ThePredictedSpawnBecomesTheServersEntity)
+{
+	StartGame();
+	FireSoon();
+	ASSERT_EQ(1u, made.size()) << "the client predicted the shot";
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
+	Frames(20);
+	EXPECT_EQ(1, Count(server));
+	EXPECT_EQ(1, Count(Client())) << "one shot, not the prediction and the server's";
+	EXPECT_EQ(made[0], ecs::FindRemote(Client(), ServerShot())) << "the predicted entity is the server's";
+	EXPECT_TRUE(flecs::entity(Client(), made[0]).has<ecs::Predicted>());
+}
+
+TEST_F(EcsPreSpawn, APredictedSpawnTheServerNeverMadeIsDeleted)
+{
+	StartGame(false);
+	FireSoon();
+	ASSERT_EQ(1u, made.size());
+	EXPECT_EQ(1, Count(Client())) << "shown at once";
+	Frames(60);
+	EXPECT_EQ(0, Count(Client()));
+	EXPECT_FALSE(flecs::entity(Client(), made[0]).is_alive());
+}
+
+TEST_F(EcsPreSpawn, ARollbackDoesNotSpawnThePredictionTwice)
+{
+	StartGame();
+	const uint32_t before = Client().get<ecs::Timeline>().rollbacks;
+	FireSoon();
+	bump = true; // the replay runs the tick the shot was fired in again
+	Frames(60);
+	ASSERT_GT(Client().get<ecs::Timeline>().rollbacks, before);
+	EXPECT_EQ(1, Count(server));
+	EXPECT_EQ(1, Count(Client()));
+	// A replay from before the shot spawns it again (the prediction it made then is gone): the
+	// server's is the last one predicted.
+	ASSERT_FALSE(made.empty());
+	EXPECT_EQ(made.back(), ecs::FindRemote(Client(), ServerShot()));
+}
+
+TEST_F(EcsPreSpawn, AnUnconfirmedPredictedSpawnIsRolledBackWithTheRest)
+{
+	// The client mispredicts while its shot waits for the server: the replay moves the shot again
+	// from where it was at the restored tick, not from where it had got to.
+	StartGame(false);
+	fireAt = Client().get<ecs::Timeline>().simulationTick + 3;
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Count(Client()) == 1; }));
+	Frames(3);
+	const uint32_t before = Client().get<ecs::Timeline>().rollbacks;
+	bump = true;
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Client().get<ecs::Timeline>().rollbacks > before; }));
+	ASSERT_EQ(1, Count(Client()));
+	const uint32_t tick = Client().get<ecs::Timeline>().simulationTick;
+	// One unit per tick since it was fired at the shooter's position (x = 0, never moved).
+	Client().each([&](flecs::entity, const Position &p, const Shot &)
+	              { EXPECT_NEAR(static_cast<float>(tick - 1 - fireAt), p.x, 1.01f); });
+}
+
+TEST_F(EcsPreSpawn, TheServersValuesCorrectAnAdoptedPrediction)
+{
+	// The server's shots are twice as fast as the client predicts: once adopted, the shot rolls
+	// back to the server's speed and stays ahead of it like any prediction.
+	StartGame(true, 2);
+	FireSoon();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
+	Frames(40);
+	flecs::entity shot = Mirror(Client(), ServerShot());
+	EXPECT_EQ(2.0f, shot.get<Shot>().speed);
+	const float ahead = static_cast<float>(Client().get<ecs::Timeline>().simulationTick) - static_cast<float>(server.get<ecs::ReplicationTick>().value);
+	EXPECT_NEAR(ServerShot().get<Position>().x + 2 * ahead, shot.get<Position>().x, 4.0f);
+}
+
+TEST_F(EcsPreSpawn, AReplayOfAnAdoptedSpawnSpawnsNothing)
+{
+	// A rollback to before the shot's tick, once the server's spawn adopted it, runs FireShots for
+	// that tick again: what it spawns has a key the client already holds.
+	StartGame();
+	FireSoon();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
+	const uint32_t now = Client().get<ecs::Timeline>().simulationTick;
+	Client().ensure<ecs::Timeline>().simulationTick = fireAt; // what a replay of that tick sees
+	const uint64_t salt = ShooterId(Mirror(Client(), avatar));
+	flecs::entity again;
+	// Spawned from a system, as a replay's ecs_run of FireShots does (deferred).
+	Client().system("ReplayedFire").kind(0).run([&](flecs::iter &it)
+	                                           { again = it.world().entity().add<ecs::Replicated>().set(ecs::PreSpawned{salt}).set(Position{}).set(Shot{1}); })
+	    .run();
+	Client().ensure<ecs::Timeline>().simulationTick = now;
+	Frame(); // a replay is over by the end of the ReceivePhase it runs in
+	EXPECT_FALSE(again.is_alive());
+	EXPECT_EQ(1, Count(Client()));
+}

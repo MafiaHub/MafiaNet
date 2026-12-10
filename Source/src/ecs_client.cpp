@@ -100,6 +100,8 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.outgoing.clear();
 	client.ownerPending.clear();
 	client.rollbackChecks.clear();
+	client.preSpawned.clear();
+	client.preSpawnRepeats.clear();
 	client.lastUpdateTick = 0;
 	client.receivedUpdate = false;
 	client.timelineSamples = 0;
@@ -482,7 +484,7 @@ bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntit
 		if (skip)
 		{
 		}
-		else if (mode == ApplyMode::Mutation && rule.predicted && ecs_has_id(w, local, world.id<Predicted>()))
+		else if ((mode == ApplyMode::Mutation || (mode == ApplyMode::Spawn && has)) && rule.predicted && ecs_has_id(w, local, world.id<Predicted>()))
 			client.rollbackChecks.push_back({networkId, tick}); // the prediction keeps its value: checked against it
 		else
 		{
@@ -556,6 +558,25 @@ bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, Remote
 		++applied;
 	}
 	return true;
+}
+
+// The entity this client spawned itself with the PreSpawned key (\a tick, \a salt), not adopted yet:
+// it becomes the server's entity \a networkId (null: none, or the id already names a placeholder
+// other values refer to).
+ClientSide::PreSpawn *Adopt(flecs::world &world, ClientSide &client, uint64_t networkId, uint32_t tick, uint64_t salt)
+{
+	for (ClientSide::PreSpawn &entry : client.preSpawned)
+	{
+		if (entry.adopted || entry.tick != tick || entry.salt != salt || !ecs_is_alive(world.c_ptr(), entry.entity))
+			continue;
+		auto found = client.remote.find(networkId);
+		if (found != client.remote.end() && found->second.local && ecs_is_alive(world.c_ptr(), found->second.local))
+			return nullptr;
+		client.remote[networkId].local = entry.entity;
+		entry.adopted = true;
+		return &entry;
+	}
+	return nullptr;
 }
 
 flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkId)
@@ -724,8 +745,22 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 			return false;
 		if (spawn)
 		{
+			bool preSpawned;
+			uint64_t salt = 0, age = 0;
+			if (!in.Read(preSpawned) || (preSpawned && (!ReadVarBits(in, salt) || !ReadVarBits(in, age) || age > 0xffffffffull)))
+				return false;
+			ClientSide::PreSpawn *adopted = preSpawned ? Adopt(world, client, networkId, tick - static_cast<uint32_t>(age), salt) : nullptr;
 			Spawn(world, client, networkId);
-			client.remote[networkId].mutationTick = tick;
+			RemoteEntity &spawned = client.remote[networkId];
+			spawned.mutationTick = tick;
+			if (adopted)
+			{
+				// Ours: it goes on being predicted, and the server's values are checked against what
+				// was predicted for their tick.
+				ecs_add_id(w, spawned.local, world.id<Predicted>());
+				spawned.predicted = std::move(adopted->predicted);
+				adopted->predicted.clear();
+			}
 			++client.stats.spawns;
 		}
 		else
@@ -1109,22 +1144,91 @@ std::vector<std::pair<uint64_t, flecs::entity_t>> PredictedEntities(flecs::world
 	return entities;
 }
 
-void RecordPredictions(flecs::world &world, State &state, const std::vector<std::pair<uint64_t, flecs::entity_t>> &entities, uint32_t tick)
+// Records the Predict components of \a local for \a tick into \a histories.
+void RecordPredicted(flecs::world &world, State &state, flecs::entity_t local, std::vector<LaneHistory> &histories, uint32_t tick)
 {
 	auto &client = *state.client;
 	const uint32_t capacity = client.config.maxRollbackTicks + 8;
 	const WriteContext context{world.c_ptr(), tick, &client.tokens};
+	histories.resize(state.rules.size());
+	for (uint32_t i = 0; i < state.rules.size(); ++i)
+		if (state.rules[i].predicted && ecs_has_id(world.c_ptr(), local, state.rules[i].value.id))
+		{
+			Lanes lanes;
+			QuantizeValue(state.rules[i].value, ecs_get_id(world.c_ptr(), local, state.rules[i].value.id), lanes, context);
+			PushSample(histories[i], tick, std::move(lanes), capacity);
+		}
+}
+
+void RecordPredictions(flecs::world &world, State &state, const std::vector<std::pair<uint64_t, flecs::entity_t>> &entities, uint32_t tick)
+{
+	auto &client = *state.client;
 	for (const auto &[serverEntity, local] : entities)
+		RecordPredicted(world, state, local, client.remote[serverEntity].predicted, tick);
+	// And the entities this client spawned that the server has not confirmed yet.
+	for (ClientSide::PreSpawn &entry : client.preSpawned)
+		if (!entry.adopted && ecs_is_alive(world.c_ptr(), entry.entity))
+			RecordPredicted(world, state, entry.entity, entry.predicted, tick);
+}
+
+// Deletes what this client spawned itself that the server has not spawned in time, and forgets
+// adopted keys once no replay can run their tick again.
+void ExpirePreSpawned(flecs::world &world, ClientSide &client)
+{
+	for (flecs::entity_t repeat : client.preSpawnRepeats)
+		if (ecs_is_alive(world.c_ptr(), repeat))
+			ecs_delete(world.c_ptr(), repeat);
+	client.preSpawnRepeats.clear();
+	const uint32_t latest = world.get<Timeline>().latestServerTick;
+	auto &list = client.preSpawned;
+	for (auto it = list.begin(); it != list.end();)
 	{
-		RemoteEntity &remote = client.remote[serverEntity];
-		remote.predicted.resize(state.rules.size());
-		for (uint32_t i = 0; i < state.rules.size(); ++i)
-			if (state.rules[i].predicted && ecs_has_id(world.c_ptr(), local, state.rules[i].value.id))
-			{
-				Lanes lanes;
-				QuantizeValue(state.rules[i].value, ecs_get_id(world.c_ptr(), local, state.rules[i].value.id), lanes, context);
-				PushSample(remote.predicted[i], tick, std::move(lanes), capacity);
-			}
+		const bool alive = ecs_is_alive(world.c_ptr(), it->entity);
+		bool expired;
+		if (it->adopted)
+			expired = TickNewer(latest, it->tick + client.config.preSpawnTimeoutTicks + client.config.maxRollbackTicks);
+		else
+			expired = !alive || TickNewer(latest, it->tick + client.config.preSpawnTimeoutTicks);
+		if (!expired)
+		{
+			++it;
+			continue;
+		}
+		if (!it->adopted && alive)
+			ecs_delete(world.c_ptr(), it->entity);
+		it = list.erase(it);
+	}
+}
+
+// A rollback to \a from: what this client spawned after it is deleted (the replay spawns it
+// again), the rest is restored to what it predicted for \a from.
+void RewindPreSpawned(flecs::world &world, State &state, uint32_t from)
+{
+	auto &client = *state.client;
+	flecs::world_t *w = world.c_ptr();
+	ReadContext context = State::MakeReadContext(w, &client, from);
+	for (auto it = client.preSpawned.begin(); it != client.preSpawned.end();)
+	{
+		if (it->adopted || !ecs_is_alive(w, it->entity))
+		{
+			++it;
+			continue;
+		}
+		if (TickNewer(it->tick, from))
+		{
+			ecs_delete(w, it->entity);
+			it = client.preSpawned.erase(it);
+			continue;
+		}
+		for (uint32_t i = 0; i < state.rules.size() && i < it->predicted.size(); ++i)
+			if (state.rules[i].predicted && ecs_has_id(w, it->entity, state.rules[i].value.id))
+				if (const Lanes *value = SampleAtOrBefore(it->predicted[i], from))
+				{
+					Scratch restored(state.rules[i].value);
+					if (DequantizeValue(state.rules[i].value, *value, restored.Get(), context))
+						SetComponent(w, it->entity, state.rules[i].value, restored.Get());
+				}
+		++it;
 	}
 }
 
@@ -1323,6 +1427,7 @@ void Rollback(flecs::world &world, State &state)
 	}
 	if (replay)
 	{
+		RewindPreSpawned(world, state, from);
 		RecordPredictions(world, state, entities, from);
 		timeline.rollingBack = true;
 		for (uint32_t tick = from + 1; tick != current; ++tick)
@@ -1825,6 +1930,40 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			remote->second.ownerChange[ruleIndex] = client.ownerClock + 1; });
 		state->client->observers.push_back(observer.id());
 	}
+	// What the game spawns in its prediction, keyed by the tick being simulated: a replay that
+	// spawns it again (its key already known) spawns nothing.
+	auto preSpawn = world.observer<const PreSpawned>().event(flecs::OnSet).each([weak](flecs::entity entity, const PreSpawned &preSpawned)
+	                                                                            {
+		auto locked = weak.lock();
+		if (!locked || locked->role != Role::Client)
+			return;
+		auto &client = *locked->client;
+		if (client.serverOf.count(entity.id()))
+			return; // already the server's
+		flecs::world w = entity.world();
+		const auto *timeline = w.try_get<Timeline>();
+		const uint32_t tick = timeline ? timeline->simulationTick : 0;
+		for (ClientSide::PreSpawn &entry : client.preSpawned)
+		{
+			if (entry.tick != tick || entry.salt != preSpawned.salt)
+				continue;
+			if (entry.entity == entity.id())
+				return;
+			if (entry.adopted || ecs_is_alive(w.c_ptr(), entry.entity))
+			{
+				client.preSpawnRepeats.push_back(entity.id());
+				return;
+			}
+			entry.entity = entity.id();
+			entry.predicted.clear();
+			return;
+		}
+		ClientSide::PreSpawn entry;
+		entry.entity = entity.id();
+		entry.tick = tick;
+		entry.salt = preSpawned.salt;
+		client.preSpawned.push_back(std::move(entry)); });
+	state->client->observers.push_back(preSpawn.id());
 }
 }
 using namespace ecs_client_detail;
@@ -1918,6 +2057,7 @@ void ClientAfterReceive(flecs::world &world, State &state)
 		return;
 	UpdateTimeline(world, state);
 	Rollback(world, state);
+	ExpirePreSpawned(world, *state.client);
 	InterpolateRemote(world, state);
 }
 
