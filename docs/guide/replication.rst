@@ -262,6 +262,40 @@ spawned with its current state. With ``ecs::RetainOnClients`` it stays on the cl
 paused, and catches up from what the client holds when it comes back (worth it for entities that
 come and go often); ``HiddenFrom`` still despawns it.
 
+Hierarchies
+-----------
+
+A replicated entity whose parent is replicated too has the same parent on the clients:
+
+.. code-block:: cpp
+
+   flecs::entity car = world.entity().add<ecs::Replicated>().set(Transform{});
+   flecs::entity wheel = world.entity().add<ecs::Replicated>().set(Transform{}).child_of(car);
+   driver.child_of(car);                        // gets in: the clients see the driver under the car
+   driver.remove(flecs::ChildOf, car);          // gets out
+
+* The parent is ``ChildOf`` or Flecs' ``Parent`` component on the server; a client always gets
+  ``ChildOf`` (read it with ``entity.parent()``). It travels with the entity's spawn and whenever
+  it changes, a bit when there is none. A parent that is not ``Replicated`` is not sent: the child
+  has no parent on the clients, until the parent becomes replicated.
+* A child is visible to a client exactly when its parent is (lightyear's ``ReplicateLike``): the
+  wheels of a car out of view are not sent, whatever their own ``Spatial``, ``VisibleTo`` or the
+  visibility policy say. Up the hierarchy, an entity the client owns is visible with everything
+  under it, an entity ``HiddenFrom`` the client is hidden with everything under it, and the root
+  decides the rest with its own rules. Hierarchies deeper than 64 levels are cut there.
+* Spawns are written by network id, so a child can arrive before its parent (in the same update,
+  or passes earlier when a spawn budget defers the parent). It has no parent until the parent is
+  spawned, then goes under it: no placeholder is made for a parent.
+* Deleting a parent on the server deletes its children (Flecs), and all are despawned. A client
+  deletes the children with the parent, once what it presents has reached their despawn.
+* A client can keep a child whose parent leaves its view: its own entity (``OwnedBy`` it) is always
+  visible. The child then stays, without a parent, and goes back under the parent when that is
+  spawned again. Entities the game itself put under a remote entity are deleted with it, as Flecs
+  does.
+* Transforms are the game's: replication carries the relationship, not a local-to-world rule. A
+  child's replicated position is whatever the server's component holds (relative to its parent,
+  if that is what the game stores).
+
 Messages
 --------
 
@@ -603,7 +637,7 @@ Both are client-side, opt-in per component, as traits on the same replicated com
   have ``Interpolate`` get ``Interpolated<T>`` on ``Predicted`` entities: the prediction plus what
   is left of the last rollback's error, which shrinks to nothing over that many ticks (lightyear's
   correction). ``T`` stays the simulation's; render ``Interpolated<T>`` where an entity has it and
-  ``T`` otherwise (a shot this client spawned is shown from ``T`` until the server adopts it). It is set after ``SimulatePhase`` (in ``flecs::PreStore``), from the same lerp.
+  ``T`` otherwise (a shot this client spawned is shown from ``T`` until the server adopts it, unless frame interpolation is on). It is set after ``SimulatePhase`` (in ``flecs::PreStore``), from the same lerp.
 
   .. code-block:: cpp
 
@@ -657,6 +691,75 @@ A projectile fired by an input should appear when the player fires, not a round 
 * A replay that starts before a predicted entity existed (a correction from before the shot's
   tick, arriving after its adoption) leaves it out (disabled) until the tick of its first
   confirmed value, which it starts from: it is not moved through ticks it did not exist in.
+
+Predicted despawns
+~~~~~~~~~~~~~~~~~~
+
+The shot should also disappear when it hits, not a round trip later (lightyear's prediction
+despawn). Where the simulation both peers run decides an entity is gone, add
+``ecs::PredictedDespawn`` instead of deleting it:
+
+.. code-block:: cpp
+
+   world.system<const Position>("HitWalls").with<Shot>().kind<ecs::SimulatePhase>().each(
+       [](flecs::entity shot, const Position &p) {
+           if (Game::HitsAWall(p))
+               shot.add<ecs::PredictedDespawn>();
+       });
+
+* The tag brings ``flecs::Disabled`` with it: from then on no query sees the entity, the
+  simulation's and the renderer's included.
+* The server deletes the entity at the end of its tick (``SendPhase``), which despawns it on the
+  clients as any deletion does. So does a world that is neither server nor client.
+* A client keeps the entity, disabled, until the server's despawn arrives and deletes it. Kept, a
+  misprediction can be undone; the client removes the tag and enables the entity again when
+
+  * a rollback replays from before the despawn: the replay despawns it again if it still happens
+    (the entity is simulated up to that tick, as the first time);
+  * the server sends a value of the entity for the tick of the despawn or a later one: it still
+    had it then. The client rolls back to that value;
+  * the server has not despawned it once it is ``ClientConfig::predictionTimeoutTicks`` (16) past
+    the tick of the despawn (an entity whose values do not change says nothing otherwise).
+
+* An entity replication does not know of (an effect local to the client) is deleted at the end of
+  the frame, as is anything given the tag before the client is authorized.
+* Observers do not see disabled entities by default: to react to the tag itself, build the
+  observer with ``.query_flags(EcsQueryMatchDisabled)``.
+
+Frame interpolation
+~~~~~~~~~~~~~~~~~~~
+
+A game that renders more often than it ticks (a 30 Hz simulation on a 144 Hz display) would show
+every entity moving in steps. With ``ClientConfig::frameInterpolation``, call
+``ecs::PresentFrame`` before rendering, with how far the frame is into the next tick:
+
+.. code-block:: cpp
+
+   ecs::ClientConfig config;
+   config.frameInterpolation = true;
+
+   accumulator += frameSeconds;
+   for (; accumulator >= step; accumulator -= step)
+       world.progress();                                           // the ticks due
+   ecs::PresentFrame(world, static_cast<float>(accumulator / step));
+   Render(world);                                                  // reads Interpolated<T>
+
+* Every ``Interpolated<T>`` is then that fraction of the way from what the tick before the last
+  showed to what the last tick showed, with the component's lerp (lightyear's
+  ``FrameInterpolate``). As any fixed-step interpolation, it shows one tick behind.
+* It covers what ticks present: remote entities (their interpolation, extrapolation and blends,
+  entities lingering after their despawn included) and ``Predicted`` entities, which get
+  ``Interpolated<T>`` for their ``Predict`` components that have ``Interpolate`` (the corrected
+  value with ``correctionTicks``, the prediction without). The entities this client spawned with
+  ``PreSpawned`` get it too, before the server adopts them. Render ``Interpolated<T>`` where an
+  entity has it, ``T`` otherwise.
+* A value is not blended from one it does not continue: one first shown at the last tick, a
+  teleport (the discontinuity given to ``Interpolate::With``), or an entity placed that tick
+  (``Presentation::snapped``) is shown as it is.
+* The values are written in place: no ``OnSet`` between ticks, nothing allocated per frame. The
+  next tick puts its own value back before anything reads it, so systems inside
+  ``world.progress()`` and what ticks show are the same with or without frames.
+* It costs a copy of each presented value per tick and one lerp per value and frame.
 
 Lag compensation
 ----------------

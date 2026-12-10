@@ -113,6 +113,21 @@ RAK_DLL_EXPORT void HandlePacket(flecs::world &world, const Packet &packet);
 RAK_DLL_EXPORT bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t component, double tick, void *out);
 }
 
+/// Client, with ClientConfig::frameInterpolation: call it when rendering between two ticks, with
+/// how far the frame is into the next tick (the game's accumulator over its step, 0 to 1; clamped).
+/// Every Interpolated<T> is set to that \a fraction of the way from what the tick before the last
+/// showed to what the last tick showed, with the component's lerp; a value first shown at the last
+/// tick, or a teleport (Interpolate's discontinuity, Presentation::snapped), is shown as it is. The
+/// values are written in place, without OnSet, and the next tick starts from its own again. Does
+/// nothing in a world that is not such a client.
+///
+///     accumulator += frameSeconds;
+///     for (; accumulator >= step; accumulator -= step)
+///         world.progress();
+///     ecs::PresentFrame(world, static_cast<float>(accumulator / step));
+///     Render(world);                                  // reads Interpolated<T>
+RAK_DLL_EXPORT void PresentFrame(flecs::world &world, float fraction);
+
 /// Server: the value of \a entity's T (a replicated component with the LagCompensate trait) as it
 /// was at server tick \a tick, which may be fractional: interpolated with the Interpolate lerp
 /// when T has one, else the value it held then. Empty when the server is not running, T is not

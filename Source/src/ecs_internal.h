@@ -16,6 +16,7 @@
 #include <mutex>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -544,6 +545,15 @@ private:
 	void *pointer = nullptr;
 };
 
+// Copies a value of \a type (one Flecs can copy) over another.
+inline void CopyValue(const ValueType &type, void *destination, const void *source)
+{
+	if (type.info->hooks.copy)
+		type.info->hooks.copy(destination, source, 1, type.info);
+	else
+		std::memcpy(destination, source, static_cast<std::size_t>(type.info->size));
+}
+
 // A default-constructed value of any type with type info (size 0: no storage).
 class TypedScratch
 {
@@ -1063,6 +1073,23 @@ struct ClientSide
 	// Spawned again by a replay (their key is known): deleted once the replay is over, never from
 	// the observer that finds them (the game is still setting their components).
 	std::vector<flecs::entity_t> preSpawnRepeats;
+	// Frame interpolation (ClientConfig::frameInterpolation): per presented entity and interpolated
+	// rule, what the last tick showed and what the one before did. `blended`: PresentFrame wrote
+	// Interpolated<T> since, and the next tick puts its own value back first.
+	struct FrameSample
+	{
+		uint32_t rule = 0;
+		std::unique_ptr<Scratch> previous, current;
+		bool hasPrevious = false, hasCurrent = false, blended = false;
+	};
+	struct FrameEntity
+	{
+		std::vector<FrameSample> samples;
+		uint32_t seen = 0; // the generation (tick) it was last shown in
+	};
+	std::unordered_map<flecs::entity_t, FrameEntity> frames;
+	uint32_t frameGeneration = 0;
+	bool framesBlended = false;
 	// PredictedDespawn: added this frame (entity, simulation tick), taken at its end; and the
 	// entities replication knows that this client's prediction despawned, by that tick, until the
 	// server despawns them or says otherwise.
@@ -1226,6 +1253,10 @@ void ClientStop(flecs::world &world, State &state);
 void ClientHandlePacket(flecs::world &world, State &state, const Packet &packet);
 void ClientAfterReceive(flecs::world &world, State &state);
 void ClientSend(flecs::world &world, State &state);
+// Frame interpolation: Interpolated<T> between the last two ticks' values, and back on the last
+// tick's before the next tick reads it.
+void ClientPresentFrame(flecs::world &world, State &state, float fraction);
+void ClientRestoreFrame(flecs::world &world, State &state);
 // The PredictedDespawn tags added this frame: kept (an entity replication knows) or deleted.
 void ClientTakeDespawns(flecs::world &world, State &state);
 // After SimulatePhase: what Predicted entities present (ClientConfig::correctionTicks).

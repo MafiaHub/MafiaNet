@@ -2123,14 +2123,6 @@ void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid)
 }
 
 // Copies a value of \a type (a constructed destination).
-static void CopyValue(const ValueType &type, void *destination, const void *source)
-{
-	if (type.info->hooks.copy)
-		type.info->hooks.copy(destination, source, 1, type.info);
-	else
-		std::memcpy(destination, source, static_cast<std::size_t>(type.info->size));
-}
-
 bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t component, double tick, void *out)
 {
 	auto state = FindState(world);

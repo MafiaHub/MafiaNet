@@ -130,6 +130,8 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.preSpawnRepeats.clear();
 	client.despawnRequests.clear();
 	client.predictedDespawns.clear();
+	client.frames.clear();
+	client.framesBlended = false;
 	client.lastUpdateTick = 0;
 	client.receivedUpdate = false;
 	client.timelineSamples = 0;
@@ -847,6 +849,11 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, uint32_t t
 		{
 			ResetPresentation(remote, false); // the game moved it, or will: nothing shown carries over
 			entity.remove<Presentation>();    // said how it was shown before
+			// Nor does what was presented: it would stay, frozen, on an entity no longer presented
+			// that way (what presents it now sets it again).
+			for (const Rule &rule : state.rules)
+				if (rule.interpolate.withdraw)
+					rule.interpolate.withdraw(entity);
 		}
 		if (owned)
 			client.controlled.insert(networkId);
@@ -2393,6 +2400,17 @@ void ClientAfterReceive(flecs::world &world, State &state)
 	InterpolateRemote(world, state);
 }
 
+// The entities this client spawned itself that the server has not adopted, collected (presenting
+// them runs game observers, which may spawn more).
+static std::vector<flecs::entity_t> UnadoptedPreSpawns(flecs::world_t *w, const ClientSide &client)
+{
+	std::vector<flecs::entity_t> entities;
+	for (const ClientSide::PreSpawn &entry : client.preSpawned)
+		if (!entry.adopted && ecs_is_alive(w, entry.entity))
+			entities.push_back(entry.entity);
+	return entities;
+}
+
 void ClientWithdrawPredicted(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
@@ -2404,20 +2422,42 @@ void ClientWithdrawPredicted(flecs::world &world, State &state)
 			if (rule.predicted && rule.interpolate.withdraw && ecs_has_id(w, local, rule.value.id))
 				rule.interpolate.withdraw(flecs::entity(world, local));
 	}
+	for (flecs::entity_t local : UnadoptedPreSpawns(w, client))
+		for (const Rule &rule : state.rules)
+			if (rule.predicted && rule.interpolate.withdraw && ecs_is_alive(w, local) && ecs_has_id(w, local, rule.value.id))
+				rule.interpolate.withdraw(flecs::entity(world, local));
+}
+
+// A Predict component whose prediction is presented as Interpolated<T> (corrections, frames).
+static bool Presents(const ClientSide &client, const Rule &rule)
+{
+	return (client.config.correctionTicks > 0 || client.config.frameInterpolation) && rule.predicted && rule.interpolate.mix && rule.interpolate.present &&
+	       !(rule.value.info->hooks.flags & ECS_TYPE_HOOK_COPY_ILLEGAL);
 }
 
 void ClientPresentPredicted(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
-	if (client.state != ClientStatus::State::Authorized || !(client.config.correctionTicks > 0))
+	if (client.state != ClientStatus::State::Authorized || !(client.config.correctionTicks > 0 || client.config.frameInterpolation))
 		return;
 	flecs::world_t *w = world.c_ptr();
 	const uint32_t tick = world.get<Timeline>().simulationTick;
+	// Frames are blended from what ticks show: the entities this client spawned show their
+	// prediction too (with corrections alone they are drawn from T until adopted).
+	if (client.config.frameInterpolation)
+		for (flecs::entity_t local : UnadoptedPreSpawns(w, client))
+			for (uint32_t i = 0; i < state.rules.size(); ++i)
+				if (Presents(client, state.rules[i]) && ecs_is_alive(w, local) && ecs_has_id(w, local, state.rules[i].value.id))
+				{
+					Scratch shown(state.rules[i].value);
+					if (shown.Assign(ecs_get_id(w, local, state.rules[i].value.id)))
+						state.rules[i].interpolate.present(flecs::entity(world, local), shown.Get());
+				}
 	for (const auto &[serverEntity, local] : PredictedEntities(world, client))
 	{
 		RemoteEntity &remote = client.remote[serverEntity];
 		for (uint32_t i = 0; i < state.rules.size(); ++i)
-			if (Corrects(client, state.rules[i]) && ecs_has_id(w, local, state.rules[i].value.id))
+			if (Presents(client, state.rules[i]) && ecs_has_id(w, local, state.rules[i].value.id))
 			{
 				Scratch shown(state.rules[i].value);
 				CorrectedValue(w, client, remote, state.rules[i], i, tick, shown);
@@ -2427,6 +2467,135 @@ void ClientPresentPredicted(flecs::world &world, State &state)
 				    static_cast<int32_t>(tick - remote.corrections[i].tick) >= client.config.correctionTicks)
 					remote.corrections[i] = RemoteEntity::Correction{};
 			}
+	}
+}
+
+// Keeps what this tick shows of every presented entity (its Interpolated<T>), beside what the tick
+// before showed: PresentFrame blends the two. Storage is reused: nothing is allocated for an
+// entity that goes on being shown.
+static void SnapshotFrame(flecs::world &world, State &state)
+{
+	auto &client = *state.client;
+	if (!client.config.frameInterpolation)
+	{
+		client.frames.clear();
+		return;
+	}
+	flecs::world_t *w = world.c_ptr();
+	const uint32_t generation = ++client.frameGeneration;
+	std::size_t shownEntities = 0;
+	auto take = [&](flecs::entity_t local)
+	{
+		if (!ecs_is_alive(w, local))
+			return;
+		flecs::entity entity(world, local);
+		ClientSide::FrameEntity *kept = nullptr;
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
+		{
+			const Rule &rule = state.rules[i];
+			if (!rule.interpolate.mix || !rule.interpolate.presented || (rule.value.info->hooks.flags & ECS_TYPE_HOOK_COPY_ILLEGAL))
+				continue;
+			const void *shown = rule.interpolate.presented(entity);
+			if (!shown)
+				continue;
+			if (!kept)
+			{
+				kept = &client.frames[local];
+				kept->seen = generation;
+				++shownEntities;
+			}
+			ClientSide::FrameSample *sample = nullptr;
+			for (ClientSide::FrameSample &candidate : kept->samples)
+				if (candidate.rule == i)
+					sample = &candidate;
+			if (!sample)
+			{
+				kept->samples.emplace_back();
+				sample = &kept->samples.back();
+				sample->rule = i;
+				sample->previous = std::make_unique<Scratch>(rule.value);
+				sample->current = std::make_unique<Scratch>(rule.value);
+			}
+			// An entity not shown for a tick is forgotten below: the value before is the last tick's.
+			const bool continuous = sample->hasCurrent;
+			std::swap(sample->previous, sample->current);
+			sample->current->Assign(shown);
+			sample->hasCurrent = true;
+			sample->blended = false;
+			sample->hasPrevious = continuous && !(rule.interpolate.discontinuous && rule.interpolate.discontinuous(sample->previous->Get(), sample->current->Get(), 1.0f));
+		}
+		// Placed this tick (a first value, a teleport passed within the tick): nothing to come from.
+		if (kept)
+			if (const Presentation *how = entity.try_get<Presentation>(); how && how->snapped)
+				for (ClientSide::FrameSample &sample : kept->samples)
+					sample.hasPrevious = false;
+	};
+	for (const auto &[serverEntity, remote] : client.remote)
+		take(remote.local);
+	for (const DeferredDespawn &deferred : client.despawning)
+		take(deferred.remote.local);
+	for (const ClientSide::PreSpawn &entry : client.preSpawned)
+		if (!entry.adopted)
+			take(entry.entity);
+	if (client.frames.size() != shownEntities)
+		for (auto it = client.frames.begin(); it != client.frames.end();)
+			it = it->second.seen == generation ? std::next(it) : client.frames.erase(it);
+}
+
+void ClientPresentFrame(flecs::world &world, State &state, float fraction)
+{
+	auto &client = *state.client;
+	if (client.state != ClientStatus::State::Authorized)
+		return; // (without ClientConfig::frameInterpolation nothing is kept to blend)
+	if (!std::isfinite(fraction))
+		fraction = 1; // the last tick's values
+	flecs::world_t *w = world.c_ptr();
+	for (auto &[local, kept] : client.frames)
+	{
+		if (!ecs_is_alive(w, local))
+			continue;
+		flecs::entity entity(world, local);
+		for (ClientSide::FrameSample &sample : kept.samples)
+		{
+			if (!sample.hasPrevious || !sample.hasCurrent)
+				continue;
+			const Rule &rule = state.rules[sample.rule];
+			// In place: no OnSet between ticks, and nothing allocated per frame.
+			void *shown = const_cast<void *>(rule.interpolate.presented(entity));
+			if (!shown)
+				continue;
+			if (fraction >= 1)
+				CopyValue(rule.value, shown, sample.current->Get());
+			else if (fraction <= 0)
+				CopyValue(rule.value, shown, sample.previous->Get());
+			else
+				rule.interpolate.mix(sample.previous->Get(), sample.current->Get(), fraction, shown);
+			sample.blended = true;
+			client.framesBlended = true;
+		}
+	}
+}
+
+void ClientRestoreFrame(flecs::world &world, State &state)
+{
+	auto &client = *state.client;
+	if (!client.framesBlended)
+		return;
+	client.framesBlended = false;
+	flecs::world_t *w = world.c_ptr();
+	for (auto &[local, kept] : client.frames)
+	{
+		if (!ecs_is_alive(w, local))
+			continue;
+		flecs::entity entity(world, local);
+		for (ClientSide::FrameSample &sample : kept.samples)
+		{
+			if (!sample.blended)
+				continue;
+			sample.blended = false;
+			if (void *shown = const_cast<void *>(state.rules[sample.rule].interpolate.presented(entity)))
+				CopyValue(state.rules[sample.rule].value, shown, sample.current->Get());
+		}
 	}
 }
 
@@ -2492,6 +2661,7 @@ void ClientSend(flecs::world &world, State &state)
 	client.outgoing.clear();
 	world.ensure<Timeline>().simulationTick = tick + 1;
 	world.set(client.stats);
+	SnapshotFrame(world, state);
 }
 }
 }

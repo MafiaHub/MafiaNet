@@ -202,6 +202,13 @@ struct ClientConfig
 	/// Interpolated<T> where an entity has it, T otherwise. 0: off, nothing presented, a rollback
 	/// shows at once.
 	double correctionTicks = 0;
+	/// For a game that renders more often than it ticks: what each tick shows is kept, and
+	/// ecs::PresentFrame(world, fraction), called between two ticks, sets every Interpolated<T> to
+	/// that fraction of the way from what the tick before showed to what the last one showed
+	/// (lightyear's FrameInterpolate; it shows one tick behind, as any fixed-step interpolation).
+	/// With it Predicted entities, and the entities this client spawned with PreSpawned, have
+	/// Interpolated<T> for their Predict components that have Interpolate, as with correctionTicks.
+	bool frameInterpolation = false;
 	/// How long the server has to confirm what this client's prediction spawned or despawned: an
 	/// entity spawned with PreSpawned is deleted, and one despawned with PredictedDespawn is enabled
 	/// again, when the server's spawn or despawn of it has not come once the server is this many

@@ -281,6 +281,14 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
     has a non-trivial member (`std::unique_ptr`).
   - Flecs 4.2 C++ has no `world.defer_begin()`; a test that needs deferred commands runs them from a system
     (`world.system().kind(0).run(...).run()`). `member()` takes the member pointer first: `.member(&T::x, "x")`.
+  - Observers (and queries) skip disabled entities unless built with `.query_flags(EcsQueryMatchDisabled)`, and
+    that includes replication's own: a disabled entity that is deleted is not seen going. Enable it first
+    (`DeleteDespawned`). A tag that must hide its entity carries `(With, Disabled)` (`PredictedDespawn`); `With`
+    only adds, so undoing removes both.
+  - Flecs deletes children with their parent. Before the client deletes a remote entity, the remote children it
+    still keeps are taken from under it (`DetachChildren`); every deletion path of a remote entity needs it.
+    Flecs' `Parent` component keeps a `ChildOf` pair, so `(ChildOf, *)` observers see both; read a parent with
+    `ecs_get_parent`.
   - Look a Flecs API up in its docs (Context7, `/sandermertens/flecs`, version 4.2) before relying on when it runs,
     what it defers or what it allocates; do not guess.
 - Replication hot paths (anything run per entity per tick, per input, per owner update) do not heap-allocate in
@@ -305,6 +313,13 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   under `/fp:fast`); infinities count as malformed.
 - End-to-end tests compare what a client showed with what the server computed only once presentation settled: the
   first frames after a spawn or an owner change are placed or blended (`Presentation::snapped`, `blending`).
+- Test conditions on mirrors must not hold vacuously: `ParentOf(a) == Mirror(b).id()` is true while both are 0,
+  and `ecs::FindRemote(client, serverEntity)` is 0 as soon as the server deleted the entity, before the client
+  heard. Require `Spawned()` first, or keep the mirror's id and wait on `client.is_alive(id)`. Only one
+  `SimulatedNetwork` exists at a time: a test that compares two runs is a plain `TEST` with one fixture object
+  after the other (`LossyRun`).
+- When several guards protect one behaviour, disable each alone and watch a test fail; a guard no test misses
+  is either given the test that needs it or removed (per-sample gap tracking in frame interpolation was).
 - Tests: `Tests/Unit/Ecs*Tests.cpp` on the simulated network via `Tests/Unit/EcsFixture.h` (each world drains its
   own peer: `SetReceiveEnabled(peer, false)`; peers are declared before worlds so they outlive them),
   `Tests/Integration/EcsLoopbackTests.cpp` over UDP, and the `ecs_wire` fuzz harness (`ecs::detail::HandlePacket`

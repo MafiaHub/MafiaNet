@@ -55,8 +55,10 @@ MafiaNet started as a fork of RakNet and SLikeNet. Most of it has since been rew
 - Values are encoded through Flecs reflection: quantization, smallest-three quaternions, per-member deltas against acknowledged baselines, and string tokens
 - Connections are entities. Ownership and visibility are relationships (`OwnedBy`, `VisibleTo`, `HiddenFrom`, `RelevantWith`)
 - Interest management on a spatial grid, with dimensions, categories and dependencies. Distance rate bands, proximity tiers and per-client byte budgets control bandwidth
-- Owner-written components with server validation, tick-stamped inputs, prediction with rollback and smoothed corrections, predicted spawns, and interpolation with extrapolation and blending
+- Owner-written components with server validation, tick-stamped inputs, prediction with rollback and smoothed corrections, predicted spawns and despawns, and interpolation with extrapolation and blending
 - Lag compensation: the server rewinds components to the tick a client saw them at (`ecs::Rewind`)
+- Hierarchies: `ChildOf` parents replicate, and children are visible with their parent
+- Frame interpolation for games that render faster than they tick (`ecs::PresentFrame`)
 - Simulation authority can be delegated to nearby clients, with capacity limits, pins and vetoes
 
 **Plugins and extras**

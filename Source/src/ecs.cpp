@@ -448,11 +448,11 @@ void Fail(flecs::world &world, State &state, RakPeerInterface *peer, std::string
 }
 
 // Starts, stops and reconfigures replication from the Server / Client singletons.
-// The PresentPredicted system runs only for a client with ClientConfig::correctionTicks: an
-// immediate system makes a sync point, which no other world should pay for.
+// The PresentPredicted system runs only for a client with ClientConfig::correctionTicks or
+// frameInterpolation: an immediate system makes a sync point, which no other world should pay for.
 void SyncPresentSystem(flecs::world &world, State &state)
 {
-	const bool wanted = state.role == Role::Client && state.client->config.correctionTicks > 0;
+	const bool wanted = state.role == Role::Client && (state.client->config.correctionTicks > 0 || state.client->config.frameInterpolation);
 	if (wanted == state.presenting)
 		return;
 	if (!wanted && state.role == Role::Client)
@@ -829,6 +829,8 @@ void Receive(flecs::world &world)
 	detail::Reconcile(world, state);
 	if (state->role == detail::Role::None)
 		return;
+	if (state->role == detail::Role::Client)
+		detail::ClientRestoreFrame(world, *state); // before anything reads what was shown
 	if (auto *packets = world.try_get_mut<ReceivedPackets>())
 		packets->packets.clear();
 	RakPeerInterface &peer = *state->peer;
@@ -881,6 +883,13 @@ void Send(flecs::world &world)
 		detail::ServerSend(world, *state);
 	else
 		detail::ClientSend(world, *state);
+}
+
+void PresentFrame(flecs::world &world, float fraction)
+{
+	auto state = detail::FindState(world);
+	if (state && state->role == detail::Role::Client)
+		detail::ClientPresentFrame(world, *state, fraction);
 }
 
 uint64_t ProtocolHash(flecs::world &world)
