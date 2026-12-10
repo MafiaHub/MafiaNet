@@ -51,6 +51,18 @@ enum class Audience : uint8_t
 	Owner ///< only the client that owns the entity
 };
 
+/// Relationship trait, on a replicated component entity, to a relationship of the game's:
+/// `world.component<Health>().add<ecs::VisibleAmong>(world.id<Team>())`. The component then goes
+/// only to the clients whose connection entity shares a target of that relationship with the
+/// entity (the soldier has (Team, red): the clients with (Team, red) get its Health), and to the
+/// entity's owner. The others see the entity without the component, as if it did not have it;
+/// when a client or the entity changes sides the component is inserted or removed on the client.
+/// Server-side only: it costs nothing on the wire and is not part of the protocol hash. A
+/// component is either Audience::Owner or VisibleAmong, not both.
+struct VisibleAmong
+{
+};
+
 /// Who writes a replicated component.
 enum class Writer : uint8_t
 {

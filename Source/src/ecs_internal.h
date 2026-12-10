@@ -599,6 +599,8 @@ struct Rule
 	bool predicted = false;
 	bool extrapolate = false; // ecs::Extrapolate
 	uint32_t rewindTicks = 0; // ecs::LagCompensate (server: values kept for ecs::Rewind)
+	// ecs::VisibleAmong: the relationship a client must share a target of with the entity (0: none).
+	flecs::entity_t among = 0;
 	Interpolate interpolate;
 	Validate validate;
 };
@@ -788,6 +790,9 @@ struct ClientRecord
 	// The pass visits only what changed. The first pass after authorization (or a change of the
 	// visibility policy) checks every entity instead.
 	bool fullScan = true;
+	// A VisibleAmong relationship of the client's entity changed: the components of every entity
+	// it knows are checked again at its next pass.
+	bool audienceDirty = false;
 	// A fingerprint of the visible set at the last diff (unchanged: no diff needed).
 	uint64_t viewFingerprint = 0;
 	bool tiersStale = false;   // entities were spawned since the tiers were last assigned
@@ -871,7 +876,7 @@ struct ServerSide
 	bool shareEncodings = false;                       // more than one authorized client this pass
 	bool anySendInterval = false, anyPriority = false; // this pass
 	// Rule masks by option.
-	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0;
+	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0, amongMask = 0;
 };
 
 // -------------------------------------------------------------------------------------------

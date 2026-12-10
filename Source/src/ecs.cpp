@@ -224,6 +224,15 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 			}
 			rule.rewindTicks = std::max<uint32_t>(1, lagCompensate->ticks);
 		}
+		if (const flecs::entity_t among = ecs_get_target(w, component, world.id<VisibleAmong>(), 0))
+		{
+			if (rule.options.audience == Audience::Owner)
+			{
+				error = rule.value.name + ": a component is either Audience::Owner or VisibleAmong";
+				return false;
+			}
+			rule.among = among;
+		}
 		if (!rule.value.tokenLanes.empty() && rule.options.writer != Writer::Server)
 		{
 			error = rule.value.name + ": ecs::Token is for server-written components";
@@ -734,6 +743,7 @@ Replication::Replication(flecs::world &world)
 
 	// Traits.
 	world.component<Replicate>("Replicate");
+	world.component<VisibleAmong>("VisibleAmong");
 	world.component<Predict>("Predict");
 	world.component<PredictLocal>("PredictLocal");
 	world.component<Interpolate>("Interpolate");
