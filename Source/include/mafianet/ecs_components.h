@@ -195,6 +195,17 @@ struct ClientConfig
 	uint32_t maxRollbackTicks = 64;
 	/// Mark Controlled entities Predicted automatically.
 	bool predictControlled = false;
+	/// Ticks over which what is presented of a Predicted entity joins a corrected prediction
+	/// instead of jumping to it (lightyear's correction). With it, the Predict components that also
+	/// have Interpolate get Interpolated<T> on Predicted entities: the prediction plus what is left of
+	/// the error of the last rollback, which shrinks to nothing over these ticks. Render
+	/// Interpolated<T> where an entity has it, T otherwise. 0: off, nothing presented, a rollback
+	/// shows at once.
+	double correctionTicks = 0;
+	/// An entity this client spawned with PreSpawned is deleted when the server's spawn of it has
+	/// not come once the server is this many ticks past the tick it was spawned in (the server did
+	/// not spawn it: a misprediction).
+	uint32_t preSpawnTimeoutTicks = 16;
 	/// Keep the simulation tick on target by stretching time instead of repeating or skipping a
 	/// tick: Timeline::tickScale says how much longer (above 1) or shorter (below 1) the game should
 	/// make its next fixed steps, within 10% (lightyear and Unity Netcode do the same). A tick is
@@ -578,6 +589,25 @@ struct InputStatus
 {
 	uint32_t tick = 0;
 	bool fresh = false;
+	/// The server tick the client presented remote entities at when it made these inputs
+	/// (its Timeline::interpolationTick; \a tick when it is not known): rewind what it aimed at to
+	/// it with ecs::Rewind(). An entity the client presents further back (one written by another
+	/// client, or updated seldom: Presentation::delayTicks) is better rewound to the
+	/// Presentation::tick the client sends itself, in an input or a message.
+	double viewTick = 0;
+};
+
+/// Set on an entity spawned by simulation code both peers run (a projectile fired by an input), on
+/// the server and on the client that predicts it (lightyear's PreSpawned). The client shows its own
+/// entity at once; when the server's spawn of the same entity arrives, the client's becomes it
+/// (Remote, Predicted) instead of a second one appearing. The two are matched by the tick being
+/// simulated when PreSpawned was set (the server's ReplicationTick + 1, the client's
+/// Timeline::simulationTick) and \a salt, which tells apart the entities spawned in one tick: the
+/// shooter's network id (NetworkId on the server, Remote on the client), a shot index. A client
+/// entity the server did not spawn is deleted once ClientConfig::preSpawnTimeoutTicks have passed.
+struct PreSpawned
+{
+	uint64_t salt = 0;
 };
 
 /// Client: this entity is predicted. Its components with the Predict trait keep the locally

@@ -248,10 +248,11 @@ protected:
 		avatar = server.entity().add<ecs::Replicated>().set(Position{});
 	}
 
-	flecs::world &AddPredictingClient()
+	flecs::world &AddPredictingClient(double correctionTicks = 0)
 	{
 		ecs::ClientConfig config;
 		config.predictControlled = true;
+		config.correctionTicks = correctionTicks;
 		return AddClient(config, [](flecs::world &world)
 		                 {
 			AddDriver(world);
@@ -320,6 +321,48 @@ TEST_F(EcsPrediction, MispredictionRollsBackAndReplaysSimulatePhase)
 	const uint32_t settled = client.get<ecs::Timeline>().rollbacks;
 	Frames(60);
 	EXPECT_EQ(settled, client.get<ecs::Timeline>().rollbacks);
+}
+
+TEST_F(EcsPrediction, WithoutAMispredictionThePredictionIsPresented)
+{
+	flecs::world &client = AddPredictingClient(10);
+	Control(client);
+	for (int i = 0; i < 30; ++i)
+	{
+		Frame();
+		flecs::entity mirror = Mirror(client, avatar);
+		ASSERT_TRUE(mirror.has<ecs::Interpolated<Position>>());
+		EXPECT_EQ(mirror.get<Position>().x, mirror.get<ecs::Interpolated<Position>>().value.x);
+	}
+}
+
+TEST_F(EcsPrediction, CorrectionTicksSmoothAMispredictionInsteadOfJumping)
+{
+	// The server alone adds 100 to x: the prediction jumps by 100 at the rollback, what is
+	// presented joins it over 10 ticks.
+	flecs::world &client = AddPredictingClient(10);
+	Control(client);
+	const uint32_t before = client.get<ecs::Timeline>().rollbacks;
+	bump = true;
+	float shown = Mirror(client, avatar).get<ecs::Interpolated<Position>>().value.x;
+	float largestStep = 0, largestJump = 0;
+	float previous = Mirror(client, avatar).get<Position>().x;
+	for (int i = 0; i < 40; ++i)
+	{
+		Frame();
+		flecs::entity mirror = Mirror(client, avatar);
+		const float now = mirror.get<ecs::Interpolated<Position>>().value.x;
+		largestStep = std::max(largestStep, now - shown);
+		largestJump = std::max(largestJump, mirror.get<Position>().x - previous);
+		shown = now;
+		previous = mirror.get<Position>().x;
+	}
+	ASSERT_GT(client.get<ecs::Timeline>().rollbacks, before);
+	EXPECT_GT(largestJump, 90.0f) << "the prediction itself jumps";
+	EXPECT_LT(largestStep, 13.0f) << "a tick's own move (1) plus a tenth of the error (10), and some";
+	// Corrected in full once the ticks have passed.
+	flecs::entity mirror = Mirror(client, avatar);
+	EXPECT_FLOAT_EQ(mirror.get<Position>().x, mirror.get<ecs::Interpolated<Position>>().value.x);
 }
 
 TEST_F(EcsPrediction, ConfirmedValuesDoNotOverwriteThePrediction)
@@ -434,4 +477,28 @@ TEST_F(EcsTimeStretch, WithoutStretchingTheClientRepeatsOrSkipsTicks)
 	const Drift drift = RunLatencyRise(client, false);
 	EXPECT_GT(drift.adjusted, 0u);
 	EXPECT_EQ(1.0, client.get<ecs::Timeline>().tickScale);
+}
+
+TEST_F(EcsPrediction, TurningCorrectionsOffRemovesWhatTheyPresented)
+{
+	flecs::world &client = AddPredictingClient(10);
+	Control(client);
+	ASSERT_TRUE(Mirror(client, avatar).has<ecs::Interpolated<Position>>());
+	ecs::ClientConfig config = client.get<ecs::Client>().config;
+	config.correctionTicks = 0;
+	client.set(ecs::Client{clients[0].peer, config});
+	Frame();
+	EXPECT_FALSE(Mirror(client, avatar).has<ecs::Interpolated<Position>>()) << "it would show a frozen value";
+}
+
+TEST(EcsPredictionConfig, AnInfiniteCorrectionIsRefused)
+{
+	SimulatedNetwork net;
+	RakPeer *peer = net.AddPeer(1);
+	flecs::world world;
+	world.import <Protocol>();
+	ecs::ClientConfig config;
+	config.correctionTicks = HUGE_VAL;
+	world.set(ecs::Client{peer, config});
+	EXPECT_TRUE(world.has<ecs::ProtocolError>());
 }
