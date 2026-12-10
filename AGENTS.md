@@ -345,14 +345,14 @@ cutting a release, bump **every** location below to the new version:
 | `docs/conf.py` | `version` and `release` |
 | `docs/Doxyfile` | `PROJECT_NUMBER` |
 | `docs/changelog.rst` | Add a new `Version X.Y.Z` section at the top |
-| `README.md` | Add a new `### Version X.Y.Z (Latest)` entry under Changelog and drop `(Latest)` from the previous one |
+| `README.md` | `GIT_TAG vX.Y.Z` in the FetchContent snippet (the README has no changelog: release notes live only in `docs/changelog.rst`) |
 
 ### Steps
 
 1. Determine the previous release boundary (e.g. `git log --reverse <prev-tag>..HEAD`,
    or the last `Version` entry in `docs/changelog.rst` if no tag exists).
 2. Summarize the changes since then from the commit history and write changelog
-   entries in `docs/changelog.rst` and `README.md`.
+   entries in `docs/changelog.rst`.
 3. Bump the version in **all** files in the table above.
 4. Commit: `git commit -am "chore(release): vX.Y.Z"`.
 5. Tag: `git tag -a vX.Y.Z -m "MafiaNet vX.Y.Z"`.
