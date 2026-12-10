@@ -60,6 +60,8 @@ constexpr uint32_t InputLeadInterval = 10;
 // Bounds on what a remote peer may make us allocate or loop over.
 constexpr uint64_t MaxRecordBits = 8ull * 1024 * 1024;
 constexpr uint64_t MaxListLength = 1u << 20;
+// Hierarchy levels a visibility check climbs (Flecs keeps hierarchies acyclic; this bounds the walk).
+constexpr uint32_t MaxHierarchyDepth = 64;
 constexpr uint64_t MaxInputsPerMessage = 64;
 constexpr uint64_t MaxCollectionLength = 1u << 16;
 constexpr uint64_t MaxStringLength = 1u << 20;
@@ -637,6 +639,9 @@ struct EntityRecord
 	OriginTime origin, originFloor;
 	// Tracked in the interest grid.
 	bool spatial = false;
+	// Its parent (ChildOf or Flecs' Parent) when that is replicated too (0: none): sent with its
+	// spawn and structure, and the entity is visible to a client only with it.
+	flecs::entity_t parent = 0;
 	// PreSpawned: its salt and the tick being simulated when it was set (sent with its spawns, so
 	// the client that predicted the entity adopts its own).
 	bool preSpawned = false;
@@ -700,11 +705,13 @@ struct KnownEntity
 	// Baselines before this tick are not used (the client may not hold the server's values for
 	// owner-written components it wrote itself).
 	uint32_t baseFloor = 0;
-	uint32_t epochSent = 0;   // the authority epoch the client was told about
-	bool owned = false;       // the client was told it owns the entity
-	bool paused = false;      // out of view but kept by the client (RetainOnClients)
-	uint8_t tierInterval = 1; // its proximity tier's send interval for this client (rankTiers)
-	uint32_t netId = 0;       // the entity's network id (staggers due ticks without a lookup)
+	uint32_t epochSent = 0;     // the authority epoch the client was told about
+	bool owned = false;         // the client was told it owns the entity
+	bool paused = false;        // out of view but kept by the client (RetainOnClients)
+	uint8_t tierInterval = 1;   // its proximity tier's send interval for this client (rankTiers)
+	uint32_t netId = 0;         // the entity's network id (staggers due ticks without a lookup)
+	bool hasParentSent = false; // the parent the client was told about (its network id)
+	uint32_t parentSent = 0;
 	// Queued in the client's send wheel for dueTick (values it has not acknowledged).
 	bool queued = false;
 	uint32_t dueTick = 0;
@@ -840,6 +847,10 @@ struct ServerSide
 	std::unordered_set<flecs::entity_t> valueDirty;
 	std::unordered_set<flecs::entity_t> visibilityDirty;
 	std::unordered_set<flecs::entity_t> corrections;
+	// Hierarchy: entities whose parent may have changed (taken up before the pass), and the
+	// replicated children of each replicated parent (EntityRecord::parent the other way).
+	std::unordered_set<flecs::entity_t> parentDirty;
+	std::unordered_map<flecs::entity_t, std::vector<flecs::entity_t>> children;
 	bool shareEncodings = false;                       // more than one authorized client this pass
 	bool anySendInterval = false, anyPriority = false; // this pass
 	// Rule masks by option.
@@ -901,6 +912,9 @@ struct RemoteEntity
 {
 	flecs::entity_t local = 0;
 	uint32_t mutationTick = 0; // tick of the newest mutation applied
+	// Its parent on the server (a network id), attached as ChildOf once that entity is spawned here.
+	bool hasParent = false;
+	uint64_t parent = 0;
 	bool controlled = false;
 	uint32_t epoch = 0;
 	// Owner writes: per rule, the owner clock of the last local write; and the newest clock the
@@ -1026,6 +1040,9 @@ struct ClientSide
 	SlewedClock interpolationClock, originClock;
 	double lastClockMs = 0, frameTicks = 0;
 	std::vector<DeferredDespawn> despawning;
+	// Children waiting for their parent's spawn (not spawned yet, or gone from this client's view
+	// while they stayed): parent network id -> child network id.
+	std::unordered_multimap<uint64_t, uint64_t> orphans;
 	// Rules written by owners (they may carry an origin time).
 	uint64_t ownerWriterMask = 0;
 

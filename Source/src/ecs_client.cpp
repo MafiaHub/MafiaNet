@@ -113,6 +113,7 @@ void ResetSession(flecs::world &world, ClientSide &client)
 		if (ecs_is_alive(world.c_ptr(), deferred.remote.local))
 			ecs_delete(world.c_ptr(), deferred.remote.local);
 	client.despawning.clear();
+	client.orphans.clear();
 	DeletePreSpawned(world.c_ptr(), client); // spawned by the observers of the deletions above
 	client.interpolationClock = SlewedClock{};
 	client.originClock = SlewedClock{};
@@ -669,6 +670,47 @@ bool Adopt(flecs::world &world, State &state, uint64_t networkId, uint32_t tick,
 	return false;
 }
 
+// Puts the entity of \a childId under its server parent when that one is spawned here; until it
+// is, the child has no parent and waits for it (orphans).
+void AttachParent(flecs::world &world, ClientSide &client, uint64_t childId)
+{
+	flecs::world_t *w = world.c_ptr();
+	auto child = client.remote.find(childId);
+	if (child == client.remote.end() || !ecs_is_alive(w, child->second.local))
+		return;
+	const flecs::entity_t local = child->second.local;
+	if (child->second.hasParent)
+	{
+		auto parent = client.remote.find(child->second.parent);
+		if (parent != client.remote.end() && ecs_is_alive(w, parent->second.local) && ecs_has_id(w, parent->second.local, world.id<Remote>()))
+		{
+			ecs_add_pair(w, local, EcsChildOf, parent->second.local);
+			return;
+		}
+		client.orphans.emplace(child->second.parent, childId);
+	}
+	if (ecs_has_pair(w, local, EcsChildOf, EcsWildcard))
+		ecs_remove_pair(w, local, EcsChildOf, EcsWildcard);
+}
+
+// Before the local entity of \a networkId is deleted: the children this client still keeps (they
+// are not despawned with it) are taken from under it, since Flecs deletes children with their
+// parent, and wait for it to be spawned again. Children despawned too go with it.
+void DetachChildren(flecs::world_t *w, ClientSide &client, flecs::entity_t local, uint64_t networkId)
+{
+	std::vector<std::pair<flecs::entity_t, uint64_t>> kept;
+	ecs_iter_t it = ecs_children(w, local);
+	while (ecs_children_next(&it))
+		for (int32_t i = 0; i < it.count; ++i)
+			if (auto server = client.serverOf.find(it.entities[i]); server != client.serverOf.end())
+				kept.emplace_back(it.entities[i], server->second);
+	for (const auto &[child, childId] : kept)
+	{
+		ecs_remove_pair(w, child, EcsChildOf, local);
+		client.orphans.emplace(networkId, childId);
+	}
+}
+
 flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkId)
 {
 	// The id is back while its last despawn still waits: that one ends now.
@@ -680,16 +722,35 @@ flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkI
 			continue;
 		}
 		if (ecs_is_alive(world.c_ptr(), it->remote.local))
+		{
+			DetachChildren(world.c_ptr(), client, it->remote.local, networkId);
 			ecs_delete(world.c_ptr(), it->remote.local);
+		}
 		it = client.despawning.erase(it);
 	}
 	auto &remote = client.remote[networkId];
 	ResetPresentation(remote, true);
 	if (!remote.local || !ecs_is_alive(world.c_ptr(), remote.local))
 		remote.local = world.entity().id();
-	client.serverOf[remote.local] = networkId;
-	flecs::entity(world, remote.local).set<Remote>({static_cast<uint32_t>(networkId)});
-	return remote.local;
+	const flecs::entity_t local = remote.local;
+	client.serverOf[local] = networkId;
+	flecs::entity(world, local).set<Remote>({static_cast<uint32_t>(networkId)});
+	// The children that waited for it.
+	auto waiting = client.orphans.equal_range(networkId);
+	if (waiting.first != waiting.second)
+	{
+		std::vector<uint64_t> children;
+		for (auto it = waiting.first; it != waiting.second; ++it)
+			children.push_back(it->second);
+		client.orphans.erase(waiting.first, waiting.second);
+		for (uint64_t childId : children)
+		{
+			auto child = client.remote.find(childId);
+			if (child != client.remote.end() && child->second.hasParent && child->second.parent == networkId && ecs_is_alive(world.c_ptr(), child->second.local))
+				ecs_add_pair(world.c_ptr(), child->second.local, EcsChildOf, local);
+		}
+	}
+	return local;
 }
 
 // \a tick: of the update that despawns it. An entity being interpolated is presented in the
@@ -702,6 +763,12 @@ void Despawn(flecs::world &world, ClientSide &client, uint64_t networkId, uint32
 	RemoteEntity &remote = found->second;
 	client.serverOf.erase(remote.local);
 	client.controlled.erase(networkId);
+	if (remote.hasParent) // no longer waiting for its parent
+	{
+		auto waiting = client.orphans.equal_range(remote.parent);
+		for (auto it = waiting.first; it != waiting.second;)
+			it = it->second == networkId ? client.orphans.erase(it) : std::next(it);
+	}
 	if (ecs_is_alive(world.c_ptr(), remote.local))
 	{
 		flecs::entity entity(world, remote.local);
@@ -718,7 +785,10 @@ void Despawn(flecs::world &world, ClientSide &client, uint64_t networkId, uint32
 			client.despawning.push_back(std::move(deferred));
 		}
 		else
+		{
+			DetachChildren(world.c_ptr(), client, remote.local, networkId);
 			ecs_delete(world.c_ptr(), remote.local);
+		}
 	}
 	client.remote.erase(found);
 	++client.stats.despawns;
@@ -833,12 +903,17 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 		uint64_t removed = 0;
 		if (!spawn && !ReadRuleSet(in, removed, ruleCount))
 			return false;
+		bool preSpawned = false;
+		uint64_t salt = 0, age = 0;
+		if (spawn && (!in.Read(preSpawned) || (preSpawned && (!ReadVarBits(in, salt) || !ReadVarBits(in, age) || age > 0xffffffffull))))
+			return false;
+		// Its parent (a network id): on a spawn, and when it changed.
+		bool parentChanged = spawn, hasParent = false;
+		uint64_t parent = 0;
+		if ((!spawn && !in.Read(parentChanged)) || (parentChanged && (!in.Read(hasParent) || (hasParent && (!ReadVarBits(in, parent) || parent > 0xffffffffull)))))
+			return false;
 		if (spawn)
 		{
-			bool preSpawned;
-			uint64_t salt = 0, age = 0;
-			if (!in.Read(preSpawned) || (preSpawned && (!ReadVarBits(in, salt) || !ReadVarBits(in, age) || age > 0xffffffffull)))
-				return false;
 			std::vector<LaneHistory> predicted;
 			const bool adopted = preSpawned && Adopt(world, state, networkId, tick - static_cast<uint32_t>(age), salt, predicted);
 			Spawn(world, client, networkId);
@@ -857,6 +932,13 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 			auto found = client.remote.find(networkId);
 			if (found == client.remote.end() || !ecs_is_alive(w, found->second.local))
 				return false;
+		}
+		if (parentChanged)
+		{
+			RemoteEntity &child = client.remote[networkId];
+			child.hasParent = hasParent;
+			child.parent = parent;
+			AttachParent(world, client, networkId);
 		}
 		RemoteEntity &remote = client.remote[networkId];
 		for (uint32_t r = 0; r < ruleCount; ++r)
@@ -1896,7 +1978,10 @@ void InterpolateRemote(flecs::world &world, State &state)
 		// What waited for a time on the old clock goes now.
 		for (DeferredDespawn &deferred : client.despawning)
 			if (ecs_is_alive(w, deferred.remote.local))
+			{
+				DetachChildren(w, client, deferred.remote.local, deferred.networkId);
 				ecs_delete(w, deferred.remote.local);
+			}
 		client.despawning.clear();
 	}
 	for (auto &[serverEntity, remote] : client.remote)
@@ -1922,7 +2007,10 @@ void InterpolateRemote(flecs::world &world, State &state)
 			continue;
 		}
 		if (alive)
+		{
+			DetachChildren(w, client, deferred.remote.local, deferred.networkId);
 			ecs_delete(w, deferred.remote.local);
+		}
 		client.despawning.erase(client.despawning.begin() + static_cast<std::ptrdiff_t>(i));
 	}
 }
