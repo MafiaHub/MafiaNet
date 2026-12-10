@@ -55,7 +55,7 @@ struct Protocol
 void AddSimulation(flecs::world &world)
 {
 	world.system<Position, const Drive>("Move").kind<ecs::SimulatePhase>().each([](flecs::entity e, Position &p, const Drive &drive)
-	                                                                           {
+	                                                                            {
 		p.x += drive.speed;
 		e.modified<Position>(); });
 }
@@ -149,7 +149,7 @@ TEST_F(EcsFrame, AShotTheServerHasNotAdoptedIsShownTheSameWay)
 	flecs::world &client = Start();
 	flecs::entity shot;
 	client.system("Fire").kind<ecs::SimulatePhase>().immediate().run([&](flecs::iter &it)
-	                                                     {
+	                                                                 {
 		if (!shot.is_valid())
 			shot = it.world().entity().add<ecs::Replicated>().set(ecs::PreSpawned{7}).set(Position{}).set(Drive{3}); });
 	Frames(3);

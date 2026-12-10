@@ -1494,7 +1494,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	if (!server.children.empty())
 		for (std::size_t i = 0; i < recheck.size(); ++i)
 			if (auto children = server.children.find(recheck[i]); children != server.children.end())
-				recheck.insert(recheck.end(), children->second.begin(), children->second.end());
+				for (flecs::entity_t child : children->second)
+					recheck.push_back(child);
 	client.fullScan = false;
 	const flecs::id_t retain = world.id<RetainOnClients>();
 	for (flecs::entity_t entity : recheck)

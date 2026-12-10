@@ -318,6 +318,10 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   heard. Require `Spawned()` first, or keep the mirror's id and wait on `client.is_alive(id)`. Only one
   `SimulatedNetwork` exists at a time: a test that compares two runs is a plain `TEST` with one fixture object
   after the other (`LossyRun`).
+- `ci/format.sh` formats tracked files only (`git ls-files`): `git add` a new file before running it, or CI's
+  format job fails on a file the local check never saw. GCC 13 at `-O2` rejects `v.insert(v.end(), other.begin(),
+  other.end())` inside a loop that indexes `v` (`-Wstringop-overflow`, Linux Release only): push the elements back
+  one by one there.
 - When several guards protect one behaviour, disable each alone and watch a test fail; a guard no test misses
   is either given the test that needs it or removed (per-sample gap tracking in frame interpolation was).
 - Tests: `Tests/Unit/Ecs*Tests.cpp` on the simulated network via `Tests/Unit/EcsFixture.h` (each world drains its
