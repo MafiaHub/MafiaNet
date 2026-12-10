@@ -194,7 +194,10 @@ For debugging, run a binary directly with a filter: `./build/Tests/IntegrationTe
 
 ## Writing Tests
 
-**Every change to library code in `Source/` needs tests, written in the new paradigm.** Do not create new test harnesses, `main()` functions, standalone test executables, or sample apps that act as tests — add GoogleTest cases to the existing suites. New `.cpp` files under `Tests/Unit/` and `Tests/Integration/` are picked up automatically by the build (glob); no CMake edits are needed unless you add a new directory.
+**Every change to library code in `Source/` needs tests, written in the new paradigm**, test first: watch each new
+test fail for the reason it names before writing the code. A guard added without its own red test is proven by
+disabling it and watching a test fail, then restoring it. A test that fails for another reason (a wrong test type, a
+transient the feature does not own) is fixed in the test, and that is said in the commit or PR. Do not create new test harnesses, `main()` functions, standalone test executables, or sample apps that act as tests — add GoogleTest cases to the existing suites. New `.cpp` files under `Tests/Unit/` and `Tests/Integration/` are picked up automatically by the build (glob); no CMake edits are needed unless you add a new directory.
 
 **Default to Unit; escalate to Integration only when the behavior under test genuinely requires real sockets or threads.** Ask: can this be tested by calling the API synchronously? Serialization, containers, builders, dispatch tables, ID assignment, string/GUID utilities, replica-visibility queries — all Unit.
 
@@ -266,6 +269,30 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   never change a component while iterating its tables (collect first); do not create entities inside a module
   constructor (they land in the module scope); running a pipeline from inside a system crashes, run systems with
   `ecs_run` instead; Flecs 4.2 has no `ecs_is_deferred` (use `ecs_stage_is_readonly`).
+- More Flecs rules, each learned from a bug:
+  - Never delete an entity or add/remove components on it from an observer the game's own command triggered: an
+    observer runs while that command is applied (tables locked), and the game's next `set()` on the entity asserts
+    `ecs_is_alive`. Record the entity and act on it after the frame step (`preSpawnRepeats` is the pattern).
+  - An `immediate()` system forces a sync point every frame in every world that imports the module. A library system
+    that only some configurations need is created `.disable()`d and enabled only while needed (`SyncPresentSystem`).
+  - "Not copyable" for Flecs is `ECS_TYPE_HOOK_COPY_ILLEGAL`, set only for types that are not trivially copyable: a
+    struct with deleted copies but defaulted moves is memcpy-copyable and gets no flag. Check the flag wherever a
+    value is copied (`Scratch::Assign` does), reject at `BuildProtocol` what cannot work, and test with a type that
+    has a non-trivial member (`std::unique_ptr`).
+  - Flecs 4.2 C++ has no `world.defer_begin()`; a test that needs deferred commands runs them from a system
+    (`world.system().kind(0).run(...).run()`). `member()` takes the member pointer first: `.member(&T::x, "x")`.
+  - Look a Flecs API up in its docs (Context7, `/sandermertens/flecs`, version 4.2) before relying on when it runs,
+    what it defers or what it allocates; do not guess.
+- Replication hot paths (anything run per entity per tick, per input, per owner update) do not heap-allocate in
+  steady state: recycle storage (`KeepRewind` reuses the slot that left the window), keep per-tick data in one
+  container entry rather than parallel maps, and prefer `std::unique_ptr` to `std::shared_ptr` when nothing shares.
+- Every per-tick record the client sends describes the tick it is for, not the message: the client repeats or skips
+  ticks while steering its simulation tick, and a repeated input keeps what it was made with (its view tick).
+  Integration-style unit tests must run long enough to cross a skipped tick (`Timeline::adjustedTicks`).
+- Values that cross the public API or the wire as doubles are checked with `std::isfinite`, never `x == x` (removed
+  under `/fp:fast`); infinities count as malformed.
+- End-to-end tests compare what a client showed with what the server computed only once presentation settled: the
+  first frames after a spawn or an owner change are placed or blended (`Presentation::snapped`, `blending`).
 - Tests: `Tests/Unit/Ecs*Tests.cpp` on the simulated network via `Tests/Unit/EcsFixture.h` (each world drains its
   own peer: `SetReceiveEnabled(peer, false)`; peers are declared before worlds so they outlive them),
   `Tests/Integration/EcsLoopbackTests.cpp` over UDP, and the `ecs_wire` fuzz harness (`ecs::detail::HandlePacket`
