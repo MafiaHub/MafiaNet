@@ -322,6 +322,10 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   format job fails on a file the local check never saw. GCC 13 at `-O2` rejects `v.insert(v.end(), other.begin(),
   other.end())` inside a loop that indexes `v` (`-Wstringop-overflow`, Linux Release only): push the elements back
   one by one there.
+- A library function that deletes entities or sets components runs game observers, which may stop the role
+  (`world.set(ecs::Client{nullptr, {}})`) and free `state.client` / `state.server`: read the role again after
+  such a call (`Send`), and finish with the role's state before the deletions (`ClientTakeDespawns` classifies
+  first, deletes last).
 - When several guards protect one behaviour, disable each alone and watch a test fail; a guard no test misses
   is either given the test that needs it or removed (per-sample gap tracking in frame interpolation was).
 - Tests: `Tests/Unit/Ecs*Tests.cpp` on the simulated network via `Tests/Unit/EcsFixture.h` (each world drains its

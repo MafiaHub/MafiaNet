@@ -1081,6 +1081,7 @@ struct ClientSide
 		uint32_t rule = 0;
 		std::unique_ptr<Scratch> previous, current;
 		bool hasPrevious = false, hasCurrent = false, blended = false;
+		uint32_t seen = 0; // the generation (tick) it was last shown in
 	};
 	struct FrameEntity
 	{
@@ -1095,6 +1096,9 @@ struct ClientSide
 	// server despawns them or says otherwise.
 	std::vector<std::pair<flecs::entity_t, uint32_t>> despawnRequests;
 	std::unordered_map<flecs::entity_t, uint32_t> predictedDespawns;
+	// Of those, the ones not predicted that the server sent a value of for the despawn's tick or
+	// later (it still had them): undone after the packets are handled.
+	std::vector<flecs::entity_t> despawnsContradicted;
 };
 
 // -------------------------------------------------------------------------------------------

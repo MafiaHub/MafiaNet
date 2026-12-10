@@ -717,7 +717,8 @@ despawn). Where the simulation both peers run decides an entity is gone, add
   * a rollback replays from before the despawn: the replay despawns it again if it still happens
     (the entity is simulated up to that tick, as the first time);
   * the server sends a value of the entity for the tick of the despawn or a later one: it still
-    had it then. The client rolls back to that value;
+    had it then. A ``Predicted`` entity rolls back to that value; one the client does not predict
+    takes it as usual;
   * the server has not despawned it once it is ``ClientConfig::predictionTimeoutTicks`` (16) past
     the tick of the despawn (an entity whose values do not change says nothing otherwise).
 
@@ -757,8 +758,9 @@ every entity moving in steps. With ``ClientConfig::frameInterpolation``, call
   teleport (the discontinuity given to ``Interpolate::With``), or an entity placed that tick
   (``Presentation::snapped``) is shown as it is.
 * The values are written in place: no ``OnSet`` between ticks, nothing allocated per frame. The
-  next tick puts its own value back before anything reads it, so systems inside
-  ``world.progress()`` and what ticks show are the same with or without frames.
+  next tick puts its own value back at the start of ``ReceivePhase``, so the systems from there
+  on and what ticks show are the same with or without frames. A system that runs before it
+  (``flecs::OnStart``, ``flecs::OnLoad``) still reads the last frame's.
 * It costs a copy of each presented value per tick and one lerp per value and frame.
 
 Lag compensation

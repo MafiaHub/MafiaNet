@@ -390,3 +390,58 @@ TEST_F(EcsHierarchyLinger, AParentDroppedByAClockResyncKeepsTheChild)
 	ASSERT_TRUE(client.is_alive(driverMirror)) << "deleted with the lingering parent";
 	EXPECT_EQ(0u, ParentOf(client, driver));
 }
+
+TEST_F(EcsHierarchy, AChildMovedBetweenParentsItCannotSeeWaitsForTheLastOnly)
+{
+	flecs::world &client = Start();
+	flecs::entity car = Replicated(), truck = Replicated();
+	car.add<ecs::HiddenFrom>(ClientEntity(0));
+	truck.add<ecs::HiddenFrom>(ClientEntity(0));
+	flecs::entity driver = Replicated();
+	driver.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, driver); }));
+	const auto &orphans = ecs::detail::FindState(client)->client->orphans;
+	for (int i = 0; i < 4; ++i)
+	{
+		driver.child_of(i % 2 ? truck : car);
+		Frames(5);
+		EXPECT_EQ(1u, orphans.size()) << "after move " << i;
+	}
+	// The last parent (the truck) shows up: the driver goes under it, and waits for nothing.
+	truck.remove<ecs::HiddenFrom>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Under(client, driver, truck); }));
+	EXPECT_TRUE(orphans.empty());
+}
+
+TEST_F(EcsHierarchy, AChildKeptUnderTwoLingeringAncestorsSurvivesBoth)
+{
+	// The car and its seat linger after they leave the view; the driver in the seat is the
+	// client's own. Whichever of the two goes first, the driver must not go with it.
+	flecs::world &client = Start();
+	flecs::entity car = Replicated();
+	flecs::entity seat = Replicated().child_of(car);
+	flecs::entity driver = Replicated().child_of(seat);
+	driver.add<ecs::OwnedBy>(ClientEntity(0));
+	server.system("Move").kind<ecs::SimulatePhase>().run([&](flecs::iter &)
+	                                                     {
+		car.set(Position{car.get<Position>().x + 1});
+		seat.set(Position{seat.get<Position>().x + 1}); });
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Under(client, driver, seat) && Under(client, seat, car) && client.get<ecs::Timeline>().synced; }));
+	Frames(30);
+	const flecs::entity_t carMirror = Mirror(client, car).id(), seatMirror = Mirror(client, seat).id(), driverMirror = Mirror(client, driver).id();
+	car.add<ecs::HiddenFrom>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !Spawned(client, car) && !Spawned(client, seat); }));
+	ASSERT_TRUE(flecs::entity(client, carMirror).has<ecs::Despawning>() && flecs::entity(client, seatMirror).has<ecs::Despawning>()) << "not lingering";
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !client.is_alive(carMirror) && !client.is_alive(seatMirror); }));
+	ASSERT_TRUE(client.is_alive(driverMirror)) << "deleted with a lingering ancestor";
+	EXPECT_EQ(0u, ParentOf(client, driver));
+	car.remove<ecs::HiddenFrom>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Under(client, driver, seat) && Under(client, seat, car); }));
+	EXPECT_EQ(driverMirror, Mirror(client, driver).id());
+}

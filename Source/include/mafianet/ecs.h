@@ -118,8 +118,9 @@ RAK_DLL_EXPORT bool RewindValue(flecs::world &world, flecs::entity_t entity, fle
 /// Every Interpolated<T> is set to that \a fraction of the way from what the tick before the last
 /// showed to what the last tick showed, with the component's lerp; a value first shown at the last
 /// tick, or a teleport (Interpolate's discontinuity, Presentation::snapped), is shown as it is. The
-/// values are written in place, without OnSet, and the next tick starts from its own again. Does
-/// nothing in a world that is not such a client.
+/// values are written in place, without OnSet, and the next tick puts its own back at the start of
+/// ReceivePhase (a system before it, in flecs::OnLoad, still reads the last frame's). Does nothing
+/// in a world that is not such a client.
 ///
 ///     accumulator += frameSeconds;
 ///     for (; accumulator >= step; accumulator -= step)

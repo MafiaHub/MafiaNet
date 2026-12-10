@@ -872,12 +872,12 @@ void Receive(flecs::world &world)
 void Send(flecs::world &world)
 {
 	auto state = detail::FindState(world);
-	const detail::Role role = state ? state->role : detail::Role::None;
-	if (role == detail::Role::Client)
+	if (state && state->role == detail::Role::Client)
 		detail::ClientTakeDespawns(world, *state);
 	else
 		detail::DeleteDespawned(world); // before the server's pass: their despawns go now
-	if (role == detail::Role::None)
+	// Read now: the deletions above run game observers, which may have stopped replication.
+	if (!state || state->role == detail::Role::None)
 		return;
 	if (state->role == detail::Role::Server)
 		detail::ServerSend(world, *state);

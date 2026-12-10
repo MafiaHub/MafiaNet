@@ -24,6 +24,17 @@ struct Position
 	float x = 0;
 };
 
+// Predicted and presented like Position, with no rule for teleports.
+struct Height
+{
+	float y = 0;
+};
+
+Height LerpHeight(const Height &a, const Height &b, float t)
+{
+	return {a.y + (b.y - a.y) * t};
+}
+
 // An input: move by this much every tick.
 struct Drive
 {
@@ -48,6 +59,7 @@ struct Protocol
 		world.module<Protocol>();
 		world.import <ecs::Replication>();
 		world.component<Position>().member<float>("x").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp, &Teleport).ExtrapolateFor(8));
+		world.component<Height>().member<float>("y").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&LerpHeight));
 		world.component<Drive>().member<float>("speed").add<ecs::Input>();
 	}
 };
@@ -276,12 +288,19 @@ TEST_F(EcsFrame, TurningItOffRemovesWhatItPresented)
 
 TEST_F(EcsFrame, ACorrectionIsShownBetweenTicksToo)
 {
-	// With corrections on, what a tick shows is the corrected value: frames blend those.
+	// With corrections on, what a tick shows is the corrected value: frames blend those, not the
+	// raw prediction. The server alone moves the avatar by 50: a rollback, joined over 10 ticks.
 	flecs::world &client = Start(true, 10);
 	flecs::entity shown = Mirror(client, avatar);
+	const uint32_t rollbacks = client.get<ecs::Timeline>().rollbacks;
+	avatar.set(Position{avatar.get<Position>().x + 50});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().rollbacks > rollbacks; }));
 	const float before = Shown(shown);
+	ASSERT_GT(std::fabs(before - shown.get<Position>().x), 10) << "no correction is running";
 	Frame();
 	const float now = Shown(shown);
+	ASSERT_GT(std::fabs(now - shown.get<Position>().x), 10) << "no correction is running";
 	ecs::PresentFrame(client, 0.5f);
 	EXPECT_FLOAT_EQ((before + now) / 2, Shown(shown));
 }
@@ -378,4 +397,20 @@ TEST_F(EcsFrame, AnEntityPlacedAfterAClockResyncIsNotBlended)
 	ASSERT_GT(now - before, 10);
 	ecs::PresentFrame(client, 0.5f);
 	EXPECT_FLOAT_EQ(now, Shown(shown)) << "shown halfway to where it was placed";
+}
+
+TEST_F(EcsFrame, AComponentBackAfterATickAwayIsNotBlendedFromItsOldValue)
+{
+	// The shot keeps its Position (so it stays presented) while its Height goes for a tick.
+	flecs::world &client = Start();
+	flecs::entity shot = client.entity().add<ecs::Replicated>().set(ecs::PreSpawned{7}).set(Position{}).set(Height{10});
+	Frames(2);
+	ASSERT_TRUE(shot.has<ecs::Interpolated<Height>>());
+	shot.remove<Height>().remove<ecs::Interpolated<Height>>();
+	Frame();
+	shot.set(Height{50});
+	Frame();
+	ASSERT_TRUE(shot.has<ecs::Interpolated<Height>>());
+	ecs::PresentFrame(client, 0.5f);
+	EXPECT_FLOAT_EQ(50, shot.get<ecs::Interpolated<Height>>().value.y) << "blended from the value it had before it went";
 }
