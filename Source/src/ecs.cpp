@@ -146,6 +146,27 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 	state.rules.clear();
 	state.messages.clear();
 	state.inputs.clear();
+	state.localRules.clear();
+	for (flecs::entity_t component : CollectWith(w, world.id<PredictLocal>()))
+	{
+		flecs::entity traits(w, component);
+		LocalRule rule;
+		rule.value.id = component;
+		rule.value.name = traits.symbol().c_str();
+		rule.value.info = ecs_get_type_info(w, component);
+		if (traits.has<Replicate>() || traits.has<Input>() || traits.has<Message>())
+		{
+			error = rule.value.name + ": PredictLocal is for components that are not replicated (Predict is for those that are)";
+			return false;
+		}
+		if (!rule.value.info || rule.value.info->size <= 0 || (rule.value.info->hooks.flags & ECS_TYPE_HOOK_COPY_ILLEGAL))
+		{
+			error = rule.value.name + ": PredictLocal needs a copyable component with a value";
+			return false;
+		}
+		rule.singleton = ecs_has_id(w, component, EcsSingleton);
+		state.localRules.push_back(std::move(rule));
+	}
 	for (flecs::entity_t component : CollectWith(w, world.id<Replicate>()))
 	{
 		flecs::entity traits(w, component);
@@ -714,6 +735,7 @@ Replication::Replication(flecs::world &world)
 	// Traits.
 	world.component<Replicate>("Replicate");
 	world.component<Predict>("Predict");
+	world.component<PredictLocal>("PredictLocal");
 	world.component<Interpolate>("Interpolate");
 	world.component<Validate>("Validate");
 	world.component<Input>("Input");

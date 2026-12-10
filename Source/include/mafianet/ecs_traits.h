@@ -125,6 +125,18 @@ struct Predict
 {
 };
 
+/// Trait, on a component that is not replicated: state the simulation keeps beside the replicated
+/// values (a cooldown, an ammunition count, a random state) is part of the prediction. On Predicted
+/// entities, on the entities a client spawned with PreSpawned, and for a singleton component
+/// (flecs::Singleton), the client records it every tick and a rollback that replays restores it to
+/// what it was at the restored tick: its value, or its absence (a component the prediction added
+/// since is removed, one it removed is put back). Without it a replay starts from the state the
+/// client had got to and counts the replayed ticks twice. The component must have a value Flecs can
+/// copy. Nothing travels, and it is not part of the protocol hash: a server ignores it.
+struct PredictLocal
+{
+};
+
 /// Trait, on a replicated component entity: remote entities that are neither Controlled nor
 /// Predicted present the component as Interpolated<T>, sampled at Timeline::interpolationTick.
 struct Interpolate

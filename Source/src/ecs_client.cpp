@@ -133,6 +133,7 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.despawnsContradicted.clear();
 	client.frames.clear();
 	client.framesBlended = false;
+	client.localHistory.clear();
 	client.lastUpdateTick = 0;
 	client.receivedUpdate = false;
 	client.timelineSamples = 0;
@@ -1367,6 +1368,109 @@ void RecordPredicted(flecs::world &world, State &state, flecs::entity_t local, s
 		}
 }
 
+// Keeps \a value (null: the component is absent) as of \a tick. Samples from \a tick on are
+// replaced (a replay records its ticks again); the storage of what is dropped is reused, so an
+// entity that goes on being predicted allocates nothing.
+static void KeepLocal(std::vector<ClientSide::LocalSample> &samples, const LocalRule &rule, uint32_t tick, const void *value, uint32_t capacity)
+{
+	std::unique_ptr<Scratch> storage;
+	while (!samples.empty() && static_cast<int32_t>(samples.back().tick - tick) >= 0)
+	{
+		if (samples.back().value)
+			storage = std::move(samples.back().value);
+		samples.pop_back();
+	}
+	// Still absent: the sample that said so stands. (The first one is kept: a component the
+	// prediction adds later was absent before.)
+	if (!value && !samples.empty() && samples.back().absent)
+		return;
+	if (samples.size() >= capacity)
+	{
+		if (!storage)
+			storage = std::move(samples.front().value);
+		samples.erase(samples.begin());
+	}
+	if (value)
+	{
+		if (!storage)
+			storage = std::make_unique<Scratch>(rule.value);
+		storage->Assign(value);
+	}
+	samples.push_back({tick, std::move(storage), !value});
+}
+
+// Records the PredictLocal components of what is predicted for \a tick: the Predicted entities,
+// the entities this client spawned, and the singletons.
+static void RecordLocal(flecs::world &world, State &state, const std::vector<std::pair<uint64_t, flecs::entity_t>> &entities, uint32_t tick)
+{
+	if (state.localRules.empty())
+		return;
+	auto &client = *state.client;
+	flecs::world_t *w = world.c_ptr();
+	const uint32_t capacity = client.config.maxRollbackTicks + 8;
+	auto record = [&](flecs::entity_t entity, bool singleton)
+	{
+		auto kept = client.localHistory.find(entity);
+		for (uint32_t i = 0; i < state.localRules.size(); ++i)
+		{
+			const LocalRule &rule = state.localRules[i];
+			if (rule.singleton != singleton || (singleton && rule.value.id != entity))
+				continue;
+			const void *value = ecs_get_id(w, entity, rule.value.id);
+			if (kept == client.localHistory.end())
+				kept = client.localHistory.emplace(entity, ClientSide::LocalEntity{}).first;
+			kept->second.rules.resize(state.localRules.size());
+			KeepLocal(kept->second.rules[i], rule, tick, value, capacity);
+		}
+		if (kept != client.localHistory.end())
+			kept->second.seen = client.localGeneration;
+	};
+	for (const auto &[serverEntity, local] : entities)
+		record(local, false);
+	for (const ClientSide::PreSpawn &entry : client.preSpawned)
+		if (!entry.adopted && ecs_is_alive(w, entry.entity))
+			record(entry.entity, false);
+	for (const LocalRule &rule : state.localRules)
+		if (rule.singleton)
+			record(rule.value.id, true);
+}
+
+// A rollback to \a from: the PredictLocal state goes back to what it was then (a value, or the
+// component's absence). What was first recorded later is left as it is.
+static void RestoreLocal(flecs::world &world, State &state, uint32_t from)
+{
+	auto &client = *state.client;
+	if (client.localHistory.empty())
+		return;
+	flecs::world_t *w = world.c_ptr();
+	// Collected first: setting and removing run game observers.
+	struct Restored
+	{
+		flecs::entity_t entity;
+		uint32_t rule;
+		const void *value; // null: absent
+	};
+	std::vector<Restored> restored;
+	for (auto &[entity, kept] : client.localHistory)
+		for (uint32_t i = 0; i < kept.rules.size(); ++i)
+			for (auto sample = kept.rules[i].rbegin(); sample != kept.rules[i].rend(); ++sample)
+				if (static_cast<int32_t>(sample->tick - from) <= 0)
+				{
+					restored.push_back({entity, i, sample->absent ? nullptr : sample->value->Get()});
+					break;
+				}
+	for (const Restored &entry : restored)
+	{
+		if (!ecs_is_alive(w, entry.entity))
+			continue;
+		const ValueType &type = state.localRules[entry.rule].value;
+		if (entry.value)
+			ecs_set_id(w, entry.entity, type.id, static_cast<std::size_t>(type.info->size), entry.value);
+		else if (ecs_has_id(w, entry.entity, type.id))
+			ecs_remove_id(w, entry.entity, type.id);
+	}
+}
+
 void RecordPredictions(flecs::world &world, State &state, const std::vector<std::pair<uint64_t, flecs::entity_t>> &entities, uint32_t tick)
 {
 	auto &client = *state.client;
@@ -1376,6 +1480,7 @@ void RecordPredictions(flecs::world &world, State &state, const std::vector<std:
 	for (ClientSide::PreSpawn &entry : client.preSpawned)
 		if (!entry.adopted && ecs_is_alive(world.c_ptr(), entry.entity))
 			RecordPredicted(world, state, entry.entity, entry.predicted, tick);
+	RecordLocal(world, state, entities, tick);
 }
 
 // Deletes what this client spawned itself that the server has not spawned in time, and forgets
@@ -1647,9 +1752,13 @@ void Rollback(flecs::world &world, State &state)
 		{
 			if (!state.rules[i].predicted || !ecs_has_id(w, remote.local, state.rules[i].value.id))
 				continue;
-			const Lanes *mine = SampleAt(remote.predicted, i, check.tick);
+			// Only what the server sent for that tick is compared: a component that did not change
+			// has no value then, which says nothing against the prediction.
 			const Lanes *theirs = SampleAt(remote.received, i, check.tick);
-			if (!mine || !theirs || !Matches(state.rules[i].value, *mine, *theirs))
+			if (!theirs)
+				continue;
+			const Lanes *mine = SampleAt(remote.predicted, i, check.tick);
+			if (!mine || !Matches(state.rules[i].value, *mine, *theirs))
 			{
 				if (!mismatch || TickNewer(from, check.tick))
 					from = check.tick;
@@ -1713,6 +1822,7 @@ void Rollback(flecs::world &world, State &state)
 	if (replay)
 	{
 		RewindPreSpawned(world, state, from);
+		RestoreLocal(world, state, from);
 		// Predicted entities the server spawned after the restored tick (a shot adopted since) did
 		// not exist in the first ticks replayed: they sit out the replay (disabled) until the tick
 		// of their first confirmed value, and start from it.
@@ -2674,7 +2784,11 @@ void ClientSend(flecs::world &world, State &state)
 		BeginRecord(alive, Kind::Alive);
 		SendBits(state, alive, Reliability::Unreliable, 0, client.server);
 	}
+	++client.localGeneration;
 	RecordPredictions(world, state, PredictedEntities(world, client), tick);
+	// PredictLocal state of what is no longer predicted (or gone) is forgotten.
+	for (auto it = client.localHistory.begin(); it != client.localHistory.end();)
+		it = it->second.seen == client.localGeneration ? std::next(it) : client.localHistory.erase(it);
 	RecordInputs(world, state, tick);
 	if (!client.acks.empty())
 	{

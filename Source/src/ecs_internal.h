@@ -603,6 +603,13 @@ struct Rule
 	Validate validate;
 };
 
+// A component with the PredictLocal trait (client: recorded and rolled back with the prediction).
+struct LocalRule
+{
+	ValueType value;        // its id and type info (no codec)
+	bool singleton = false; // flecs::Singleton: kept for the component's own entity
+};
+
 struct MessageType
 {
 	ValueType value;
@@ -1073,6 +1080,22 @@ struct ClientSide
 	// Spawned again by a replay (their key is known): deleted once the replay is over, never from
 	// the observer that finds them (the game is still setting their components).
 	std::vector<flecs::entity_t> preSpawnRepeats;
+	// PredictLocal: per entity that is part of the prediction (and per singleton component), per
+	// local rule, its values by simulation tick, oldest first, within maxRollbackTicks. `absent`:
+	// the entity did not have the component from that tick on.
+	struct LocalSample
+	{
+		uint32_t tick = 0;
+		std::unique_ptr<Scratch> value; // storage, reused
+		bool absent = false;
+	};
+	struct LocalEntity
+	{
+		std::vector<std::vector<LocalSample>> rules;
+		uint32_t seen = 0; // the generation it was last recorded in
+	};
+	std::unordered_map<flecs::entity_t, LocalEntity> localHistory;
+	uint32_t localGeneration = 0;
 	// Frame interpolation (ClientConfig::frameInterpolation): per presented entity and interpolated
 	// rule, what the last tick showed and what the one before did. `blended`: PresentFrame wrote
 	// Interpolated<T> since, and the next tick puts its own value back first.
@@ -1155,6 +1178,7 @@ struct State
 	std::vector<Rule> rules;
 	std::vector<MessageType> messages;
 	std::vector<InputType> inputs;
+	std::vector<LocalRule> localRules; // PredictLocal components (not on the wire)
 	std::unordered_map<flecs::id_t, uint32_t> ruleByComponent;
 	std::unordered_map<flecs::id_t, uint32_t> messageByComponent;
 	std::unordered_map<flecs::id_t, uint32_t> inputByComponent;
