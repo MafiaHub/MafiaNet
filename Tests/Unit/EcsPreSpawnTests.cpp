@@ -296,6 +296,29 @@ TEST_F(EcsPreSpawn, AnUnadoptedPredictionGoesWhenTheClientStops)
 	EXPECT_EQ(0, Count(Client())) << "it belonged to the session";
 }
 
+TEST_F(EcsPreSpawn, ObserversSeeAReferenceMovedToTheAdoptedShot)
+{
+	// The client's game relates the shooter to the one shot its LastShot names now. When the
+	// placeholder LastShot named gives way to the adopted shot, the game is told LastShot changed.
+	linkShots = true;
+	clientSetUp = [](flecs::world &world)
+	{
+		world.component<Aims>();
+		world.observer<const LastShot>().event(flecs::OnSet).each([](flecs::entity e, const LastShot &last)
+		                                                          {
+			e.remove<Aims>(flecs::Wildcard);
+			if (last.shot && e.world().is_alive(last.shot))
+				e.add<Aims>(flecs::entity(e.world(), last.shot)); });
+	};
+	StartGame();
+	FireSoon();
+	ASSERT_EQ(1u, made.size());
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
+	ASSERT_EQ(made[0], Mirror(Client(), avatar).get<LastShot>().shot);
+	EXPECT_TRUE(Mirror(Client(), avatar).has<Aims>(flecs::entity(Client(), made[0]))) << "no OnSet for the moved reference";
+}
+
 TEST_F(EcsPreSpawn, PredictionsSpawnedWhileTheClientStopsGoToo)
 {
 	// A game observer of a shot's removal spawns predictions of its own while the session's are

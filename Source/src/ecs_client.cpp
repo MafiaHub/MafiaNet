@@ -586,9 +586,11 @@ bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, Remote
 }
 
 // The entity references in replicated components that name \a from name \a to instead (a placeholder
-// made for an entity before its spawn, replaced by this client's prediction of it). References
-// inside blobs (collections, opaque types) are not reached.
-void RepointReferences(flecs::world &world, State &state, flecs::entity_t from, flecs::entity_t to)
+// made for an entity before its spawn, replaced by this client's prediction of it), written in
+// place: \a changed gets each (entity, component) changed, for the caller to notify (OnSet) once
+// its bookkeeping is consistent. References inside blobs (collections, opaque types) are not
+// reached.
+void RepointReferences(flecs::world &world, State &state, flecs::entity_t from, flecs::entity_t to, std::vector<std::pair<flecs::entity_t, flecs::id_t>> &changed)
 {
 	flecs::world_t *w = world.c_ptr();
 	for (const Rule &rule : state.rules)
@@ -603,14 +605,20 @@ void RepointReferences(flecs::world &world, State &state, flecs::entity_t from, 
 			if (!ecs_is_alive(w, remote.local) || !ecs_has_id(w, remote.local, rule.value.id))
 				continue;
 			auto *bytes = static_cast<unsigned char *>(ecs_get_mut_id(w, remote.local, rule.value.id));
+			bool repointed = false;
 			for (const Lane &lane : rule.value.lanes)
 				if (lane.source == LaneSource::EntityRef)
 				{
 					ecs_entity_t named;
 					std::memcpy(&named, bytes + lane.offset, sizeof named);
 					if (named == from)
+					{
 						std::memcpy(bytes + lane.offset, &to, sizeof to);
+						repointed = true;
+					}
 				}
+			if (repointed)
+				changed.emplace_back(remote.local, rule.value.id);
 		}
 	}
 }
@@ -641,13 +649,21 @@ bool Adopt(flecs::world &world, State &state, uint64_t networkId, uint32_t tick,
 		entry.adopted = true;
 		predicted = std::move(entry.predicted);
 		entry.predicted.clear();
+		std::vector<std::pair<flecs::entity_t, flecs::id_t>> changed;
 		if (placeholder)
 		{
-			RepointReferences(world, state, placeholder, adopted);
+			RepointReferences(world, state, placeholder, adopted, changed);
 			client.serverOf.erase(placeholder);
 			ecs_delete(w, placeholder);
 		}
 		client.remote[networkId].local = adopted;
+		// The game hears of the references that moved, as of any value replication writes.
+		for (const auto &[entity, component] : changed)
+			if (ecs_is_alive(w, entity) && ecs_has_id(w, entity, component))
+			{
+				Applying applying(client, entity, component);
+				ecs_modified_id(w, entity, component);
+			}
 		return true;
 	}
 	return false;
