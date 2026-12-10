@@ -161,7 +161,7 @@ TEST_F(EcsLagCompensation, InputsSayWhenTheirClientSawTheOthers)
 	int checked = 0;
 	bool measuring = false; // once the first values shown are no longer placed or blended
 	server.system<const Aim, const ecs::InputStatus>("Check").kind<ecs::SimulatePhase>().each([&](const Aim &aim, const ecs::InputStatus &status)
-	                                                                                        {
+	                                                                                          {
 		if (!measuring || !status.fresh || aim.seenTick == 0)
 			return;
 		auto rewound = ecs::Rewind<Position>(server, target, status.viewTick);
@@ -200,7 +200,7 @@ TEST_F(EcsLagCompensation, OwnerWrittenValuesRewindOnTheirOwnersTime)
 	int checked = 0;
 	bool measuring = false; // once the first values shown are no longer placed or blended
 	server.system<const Aim, const ecs::InputStatus>("Check").kind<ecs::SimulatePhase>().each([&](const Aim &aim, const ecs::InputStatus &status)
-	                                                                                        {
+	                                                                                          {
 		if (!measuring || !status.fresh || aim.seenTick == 0)
 			return;
 		auto rewound = ecs::Rewind<Body>(server, body, aim.seenTick);
@@ -208,9 +208,8 @@ TEST_F(EcsLagCompensation, OwnerWrittenValuesRewindOnTheirOwnersTime)
 		worst = std::max(worst, std::abs(rewound->x - aim.seenX));
 		++checked; });
 	flecs::world &mover = AddClient({}, [](flecs::world &world)
-	                                {
-		world.system<Body>("Walk").with<ecs::Controlled>().kind(flecs::OnUpdate).each([](flecs::entity e, Body &b)
-		                                                                             {
+	                                { world.system<Body>("Walk").with<ecs::Controlled>().kind(flecs::OnUpdate).each([](flecs::entity e, Body &b)
+		                                                                                                            {
 			b.x += 1;
 			e.modified<Body>(); }); });
 	flecs::world &watcher = AddClient({}, [body](flecs::world &world)
