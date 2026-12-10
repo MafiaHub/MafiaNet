@@ -44,36 +44,55 @@ uint32_t NetIdQuarantine(const ServerSide &side)
 	return std::max<uint32_t>(256, side.config.deltaHistoryTicks * 4);
 }
 
-// Keeps the entity's value of LagCompensate rule \a ruleIndex as of \a time (ecs::Rewind).
-void KeepRewind(flecs::world_t *w, const State &s, const ServerSide &side, EntityRecord &record, flecs::entity_t entity, uint32_t ruleIndex, double time, bool owner)
+// Ticks from \a now to \a time, both tick times that wrap at 2^32 (\a time with a fraction, possibly
+// below zero: a view tick from before the wrap), taken within half the range.
+static double TickOffset(double time, uint32_t now)
+{
+	double offset = std::fmod(time - static_cast<double>(now), 4294967296.0);
+	if (offset >= 2147483648.0)
+		offset -= 4294967296.0;
+	else if (offset < -2147483648.0)
+		offset += 4294967296.0;
+	return offset;
+}
+
+// Keeps the entity's value of LagCompensate rule \a ruleIndex as of \a time (ecs::Rewind), or its
+// absence (\a absent: the component is being removed).
+void KeepRewind(flecs::world_t *w, const State &s, const ServerSide &side, EntityRecord &record, flecs::entity_t entity, uint32_t ruleIndex, double time, bool owner,
+                bool absent = false)
 {
 	const Rule &rule = s.rules[ruleIndex];
-	const void *value = ecs_get_id(w, entity, rule.value.id);
-	if (!value)
+	const void *value = absent ? nullptr : ecs_get_id(w, entity, rule.value.id);
+	if (!absent && !value)
 		return;
 	record.rewind.resize(s.rules.size());
 	auto &samples = record.rewind[ruleIndex];
+	const uint32_t now = side.tick + 1;
 	// Set again for the same time: that sample takes the new value. Otherwise the storage of a
 	// sample that left the window is reused: a moving entity allocates nothing in steady state.
-	if (samples.empty() || samples.back().time < time)
+	if (samples.empty() || TickOffset(samples.back().time, now) < TickOffset(time, now))
 	{
 		std::unique_ptr<Scratch> storage;
-		const double oldest = static_cast<double>(side.tick + 1) - rule.rewindTicks;
-		if (samples.size() > 1 && samples[1].time <= oldest)
+		const double oldest = -static_cast<double>(rule.rewindTicks);
+		if (samples.size() > 1 && TickOffset(samples[1].time, now) <= oldest)
 		{
 			storage = std::move(samples.front().value);
 			samples.erase(samples.begin());
 		}
-		if (!storage)
-			storage = std::make_unique<Scratch>(rule.value);
 		samples.push_back({time, std::move(storage), owner});
 		std::size_t expired = 0;
-		while (samples.size() - expired > 1 && samples[expired + 1].time <= oldest)
+		while (samples.size() - expired > 1 && TickOffset(samples[expired + 1].time, now) <= oldest)
 			++expired;
 		samples.erase(samples.begin(), samples.begin() + static_cast<std::ptrdiff_t>(expired));
 	}
-	samples.back().owner = owner;
-	samples.back().value->Assign(value);
+	EntityRecord::RewindSample &sample = samples.back();
+	sample.owner = owner;
+	sample.absent = absent;
+	if (absent)
+		return; // its storage is kept for the next value
+	if (!sample.value)
+		sample.value = std::make_unique<Scratch>(rule.value);
+	sample.value->Assign(value);
 }
 
 void TrackEntity(flecs::world_t *w, State &s, ServerSide &side, flecs::entity_t entity, uint32_t changeTick)
@@ -135,6 +154,13 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			record->second.addedSincePass |= uint64_t(1) << ruleIndex;
 			side.structureDirty.insert(entity); }));
 		keep(Observe(world, rule.value.id, flecs::OnRemove, weak, markStructure));
+		// A removal is kept too: the entity had no value from then on (ecs::Rewind).
+		if (rule.rewindTicks)
+			keep(Observe(world, rule.value.id, flecs::OnRemove, weak, [ruleIndex, wptr](State &s, ServerSide &side, flecs::entity_t entity)
+			             {
+				auto record = side.entities.find(entity);
+				if (record != side.entities.end())
+					KeepRewind(wptr, s, side, record->second, entity, ruleIndex, side.tick + 1, false, true); }));
 		// A tag has no value: only its addition matters.
 		if (rule.value.empty)
 			continue;
@@ -465,7 +491,8 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 					if (!kept || !wrote || !record->second.hasOrigin)
 						continue;
 					samples.back().time = static_cast<double>(record->second.origin.tick) + static_cast<double>(record->second.origin.fraction) / OriginFraction;
-					while (samples.size() > 1 && samples[samples.size() - 2].time >= samples.back().time)
+					const uint32_t now = server.tick + 1;
+					while (samples.size() > 1 && TickOffset(samples[samples.size() - 2].time, now) >= TickOffset(samples.back().time, now))
 						samples.erase(samples.end() - 2);
 				}
 		if (malformed)
@@ -1987,7 +2014,9 @@ bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t co
 	auto record = server.entities.find(entity);
 	if (!rule.rewindTicks || record == server.entities.end() || !std::isfinite(tick))
 		return false;
-	if (static_cast<double>(server.tick + 1) - tick > rule.rewindTicks)
+	const uint32_t now = server.tick + 1;
+	const double wanted = TickOffset(tick, now);
+	if (-wanted > rule.rewindTicks)
 		return false; // further back than kept: a client may not ask for any past it likes
 	if (ruleIndex->second >= record->second.rewind.size())
 		return false;
@@ -1995,18 +2024,19 @@ bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t co
 	// The newest value at or before the tick, and the one after it.
 	std::size_t at = samples.size();
 	for (std::size_t i = samples.size(); i-- > 0;)
-		if (samples[i].time <= tick)
+		if (TickOffset(samples[i].time, now) <= wanted)
 		{
 			at = i;
 			break;
 		}
-	if (at == samples.size())
-		return false; // before the entity had it
+	if (at == samples.size() || samples[at].absent)
+		return false; // before the entity had it, or it had none then
 	const EntityRecord::RewindSample &before = samples[at];
-	if (at + 1 < samples.size() && rule.interpolate.mix)
+	if (at + 1 < samples.size() && !samples[at + 1].absent && rule.interpolate.mix)
 	{
 		const EntityRecord::RewindSample &after = samples[at + 1];
-		const double fraction = (tick - before.time) / (after.time - before.time);
+		const double from = TickOffset(before.time, now);
+		const double fraction = (wanted - from) / (TickOffset(after.time, now) - from);
 		rule.interpolate.mix(before.value->Get(), after.value->Get(), static_cast<float>(fraction), out);
 	}
 	else
@@ -2070,7 +2100,7 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			continue;
 		ReadContext context = State::MakeReadContext(w, nullptr, simulated, &server);
 		std::map<flecs::entity_t, bool> fresh;
-		std::map<flecs::entity_t, double> viewLag;
+		std::map<flecs::entity_t, double> viewTick;
 		for (auto it = client.inputs.begin(); it != client.inputs.end();)
 		{
 			const flecs::entity_t entity = it->first.first;
@@ -2094,7 +2124,13 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			}
 			else if (buffer.seen)
 				++client.stats.inputsMissed;
-			viewLag[entity] = found != buffer.ticks.end() ? found->second.viewLag : buffer.viewLag;
+			// A missed input keeps the previous one, and the view it was made with.
+			if (arrived)
+			{
+				buffer.appliedView = static_cast<double>(simulated) - found->second.viewLag;
+				buffer.hasAppliedView = true;
+			}
+			viewTick[entity] = buffer.hasAppliedView ? buffer.appliedView : static_cast<double>(simulated) - buffer.viewLag;
 			auto entry = fresh.emplace(entity, arrived);
 			if (!entry.second)
 				entry.first->second = entry.first->second && arrived;
@@ -2102,7 +2138,7 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			++it;
 		}
 		for (const auto &[entity, allFresh] : fresh)
-			flecs::entity(w, entity).set<InputStatus>({simulated, allFresh, static_cast<double>(simulated) - viewLag[entity]});
+			flecs::entity(w, entity).set<InputStatus>({simulated, allFresh, viewTick[entity]});
 	}
 }
 

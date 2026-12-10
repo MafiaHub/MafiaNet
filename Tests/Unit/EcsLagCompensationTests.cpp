@@ -10,6 +10,7 @@
  */
 
 #include "EcsFixture.h"
+#include "../../Source/src/ecs_internal.h"
 
 #include <cmath>
 #include <memory>
@@ -262,4 +263,89 @@ TEST(EcsLagCompensationProtocol, ANonCopyableComponentCannotBeLagCompensated)
 	world.import <ecs::Replication>();
 	world.component<Unshared>().member(&Unshared::value, "value").add<ecs::Replicate>().set(ecs::LagCompensate{});
 	EXPECT_EQ(0u, ecs::ProtocolHash(world)) << "the protocol cannot be built";
+}
+
+TEST_F(EcsLagCompensation, RewindWorksAcrossTheTickWrap)
+{
+	StartServer();
+	ecs::detail::FindState(server)->server->tick = 0xffffffffu - 20;
+	flecs::entity counted = server.entity().add<ecs::Replicated>().set(Level{});
+	int32_t passes = 0;
+	server.system("Count").kind<ecs::SimulatePhase>().run([&](flecs::iter &)
+	                                                      { counted.set(Level{++passes}); });
+	Frames(28); // the tick wrapped a few passes ago
+	ASSERT_LT(Now(), 12u);
+	auto recent = ecs::Rewind<Level>(server, counted, Now() - 5.0);
+	ASSERT_TRUE(recent.has_value());
+	EXPECT_EQ(passes - 5, recent->value);
+	// A tick from before the wrap (within LagCompensate{16}), as an input's view tick says it
+	// (simulated - lag): below zero.
+	auto older = ecs::Rewind<Level>(server, counted, static_cast<double>(Now()) - 12.0);
+	ASSERT_TRUE(older.has_value());
+	EXPECT_EQ(passes - 12, older->value);
+}
+
+TEST_F(EcsLagCompensation, RewindIsEmptyWhileTheComponentWasAbsent)
+{
+	// The target loses its Position for three passes (a dead player's hitbox) and gets it back.
+	StartServer();
+	flecs::entity body = server.entity().add<ecs::Replicated>().set(Position{});
+	uint32_t goneFrom = 0;
+	server.system("Live").kind<ecs::SimulatePhase>().immediate().run([&](flecs::iter &it)
+	                                                                 {
+		const uint32_t tick = it.world().get<ecs::ReplicationTick>().value + 1;
+		if (goneFrom && tick >= goneFrom && tick < goneFrom + 3)
+			body.remove<Position>();
+		else
+			body.set(Position{static_cast<float>(tick)}); });
+	Frames(10);
+	goneFrom = Now() + 1;
+	Frames(10);
+	EXPECT_FALSE(ecs::Rewind<Position>(server, body, goneFrom + 1.0).has_value()) << "it had no Position then";
+	EXPECT_FALSE(ecs::Rewind<Position>(server, body, goneFrom - 0.5).has_value() &&
+	             ecs::Rewind<Position>(server, body, goneFrom - 0.5)->x > goneFrom - 1.0f)
+	    << "not interpolated towards the value after the gap";
+	auto before = ecs::Rewind<Position>(server, body, goneFrom - 2.0);
+	ASSERT_TRUE(before.has_value());
+	EXPECT_EQ(goneFrom - 2.0f, before->x);
+	auto after = ecs::Rewind<Position>(server, body, goneFrom + 4.0);
+	ASSERT_TRUE(after.has_value());
+	EXPECT_EQ(goneFrom + 4.0f, after->x);
+}
+
+TEST_F(EcsLagCompensation, AMissedInputKeepsTheViewItWasMadeWith)
+{
+	// Over a lossy uplink some inputs miss their tick: the server keeps the previous input, and
+	// its view tick must stay that input's.
+	StartMovingTarget();
+	flecs::entity shooter = server.entity().add<ecs::Replicated>();
+	double lastFresh = -1;
+	int kept = 0, wrong = 0;
+	server.system<const ecs::InputStatus>("Check").kind<ecs::SimulatePhase>().each([&](const ecs::InputStatus &status)
+	                                                                               {
+		if (status.fresh)
+			lastFresh = status.viewTick;
+		else if (lastFresh >= 0)
+		{
+			++kept;
+			if (status.viewTick != lastFresh)
+				++wrong;
+		} });
+	AddClient({}, [](flecs::world &world)
+	          {
+		world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
+		                                                                  { it.entity(row).set(Aim{}); });
+		world.system<Aim>("Aim").with<ecs::Controlled>().kind(flecs::OnUpdate).each([](flecs::iter &it, size_t, Aim &aim)
+		                                                                          { aim.seenX = static_cast<float>(it.world().get<ecs::Timeline>().simulationTick); }); });
+	flecs::world &client = *clients[0].world;
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, shooter); }));
+	shooter.add<ecs::OwnedBy>(ClientEntity(0));
+	Frames(30);
+	SimulatedNetwork::LinkRule lossy;
+	lossy.lossPercent = 40;
+	net.SetLink(clients[0].peer, serverPeer, lossy);
+	Frames(300);
+	ASSERT_GT(kept, 0) << "no input was ever missed";
+	EXPECT_EQ(0, wrong);
 }

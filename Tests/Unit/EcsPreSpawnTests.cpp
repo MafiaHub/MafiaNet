@@ -99,9 +99,10 @@ class EcsPreSpawn : public EcsNet
 {
 protected:
 	flecs::entity avatar;
-	uint32_t fireAt = 0;               // the client fires at this simulation tick
-	std::vector<flecs::entity_t> made; // the shots the client spawned itself
-	bool bump = false;                 // the server alone refuels the avatar (a rollback)
+	uint32_t fireAt = 0;                             // the client fires at this simulation tick
+	std::vector<flecs::entity_t> made;               // the shots the client spawned itself
+	bool bump = false;                               // the server alone refuels the avatar (a rollback)
+	std::function<void(flecs::world &)> clientSetUp; // more of the client's game
 
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
 
@@ -121,6 +122,8 @@ protected:
 		AddClient(config, [this](flecs::world &world)
 		          {
 			AddSimulation(world);
+			if (clientSetUp)
+				clientSetUp(world);
 			world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
 			                                                                  { it.entity(row).set(Fire{}); });
 			world.system<Fire>("Trigger").with<ecs::Controlled>().kind(flecs::OnUpdate).each([this](Fire &fire)
@@ -261,4 +264,35 @@ TEST_F(EcsPreSpawn, AReplayOfAnAdoptedSpawnSpawnsNothing)
 	Frame(); // a replay is over by the end of the ReceivePhase it runs in
 	EXPECT_FALSE(again.is_alive());
 	EXPECT_EQ(1, Count(Client()));
+}
+
+TEST_F(EcsPreSpawn, AnUnadoptedPredictionGoesWhenTheClientStops)
+{
+	StartGame(false);
+	FireSoon();
+	ASSERT_EQ(1, Count(Client()));
+	Client().remove<ecs::Client>();
+	Frame();
+	EXPECT_EQ(0, Count(Client())) << "it belonged to the session";
+}
+
+TEST_F(EcsPreSpawn, AdoptionSurvivesObserversThatSpawnPredictions)
+{
+	// A game observer of Remote runs while the shot is adopted, and spawns predictions of its own
+	// (enough to grow the list adoption is reading from).
+	clientSetUp = [](flecs::world &world)
+	{
+		world.observer<const ecs::Remote>().event(flecs::OnSet).each([](flecs::entity e, const ecs::Remote &)
+		                                                             {
+			if (!e.has<Shot>())
+				return;
+			for (uint64_t i = 0; i < 64; ++i)
+				e.world().entity().set(ecs::PreSpawned{1000 + i}); });
+	};
+	StartGame();
+	FireSoon();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
+	EXPECT_EQ(made.front(), ecs::FindRemote(Client(), ServerShot()));
+	EXPECT_TRUE(flecs::entity(Client(), made.front()).has<ecs::Predicted>());
 }

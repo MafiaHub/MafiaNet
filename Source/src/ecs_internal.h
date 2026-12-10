@@ -682,8 +682,9 @@ struct EntityRecord
 	struct RewindSample
 	{
 		double time = 0;
-		std::unique_ptr<Scratch> value;
+		std::unique_ptr<Scratch> value; // storage, kept for reuse even while absent
 		bool owner = false;
+		bool absent = false; // the component was removed at this time
 	};
 	// A vector, not a deque: MSVC's std::deque move is not noexcept, so a vector of deques of
 	// move-only samples would be copied when it grows (and does not compile). The window is short.
@@ -732,6 +733,9 @@ struct InputBuffer
 	bool seen = false;
 	// The newest view lag received, for a tick without its own input.
 	double viewLag = 0;
+	// The view tick of the input last applied: a missed input keeps it, with the input.
+	double appliedView = 0;
+	bool hasAppliedView = false;
 };
 
 struct ClientRecord
@@ -1200,6 +1204,8 @@ void ClientAfterReceive(flecs::world &world, State &state);
 void ClientSend(flecs::world &world, State &state);
 // After SimulatePhase: what Predicted entities present (ClientConfig::correctionTicks).
 void ClientPresentPredicted(flecs::world &world, State &state);
+// Corrections were turned off: what Predicted entities presented goes.
+void ClientWithdrawPredicted(flecs::world &world, State &state);
 }
 }
 }

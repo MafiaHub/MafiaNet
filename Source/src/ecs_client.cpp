@@ -81,6 +81,14 @@ void SetStatus(flecs::world &world, ClientSide &client, ClientStatus::State next
 
 void ResetSession(flecs::world &world, ClientSide &client)
 {
+	// What this client spawned in its prediction belongs to the session; adopted ones are remote
+	// entities, deleted below.
+	for (const ClientSide::PreSpawn &entry : client.preSpawned)
+		if (!entry.adopted && ecs_is_alive(world.c_ptr(), entry.entity))
+			ecs_delete(world.c_ptr(), entry.entity);
+	for (flecs::entity_t repeat : client.preSpawnRepeats)
+		if (ecs_is_alive(world.c_ptr(), repeat))
+			ecs_delete(world.c_ptr(), repeat);
 	for (auto &[serverEntity, remote] : client.remote)
 		if (ecs_is_alive(world.c_ptr(), remote.local))
 			ecs_delete(world.c_ptr(), remote.local);
@@ -561,9 +569,10 @@ bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, Remote
 }
 
 // The entity this client spawned itself with the PreSpawned key (\a tick, \a salt), not adopted yet:
-// it becomes the server's entity \a networkId (null: none, or the id already names a placeholder
-// other values refer to).
-ClientSide::PreSpawn *Adopt(flecs::world &world, ClientSide &client, uint64_t networkId, uint32_t tick, uint64_t salt)
+// it becomes the server's entity \a networkId, and \a predicted takes what it predicted (false:
+// none, or the id already names a placeholder other values refer to). Nothing of the entry is kept
+// across the calls that follow: they run game observers, which may spawn predictions themselves.
+bool Adopt(flecs::world &world, ClientSide &client, uint64_t networkId, uint32_t tick, uint64_t salt, std::vector<LaneHistory> &predicted)
 {
 	for (ClientSide::PreSpawn &entry : client.preSpawned)
 	{
@@ -571,12 +580,14 @@ ClientSide::PreSpawn *Adopt(flecs::world &world, ClientSide &client, uint64_t ne
 			continue;
 		auto found = client.remote.find(networkId);
 		if (found != client.remote.end() && found->second.local && ecs_is_alive(world.c_ptr(), found->second.local))
-			return nullptr;
+			return false;
 		client.remote[networkId].local = entry.entity;
 		entry.adopted = true;
-		return &entry;
+		predicted = std::move(entry.predicted);
+		entry.predicted.clear();
+		return true;
 	}
-	return nullptr;
+	return false;
 }
 
 flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkId)
@@ -749,17 +760,16 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 			uint64_t salt = 0, age = 0;
 			if (!in.Read(preSpawned) || (preSpawned && (!ReadVarBits(in, salt) || !ReadVarBits(in, age) || age > 0xffffffffull)))
 				return false;
-			ClientSide::PreSpawn *adopted = preSpawned ? Adopt(world, client, networkId, tick - static_cast<uint32_t>(age), salt) : nullptr;
+			std::vector<LaneHistory> predicted;
+			const bool adopted = preSpawned && Adopt(world, client, networkId, tick - static_cast<uint32_t>(age), salt, predicted);
 			Spawn(world, client, networkId);
-			RemoteEntity &spawned = client.remote[networkId];
-			spawned.mutationTick = tick;
+			client.remote[networkId].mutationTick = tick;
 			if (adopted)
 			{
 				// Ours: it goes on being predicted, and the server's values are checked against what
 				// was predicted for their tick.
-				ecs_add_id(w, spawned.local, world.id<Predicted>());
-				spawned.predicted = std::move(adopted->predicted);
-				adopted->predicted.clear();
+				client.remote[networkId].predicted = std::move(predicted);
+				ecs_add_id(w, client.remote[networkId].local, world.id<Predicted>());
 			}
 			++client.stats.spawns;
 		}
@@ -2076,6 +2086,19 @@ void ClientAfterReceive(flecs::world &world, State &state)
 	Rollback(world, state);
 	ExpirePreSpawned(world, *state.client);
 	InterpolateRemote(world, state);
+}
+
+void ClientWithdrawPredicted(flecs::world &world, State &state)
+{
+	auto &client = *state.client;
+	flecs::world_t *w = world.c_ptr();
+	for (const auto &[serverEntity, local] : PredictedEntities(world, client))
+	{
+		client.remote[serverEntity].corrections.clear();
+		for (const Rule &rule : state.rules)
+			if (rule.predicted && rule.interpolate.withdraw && ecs_has_id(w, local, rule.value.id))
+				rule.interpolate.withdraw(flecs::entity(world, local));
+	}
 }
 
 void ClientPresentPredicted(flecs::world &world, State &state)

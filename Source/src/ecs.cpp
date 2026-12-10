@@ -9,6 +9,7 @@
 #include "mafianet/message_identifiers.h"
 #include "mafianet/peer_interface.h"
 
+#include <cmath>
 #include <algorithm>
 
 namespace MafiaNet
@@ -454,6 +455,8 @@ void SyncPresentSystem(flecs::world &world, State &state)
 	const bool wanted = state.role == Role::Client && state.client->config.correctionTicks > 0;
 	if (wanted == state.presenting)
 		return;
+	if (!wanted && state.role == Role::Client)
+		ClientWithdrawPredicted(world, state);
 	flecs::entity system = world.lookup("mafianet::ecs::PresentPredicted");
 	if (!system)
 		return;
@@ -495,6 +498,11 @@ void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state)
 		if (!BuildProtocol(world, *state, error))
 		{
 			Fail(world, *state, wanted, error);
+			return;
+		}
+		if (client && !(std::isfinite(client->config.correctionTicks) && client->config.correctionTicks >= 0))
+		{
+			Fail(world, *state, wanted, "ClientConfig::correctionTicks must be a finite number of ticks, 0 or more");
 			return;
 		}
 		if (server)
@@ -553,6 +561,8 @@ void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state)
 	{
 		ClientConfig config = client->config;
 		config.updateChannel = state->client->config.updateChannel;
+		if (!(std::isfinite(config.correctionTicks) && config.correctionTicks >= 0))
+			config.correctionTicks = state->client->config.correctionTicks; // refused: the running value stays
 		state->client->config = config;
 	}
 }

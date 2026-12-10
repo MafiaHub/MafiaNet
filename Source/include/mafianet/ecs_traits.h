@@ -140,6 +140,8 @@ struct Interpolate
 	std::function<void(const void *from, const void *to, float fraction, void *out)> mix;
 	std::function<void(flecs::entity entity, const void *value)> present;
 	std::function<const void *(flecs::entity entity)> presented;
+	/// Removes Interpolated<T> from an entity (corrections turned off). With() fills it.
+	std::function<void(flecs::entity entity)> withdraw;
 	/// Past its newest value an entity keeps moving the way its last two values did, for at most
 	/// this many ticks, then comes back to the newest value over as many (0: it stays on the newest
 	/// value). The lerp is called with fractions above 1. Costs nothing on the wire.
@@ -168,6 +170,8 @@ struct Interpolate
 			const Interpolated<T> *shown = entity.try_get<Interpolated<T>>();
 			return shown ? &shown->value : nullptr;
 		};
+		trait.withdraw = [](flecs::entity entity)
+		{ entity.remove<Interpolated<T>>(); };
 		return trait;
 	}
 

@@ -641,9 +641,14 @@ A projectile fired by an input should appear when the player fires, not a round 
 * A shot the server never spawns (it refused the input, or decided otherwise) is deleted once the
   server is ``ClientConfig::preSpawnTimeoutTicks`` (16) past its tick. One the server spawns
   later than that (a spawn budget, interest) arrives as an ordinary spawn.
-* A rollback deletes the shots spawned after the restored tick, which the replay spawns again,
-  and restores the older ones to what was predicted for that tick. A replay that spawns a shot
-  the server already adopted spawns nothing: the duplicate is deleted once the replay is over.
+* A rollback that replays deletes the shots spawned after the restored tick, which the replay
+  spawns again, and restores the older ones to what was predicted for that tick. A replay that
+  spawns a shot the server already adopted spawns nothing: the duplicate is deleted once the
+  replay is over. A rollback that snaps instead (past ``maxRollbackTicks``, or without
+  ``SimulatePhase`` systems) leaves the shots the server has not adopted as they are, until their
+  adoption or timeout.
+* Shots the server has not adopted belong to the session: they are deleted when the client stops
+  or its connection ends.
 
 Lag compensation
 ----------------
@@ -675,7 +680,11 @@ the component's ``Interpolate`` lerp (without one, the value it held then).
   uplink is slow, one updated seldom: ``Presentation::delayTicks``) is rewound best to the
   ``Presentation::tick`` the client read when it aimed: send it in the input or in a message.
 * A tick further back than ``LagCompensate::ticks`` is refused (empty), so a client cannot ask
-  for any past it likes; a tick at or past the newest value gives the current one. Values are
+  for any past it likes; a tick at or past the newest value gives the current one. A tick when
+  the entity did not have the component (removed, not added yet) is empty too, and a rewind never
+  interpolates across such a gap. Ticks wrap like ``ReplicationTick``; a view tick from before the
+  wrap may be below zero.
+* A missed input keeps the previous one, and ``InputStatus::viewTick`` stays that input's. Values are
   kept as set, not quantized, and the rewind interpolates between them in a straight line: a
   client that showed the entity curved (``Smooth()``), extrapolated or blending sees it a little
   elsewhere.

@@ -478,3 +478,27 @@ TEST_F(EcsTimeStretch, WithoutStretchingTheClientRepeatsOrSkipsTicks)
 	EXPECT_GT(drift.adjusted, 0u);
 	EXPECT_EQ(1.0, client.get<ecs::Timeline>().tickScale);
 }
+
+TEST_F(EcsPrediction, TurningCorrectionsOffRemovesWhatTheyPresented)
+{
+	flecs::world &client = AddPredictingClient(10);
+	Control(client);
+	ASSERT_TRUE(Mirror(client, avatar).has<ecs::Interpolated<Position>>());
+	ecs::ClientConfig config = client.get<ecs::Client>().config;
+	config.correctionTicks = 0;
+	client.set(ecs::Client{clients[0].peer, config});
+	Frame();
+	EXPECT_FALSE(Mirror(client, avatar).has<ecs::Interpolated<Position>>()) << "it would show a frozen value";
+}
+
+TEST(EcsPredictionConfig, AnInfiniteCorrectionIsRefused)
+{
+	SimulatedNetwork net;
+	RakPeer *peer = net.AddPeer(1);
+	flecs::world world;
+	world.import <Protocol>();
+	ecs::ClientConfig config;
+	config.correctionTicks = HUGE_VAL;
+	world.set(ecs::Client{peer, config});
+	EXPECT_TRUE(world.has<ecs::ProtocolError>());
+}
