@@ -1227,6 +1227,32 @@ const Lanes *SampleAt(const std::vector<LaneHistory> &histories, uint32_t rule, 
 	return nullptr;
 }
 
+// A rule of a Predicted entity is presented with corrections: it is predicted and has a lerp.
+bool Corrects(const ClientSide &client, const Rule &rule)
+{
+	return client.config.correctionTicks > 0 && rule.predicted && rule.interpolate.mix && rule.interpolate.present;
+}
+
+// What rule \a ruleIndex of a Predicted entity shows at simulation tick \a tick: the prediction plus
+// what is left of the last rollback's error. With the lerp alone: shown = mix(T, T + from - to, k),
+// T + from - to = mix(to, mix(T, from, 1/2), 2).
+void CorrectedValue(flecs::world_t *w, const ClientSide &client, const RemoteEntity &remote, const Rule &rule, uint32_t ruleIndex, uint32_t tick, Scratch &out)
+{
+	const void *value = ecs_get_id(w, remote.local, rule.value.id);
+	out.Assign(value);
+	if (ruleIndex >= remote.corrections.size() || !remote.corrections[ruleIndex].from)
+		return;
+	const RemoteEntity::Correction &correction = remote.corrections[ruleIndex];
+	const double elapsed = static_cast<double>(static_cast<int32_t>(tick - correction.tick));
+	const double left = std::min(1.0, 1.0 - elapsed / client.config.correctionTicks);
+	if (!(left > 0))
+		return;
+	Scratch half(rule.value), whole(rule.value);
+	rule.interpolate.mix(value, correction.from->Get(), 0.5f, half.Get());
+	rule.interpolate.mix(correction.to->Get(), half.Get(), 2.0f, whole.Get());
+	rule.interpolate.mix(value, whole.Get(), static_cast<float>(left), out.Get());
+}
+
 void Rollback(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
@@ -1266,6 +1292,22 @@ void Rollback(flecs::world &world, State &state)
 	const std::vector<flecs::entity_t> systems = SimulateSystems(world);
 	const bool replay = !systems.empty() && TickNewer(current, from) && current - from <= client.config.maxRollbackTicks;
 	const uint32_t restoreTick = replay ? from : timeline.latestServerTick;
+	// What was shown last frame (simulation tick current - 1), to join from.
+	struct Shown
+	{
+		uint64_t serverEntity;
+		uint32_t rule;
+		std::shared_ptr<Scratch> value;
+	};
+	std::vector<Shown> shown;
+	for (const auto &[serverEntity, local] : entities)
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
+			if (Corrects(client, state.rules[i]) && ecs_has_id(w, local, state.rules[i].value.id))
+			{
+				auto value = std::make_shared<Scratch>(state.rules[i].value);
+				CorrectedValue(w, client, client.remote[serverEntity], state.rules[i], i, current - 1, *value);
+				shown.push_back({serverEntity, i, std::move(value)});
+			}
 	for (const auto &[serverEntity, local] : entities)
 	{
 		const RemoteEntity &remote = client.remote[serverEntity];
@@ -1279,22 +1321,34 @@ void Rollback(flecs::world &world, State &state)
 						SetComponent(w, local, state.rules[i].value, restored.Get());
 				}
 	}
-	if (!replay)
-		return;
-	RecordPredictions(world, state, entities, from);
-	timeline.rollingBack = true;
-	for (uint32_t tick = from + 1; tick != current; ++tick)
+	if (replay)
 	{
-		world.ensure<Timeline>().simulationTick = tick;
-		RestoreInputs(world, state, tick);
-		for (flecs::entity_t system : systems)
-			ecs_run(w, system, 0, nullptr);
-		RecordPredictions(world, state, entities, tick);
+		RecordPredictions(world, state, entities, from);
+		timeline.rollingBack = true;
+		for (uint32_t tick = from + 1; tick != current; ++tick)
+		{
+			world.ensure<Timeline>().simulationTick = tick;
+			RestoreInputs(world, state, tick);
+			for (flecs::entity_t system : systems)
+				ecs_run(w, system, 0, nullptr);
+			RecordPredictions(world, state, entities, tick);
+		}
+		auto &after = world.ensure<Timeline>();
+		after.simulationTick = current;
+		after.rollingBack = false;
+		++after.rollbacks;
 	}
-	auto &after = world.ensure<Timeline>();
-	after.simulationTick = current;
-	after.rollingBack = false;
-	++after.rollbacks;
+	// The error, from what was shown to the corrected prediction at the same tick.
+	for (Shown &entry : shown)
+	{
+		RemoteEntity &remote = client.remote[entry.serverEntity];
+		if (!ecs_is_alive(w, remote.local) || !ecs_has_id(w, remote.local, state.rules[entry.rule].value.id))
+			continue;
+		auto corrected = std::make_shared<Scratch>(state.rules[entry.rule].value);
+		corrected->Assign(ecs_get_id(w, remote.local, state.rules[entry.rule].value.id));
+		remote.corrections.resize(state.rules.size());
+		remote.corrections[entry.rule] = {std::move(entry.value), std::move(corrected), current - 1};
+	}
 }
 
 // The update interval of a stream of values, in ticks: the smallest gap between the origin times
@@ -1865,6 +1919,26 @@ void ClientAfterReceive(flecs::world &world, State &state)
 	UpdateTimeline(world, state);
 	Rollback(world, state);
 	InterpolateRemote(world, state);
+}
+
+void ClientPresentPredicted(flecs::world &world, State &state)
+{
+	auto &client = *state.client;
+	if (client.state != ClientStatus::State::Authorized || !(client.config.correctionTicks > 0))
+		return;
+	flecs::world_t *w = world.c_ptr();
+	const uint32_t tick = world.get<Timeline>().simulationTick;
+	for (const auto &[serverEntity, local] : PredictedEntities(world, client))
+	{
+		const RemoteEntity &remote = client.remote[serverEntity];
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
+			if (Corrects(client, state.rules[i]) && ecs_has_id(w, local, state.rules[i].value.id))
+			{
+				Scratch shown(state.rules[i].value);
+				CorrectedValue(w, client, remote, state.rules[i], i, tick, shown);
+				state.rules[i].interpolate.present(flecs::entity(world, local), shown.Get());
+			}
+	}
 }
 
 void ClientSend(flecs::world &world, State &state)

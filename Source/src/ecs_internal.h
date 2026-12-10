@@ -893,6 +893,15 @@ struct RemoteEntity
 	bool wasPresented = false;
 	// Its first values are placed, not moved to (false after the game moved it itself).
 	bool placeNext = true;
+	// Per rule of a Predicted entity, with ClientConfig::correctionTicks: the last rollback's
+	// error, from what was shown before it (from) to the prediction after it (to), both at
+	// simulation tick `tick`. Presented as the prediction plus that error, shrinking to nothing.
+	struct Correction
+	{
+		std::shared_ptr<Scratch> from, to;
+		uint32_t tick = 0;
+	};
+	std::vector<Correction> corrections;
 };
 
 // An entity the server despawned, kept until what is presented reaches that moment.
@@ -1141,6 +1150,8 @@ void ClientStop(flecs::world &world, State &state);
 void ClientHandlePacket(flecs::world &world, State &state, const Packet &packet);
 void ClientAfterReceive(flecs::world &world, State &state);
 void ClientSend(flecs::world &world, State &state);
+// After SimulatePhase: what Predicted entities present (ClientConfig::correctionTicks).
+void ClientPresentPredicted(flecs::world &world, State &state);
 }
 }
 }

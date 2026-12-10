@@ -195,6 +195,12 @@ struct ClientConfig
 	uint32_t maxRollbackTicks = 64;
 	/// Mark Controlled entities Predicted automatically.
 	bool predictControlled = false;
+	/// Ticks over which what is presented of a Predicted entity joins a corrected prediction
+	/// instead of jumping to it (lightyear's correction). With it, the Predict components that also
+	/// have Interpolate get Interpolated<T> on Predicted entities: the prediction plus what is left of
+	/// the error of the last rollback, which shrinks to nothing over these ticks. Render
+	/// Interpolated<T> for every remote entity. 0: off, nothing presented, a rollback shows at once.
+	double correctionTicks = 0;
 	/// Keep the simulation tick on target by stretching time instead of repeating or skipping a
 	/// tick: Timeline::tickScale says how much longer (above 1) or shorter (below 1) the game should
 	/// make its next fixed steps, within 10% (lightyear and Unity Netcode do the same). A tick is

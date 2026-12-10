@@ -759,6 +759,14 @@ Replication::Replication(flecs::world &world)
 	                                                             {
 		flecs::world real = it.world().get_world();
 		Receive(real); });
+	// What Predicted entities present, from this frame's prediction (after SimulatePhase, before
+	// the game's OnStore systems draw it).
+	world.system("PresentPredicted").kind(flecs::PreStore).immediate().run([](flecs::iter &it)
+	                                                                       {
+		flecs::world real = it.world().get_world();
+		auto state = detail::FindState(real);
+		if (state && state->role == detail::Role::Client)
+			detail::ClientPresentPredicted(real, *state); });
 	world.system("Send").kind<SendPhase>().immediate().run([](flecs::iter &it)
 	                                                       {
 		flecs::world real = it.world().get_world();
