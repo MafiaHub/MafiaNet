@@ -9,6 +9,8 @@
  */
 
 #include "EcsFixture.h"
+#include "mafianet/message_identifiers.h"
+#include "mafianet/plugin_interface2.h"
 
 #include <algorithm>
 
@@ -34,6 +36,13 @@ struct Fuel
 	float value = 0;
 };
 
+// The shot a shooter fired first, on the shooter: an entity reference the server sends in the
+// same update as the shot's spawn, before it (the shooter's network id is lower).
+struct LastShot
+{
+	flecs::entity_t shot = 0;
+};
+
 // An input: fire at this simulation tick (0: no).
 struct Fire
 {
@@ -54,6 +63,7 @@ struct Protocol
 		world.component<Position>().member<float>("x").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp));
 		world.component<Shot>().member<float>("speed").add<ecs::Replicate>();
 		world.component<Fuel>().member<float>("value").add<ecs::Replicate>().add<ecs::Predict>();
+		world.component<LastShot>().member(flecs::Entity, "shot").add<ecs::Replicate>();
 		world.component<Fire>().member<uint32_t>("at").add<ecs::Input>();
 	}
 };
@@ -76,14 +86,17 @@ uint64_t ShooterId(flecs::entity shooter)
 
 // The game simulation, run by both peers: a shooter fires at the tick its input says, shots move.
 // \a speed: of the shots this peer fires (a server that disagrees with the client's prediction).
-void AddSimulation(flecs::world &world, float speed = 1)
+// \a link: the shooter gets LastShot with its first shot.
+void AddSimulation(flecs::world &world, float speed = 1, bool link = false)
 {
-	world.system<const Fire, const Position>("FireShots").kind<ecs::SimulatePhase>().each([speed](flecs::entity shooter, const Fire &fire, const Position &p)
+	world.system<const Fire, const Position>("FireShots").kind<ecs::SimulatePhase>().each([speed, link](flecs::entity shooter, const Fire &fire, const Position &p)
 	                                                                                      {
 		flecs::world w = shooter.world();
 		if (fire.at == 0 || fire.at != SimulatedTick(w))
 			return;
-		w.entity().add<ecs::Replicated>().set(ecs::PreSpawned{ShooterId(shooter)}).set(Position{p.x}).set(Shot{speed}); });
+		flecs::entity shot = w.entity().add<ecs::Replicated>().set(ecs::PreSpawned{ShooterId(shooter)}).set(Position{p.x}).set(Shot{speed});
+		if (link && !shooter.has<LastShot>())
+			shooter.set(LastShot{shot.id()}); });
 	world.system<Position, const Shot>("MoveShots").kind<ecs::SimulatePhase>().each([](flecs::entity e, Position &p, const Shot &shot)
 	                                                                                {
 		p.x += shot.speed;
@@ -103,6 +116,7 @@ protected:
 	std::vector<flecs::entity_t> made;               // the shots the client spawned itself
 	bool bump = false;                               // the server alone refuels the avatar (a rollback)
 	std::function<void(flecs::world &)> clientSetUp; // more of the client's game
+	bool linkShots = false;                          // AddSimulation's link
 
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
 
@@ -110,7 +124,7 @@ protected:
 	{
 		StartServer();
 		if (serverFires)
-			AddSimulation(server, serverSpeed);
+			AddSimulation(server, serverSpeed, linkShots);
 		server.system("Bump").kind<ecs::SimulatePhase>().run([this](flecs::iter &)
 		                                                     {
 			if (!bump)
@@ -121,7 +135,7 @@ protected:
 		config.predictControlled = true;
 		AddClient(config, [this](flecs::world &world)
 		          {
-			AddSimulation(world);
+			AddSimulation(world, 1, linkShots);
 			if (clientSetUp)
 				clientSetUp(world);
 			world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
@@ -295,4 +309,80 @@ TEST_F(EcsPreSpawn, AdoptionSurvivesObserversThatSpawnPredictions)
 	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
 	EXPECT_EQ(made.front(), ecs::FindRemote(Client(), ServerShot()));
 	EXPECT_TRUE(flecs::entity(Client(), made.front()).has<ecs::Predicted>());
+}
+
+TEST_F(EcsPreSpawn, AShotReferencedBeforeItsSpawnIsStillAdopted)
+{
+	// The shooter's LastShot names the shot in the update that spawns it, before its spawn record:
+	// the client makes a placeholder for it first. Its own shot must still become the server's,
+	// and the reference must name it.
+	linkShots = true;
+	StartGame();
+	FireSoon();
+	ASSERT_EQ(1u, made.size());
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
+	Frames(5);
+	EXPECT_EQ(1, Count(Client())) << "the placeholder and the prediction are one shot";
+	EXPECT_EQ(made[0], ecs::FindRemote(Client(), ServerShot()));
+	EXPECT_EQ(made[0], Mirror(Client(), avatar).get<LastShot>().shot);
+	EXPECT_TRUE(flecs::entity(Client(), made[0]).has<ecs::Predicted>());
+}
+
+namespace ecs_prespawn_tests_detail
+{
+// Holds the replication mutations a client receives while `holding`, to hand them over later:
+// mutations from before a spawn arriving after it, as a network that delays some datagrams does.
+class MutationHold : public PluginInterface2
+{
+public:
+	bool holding = false;
+	std::vector<std::vector<unsigned char>> held;
+	Packet sample{};
+	PluginReceiveResult OnReceive(Packet *packet) override
+	{
+		if (!holding || packet->length < 2 || packet->data[0] != ID_ECS_REPLICATION || packet->data[1] != 4 /* Kind::Mutation */)
+			return RR_CONTINUE_PROCESSING;
+		held.emplace_back(packet->data, packet->data + packet->length);
+		sample = *packet;
+		return RR_STOP_PROCESSING_AND_DEALLOCATE;
+	}
+	void Release(flecs::world &world)
+	{
+		holding = false;
+		for (auto &bytes : held)
+		{
+			Packet packet = sample;
+			packet.data = bytes.data();
+			packet.length = static_cast<unsigned int>(bytes.size());
+			packet.bitSize = BYTES_TO_BITS(packet.length);
+			ecs::detail::HandlePacket(world, packet);
+		}
+		held.clear();
+	}
+};
+}
+
+TEST_F(EcsPreSpawn, ARollbackToBeforeAnAdoptedShotWasBornDoesNotMoveItTwice)
+{
+	// The server's Fuel correction is from before the shot's tick, but reaches the client after the
+	// shot was adopted: the rollback replays ticks the shot did not exist in yet.
+	StartGame();
+	MutationHold hold;
+	clients[0].peer->AttachPlugin(&hold);
+	FireSoon();
+	hold.holding = true;
+	bump = true; // at the server's next tick, before the shot's: the server is behind the client
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
+	const uint32_t before = Client().get<ecs::Timeline>().rollbacks;
+	ASSERT_FALSE(hold.held.empty());
+	hold.Release(Client());
+	Frame();
+	clients[0].peer->DetachPlugin(&hold);
+	ASSERT_GT(Client().get<ecs::Timeline>().rollbacks, before);
+	const uint32_t tick = Client().get<ecs::Timeline>().simulationTick;
+	// One unit per tick since it was fired at the shooter's position (x = 0, never moved).
+	EXPECT_NEAR(static_cast<float>(tick - 1 - fireAt), Mirror(Client(), ServerShot()).get<Position>().x, 1.01f);
+	EXPECT_EQ(1, Count(Client()));
 }

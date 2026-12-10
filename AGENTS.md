@@ -293,6 +293,11 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
 - Every per-tick record the client sends describes the tick it is for, not the message: the client repeats or skips
   ticks while steering its simulation tick, and a repeated input keeps what it was made with (its view tick).
   Integration-style unit tests must run long enough to cross a skipped tick (`Timeline::adjustedTicks`).
+- Client entity identity: a value can name an entity before its spawn arrives (a placeholder is made for it), and a
+  rollback can replay ticks before a predicted entity existed. Code that binds a local entity to a server one
+  (adoption) must handle a live placeholder, and replays must not simulate entities before their first confirmed
+  tick (they are disabled until it). Never keep a pointer into client bookkeeping across calls that run game
+  observers (`set`, `add`): they may spawn entities and grow it.
 - Values that cross the public API or the wire as doubles are checked with `std::isfinite`, never `x == x` (removed
   under `/fp:fast`); infinities count as malformed.
 - End-to-end tests compare what a client showed with what the server computed only once presentation settled: the

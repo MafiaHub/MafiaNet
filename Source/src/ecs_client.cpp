@@ -9,6 +9,7 @@
 #include "mafianet/message_identifiers.h"
 #include "mafianet/peer_interface.h"
 
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 
@@ -568,19 +569,59 @@ bool ApplyInserted(flecs::world &world, State &state, uint64_t networkId, Remote
 	return true;
 }
 
+// The entity references in replicated components that name \a from name \a to instead (a placeholder
+// made for an entity before its spawn, replaced by this client's prediction of it). References
+// inside blobs (collections, opaque types) are not reached.
+void RepointReferences(flecs::world &world, State &state, flecs::entity_t from, flecs::entity_t to)
+{
+	flecs::world_t *w = world.c_ptr();
+	for (const Rule &rule : state.rules)
+	{
+		bool references = false;
+		for (const Lane &lane : rule.value.lanes)
+			references = references || lane.source == LaneSource::EntityRef;
+		if (!references)
+			continue;
+		for (auto &[networkId, remote] : state.client->remote)
+		{
+			if (!ecs_is_alive(w, remote.local) || !ecs_has_id(w, remote.local, rule.value.id))
+				continue;
+			auto *bytes = static_cast<unsigned char *>(ecs_get_mut_id(w, remote.local, rule.value.id));
+			for (const Lane &lane : rule.value.lanes)
+				if (lane.source == LaneSource::EntityRef)
+				{
+					ecs_entity_t named;
+					std::memcpy(&named, bytes + lane.offset, sizeof named);
+					if (named == from)
+						std::memcpy(bytes + lane.offset, &to, sizeof to);
+				}
+		}
+	}
+}
+
 // The entity this client spawned itself with the PreSpawned key (\a tick, \a salt), not adopted yet:
 // it becomes the server's entity \a networkId, and \a predicted takes what it predicted (false:
-// none, or the id already names a placeholder other values refer to). Nothing of the entry is kept
-// across the calls that follow: they run game observers, which may spawn predictions themselves.
-bool Adopt(flecs::world &world, ClientSide &client, uint64_t networkId, uint32_t tick, uint64_t salt, std::vector<LaneHistory> &predicted)
+// none, or the id names an entity the server already spawned). A placeholder made for the id
+// (values named it before its spawn) gives way: what named it names the prediction. Nothing of the
+// entry is kept across the calls that follow: they run game observers, which may spawn predictions.
+bool Adopt(flecs::world &world, State &state, uint64_t networkId, uint32_t tick, uint64_t salt, std::vector<LaneHistory> &predicted)
 {
+	ClientSide &client = *state.client;
+	flecs::world_t *w = world.c_ptr();
 	for (ClientSide::PreSpawn &entry : client.preSpawned)
 	{
-		if (entry.adopted || entry.tick != tick || entry.salt != salt || !ecs_is_alive(world.c_ptr(), entry.entity))
+		if (entry.adopted || entry.tick != tick || entry.salt != salt || !ecs_is_alive(w, entry.entity))
 			continue;
 		auto found = client.remote.find(networkId);
-		if (found != client.remote.end() && found->second.local && ecs_is_alive(world.c_ptr(), found->second.local))
-			return false;
+		if (found != client.remote.end() && found->second.local && ecs_is_alive(w, found->second.local))
+		{
+			const flecs::entity_t placeholder = found->second.local;
+			if (ecs_has_id(w, placeholder, world.id<Remote>()))
+				return false; // spawned already: not a placeholder
+			RepointReferences(world, state, placeholder, entry.entity);
+			client.serverOf.erase(placeholder);
+			ecs_delete(w, placeholder);
+		}
 		client.remote[networkId].local = entry.entity;
 		entry.adopted = true;
 		predicted = std::move(entry.predicted);
@@ -761,7 +802,7 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 			if (!in.Read(preSpawned) || (preSpawned && (!ReadVarBits(in, salt) || !ReadVarBits(in, age) || age > 0xffffffffull)))
 				return false;
 			std::vector<LaneHistory> predicted;
-			const bool adopted = preSpawned && Adopt(world, client, networkId, tick - static_cast<uint32_t>(age), salt, predicted);
+			const bool adopted = preSpawned && Adopt(world, state, networkId, tick - static_cast<uint32_t>(age), salt, predicted);
 			Spawn(world, client, networkId);
 			client.remote[networkId].mutationTick = tick;
 			if (adopted)
@@ -1442,6 +1483,38 @@ void Rollback(flecs::world &world, State &state)
 	if (replay)
 	{
 		RewindPreSpawned(world, state, from);
+		// Predicted entities the server spawned after the restored tick (a shot adopted since) did
+		// not exist in the first ticks replayed: they sit out the replay (disabled) until the tick
+		// of their first confirmed value, and start from it.
+		struct Unborn
+		{
+			uint64_t serverEntity;
+			flecs::entity_t local;
+			uint32_t born;
+		};
+		std::vector<Unborn> unborn;
+		for (const auto &[serverEntity, local] : entities)
+		{
+			const RemoteEntity &remote = client.remote[serverEntity];
+			bool before = false, after = false;
+			uint32_t born = 0;
+			for (uint32_t i = 0; i < state.rules.size() && i < remote.received.size(); ++i)
+				if (state.rules[i].predicted && ecs_has_id(w, local, state.rules[i].value.id) && !remote.received[i].empty())
+				{
+					if (SampleAtOrBefore(remote.received[i], from))
+						before = true;
+					else if (!after || TickNewer(born, remote.received[i].front().first))
+					{
+						born = remote.received[i].front().first;
+						after = true;
+					}
+				}
+			if (!before && after && TickNewer(born, from) && TickNewer(current, born) && !ecs_has_id(w, local, EcsDisabled))
+			{
+				ecs_enable(w, local, false);
+				unborn.push_back({serverEntity, local, born});
+			}
+		}
 		RecordPredictions(world, state, entities, from);
 		timeline.rollingBack = true;
 		for (uint32_t tick = from + 1; tick != current; ++tick)
@@ -1450,8 +1523,27 @@ void Rollback(flecs::world &world, State &state)
 			RestoreInputs(world, state, tick);
 			for (flecs::entity_t system : systems)
 				ecs_run(w, system, 0, nullptr);
+			for (const Unborn &entry : unborn)
+				if (entry.born == tick && ecs_is_alive(w, entry.local))
+				{
+					// Born now: the server's first value is the state after this tick.
+					const RemoteEntity &remote = client.remote[entry.serverEntity];
+					ReadContext born = State::MakeReadContext(w, &client, tick);
+					for (uint32_t i = 0; i < state.rules.size() && i < remote.received.size(); ++i)
+						if (state.rules[i].predicted && ecs_has_id(w, entry.local, state.rules[i].value.id))
+							if (const Lanes *value = SampleAt(remote.received, i, tick))
+							{
+								Scratch restored(state.rules[i].value);
+								if (DequantizeValue(state.rules[i].value, *value, restored.Get(), born))
+									SetComponent(w, entry.local, state.rules[i].value, restored.Get());
+							}
+					ecs_enable(w, entry.local, true);
+				}
 			RecordPredictions(world, state, entities, tick);
 		}
+		for (const Unborn &entry : unborn)
+			if (ecs_is_alive(w, entry.local) && ecs_has_id(w, entry.local, EcsDisabled))
+				ecs_enable(w, entry.local, true);
 		auto &after = world.ensure<Timeline>();
 		after.simulationTick = current;
 		after.rollingBack = false;

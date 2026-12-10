@@ -649,6 +649,14 @@ A projectile fired by an input should appear when the player fires, not a round 
   adoption or timeout.
 * Shots the server has not adopted belong to the session: they are deleted when the client stops
   or its connection ends.
+* A value that names the shot before its spawn arrives (the shooter's ``LastShot``, sent in the
+  same update) makes the client a placeholder for it. The client's own shot still becomes the
+  server's: the placeholder is deleted and the entity references that named it (reflected
+  ``flecs::Entity`` members of replicated components) name the shot. References inside
+  collections or opaque types are not repointed.
+* A replay that starts before a predicted entity existed (a correction from before the shot's
+  tick, arriving after its adoption) leaves it out (disabled) until the tick of its first
+  confirmed value, which it starts from: it is not moved through ticks it did not exist in.
 
 Lag compensation
 ----------------
