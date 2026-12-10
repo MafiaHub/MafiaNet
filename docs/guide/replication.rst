@@ -482,7 +482,9 @@ On the server, ``ecs::InputStatus{tick, fresh}`` on the entity says whether the 
 being simulated arrived (``fresh`` is false when one was late or lost and the previous value is
 kept). Each input message repeats the last ``inputRedundancy`` inputs, so a lost datagram is
 covered by the next one; each tick of ``inputMarginTicks`` survives one more consecutive loss.
-Inputs for an entity the client does not own are ignored.
+Inputs for an entity the client does not own are ignored. ``InputStatus::viewTick`` is the server
+tick the client presented the other entities at when it made those inputs (its
+``Timeline::interpolationTick``): see `Lag compensation`_.
 
 Prediction and interpolation
 ----------------------------
@@ -596,6 +598,87 @@ Both are client-side, opt-in per component, as traits on the same replicated com
   tick's recorded inputs (``Timeline::rollingBack`` is true meanwhile); beyond
   ``maxRollbackTicks``, or without ``SimulatePhase`` systems, it snaps to the newest confirmed
   value. Keep in ``SimulatePhase`` only what may run several times a frame.
+* **Correction.** A rollback changes the prediction at once, and an entity shown from it jumps.
+  With ``ClientConfig::correctionTicks`` (0, off, by default), the ``Predict`` components that also
+  have ``Interpolate`` get ``Interpolated<T>`` on ``Predicted`` entities: the prediction plus what
+  is left of the last rollback's error, which shrinks to nothing over that many ticks (lightyear's
+  correction). ``T`` stays the simulation's; render ``Interpolated<T>`` for every remote entity,
+  predicted or not. It is set after ``SimulatePhase`` (in ``flecs::PreStore``), from the same lerp.
+
+  .. code-block:: cpp
+
+     ecs::ClientConfig config;
+     config.predictControlled = true;
+     config.correctionTicks = 8;                    // a misprediction is joined over 8 ticks
+
+Predicted spawns
+~~~~~~~~~~~~~~~~
+
+A projectile fired by an input should appear when the player fires, not a round trip later
+(lightyear's ``PreSpawned``). Spawn it in a ``SimulatePhase`` system that both peers run, with
+``ecs::PreSpawned``:
+
+.. code-block:: cpp
+
+   world.system<const Fire, const Position>("FireShots").kind<ecs::SimulatePhase>().each(
+       [](flecs::entity shooter, const Fire &fire, const Position &p) {
+           if (!fire.pressed)
+               return;
+           // The shooter's network id tells its shots from another shooter's in the same tick.
+           const uint64_t id = shooter.has<ecs::NetworkId>() ? shooter.get<ecs::NetworkId>().value
+                                                             : shooter.get<ecs::Remote>().networkId;
+           shooter.world().entity().add<ecs::Replicated>().set(ecs::PreSpawned{id}).set(p).set(Shot{40});
+       });
+
+* The client that predicts the shooter shows its shot at once. The server spawns its own, and
+  its spawn carries the shot's key: the tick being simulated when ``PreSpawned`` was set (the
+  server's ``ReplicationTick + 1``, the client's ``Timeline::simulationTick``) and the salt. The
+  client's shot *becomes* the server's entity (``Remote``, ``Predicted``) instead of a second one
+  appearing; the server's values are then checked against what was predicted for their tick, as
+  for any prediction, and a difference rolls back.
+* The salt must tell apart the entities spawned in one tick that could be confused: the shooter's
+  network id, and a shot index when one input fires several.
+* A shot the server never spawns (it refused the input, or decided otherwise) is deleted once the
+  server is ``ClientConfig::preSpawnTimeoutTicks`` (16) past its tick. One the server spawns
+  later than that (a spawn budget, interest) arrives as an ordinary spawn.
+* A rollback deletes the shots spawned after the restored tick, which the replay spawns again,
+  and restores the older ones to what was predicted for that tick. A replay that spawns a shot
+  the server already adopted spawns nothing: the duplicate is deleted once the replay is over.
+
+Lag compensation
+----------------
+
+A client shows the others in the past (``Timeline::interpolationTick``), so when its player aims
+at an entity, the server's entity has moved on. With the ``ecs::LagCompensate{ticks}`` trait on a
+replicated component, the server keeps its values for that many ticks, on the time clients
+present them at (the tick the server set them for, or the origin time of an owner's update), and
+``ecs::Rewind<T>(world, entity, tick)`` gives one as it was at a server tick, interpolated with
+the component's ``Interpolate`` lerp (without one, the value it held then).
+
+.. code-block:: cpp
+
+   world.component<Hitbox>().member<float>("x").member<float>("y")
+       .add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpHitbox)).set(ecs::LagCompensate{32});
+
+   // Server, while simulating the shooter's input: where was the target on its screen?
+   world.system<const Fire, const ecs::InputStatus>("Hits").kind<ecs::SimulatePhase>().each(
+       [&](flecs::entity shooter, const Fire &fire, const ecs::InputStatus &status) {
+           if (auto hitbox = ecs::Rewind<Hitbox>(world, target, status.viewTick))
+               if (Hits(fire, *hitbox))
+                   Damage(target);
+       });
+
+* ``InputStatus::viewTick`` is the tick the client presented the others at when it made the
+  inputs. Each input carries it, as a lag behind its own tick (a bit when it is the newer
+  input's), and a repeated input keeps the one it was made with.
+* An entity a client presents further back than the others (an owner-written one whose owner's
+  uplink is slow, one updated seldom: ``Presentation::delayTicks``) is rewound best to the
+  ``Presentation::tick`` the client read when it aimed: send it in the input or in a message.
+* A tick further back than ``LagCompensate::ticks`` is refused (empty), so a client cannot ask
+  for any past it likes; a tick at or past the newest value gives the current one. Values are
+  kept as set, not quantized, and the rewind interpolates between them in a straight line: a
+  client that showed the entity curved (``Smooth()``), extrapolated or blending sees it a little
+  elsewhere.
 
 Bandwidth
 ---------

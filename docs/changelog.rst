@@ -6,6 +6,26 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* Predicted spawns: an entity spawned by simulation code both peers run (a projectile fired by an input) with
+  ``ecs::PreSpawned{salt}`` shows on the predicting client at once, and when the server's spawn of it arrives the
+  client's entity becomes the server's (``Remote``, ``Predicted``) instead of a second one appearing (lightyear's
+  ``PreSpawned``). The two are matched by the tick being simulated when ``PreSpawned`` was set and the salt (the
+  shooter's network id). A prediction the server never spawns is deleted after ``ClientConfig::preSpawnTimeoutTicks``
+  (16). Rollbacks delete what was spawned after the restored tick, which the replay spawns again, and restore the rest.
+  See :doc:`guide/replication`.
+* Lag compensation: with the ``ecs::LagCompensate{ticks}`` trait on a replicated component the server keeps its values
+  for that many ticks, on the time clients present them at (an owner's values on the owner's time), and
+  ``ecs::Rewind<T>(world, entity, tick)`` gives one as it was at a past server tick, interpolated with the
+  component's lerp. ``InputStatus::viewTick`` says which tick a client presented the others at when it made its
+  inputs, so a server can check a hit against where the target was on the shooter's screen. Ticks further back than
+  the trait keeps are refused. See :doc:`guide/replication`.
+* ``ClientConfig::correctionTicks`` smooths mispredictions: the ``Predict`` components that also have ``Interpolate``
+  get ``Interpolated<T>`` on ``Predicted`` entities, the prediction plus what is left of the last rollback's error,
+  which shrinks to nothing over those ticks (lightyear's correction). Off by default: a rollback shows at once.
+* Wire change (ECS ``WireVersion`` 3, part of the protocol hash): spawns carry a ``PreSpawned`` bit and each input its
+  view tick. Rebuild and deploy clients and servers together. ``InputStatus`` and ``ClientConfig`` gained members:
+  rebuild applications.
+
 * Fixed: with ``ecs::ServerConfig::sharedPeer`` and a ``PollBudget`` whose per-connection share is below ``maxPackets``,
   ECS replication could delete a client's ``ConnectedClient`` entity one or more frames before ``MafiaNet::Server``
   dispatched ``PlayerLeft`` / ``ClientDisconnected`` for it (`#197 <https://github.com/MafiaHub/MafiaNet/issues/197>`_):
