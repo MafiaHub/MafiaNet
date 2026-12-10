@@ -2291,6 +2291,22 @@ void ServerAfterReceive(flecs::world &world, State &state)
 	}
 }
 
+void DeleteDespawned(flecs::world &world)
+{
+	flecs::world_t *w = world.c_ptr();
+	const flecs::id_t tag = world.id<PredictedDespawn>();
+	if (!ecs_count_id(w, tag))
+		return;
+	for (flecs::entity_t entity : CollectWith(w, tag))
+		if (ecs_is_alive(w, entity))
+		{
+			// Enabled first: observers (replication's own, which despawn it) do not see a disabled
+			// entity go.
+			ecs_enable(w, entity, true);
+			ecs_delete(w, entity);
+		}
+}
+
 void ServerSend(flecs::world &world, State &state)
 {
 	auto &server = *state.server;

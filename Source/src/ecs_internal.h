@@ -1063,6 +1063,11 @@ struct ClientSide
 	// Spawned again by a replay (their key is known): deleted once the replay is over, never from
 	// the observer that finds them (the game is still setting their components).
 	std::vector<flecs::entity_t> preSpawnRepeats;
+	// PredictedDespawn: added this frame (entity, simulation tick), taken at its end; and the
+	// entities replication knows that this client's prediction despawned, by that tick, until the
+	// server despawns them or says otherwise.
+	std::vector<std::pair<flecs::entity_t, uint32_t>> despawnRequests;
+	std::unordered_map<flecs::entity_t, uint32_t> predictedDespawns;
 };
 
 // -------------------------------------------------------------------------------------------
@@ -1210,6 +1215,8 @@ void ServerHandlePacket(flecs::world &world, State &state, const Packet &packet)
 void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid);
 void ServerAfterReceive(flecs::world &world, State &state);
 void ServerSend(flecs::world &world, State &state);
+// PredictedDespawn on a world that is not a client: the entities with it are deleted (end of frame).
+void DeleteDespawned(flecs::world &world);
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid);
 uint32_t AllocateNetId(ServerSide &side);
 
@@ -1219,6 +1226,8 @@ void ClientStop(flecs::world &world, State &state);
 void ClientHandlePacket(flecs::world &world, State &state, const Packet &packet);
 void ClientAfterReceive(flecs::world &world, State &state);
 void ClientSend(flecs::world &world, State &state);
+// The PredictedDespawn tags added this frame: kept (an entity replication knows) or deleted.
+void ClientTakeDespawns(flecs::world &world, State &state);
 // After SimulatePhase: what Predicted entities present (ClientConfig::correctionTicks).
 void ClientPresentPredicted(flecs::world &world, State &state);
 // Corrections were turned off: what Predicted entities presented goes.

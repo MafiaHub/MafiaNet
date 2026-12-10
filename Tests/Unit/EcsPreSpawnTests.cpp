@@ -5,7 +5,8 @@
  *  license.txt file in the root directory of this source tree.
  *
  *  ECS replication: entities a client spawns in its prediction (PreSpawned), matched with the
- *  server's spawn of the same entity instead of appearing twice.
+ *  server's spawn of the same entity instead of appearing twice, and entities it despawns in its
+ *  prediction (PredictedDespawn), hidden until the server's despawn.
  */
 
 #include "EcsFixture.h"
@@ -90,10 +91,22 @@ uint64_t ShooterId(flecs::entity shooter)
 	return shooter.get<ecs::Remote>().networkId;
 }
 
+// A shield is up while some entity has this much Fuel: shots go through the wall.
+constexpr float ShieldFuel = 50;
+
+bool Shielded(flecs::world world)
+{
+	bool shielded = false;
+	world.each([&](const Fuel &fuel)
+	           { shielded = shielded || fuel.value >= ShieldFuel; });
+	return shielded;
+}
+
 // The game simulation, run by both peers: a shooter fires at the tick its input says, shots move.
 // \a speed: of the shots this peer fires (a server that disagrees with the client's prediction).
 // \a link: the shooter gets LastShot with its first shot.
-void AddSimulation(flecs::world &world, float speed = 1, bool link = false)
+// \a wall: a shot that reaches it is despawned (PredictedDespawn), unless a shield is up (0: none).
+void AddSimulation(flecs::world &world, float speed = 1, bool link = false, float wall = 0)
 {
 	world.system<const Fire, const Position>("FireShots").kind<ecs::SimulatePhase>().each([speed, link](flecs::entity shooter, const Fire &fire, const Position &p)
 	                                                                                      {
@@ -107,6 +120,11 @@ void AddSimulation(flecs::world &world, float speed = 1, bool link = false)
 	                                                                                {
 		p.x += shot.speed;
 		e.modified<Position>(); });
+	if (wall > 0)
+		world.system<const Position>("HitWall").with<Shot>().kind<ecs::SimulatePhase>().each([wall](flecs::entity e, const Position &p)
+		                                                                                     {
+			if (p.x >= wall && !Shielded(e.world()))
+				e.add<ecs::PredictedDespawn>(); });
 }
 }
 
@@ -123,6 +141,8 @@ protected:
 	bool bump = false;                               // the server alone refuels the avatar (a rollback)
 	std::function<void(flecs::world &)> clientSetUp; // more of the client's game
 	bool linkShots = false;                          // AddSimulation's link
+	float serverWall = 0, clientWall = 0;            // AddSimulation's wall
+	float bumpBy = 100;                              // what Bump adds (ShieldFuel or more: a shield)
 
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
 
@@ -130,18 +150,18 @@ protected:
 	{
 		StartServer();
 		if (serverFires)
-			AddSimulation(server, serverSpeed, linkShots);
+			AddSimulation(server, serverSpeed, linkShots, serverWall);
 		server.system("Bump").kind<ecs::SimulatePhase>().run([this](flecs::iter &)
 		                                                     {
 			if (!bump)
 				return;
-			avatar.set(Fuel{avatar.get<Fuel>().value + 100});
+			avatar.set(Fuel{avatar.get<Fuel>().value + bumpBy});
 			bump = false; });
 		avatar = server.entity().add<ecs::Replicated>().set(Position{}).set(Fuel{});
 		config.predictControlled = true;
 		AddClient(config, [this](flecs::world &world)
 		          {
-			AddSimulation(world, 1, linkShots);
+			AddSimulation(world, 1, linkShots, clientWall);
 			if (clientSetUp)
 				clientSetUp(world);
 			world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
@@ -365,7 +385,7 @@ TEST_F(EcsPreSpawn, ExpiryRunsObserversThatSpawnPredictions)
 	FireSoon();
 	ASSERT_EQ(1, Count(Client()));
 	const ecs::ClientConfig config;
-	Frames(static_cast<int>(config.preSpawnTimeoutTicks) * 3 + 20);
+	Frames(static_cast<int>(config.predictionTimeoutTicks) * 3 + 20);
 	EXPECT_EQ(0, Count(Client()));
 	int left = 0;
 	Client().each([&](flecs::entity, const ecs::PreSpawned &)
@@ -437,7 +457,7 @@ TEST_F(EcsPreSpawn, AdoptionSurvivesObserversOfThePlaceholdersDeletion)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
 	const ecs::ClientConfig config;
-	Frames(static_cast<int>(config.preSpawnTimeoutTicks + config.maxRollbackTicks) + 10);
+	Frames(static_cast<int>(config.predictionTimeoutTicks + config.maxRollbackTicks) + 10);
 	ASSERT_TRUE(Client().is_alive(made[0])) << "the adopted shot was taken for an expired prediction";
 	EXPECT_EQ(made[0], ecs::FindRemote(Client(), ServerShot()));
 	EXPECT_EQ(1, Count(Client()));
@@ -538,4 +558,181 @@ TEST_F(EcsPreSpawn, ARollbackToBeforeAnAdoptedShotWasBornDoesNotMoveItTwice)
 	// One unit per tick since it was fired at the shooter's position (x = 0, never moved).
 	EXPECT_NEAR(static_cast<float>(tick - 1 - fireAt), Mirror(Client(), ServerShot()).get<Position>().x, 1.01f);
 	EXPECT_EQ(1, Count(Client()));
+}
+
+// --- Predicted despawns ---
+
+TEST_F(EcsPreSpawn, AShotThatHitsIsHiddenAtOnceAndGoesWithTheServersDespawn)
+{
+	serverWall = clientWall = 5;
+	StartGame();
+	FireSoon();
+	ASSERT_EQ(1u, made.size());
+	flecs::entity shot(Client(), made[0]);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !shot.is_alive() || shot.has<ecs::PredictedDespawn>(); }));
+	ASSERT_TRUE(shot.is_alive()) << "deleted before the server could despawn it";
+	EXPECT_TRUE(shot.has(flecs::Disabled)) << "still seen by queries";
+	EXPECT_EQ(5.0f, shot.get<Position>().x);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !shot.is_alive(); }));
+	EXPECT_EQ(0, Count(server));
+	Frames(5);
+	EXPECT_EQ(0, Count(Client()));
+}
+
+TEST_F(EcsPreSpawn, AHitAShieldTheClientDidNotKnowOfStoppedIsUndone)
+{
+	// The server raises a shield (Fuel) before the shot reaches the wall; the client hears of it
+	// only after it predicted the hit. Its rollback undoes the despawn, and the shot flies on.
+	serverWall = clientWall = 5;
+	StartGame();
+	static MutationHold hold; // outlives the peer it is attached to
+	clients[0].peer->AttachPlugin(&hold);
+	hold.holding = true;
+	bump = true;
+	FireSoon();
+	flecs::entity shot(Client(), made.back());
+	ASSERT_TRUE(RunUntil([&]
+	                     { return shot.has<ecs::PredictedDespawn>(); }));
+	const uint32_t before = Client().get<ecs::Timeline>().rollbacks;
+	hold.Release(Client());
+	Frame();
+	clients[0].peer->DetachPlugin(&hold);
+	ASSERT_GT(Client().get<ecs::Timeline>().rollbacks, before);
+	ASSERT_TRUE(shot.is_alive());
+	EXPECT_FALSE(shot.has<ecs::PredictedDespawn>());
+	EXPECT_FALSE(shot.has(flecs::Disabled));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return shot.get<Position>().x > 15; }));
+	EXPECT_EQ(shot.id(), ecs::FindRemote(Client(), ServerShot()));
+}
+
+TEST_F(EcsPreSpawn, ARollbackToBeforeAHitReplaysIt)
+{
+	// A correction from before the hit (no shield) replays it: the shot moves to the wall again
+	// and is despawned there again, not left where the rollback restored it.
+	serverWall = clientWall = 5;
+	bumpBy = 10;
+	StartGame();
+	static MutationHold hold;
+	clients[0].peer->AttachPlugin(&hold);
+	hold.holding = true;
+	bump = true;
+	FireSoon();
+	flecs::entity shot(Client(), made.back());
+	ASSERT_TRUE(RunUntil([&]
+	                     { return shot.has<ecs::PredictedDespawn>(); }));
+	const uint32_t before = Client().get<ecs::Timeline>().rollbacks;
+	hold.Release(Client());
+	Frame();
+	clients[0].peer->DetachPlugin(&hold);
+	ASSERT_GT(Client().get<ecs::Timeline>().rollbacks, before);
+	ASSERT_TRUE(shot.is_alive());
+	EXPECT_TRUE(shot.has<ecs::PredictedDespawn>());
+	EXPECT_TRUE(shot.has(flecs::Disabled));
+	EXPECT_EQ(5.0f, shot.get<Position>().x) << "the replay did not move it to the wall";
+}
+
+TEST_F(EcsPreSpawn, AValueFromTheServerPastADespawnUndoesItAtOnce)
+{
+	// Only the client's game despawns the shot (as it passes one spot); the server's goes on, and
+	// its first value from after that tick brings the shot back, long before the timeout would.
+	clientSetUp = [](flecs::world &world)
+	{
+		world.system<const Position>("Trap").with<Shot>().kind<ecs::SimulatePhase>().each([](flecs::entity e, const Position &p)
+		                                                                                  {
+			if (p.x == 5.0f)
+				e.add<ecs::PredictedDespawn>(); });
+	};
+	ecs::ClientConfig config;
+	config.predictionTimeoutTicks = 200;
+	StartGame(true, 1, config);
+	FireSoon();
+	flecs::entity shot(Client(), made.back());
+	ASSERT_TRUE(RunUntil([&]
+	                     { return shot.has<ecs::PredictedDespawn>(); }));
+	int frames = 0;
+	while (frames < 100 && shot.is_alive() && shot.has<ecs::PredictedDespawn>())
+	{
+		Frame();
+		++frames;
+	}
+	ASSERT_TRUE(shot.is_alive());
+	EXPECT_LT(frames, 40) << "not before the timeout";
+	EXPECT_FALSE(shot.has(flecs::Disabled));
+	EXPECT_EQ(shot.id(), ecs::FindRemote(Client(), ServerShot()));
+}
+
+TEST_F(EcsPreSpawn, ADespawnTheServerNeverConfirmsIsUndone)
+{
+	// The client's game alone makes the avatar vanish; the server's never says otherwise (its
+	// values do not change), and does not despawn it either.
+	clientSetUp = [](flecs::world &world)
+	{
+		world.system<const Fire>("Vanish").kind<ecs::SimulatePhase>().each([](flecs::entity e, const Fire &fire)
+		                                                                   {
+			if (fire.at != 0 && fire.at == SimulatedTick(e.world()))
+				e.add<ecs::PredictedDespawn>(); });
+	};
+	StartGame(false);
+	flecs::entity mirror = Mirror(Client(), avatar);
+	FireSoon();
+	ASSERT_TRUE(mirror.has<ecs::PredictedDespawn>());
+	fireAt = 0;
+	const ecs::ClientConfig config;
+	Frames(static_cast<int>(config.predictionTimeoutTicks) + 20);
+	ASSERT_TRUE(mirror.is_alive());
+	EXPECT_FALSE(mirror.has<ecs::PredictedDespawn>());
+	EXPECT_FALSE(mirror.has(flecs::Disabled));
+}
+
+TEST_F(EcsPreSpawn, AShotBornAfterTheRestoredTickAndHitInTheReplayStaysHidden)
+{
+	// The replay starts before the shot existed (it sits out until its first confirmed tick) and
+	// it hits the wall within the replay: it ends the replay despawned, not enabled again.
+	clientWall = 3;
+	serverWall = 8; // the server's despawn comes after the replay
+	bumpBy = 10;
+	StartGame();
+	static MutationHold hold;
+	clients[0].peer->AttachPlugin(&hold);
+	FireSoon();
+	hold.holding = true;
+	bump = true;
+	flecs::entity shot(Client(), made.back());
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ServerShot().is_valid() && Spawned(Client(), ServerShot()); }));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return shot.has<ecs::PredictedDespawn>(); }));
+	const uint32_t before = Client().get<ecs::Timeline>().rollbacks;
+	ASSERT_FALSE(hold.held.empty());
+	hold.Release(Client());
+	Frame();
+	clients[0].peer->DetachPlugin(&hold);
+	ASSERT_GT(Client().get<ecs::Timeline>().rollbacks, before);
+	ASSERT_TRUE(shot.is_alive());
+	EXPECT_TRUE(shot.has<ecs::PredictedDespawn>());
+	EXPECT_TRUE(shot.has(flecs::Disabled)) << "enabled again after the replay despawned it";
+}
+
+TEST_F(EcsPreSpawn, AnEntityReplicationDoesNotKnowIsDeleted)
+{
+	StartGame(false);
+	flecs::entity onClient = Client().entity().add<ecs::PredictedDespawn>();
+	flecs::entity onServer = server.entity().add<ecs::PredictedDespawn>();
+	Frame();
+	EXPECT_FALSE(onClient.is_alive());
+	EXPECT_FALSE(onServer.is_alive());
+}
+
+TEST(EcsPredictedDespawn, AWorldThatIsNeitherDeletesIt)
+{
+	flecs::world world;
+	world.import <Protocol>();
+	flecs::entity shot = world.entity().set(Position{}).set(Shot{1});
+	world.system<const Position>("Hit").with<Shot>().each([](flecs::entity e, const Position &)
+	                                                      { e.add<ecs::PredictedDespawn>(); });
+	world.progress();
+	EXPECT_FALSE(shot.is_alive());
 }

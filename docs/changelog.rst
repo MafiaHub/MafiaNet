@@ -10,7 +10,7 @@ Unreleased
   ``ecs::PreSpawned{salt}`` shows on the predicting client at once, and when the server's spawn of it arrives the
   client's entity becomes the server's (``Remote``, ``Predicted``) instead of a second one appearing (lightyear's
   ``PreSpawned``). The two are matched by the tick being simulated when ``PreSpawned`` was set and the salt (the
-  shooter's network id). A prediction the server never spawns is deleted after ``ClientConfig::preSpawnTimeoutTicks``
+  shooter's network id). A prediction the server never spawns is deleted after ``ClientConfig::predictionTimeoutTicks``
   (16). Rollbacks delete what was spawned after the restored tick, which the replay spawns again, and restore the rest.
   See :doc:`guide/replication`.
 * Lag compensation: with the ``ecs::LagCompensate{ticks}`` trait on a replicated component the server keeps its values

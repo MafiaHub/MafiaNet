@@ -772,6 +772,8 @@ Replication::Replication(flecs::world &world)
 	world.component<InputStatus>("InputStatus");
 	world.component<Predicted>("Predicted");
 	world.component<PreSpawned>("PreSpawned").member<uint64_t>("salt");
+	// Despawned in the simulation: no query sees the entity from then on.
+	world.component<PredictedDespawn>("PredictedDespawn").add(flecs::With, flecs::Disabled);
 	world.component<Despawning>("Despawning");
 	world.component<Presentation>("Presentation");
 
@@ -868,7 +870,12 @@ void Receive(flecs::world &world)
 void Send(flecs::world &world)
 {
 	auto state = detail::FindState(world);
-	if (!state || state->role == detail::Role::None)
+	const detail::Role role = state ? state->role : detail::Role::None;
+	if (role == detail::Role::Client)
+		detail::ClientTakeDespawns(world, *state);
+	else
+		detail::DeleteDespawned(world); // before the server's pass: their despawns go now
+	if (role == detail::Role::None)
 		return;
 	if (state->role == detail::Role::Server)
 		detail::ServerSend(world, *state);

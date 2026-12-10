@@ -639,7 +639,7 @@ A projectile fired by an input should appear when the player fires, not a round 
 * The salt must tell apart the entities spawned in one tick that could be confused: the shooter's
   network id, and a shot index when one input fires several.
 * A shot the server never spawns (it refused the input, or decided otherwise) is deleted once the
-  server is ``ClientConfig::preSpawnTimeoutTicks`` (16) past its tick. One the server spawns
+  server is ``ClientConfig::predictionTimeoutTicks`` (16) past its tick. One the server spawns
   later than that (a spawn budget, interest) arrives as an ordinary spawn.
 * A rollback that replays deletes the shots spawned after the restored tick, which the replay
   spawns again, and restores the older ones to what was predicted for that tick. A replay that
