@@ -199,7 +199,8 @@ struct ClientConfig
 	/// instead of jumping to it (lightyear's correction). With it, the Predict components that also
 	/// have Interpolate get Interpolated<T> on Predicted entities: the prediction plus what is left of
 	/// the error of the last rollback, which shrinks to nothing over these ticks. Render
-	/// Interpolated<T> for every remote entity. 0: off, nothing presented, a rollback shows at once.
+	/// Interpolated<T> where an entity has it, T otherwise. 0: off, nothing presented, a rollback
+	/// shows at once.
 	double correctionTicks = 0;
 	/// An entity this client spawned with PreSpawned is deleted when the server's spawn of it has
 	/// not come once the server is this many ticks past the tick it was spawned in (the server did

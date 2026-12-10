@@ -682,7 +682,7 @@ struct EntityRecord
 	struct RewindSample
 	{
 		double time = 0;
-		std::shared_ptr<Scratch> value;
+		std::unique_ptr<Scratch> value;
 		bool owner = false;
 	};
 	std::vector<std::deque<RewindSample>> rewind;
@@ -716,13 +716,19 @@ struct PendingMutation
 };
 
 // Inputs of one type for one entity, by tick.
+// An input for one tick, with how many ticks behind it its client presented the others
+// (InputStatus::viewTick).
+struct BufferedInput
+{
+	Encoded value;
+	double viewLag = 0;
+};
+
 struct InputBuffer
 {
-	std::map<uint32_t, Encoded> ticks;
+	std::map<uint32_t, BufferedInput> ticks;
 	bool seen = false;
-	// By input tick: ticks between it and the tick the client presented the others at
-	// (InputStatus::viewTick); the newest one received, for a tick without its own.
-	std::map<uint32_t, double> viewLags;
+	// The newest view lag received, for a tick without its own input.
 	double viewLag = 0;
 };
 
@@ -1099,6 +1105,7 @@ struct State
 	Role role = Role::None;
 	RakPeerInterface *peer = nullptr;
 	std::unique_ptr<SharedPeerTap> tap; // sharedPeer: attached to peer while the role runs
+	bool presenting = false;            // the PresentPredicted system is enabled
 	State() = default;
 	State(const State &) = delete;
 	State &operator=(const State &) = delete;

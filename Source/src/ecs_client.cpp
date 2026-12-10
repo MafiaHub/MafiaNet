@@ -1337,7 +1337,8 @@ const Lanes *SampleAt(const std::vector<LaneHistory> &histories, uint32_t rule, 
 // A rule of a Predicted entity is presented with corrections: it is predicted and has a lerp.
 bool Corrects(const ClientSide &client, const Rule &rule)
 {
-	return client.config.correctionTicks > 0 && rule.predicted && rule.interpolate.mix && rule.interpolate.present;
+	return client.config.correctionTicks > 0 && rule.predicted && rule.interpolate.mix && rule.interpolate.present &&
+	       !(rule.value.info->hooks.flags & ECS_TYPE_HOOK_COPY_ILLEGAL); // the prediction is copied to be shown
 }
 
 // What rule \a ruleIndex of a Predicted entity shows at simulation tick \a tick: the prediction plus
@@ -2086,13 +2087,17 @@ void ClientPresentPredicted(flecs::world &world, State &state)
 	const uint32_t tick = world.get<Timeline>().simulationTick;
 	for (const auto &[serverEntity, local] : PredictedEntities(world, client))
 	{
-		const RemoteEntity &remote = client.remote[serverEntity];
+		RemoteEntity &remote = client.remote[serverEntity];
 		for (uint32_t i = 0; i < state.rules.size(); ++i)
 			if (Corrects(client, state.rules[i]) && ecs_has_id(w, local, state.rules[i].value.id))
 			{
 				Scratch shown(state.rules[i].value);
 				CorrectedValue(w, client, remote, state.rules[i], i, tick, shown);
 				state.rules[i].interpolate.present(flecs::entity(world, local), shown.Get());
+				// A correction joined in full is let go.
+				if (i < remote.corrections.size() && remote.corrections[i].from &&
+				    static_cast<int32_t>(tick - remote.corrections[i].tick) >= client.config.correctionTicks)
+					remote.corrections[i] = RemoteEntity::Correction{};
 			}
 	}
 }

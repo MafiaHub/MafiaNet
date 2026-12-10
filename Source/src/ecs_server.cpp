@@ -53,14 +53,25 @@ void KeepRewind(flecs::world_t *w, const State &s, const ServerSide &side, Entit
 		return;
 	record.rewind.resize(s.rules.size());
 	auto &samples = record.rewind[ruleIndex];
-	if (!samples.empty() && samples.back().time >= time)
-		samples.pop_back(); // set again for the same time
-	auto copy = std::make_shared<Scratch>(rule.value);
-	copy->Assign(value);
-	samples.push_back({time, std::move(copy), owner});
-	const double oldest = static_cast<double>(side.tick + 1) - rule.rewindTicks;
-	while (samples.size() > 1 && samples[1].time <= oldest)
-		samples.pop_front();
+	// Set again for the same time: that sample takes the new value. Otherwise the storage of a
+	// sample that left the window is reused: a moving entity allocates nothing in steady state.
+	if (samples.empty() || samples.back().time < time)
+	{
+		std::unique_ptr<Scratch> storage;
+		const double oldest = static_cast<double>(side.tick + 1) - rule.rewindTicks;
+		if (samples.size() > 1 && samples[1].time <= oldest)
+		{
+			storage = std::move(samples.front().value);
+			samples.pop_front();
+		}
+		if (!storage)
+			storage = std::make_unique<Scratch>(rule.value);
+		samples.push_back({time, std::move(storage), owner});
+		while (samples.size() > 1 && samples[1].time <= oldest)
+			samples.pop_front();
+	}
+	samples.back().owner = owner;
+	samples.back().value->Assign(value);
 }
 
 void TrackEntity(flecs::world_t *w, State &s, ServerSide &side, flecs::entity_t entity, uint32_t changeTick)
@@ -513,11 +524,8 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 		if (i == 0)
 			buffer.viewLag = static_cast<double>(viewLag) / OriginFraction;
 		if (TickNewer(first, tick) || TickNewer(tick, first + server.config.maxInputLeadTicks))
-			continue; // too late, or implausibly early
-		if (buffer.ticks.count(tick))
-			continue;
-		buffer.ticks.emplace(tick, current);
-		buffer.viewLags.emplace(tick, static_cast<double>(viewLag) / OriginFraction);
+			continue;                                                                                      // too late, or implausibly early
+		buffer.ticks.emplace(tick, BufferedInput{current, static_cast<double>(viewLag) / OriginFraction}); // a tick already held keeps its input
 	}
 	buffer.seen = true;
 }
@@ -1975,7 +1983,7 @@ bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t co
 	const Rule &rule = state->rules[ruleIndex->second];
 	const ServerSide &server = *state->server;
 	auto record = server.entities.find(entity);
-	if (!rule.rewindTicks || record == server.entities.end() || !(tick == tick))
+	if (!rule.rewindTicks || record == server.entities.end() || !std::isfinite(tick))
 		return false;
 	if (static_cast<double>(server.tick + 1) - tick > rule.rewindTicks)
 		return false; // further back than kept: a client may not ask for any past it likes
@@ -2075,7 +2083,7 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			auto found = buffer.ticks.find(simulated);
 			if (found != buffer.ticks.end())
 			{
-				EncodedReader in(found->second);
+				EncodedReader in(found->second.value);
 				arrived = ApplyComponent(w, entity, state.inputs[it->first.second].value, in, context);
 				if (arrived)
 					++client.stats.inputs;
@@ -2084,13 +2092,11 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			}
 			else if (buffer.seen)
 				++client.stats.inputsMissed;
-			auto view = buffer.viewLags.find(simulated);
-			viewLag[entity] = view != buffer.viewLags.end() ? view->second : buffer.viewLag;
+			viewLag[entity] = found != buffer.ticks.end() ? found->second.viewLag : buffer.viewLag;
 			auto entry = fresh.emplace(entity, arrived);
 			if (!entry.second)
 				entry.first->second = entry.first->second && arrived;
 			buffer.ticks.erase(buffer.ticks.begin(), buffer.ticks.upper_bound(simulated));
-			buffer.viewLags.erase(buffer.viewLags.begin(), buffer.viewLags.upper_bound(simulated));
 			++it;
 		}
 		for (const auto &[entity, allFresh] : fresh)

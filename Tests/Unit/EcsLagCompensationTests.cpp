@@ -12,6 +12,7 @@
 #include "EcsFixture.h"
 
 #include <cmath>
+#include <memory>
 
 using namespace MafiaNet;
 using namespace MafiaNet::ecstest;
@@ -234,4 +235,31 @@ TEST_F(EcsLagCompensation, OwnerWrittenValuesRewindOnTheirOwnersTime)
 	Frames(200);
 	EXPECT_GT(checked, 50);
 	EXPECT_LT(worst, 0.6f);
+}
+
+TEST_F(EcsLagCompensation, RewindRefusesATickThatIsNotANumber)
+{
+	StartMovingTarget();
+	Frames(10);
+	EXPECT_FALSE(ecs::Rewind<Position>(server, target, std::nan("")).has_value());
+	EXPECT_FALSE(ecs::Rewind<Position>(server, target, HUGE_VAL).has_value());
+	EXPECT_FALSE(ecs::Rewind<Position>(server, target, -HUGE_VAL).has_value());
+}
+
+namespace lagcomp_test
+{
+// A component that cannot be copied (a unique_ptr member): its values cannot be kept for rewinding.
+struct Unshared
+{
+	int32_t value = 0;
+	std::unique_ptr<int> resource;
+};
+}
+
+TEST(EcsLagCompensationProtocol, ANonCopyableComponentCannotBeLagCompensated)
+{
+	flecs::world world;
+	world.import <ecs::Replication>();
+	world.component<Unshared>().member(&Unshared::value, "value").add<ecs::Replicate>().set(ecs::LagCompensate{});
+	EXPECT_EQ(0u, ecs::ProtocolHash(world)) << "the protocol cannot be built";
 }

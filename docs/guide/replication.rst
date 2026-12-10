@@ -602,8 +602,8 @@ Both are client-side, opt-in per component, as traits on the same replicated com
   With ``ClientConfig::correctionTicks`` (0, off, by default), the ``Predict`` components that also
   have ``Interpolate`` get ``Interpolated<T>`` on ``Predicted`` entities: the prediction plus what
   is left of the last rollback's error, which shrinks to nothing over that many ticks (lightyear's
-  correction). ``T`` stays the simulation's; render ``Interpolated<T>`` for every remote entity,
-  predicted or not. It is set after ``SimulatePhase`` (in ``flecs::PreStore``), from the same lerp.
+  correction). ``T`` stays the simulation's; render ``Interpolated<T>`` where an entity has it and
+  ``T`` otherwise (a shot this client spawned is shown from ``T`` until the server adopts it). It is set after ``SimulatePhase`` (in ``flecs::PreStore``), from the same lerp.
 
   .. code-block:: cpp
 
