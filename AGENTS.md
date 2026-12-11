@@ -336,6 +336,10 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   (`SimulateSystems`).
 - After `git stash` / `pop` around a build, touch the headers that changed: an object built in between is not
   rebuilt and crashes with a stale struct layout.
+- GCC rejects two things in tests that Clang and MSVC accept (CI's `linux-native` jobs build the tests with
+  GCC and `-Werror`): a reference bound through a temporary world, `const auto &t = it.world().get<T>()`
+  (`-Wdangling-reference`: copy the value), and a gtest macro as the unbraced body of an `if`
+  (`-Wdangling-else`: brace it). No GCC on this machine: grep new test files for both before pushing.
 - When several guards protect one behaviour, disable each alone and watch a test fail; a guard no test misses
   is either given the test that needs it or removed (per-sample gap tracking in frame interpolation was).
 - Tests: `Tests/Unit/Ecs*Tests.cpp` on the simulated network via `Tests/Unit/EcsFixture.h` (each world drains its

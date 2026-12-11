@@ -101,7 +101,7 @@ protected:
 					drive.speed = static_cast<float>(it.world().get<ecs::Timeline>().simulationTick % 1000); });
 			world.system<const Drive, const Position>("Log").with<ecs::Controlled>().kind<ecs::SimulatePhase>().each([this](flecs::iter &it, size_t, const Drive &drive, const Position &)
 			                                                                                                         {
-				const auto &timeline = it.world().get<ecs::Timeline>();
+				const ecs::Timeline timeline = it.world().get<ecs::Timeline>();
 				if (!timeline.rollingBack)
 					clientUsed[timeline.simulationTick] = drive.speed; });
 			world.system<const Position>("At").with<ecs::Controlled>().kind(flecs::OnStore).each([this](flecs::iter &it, size_t, const Position &p)
@@ -315,8 +315,12 @@ TEST_F(EcsInputDelay, ARollbackLeavesTheGameItsOwnInput)
 	clientUsed.clear();
 	Frames(20);
 	for (const auto &[tick, speed] : clientUsed)
+	{
 		if (static_cast<int32_t>(tick - (client.get<ecs::Timeline>().simulationTick - 15)) > 0)
+		{
 			EXPECT_EQ(7, speed) << "at tick " << tick;
+		}
+	}
 }
 
 TEST_F(EcsInputDelay, TheFirstInputStandsForTheTicksBeforeItsOwn)
