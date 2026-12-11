@@ -31,10 +31,10 @@ MafiaNet is a networking library for server-authoritative multiplayer games. It 
 MafiaNet started as a fork of RakNet and SLikeNet. Most of it has since been rewritten. It targets
 **Linux, macOS and Windows**.
 
-> [!WARNING]
-> MafiaNet is pre-1.0. A minor release can break the API, the ABI and the wire protocol, and each release
-> lists those breaks in the [changelog](docs/changelog.rst). Build clients and servers from the same
-> version and deploy them together.
+> [!NOTE]
+> MafiaNet follows semantic versioning from 1.0.0. A major release can break the API, the ABI and the wire
+> protocol, and lists those breaks in the [changelog](docs/changelog.rst). Build clients and servers from the
+> same version and deploy them together.
 
 ## Features
 
@@ -83,7 +83,7 @@ As a subdirectory or with FetchContent:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(MafiaNet GIT_REPOSITORY https://github.com/MafiaHub/MafiaNet.git GIT_TAG v0.27.0)
+FetchContent_Declare(MafiaNet GIT_REPOSITORY https://github.com/MafiaHub/MafiaNet.git GIT_TAG v1.0.0)
 FetchContent_MakeAvailable(MafiaNet)
 
 target_link_libraries(game PRIVATE MafiaNet::MafiaNetStatic)   # or MafiaNet::MafiaNet (shared)

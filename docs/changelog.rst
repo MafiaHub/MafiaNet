@@ -3,300 +3,203 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
-Unreleased
-----------
+Version 1.0.0
+-------------
 
-* ``ecs::PredictLocal``: a trait for components that are not replicated but that the predicted simulation reads and
-  writes (a cooldown, an ammunition count, a random state). On ``Predicted`` entities, on the entities a client spawned
-  with ``PreSpawned`` and for singleton components, the client records them every tick and a rollback that replays
-  restores their value, or their absence, at the restored tick. Without it a replay counted the replayed ticks twice
-  in such state.
-* ``ecs::VisibleAmong``: component audiences. ``world.component<Health>().add<ecs::VisibleAmong>(world.id<Team>())``
-  sends the component only to the clients whose connection entity shares a target of the game's relationship with
-  the entity, and to the entity's owner; the others get the entity without it. A change of sides inserts or removes
-  the component on the client. Server-side only: nothing on the wire.
-* ``ClientConfig::inputDelayTicks``: an input made now is for a tick that many ticks ahead. The server has it that
-  much earlier and the client simulates that much less far ahead, so mispredictions are fewer and shallower, for that
-  much input latency.
-* Fixed: an input a game wrote between two frames (one that sets its input when it changes, not every frame) was lost
-  when the next frame rolled back: the replay left the last replayed tick's input in the component. What the game
-  wrote is put back after a replay.
-* Fixed: an entity kept by a client while out of its view (``RetainOnClients``) was still sent the components it
-  gained meanwhile, with their values. Nothing new of a paused entity is sent until it is back in view; removals
-  still are.
-* Fixed: a ``Predicted`` entity with several ``Predict`` components rolled back and replayed every time the server
-  sent a value of one of them and not of the others (those had not changed): a component without a value for the tick
-  was taken for a misprediction. Only what the server sent for a tick is compared now.
-* Predicted spawns: an entity spawned by simulation code both peers run (a projectile fired by an input) with
-  ``ecs::PreSpawned{salt}`` shows on the predicting client at once, and when the server's spawn of it arrives the
-  client's entity becomes the server's (``Remote``, ``Predicted``) instead of a second one appearing (lightyear's
-  ``PreSpawned``). The two are matched by the tick being simulated when ``PreSpawned`` was set and the salt (the
-  shooter's network id). A prediction the server never spawns is deleted after ``ClientConfig::predictionTimeoutTicks``
-  (16). Rollbacks delete what was spawned after the restored tick, which the replay spawns again, and restore the rest.
-  See :doc:`guide/replication`.
-* Lag compensation: with the ``ecs::LagCompensate{ticks}`` trait on a replicated component the server keeps its values
-  for that many ticks, on the time clients present them at (an owner's values on the owner's time), and
-  ``ecs::Rewind<T>(world, entity, tick)`` gives one as it was at a past server tick, interpolated with the
-  component's lerp. ``InputStatus::viewTick`` says which tick a client presented the others at when it made its
-  inputs, so a server can check a hit against where the target was on the shooter's screen. Ticks further back than
-  the trait keeps are refused. See :doc:`guide/replication`.
-* ``ClientConfig::correctionTicks`` smooths mispredictions: the ``Predict`` components that also have ``Interpolate``
-  get ``Interpolated<T>`` on ``Predicted`` entities, the prediction plus what is left of the last rollback's error,
-  which shrinks to nothing over those ticks (lightyear's correction). Off by default: a rollback shows at once.
-* Hierarchies replicate: a replicated entity's replicated parent (``ChildOf``, or Flecs' ``Parent`` component) is
-  its parent on the clients. It travels with the entity's spawn and when it changes; a child whose parent's spawn has
-  not arrived yet has no parent until it does (no placeholder). A child is visible to a client exactly when its parent
-  is (lightyear's ``ReplicateLike``): up the hierarchy an entity the client owns is visible and one ``HiddenFrom`` it
-  is not, and the root's rules decide the rest. A client that keeps a child whose parent leaves its view (its own
-  entity) keeps it without a parent until the parent comes back. See :doc:`guide/replication`.
-* Predicted despawns: ``ecs::PredictedDespawn``, added where simulation code both peers run despawns an entity (a shot
-  that hit), brings ``flecs::Disabled`` with it. The server deletes the entity at the end of its tick; the predicting
-  client hides it at once and deletes it with the server's despawn, or brings it back when the server disagrees: a
-  rollback replaying from before the despawn, a value from the server for that tick or later, or no despawn within
-  ``ClientConfig::predictionTimeoutTicks`` (lightyear's prediction despawn).
-* Frame interpolation: with ``ClientConfig::frameInterpolation``, a game that renders more often than it ticks calls
-  ``ecs::PresentFrame(world, fraction)`` between ticks, and every ``Interpolated<T>`` is that fraction of the way from
-  what the tick before showed to what the last tick showed (lightyear's ``FrameInterpolate``). ``Predicted`` entities
-  and the entities a client spawned with ``PreSpawned`` then have ``Interpolated<T>`` too.
-* Fixed: an entity that was interpolated before its client took control of it (or the other way round) kept the
-  ``Interpolated<T>`` it had, frozen. It is removed when control changes; what presents the entity next sets it again.
-* Wire change (ECS ``WireVersion`` 3, part of the protocol hash): spawns carry a ``PreSpawned`` bit and their parent,
-  structure changes a parent bit, and each input its view tick. Rebuild and deploy clients and servers together.
-  ``InputStatus`` and ``ClientConfig`` gained members: rebuild applications.
+Upgrading from 0.26.0
+^^^^^^^^^^^^^^^^^^^^^
 
-* Fixed: with ``ecs::ServerConfig::sharedPeer`` and a ``PollBudget`` whose per-connection share is below ``maxPackets``,
-  ECS replication could delete a client's ``ConnectedClient`` entity one or more frames before ``MafiaNet::Server``
-  dispatched ``PlayerLeft`` / ``ClientDisconnected`` for it (`#197 <https://github.com/MafiaHub/MafiaNet/issues/197>`_):
-  replication learned of the closure when ``poll()`` took it from the transport, while the session layer reported it
-  only after the connection's parked packets. Replication on a shared server peer now drops a client in the first
-  ``ReceivePhase`` after the poller has deallocated the closure's packet, which ``Server::poll()`` does once both
-  handlers have run, so they find the entity alive with any budget. Until then the entity has no
-  ``AuthorizedClient`` (nothing is replicated to a closed connection), ``ecs::FindClient`` still returns it, and a new
-  connection of the same GUID gets its entity once the old one is deleted. A connection closed by
-  ``ecs::ServerConfig::messageRateLimit`` leaves the same way, reported as ``LeaveReason::InboundFlood``. An unbudgeted ``poll()``, replication that drains the peer itself and the client
-  side behave as before; nothing changes on the wire. A poller of your own that deallocates a closure's packet before
-  acting on it sees the entity deleted by the next ``ReceivePhase``, as before.
-* New plugin facility, used by the above: ``RakPeerInterface::NotifyOnDeallocate(packet, plugin)``, called from
-  ``PluginInterface2::OnReceive()``, has ``PluginInterface2::OnPacketDeallocated(packet)`` called when the application
-  gives that packet back with ``DeallocatePacket()``, so a plugin can tell when the application has finished with a
-  packet it saw. ``DetachPlugin()`` cancels it. API change: ``RakPeerInterface`` gains a pure virtual, so a class
-  implementing it outside the library must add the method. ``DeallocatePacket()`` pays one atomic load when no packet
-  is followed.
-* ``ecs::ServerConfig::messageRateLimit`` bounds the ``ClientToServer`` messages (``ecs::Message``,
-  ``ecs::SendToServer()``) a replication server accepts from each client. The peer's ``SetInboundRateLimit()`` never
-  counted them, so a client could send as many as it liked, each one decoded and emitted as an event on the game
-  thread. The setting is an ``InboundRateLimit`` with the same meaning: a token bucket (``messages_per_second``,
-  ``burst``) and a flood threshold (``flood_per_second``) that drops the rest of the second or, with
-  ``FloodAction::Disconnect``, closes the connection with ``flood_reason``. Every message of a client counts, on any
-  channel, before it is decoded; one over the limit is dropped without telling the sender, reliable or not, and
-  counted in ``ReplicationStats::messagesRateLimited`` (floods in ``messageFloods``). ``ecs::ClientMessageLimit`` on a
-  ``ConnectedClient`` entity replaces the limit for that client. A flood disconnect is reported like the peer's own:
-  ``DisconnectCause::InboundFlood`` on the server's ``ID_DISCONNECTION_NOTIFICATION`` (now also in
-  ``ecs::ReceivedPacket::disconnectCause``) and ``LeaveReason::InboundFlood`` from ``MafiaNet::Server`` on a shared
-  peer. For that, ``RakPeerInterface::CloseConnectionForFlood(target, reason)`` closes a connection the way
-  ``FloodAction::Disconnect`` does. Owner updates and inputs are not limited. Off by default; nothing changes on the
-  wire or in the protocol hash. Rebuild applications: ``RakPeerInterface``, ``ecs::ServerConfig``,
-  ``ecs::ReplicationStats`` and ``ecs::ReceivedPacket`` changed. See :doc:`guide/replication`.
-* ``ecs::FindClient(world, guid)`` returns a server's ``ecs::ConnectedClient`` entity for the connection with that
-  guid, or 0, from the index replication already keeps (constant time). It is the server-side sibling of
-  ``ecs::FindRemote``: a game that learns of a connection by guid (a packet, a plugin, a ``MafiaNet::Server`` player's
-  ``ConnectionKey::guid`` with ``ServerConfig::sharedPeer``) no longer keeps its own guid-to-entity map or scans the
-  clients. The entity is found from the moment ``ecs::ConnectedClient`` is added, including inside ``OnAdd`` and
-  ``OnSet`` observers of ``ecs::ConnectedClient`` (the connection is now indexed before the component is set), and no
-  longer once replication handles the disconnect, the server stops, or the game deletes the entity. Nothing changes
-  on the wire or in the protocol hash.
-* A peer's network thread sends the datagrams of all its connections through one send batch per update cycle: ACKs,
-  NAKs and data, each to its own destination, each connection's in the order the reliability layer produced them. On
-  Linux that is one ``sendmmsg`` per up to 64 datagrams (also flushed at the end of each cycle and on a socket change), where every ACK datagram used to be its own ``sendto`` and every
-  connection's data its own ``sendmmsg``; other platforms flush the same batch through the portable ``Send()`` loop.
-  Encryption, loss simulation and metering still happen per datagram, and nothing changes on the wire. The ban check
-  on every received datagram no longer formats the sender's address: it is skipped while the ban list is empty, and a
-  connected system found not banned is not checked again until the next ``AddToBanList``. A banned address is refused
-  as before, including a connected one, wildcard entries, expiry and removal. In the new ``RakPeer_NetworkThreadCpu``
-  benchmark (400 loopback connections, 30 small reliable messages per second each way, Linux) the server's network
-  threads make 384 send system calls per second instead of 20,667, and use 32% of a core instead of 39%.
-* API change: ``Connection_RM3::constructedReplicaList``, protected since RakNet, is now private. Only the
-  connection's ``On*()`` operations change it, and they keep the index ``HasReplicaConstructed()`` reads in step. A
-  subclass reads what a connection holds through ``GetConstructedReplicas()`` and ``HasReplicaConstructed()``.
-* The serial part of a server tick with owner reports is cheaper, with the same bytes and order on the wire and the
-  same grants, revocations, corrections and statistics. ``Connection_RM3::HasReplicaConstructed()`` is a hash lookup
-  instead of a binary search over the records (same lock). The grant pass visits only the grants with something to
-  do (not yet published, a correction requested, the holder's copy gone), and checks the others' eligibility only
-  when the interest grid changed what it depends on, or on every tick when an audience predicate is set. Under
-  ``SetObserverRefresh``, an object move no longer visits each uncapped radius observer of its cells: it stamps the
-  cells, and the observer reads its cells' stamps when called (capped and explicit-cell observers are still visited).
-  Snapshot repair records and explicit dirty sets no longer allocate a node per entry, a second ``MarkDirty()`` of a
-  replica before the next tick returns at once, and owner reports copy their payload a byte at a time. In the
-  1,500-player crowd benchmark with every player reporting its move each tick (production settings, send interval 2,
-  four executor threads), the serial frame (receive, moves, ``Tick()``) goes from 7.1 to 3.5 ms p50 and from 10.3 to
-  5.7 ms p99 with compared state, and from 8.9 to 4.6 ms p50 and 12.5 to 7.0 ms p99 with explicit dirty marks.
-* ``ReplicationManager::SetSendInterval(passes)`` serves each server connection's send pass (visible set,
-  constructions and removals, state serialization and sending) once every ``passes`` ticks, a different share of the
-  connections each tick, so every tick does about ``1 / passes`` of the per-connection work instead of a full pass
-  every other tick. A new connection takes the least loaded phase (the next tick's on a tie) and is first served
-  within the interval; leaves move nobody. Receiving, handshakes, clock samples, grants, owner corrections, the
-  delegation and ``Destroy()`` still run every tick. With an interval above 1 every server connection keeps its own
-  change baselines, so each change still reaches every observer, latest value first. ``SetUpdateInterval``, distance
-  bands and ``SetObserverRefresh`` count in the connection's own send passes, and state and construction budgets apply
-  per send pass (scale them by the interval to keep the rate). ``deferredState`` and ``notDueState`` are 0 for a
-  connection that a serialization pass did not serve. The new ``ReplicationStatistics::constructionPasses`` counts a
-  connection's construction passes, from which ``desired``, ``constructed`` and ``deferred`` come: 0 until its first,
-  so a caller can tell a connection not yet served from one with everything constructed. With an executor only the connections served that tick go to it. The
-  default, 1, keeps today's behaviour. In the 1,500-player crowd benchmark (production settings, four executor
-  threads) an interval of 2 takes the tick p50 from 2.7 to 1.6 ms and the p99 from 5.3 to 2.8 ms.
-* ``SetSerializeExecutor()`` now spreads the built-in replication service's server ``Tick()`` over the executor.
-  The interest grid rebuilds the visible sets there. Each connection's construction pass and its whole state pass
-  (ranking, distance bands, state budget, batching and sending) then run on the executor's threads, several
-  connections at once. Before, every connection with a schedule was served on the calling thread. Each replica that
-  broadcasts identically is serialized once per pass, by the first worker to reach it. What connections share (a
-  replica's observers, delegation declines) is applied on the calling thread in connection order. Every client gets
-  the same messages in the same order, and the grid and replication statistics match those of one thread. Audience
-  predicates, ``QueryConstruction()``, ``QueryDestruction()``, ``SerializeConstruction()``, ``Serialize()``,
-  ``QuerySerialization()`` and ``OnSerializeTransmission()`` then run on executor threads, several at once: they must
-  only read game state and must not call into the manager or the grid. State passes stay on the calling thread with
-  ``SetSerializationList()``, for connections without a schedule, and while any referenced replica does not
-  broadcast identically. Without an executor nothing changes. In the 1,500-player crowd benchmark (production
-  settings, explicit dirty marks) a server tick takes 8.7 ms on one thread, 2.9 ms with four and 2.5 ms with eight.
-* ``InterestGrid::SetDistanceIntervals()`` scales how often visible objects are considered for state with their
-  distance, in bands of the observer's enter radius (``{{0.5f, 2}, {0.8f, 3}}``: from half the radius every 2nd pass,
-  from 0.8 every 3rd). Required and always-visible objects stay at 1 and dependency children follow their parent.
-  ``GetUpdateInterval()`` reads an observer's interval for an object. While the grid has bands, the server's
-  connections use the ``SetUpdateInterval()`` scheduler, an explicit interval wins over the band, and a newly visible
-  replica still gets its first pass at once; construction, removal, grants, owner corrections and repairs are not
-  delayed. ``ReplicationStatistics::notDueState`` counts the replicas not yet due on the last pass. Receivers that
-  interpolate need a delay of at least the largest band's ticks. Empty bands, the default, keep today's behaviour.
-* ``InterestGrid::SetObserverRefresh(maxStaleEvaluations, moveFraction)`` lets a radius observer's own small moves
-  wait for a later rebuild. A move that keeps its cells and moves every focus less than ``moveFraction`` of the leave
-  margin from its last rebuild marks it stale; ``GetVisible`` rebuilds a stale observer once every
-  ``maxStaleEvaluations`` calls, staggered by its guid, and counts the other calls in
-  ``InterestStatistics::observersDeferred``. Object moves near an observer also only mark it stale while no visible
-  or category cap binds, without inspecting the move, so a crowd's moves cost each observer a flag; a capped observer
-  still reacts at the next call. Every other cause still rebuilds at the next call. An object coming into or out of
-  range can show up to ``maxStaleEvaluations - 1`` passes late, and the order and distance-band intervals can lag as
-  long. The default ``(1, 0)``
-  keeps today's behaviour. See :doc:`guide/replication`.
-* ``RakVoice::SetEncoderComplexity()`` sets the Opus encoder complexity, 0 (cheapest) to 10, on every open encoding
-  channel and on channels opened later. Lower complexity trades quality for encoder CPU, for a load-test bot or a
-  low-end client. Values above 10 are clamped; a negative value restores the Opus default (9) for channels opened
-  later. Encoders keep the Opus default until it is called. See :doc:`plugins/rakvoice`.
-* ``ReplicaManager3`` finds a connection by GUID in constant time. Each world keeps a hash index beside its connection
-  list, so ``GetConnectionByGUID()`` and the lookup made for every received replication message no longer scan all
-  connections. The list and its order are unchanged.
-* ``Server::poll(PollBudget)`` bounds one poll to ``maxPackets`` application packets and
-  ``maxPacketsPerConnection`` per connection, so a tick ends while packets keep arriving. Packets over the budget are
-  parked, in order per connection, for later polls; nothing is dropped. ``poll()`` without a budget is unchanged.
-  ``Server::last_poll()`` and ``Server::backlog()`` report what is still waiting. See :doc:`guide/player-server`.
-* ``SpatialScope::category`` and ``InterestGrid::SetCategoryLimit()`` cap how many objects of one category
-  each observer sees at once, highest priority first, then nearest. Category 0 is never limited. Candidates skipped by a cap are
-  counted in ``InterestStatistics::categoryCapped``. See :doc:`guide/replication`.
-* ``SpatialScope::range`` streams an object within its own range: the larger of the range and the observer's
-  enter radius, or the range alone for a category set with ``InterestGrid::SetCategoryUsesEntityRange()``.
-  Ranged objects are indexed separately, so they do not widen every observer's cell query.
-* ``InterestGrid::SetObserverVelocity()`` and ``SetLookaheadSeconds()`` give a radius observer a second focus
-  point ahead of it. Distances use the nearer focus, so look-ahead widens the area considered for visibility. Visible
-  limits and category limits can still displace objects. A focus less than 5 units ahead is ignored.
-* ``InterestGrid::SetDependency()`` and ``GetDependency()`` make a child visible whenever its parent is, wherever
-  the child is. Chains are followed and cycles refused. The world, dimension and audience checks still apply.
-  Pulled children are counted in ``InterestStatistics::dependencyPulls``.
-* ``InterestGrid::SetAlwaysVisible()`` shows an object to every eligible observer whatever its position
-  (``InterestStatistics::alwaysVisiblePulls``).
-* ``InterestGrid`` moves cost the observers near them, not every observer. Moving an object without changing its
-  other scope fields rebuilds only the observers whose visible set or order can change: radius observers that hold it
-  or now have it within their enter radius, and explicit-cell observers when it changes cell. Moving a dependency child
-  no longer scans every observer for its parent's viewers, and relinking a child to its current parent is a no-op.
-  The server's per-connection visible set walks only the replicas referenced without a scope that the grid does not
-  track, instead of every such replica. Visible sets are unchanged.
-* ``InterestGrid`` observer updates skip unchanged work. ``SetObserverPosition()`` and ``SetObserverRadius()`` compare
-  the observer's cell rectangles before touching its cell subscriptions, so a move that keeps the same cells no longer
-  rebuilds or diffs them, and a move within the observer's own cell updates its filed position in place. With
-  look-ahead off, ``SetObserverVelocity()`` only stores the velocity and no longer marks the observer for a rebuild;
-  ``SetLookaheadSeconds()`` uses the stored velocity when look-ahead is turned on. Moved observers are still rebuilt,
-  and visible sets are unchanged.
-* Delegated simulation: ``ReplicationManager::SetDelegation()`` hands each opted-in replica to the nearest
-  eligible client to simulate, through ``SetAuthority()``. ``DelegationPolicy`` sets the acquire and release
-  ranges, a weight and the veto's grace. The incumbent keeps the replica unless a challenger's squared distance
-  beats 0.72 times its own. Each replica is re-elected about once per ``SetDelegationInterval()`` (500 ms by
-  default), staggered over ticks. The rule is public as ``ElectSimulator()``. See :doc:`guide/replication`.
-* ``SetClientCapacity()`` bounds the summed weight a client simulates; ``GetDelegatedLoad()`` reads it.
-  ``Suspend()`` and ``Resume()`` take a client out of the election and back. ``Pin()``, ``Unpin()`` and
-  ``IsPinned()`` keep a replica on one client, or dormant on the server. A disconnect re-elects what the client
-  held at once.
-* ``DeclineAuthority()`` lets a client ask not to simulate a replica. The server passes it over until it withdraws,
-  loses sight of the replica or disconnects. A pin overrides a decline.
-* ``SetReleaseVeto()`` lets the server game postpone a handover away from a holder, for at most the policy's
-  ``graceMs``; then the handover is forced. Disconnects, suspensions and declines are never vetoed.
-* ``SetDelegationGroup()`` links replicas that must share a simulator, such as a truck and its trailer. A group is
-  elected once, with its root's policy and position and the summed weight, by clients eligible for every member,
-  and changes hands all or nothing. Members of a root set by hand follow it. The link also sets the interest
-  grid dependency.
-* ``SetDelegationCallback()`` reports ``Acquired``, ``Migrated`` and ``Dormant`` changes after they are applied,
-  outside MafiaNet's locks. ``GetDelegationStatistics()`` counts simulated and dormant replicas, elections,
-  handovers, refusals, forced handovers and declines.
-* Behaviour change: objects an authority holder requires no longer count toward the per-observer visible
-  limit of ``SetObserverLimits()``. They are always added on top of it, as are dependency children and
-  always-visible objects.
-* Every incoming session requires an application decision. Answer ``ConnectionRequested``
-  (or ``ID_SESSION_CONFIG_REQUEST`` on a raw peer), then call ``accept_player()``
-  when the connected client can join the game. See :doc:`guide/player-server`.
-* ``ReplicationManager::SetOwnerUpdateRateLimit()`` caps the owner reports the server accepts per
-  replica of a type from its authority holder. Reports beyond the rate and burst are dropped before
-  the accept callback and counted in ``ReplicationStatistics::ownerUpdatesDropped``. Off by default.
-  See :doc:`guide/replication`.
-* A dual-stack socket (the default ``SocketDescriptor``) only binds a port that is
-  free for IPv4 too. On macOS, whose IPv4 and IPv6 port spaces are separate, an
-  OS-assigned port could equal one an ``AF_INET`` socket already held, and that
-  socket then received the client's IPv4 traffic. A fixed port held for IPv4 now fails ``Startup()`` with
-  ``SOCKET_PORT_ALREADY_IN_USE`` on every platform. See :doc:`advanced/ipv6-support`.
+Rebuild applications and native extensions, then deploy clients and servers
+together. The transport protocol moves from 7 to 8, and application packet
+IDs now start at ``ID_USER_PACKET_ENUM`` (90). Update hard-coded packet
+numbers and any readers of the old string wire format. CMake consumers that
+require a 0.x package version should request MafiaNet 1.0.
+
+Replication is rewritten: ``ReplicaManager3``, ``NetworkIDManager`` and their
+replica classes are removed, and a game's Flecs world is replicated instead
+(``mafianet/ecs.h``). There is no compatibility layer; port replica classes to
+components. Flecs 4.2 and libsodium 1.0.18 or later are now dependencies.
+Every incoming session needs an application decision before it connects.
+
+**Connections and reliable UDP**
+
+* UDP connections use libsodium (1.0.18 or later) for encryption and replay
+  protection by default. To authenticate a particular server, configure its
+  identity key and pin its public key on clients. See :doc:`basics/secure-connections`.
+* A default socket accepts IPv4 and IPv6 on one port where dual stack is
+  available. Use ``AF_INET`` for an explicitly IPv4-only socket. A dual-stack
+  socket only binds a port that is free for IPv4 too: on macOS, whose IPv4 and
+  IPv6 port spaces are separate, an OS-assigned port could equal one an
+  ``AF_INET`` socket already held. A fixed port held for IPv4 fails
+  ``Startup()`` with ``SOCKET_PORT_ALREADY_IN_USE`` on every platform.
+  See :doc:`advanced/ipv6-support`.
+* ``GetMaxUnfragmentedPayload`` reports the current payload ceiling for a
+  destination and reliability mode. ``SendDatagram`` lets an application
+  require a single unreliable datagram. The reliable transport also handles
+  reordering, bandwidth caps and recovery after ACK feedback resumes.
+* Every incoming session requires an application decision. Answer
+  ``ID_SESSION_CONFIG_REQUEST`` on a raw peer, or ``ConnectionRequested`` on a
+  ``Server``. See :doc:`guide/player-server`.
+* ``SetInboundRateLimit()`` bounds the application messages a peer accepts from
+  each connection: a sustained rate with a burst, and a flood threshold that
+  drops the rest of the second or disconnects with a reason. Excess messages
+  are dropped on the network thread before they are queued and are counted in
+  ``RakNetStatistics::rateLimitedMessages`` and ``inboundFloods``. Off by default.
 * A connection that is closing no longer holds a slot a new connection needs.
-  A server sized to its ``ServerCapacity`` used to refuse newcomers while kicked
-  players waited for the ack of their disconnection notification, and a
-  ``Startup(1)`` client could not connect elsewhere right after
-  ``CloseConnection()``. The new connection now ends the connection closing
-  longest, which reports its end as before. See :doc:`guide/admission-queue`.
-* ``CancelConnectionAttempt()`` also cancels an attempt that already reached the
-  server, for example while the server holds its session request. The attempt
-  used to complete with ``ID_CONNECTION_REQUEST_ACCEPTED`` when the server
-  accepted it. Now the client reports nothing, and the server reports
-  ``ID_SESSION_CONFIG_ABANDONED``, or ``ID_DISCONNECTION_NOTIFICATION`` if it had
-  already accepted. An acceptance that is queued but not yet read is taken back.
-* ``MafiaNet::Client`` is the client counterpart of ``Server``. It connects with a
-  session payload and an optional identity pin, and its ``poll()`` delivers queue
-  status, the accepted session's response, a typed ``ConnectionFailure`` and the
-  end of the session. A rejection and a graceful close carry an application
-  reason code with the detail on both ends; the server reports its own close as
-  ``LeaveReason::Closed``. ``Peer::client().session()`` sets the session payload.
-  See :doc:`guide/player-session-protocol`.
-* ``SetInboundRateLimit()`` bounds the application messages a peer accepts from each connection: a
-  sustained rate with a burst, and a flood threshold that drops the rest of the second or disconnects
-  with a reason. Excess messages are dropped on the network thread before they are queued and are
-  counted in ``RakNetStatistics::rateLimitedMessages`` and ``inboundFloods``. ``Server::listen()`` and
-  ``ServerBuilder`` take the limit, and a flood disconnect is reported as ``LeaveReason::InboundFlood``.
-  Off by default. Rebuild applications: ``RakPeerInterface``, ``Packet`` and ``RakNetStatistics`` changed.
+  A full server used to refuse newcomers while kicked players waited for the
+  ack of their disconnection notification, and a ``Startup(1)`` client could
+  not connect elsewhere right after ``CloseConnection()``. The new connection
+  now ends the connection closing longest, which reports its end as before.
+  See :doc:`guide/admission-queue`.
+* ``CancelConnectionAttempt()`` also cancels an attempt that already reached
+  the server, for example while the server holds its session request. The
+  client then reports nothing, and the server reports
+  ``ID_SESSION_CONFIG_ABANDONED``, or ``ID_DISCONNECTION_NOTIFICATION`` if it
+  had already accepted.
+* A peer's network thread sends the datagrams of all its connections through
+  one send batch per update cycle: on Linux one ``sendmmsg`` per up to 64
+  datagrams, where every ACK datagram used to be its own ``sendto``. Nothing
+  changes on the wire. The ban check on received datagrams no longer formats
+  the sender's address and is skipped while the ban list is empty. With 400
+  loopback connections exchanging 30 small reliable messages per second, the
+  server's network threads make 384 send system calls per second instead of
+  20,667 (``RakPeer_NetworkThreadCpu`` benchmark).
+* ``ApplyNetworkSimulator()`` (outgoing loss, extra latency and jitter) works
+  in every build configuration. It used to be compiled into Debug builds only.
+  While nothing is set it costs one comparison per outgoing datagram.
 
-Version 0.27.0
---------------
+**Player servers and clients**
 
-**Built-in object replication**
+* ``MafiaNet::Server`` (``mafianet/server.h``) is a listening game server: it
+  owns the peer, admits sessions, and delivers client, player and typed game
+  message events from one ``poll()``. ``accept_player()`` gives a connected
+  client a short, server-local player ID once it can join the game; the raw
+  peer exposes the same roster through ``AcceptPlayer()`` and ``GetPlayerId()``.
+  See :doc:`guide/player-server`.
+* ``Server::poll(PollBudget)`` bounds one poll to a number of packets in total
+  and per connection, so a tick ends while packets keep arriving. Packets over
+  the budget wait, in order per connection, for later polls; nothing is
+  dropped. ``last_poll()`` and ``backlog()`` report what is still waiting.
+* ``MafiaNet::Client`` is the client counterpart. It connects with a session
+  payload and an optional identity pin, and its ``poll()`` delivers queue
+  status, the accepted session's response, a typed ``ConnectionFailure`` and
+  the end of the session. A rejection and a graceful close carry an
+  application reason code on both ends. See :doc:`guide/player-session-protocol`.
 
-* Every UDP peer owns its replication service, including in minimal builds.
-  Register replica types through ``peer->GetReplication()`` and configure a
-  server, client or peer role. Protocol 12 assigns one message ID to replication
-  and removes retired message slots. Application message IDs start at 90.
-  Rebuild and deploy both endpoints together. See :doc:`guide/replication`.
-* Stream replicas by radius or explicit cells, cap the visible set and
-  budget construction per observer. Grant a client permission to submit
-  typed reports. Returning to a cell or transferring control starts with
-  a current snapshot. Full snapshots support explicit dirty notifications
-  and acknowledged replaceable delivery.
-* ``MarkDirty()`` costs the connections that have the object constructed
-  instead of every connection: the service indexes each object's observers,
-  so a server with hundreds of players marks an object seen by a few of them
-  in constant time.
+**ECS replication**
 
+* The game's ``flecs::world`` is the replicated state (``mafianet/ecs.h``),
+  modelled on bevy_replicon and lightyear. The library is the
+  ``ecs::Replication`` module and a protocol is a module both peers import.
+  Rules are traits on components (``Replicate``, ``Predict``, ``Interpolate``,
+  ``Validate``, ``Input``, ``Message``, ``Codec``); a server or client starts
+  by setting the ``ecs::Server`` or ``ecs::Client`` singleton. Both peers must
+  agree on the protocol: its hash is checked in the handshake.
+  See :doc:`guide/replication`.
+* Values travel through Flecs reflection as bit-packed lanes, quantized by
+  ``Quantize`` and ``SmallestThree`` and delta-encoded against the value each
+  client acknowledged (``Extrapolate``: against an extrapolation of its last
+  two). ``std::string``, ``std::vector`` (``ecs::ReflectVector<T>``), enums,
+  nested structs, arrays and entity references are supported; ``Token``
+  strings are sent once per client; ``Codec`` replaces the encoding of a type.
+* Connections are entities. Ownership and visibility are relationships:
+  ``(OwnedBy, client)``, ``(VisibleTo, client)``, ``(HiddenFrom, client)``,
+  ``(RelevantWith, parent)``. An owner writes components declared
+  ``Writer::Owner``; the server checks them with ``Validate``, can overrule
+  them with ``CorrectOwner``, and refuses writes from a previous owner.
+  ``Delegated`` lets the server hand an entity to the nearest client to
+  simulate, with per-client capacity, and takes it back from a client that
+  goes silent.
+* Interest management uses ``Spatial``, ``InterestScope`` and
+  ``InterestObserver`` over ``InterestGrid``: view radius with hysteresis,
+  dimensions, per-category limits, per-entity ranges, an optional camera
+  focus, always-relevant entities and staggered observer refresh.
+* Bandwidth is bounded per client and per pass (``ClientBudget``, accumulated
+  ``ReplicationPriority``), reduced with distance (``rateBands``), by rank in
+  the client's view (``rankTiers``) and per entity (``SendInterval``), and can
+  be entropy-coded (``compressMessages``). ``ComponentTraffic`` reports bits
+  per component. ``ServerConfig::executor`` spreads a server pass over threads.
+* Inputs are components with the ``Input`` trait, sent with the tick they
+  apply to. The simulation is the ``ecs::SimulatePhase`` systems; after a
+  misprediction the client restores the confirmed state and runs them again
+  for every tick since. Messages are components with the ``Message`` trait,
+  received as Flecs events.
+* Interpolated components are presented as ``Interpolated<T>`` on a clock of
+  their own, each entity delayed by how late and how seldom its values
+  arrive. ``Interpolate::Smooth()`` follows a curve through the surrounding
+  values, ``ExtrapolateFor()`` continues past the newest one, and a change of
+  owner or a value that resumes elsewhere is blended. Owner-written values
+  carry the time their owner read them (one byte in most updates), so remote
+  entities are presented on their owner's timeline, not the server relay's.
+  ``ecs::Presentation`` describes what is shown for each entity.
+* ``ClientConfig::inputDelayTicks`` makes an input apply that many ticks
+  ahead: the server has it earlier and the client simulates less far ahead,
+  so mispredictions are fewer and shallower, for that much input latency.
+  ``ClientConfig::correctionTicks`` smooths a misprediction: ``Predict``
+  components that also have ``Interpolate`` get ``Interpolated<T>`` on
+  ``Predicted`` entities, the prediction plus what is left of the last
+  rollback's error, which shrinks to nothing over those ticks.
+* ``ecs::PredictLocal`` is for components that are not replicated but that
+  the predicted simulation reads and writes (a cooldown, an ammunition
+  count, a random state): the client records them every tick and a rollback
+  restores their value, or their absence, at the restored tick.
+* Predicted spawns and despawns. An entity spawned by simulation code both
+  peers run (a projectile fired by an input) with ``ecs::PreSpawned{salt}``
+  shows on the predicting client at once and becomes the server's entity
+  when its spawn arrives. ``ecs::PredictedDespawn`` hides an entity on the
+  client at once; the server deletes it at the end of its tick. The client
+  undoes either when the server disagrees or says nothing within
+  ``ClientConfig::predictionTimeoutTicks``.
+* Lag compensation: with the ``ecs::LagCompensate{ticks}`` trait the server
+  keeps a component's values for that many ticks, on the time clients
+  present them at, and ``ecs::Rewind<T>(world, entity, tick)`` gives one as
+  it was at a past server tick. ``InputStatus::viewTick`` says which tick a
+  client presented the others at when it made its inputs, so a server can
+  check a hit against where the target was on the shooter's screen.
+* Hierarchies replicate: a replicated entity's replicated parent
+  (``ChildOf``, or Flecs' ``Parent`` component) is its parent on the
+  clients, and a child is visible to a client exactly when its parent is.
+* Component audiences: ``ecs::VisibleAmong`` on a component, with one of the
+  game's relationships as target (a team), sends the component only to the
+  clients whose connection entity shares a target of that relationship with
+  the entity, and to the entity's owner. The others get the entity without
+  it.
+* Frame interpolation: with ``ClientConfig::frameInterpolation``, a game
+  that renders more often than it ticks calls
+  ``ecs::PresentFrame(world, fraction)`` between ticks, and every
+  ``Interpolated<T>`` is that fraction of the way from what the tick before
+  showed to what the last tick showed. ``Predicted`` and ``PreSpawned``
+  entities then have ``Interpolated<T>`` too.
+* ``MafiaNet::Server`` / ``Client`` and replication share a peer with
+  ``ServerConfig::sharedPeer``. ``Samples/EcsReplication`` shows a session.
+* ``ecs::FindClient(world, guid)`` returns a server's ``ConnectedClient``
+  entity for a connection's guid (constant time), the server-side sibling of
+  ``ecs::FindRemote``: it leads from a ``MafiaNet::Server`` player's
+  ``ConnectionKey::guid`` to its entity.
+* On a shared server peer the ``ConnectedClient`` entity outlives the leave:
+  replication deletes it in the first ``ReceivePhase`` after the poller has
+  deallocated the closure's packet, which ``Server::poll()`` does once
+  ``PlayerLeft`` and ``ClientDisconnected`` have run, with any ``PollBudget``.
+  Until then the entity has no ``AuthorizedClient``. Plugins get the same
+  facility: ``RakPeerInterface::NotifyOnDeallocate(packet, plugin)`` has
+  ``PluginInterface2::OnPacketDeallocated()`` called when the application
+  gives a packet back.
+* ``ecs::ServerConfig::messageRateLimit`` bounds the ``ClientToServer``
+  messages a server accepts from each client, with the meaning of
+  ``SetInboundRateLimit()`` (which does not count them): a token bucket and a
+  flood threshold that drops or disconnects with a reason. A message over the
+  limit is dropped before it is decoded, without telling the sender, and
+  counted in ``ReplicationStats``. ``ecs::ClientMessageLimit`` overrides it
+  for one client. A flood disconnect is reported like the peer's own
+  (``LeaveReason::InboundFlood``), through the new
+  ``RakPeerInterface::CloseConnectionForFlood()``. Owner updates and inputs
+  are not limited. Off by default. See :doc:`guide/replication`.
 
-**Network simulator**
+**RakVoice**
 
-* ``ApplyNetworkSimulator()`` (outgoing loss, extra latency and jitter) now works in every build configuration. It used to be compiled into Debug builds only, so a Release game could not reproduce a bad link, and ``IsNetworkSimulatorActive()`` always returned false there. While nothing is set it costs one comparison per outgoing datagram.
+* ``RakVoice::SetEncoderComplexity()`` sets the Opus encoder complexity, 0
+  (cheapest) to 10, on every open encoding channel and on channels opened
+  later, for a load-test bot or a low-end client. See :doc:`plugins/rakvoice`.
 
 **Built-in RPC**
 
@@ -306,13 +209,23 @@ Version 0.27.0
 
 **Build**
 
+* Flecs 4.2 is a public dependency, fetched at configure time or taken from
+  the parent project's ``flecs::flecs_static`` / ``flecs::flecs`` targets. The
+  static library links static Flecs and the shared library shared Flecs: a
+  process must have one Flecs runtime.
 * MafiaNet can take libsodium from a ``sodium`` target that the parent
   project defines before ``add_subdirectory()``, or from vcpkg's
   ``unofficial-sodium`` package with ``-DMAFIANET_USE_UNOFFICIAL_SODIUM=ON``.
   The installed ``MafiaNetConfig.cmake`` looks for libsodium in the same
   package as the build. See :doc:`getting-started/building`.
 
-**Removed extensions**
+**Removed**
+
+* Removed ``ReplicaManager3``, ``Replica3``, ``Connection_RM3``, ``VirtualWorldReplica3``, ``NetworkIDManager`` and
+  ``NetworkIDObject``, with their samples. Use ECS replication (:doc:`guide/replication`).
+
+* Removed the Autopatcher and the MySQL and PostgreSQL extensions. Applications
+  that depended on these services must provide their own replacements.
 
 * Removed the exported ``CSHA1`` class and ``mafianet/dr_sha1.h``. Applications that used this header directly must supply their own SHA-1 implementation.
 
@@ -341,7 +254,7 @@ Version 0.27.0
 
 * **The ``DataStructures`` containers are gone.** The library, plugins, DependentExtensions and samples use ``std::vector``, ``std::deque``, ``std::map``, ``std::set`` and ``std::unordered_map``. Every ``ds_*.h`` header and the ``DataStructures`` namespace are removed, with no shims. ``RangeList``, ``Table`` and ``HuffmanEncodingTree`` survive in ``MafiaNet`` (``range_list.h``, ``table.h``, ``huffman_encoding_tree.h``).
 * **The custom allocator layer is gone.** The library allocates with ``new`` / ``delete`` and ``std::malloc`` / ``std::free``. ``memory_override.h``, ``SetMalloc`` and friends, ``rakMalloc`` / ``rakFree``, ``OP_NEW`` / ``OP_DELETE``, the bundled dlmalloc, every ``alloca`` and the ``_FILE_AND_LINE_`` macro with its ``file, line`` parameters are removed. Replace the global ``operator new`` / ``operator delete`` or link mimalloc/jemalloc to control allocation. ``RakNetSmartPtr`` is ``std::shared_ptr``.
-* **Public signatures take ``std::`` types.** ``DataStructures::List<T>&`` out-parameters are ``std::vector<T>&`` (``RakPeerInterface::GetSystemList``, ``GetSockets``, ``GetStatisticsList``, ReplicaManager3, FullyConnectedMesh2, FileList and more). Owned buffers come back as ``std::unique_ptr<unsigned char[]>`` (``BitStream::CopyData``, ``ReadAlignedBytesSafeAlloc``, ``DataCompressor::DecompressAndAllocate``). RPC4 hands out a ``LocalSlot *`` from ``GetLocalSlot()`` for ``InvokeSignal()``. Several plugins are now non-copyable.
+* **Public signatures take ``std::`` types.** ``DataStructures::List<T>&`` out-parameters are ``std::vector<T>&`` (``RakPeerInterface::GetSystemList``, ``GetSockets``, ``GetStatisticsList``, FullyConnectedMesh2, FileList and more). Owned buffers come back as ``std::unique_ptr<unsigned char[]>`` (``BitStream::CopyData``, ``ReadAlignedBytesSafeAlloc``, ``DataCompressor::DecompressAndAllocate``). The built-in RPC service hands out a ``LocalSlot *`` from ``GetLocalSlot()`` for ``InvokeSignal()``. Several plugins are now non-copyable.
 * Replace ``LocklessUint32_t`` with ``std::atomic<uint32_t> counter{0}`` from ``<atomic>`` and ``<cstdint>``. Use ``counter.load()``, ``++counter`` and ``--counter`` for the former read, increment and decrement operations. Rebuild code using the affected socket and forwarding classes.
 * **New helpers:** ``SwapRemove`` (``vector_util.h``), ``InstancePtr`` (``instance_ptr.h``) and ``LockedQueue`` (``locked_queue.h``).
 * **Behaviour changes:** ``Table::SortTable`` keeps fully tied rows (ordered by row id) instead of dropping them; Router2 picks its forwarder deterministically; RPC4/MessageFilter match peer-supplied names verbatim; ``PacketizedTCP`` disconnects a peer whose length prefix exceeds ``SetMaxMessageLength()`` (default 64 MiB).
@@ -365,7 +278,7 @@ Version 0.27.0
 * **Fix: StringCompressor** leaves an empty string, not stale buffer contents, when it decodes with an unknown language id.
 * **Fix: Steam lobby room merge** no longer uses a dangling iterator when a member callback leaves the room.
 
-**Breaking API, ABI and wire changes.** Protocol 12 uses the current message table on both endpoints. Old binaries must be rebuilt.
+**Breaking API, ABI and wire changes.** Protocol 8 uses the current message table on both endpoints. Old binaries must be rebuilt.
 
 Version 0.26.0
 --------------
