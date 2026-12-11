@@ -1547,6 +1547,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 					recheck.push_back(child);
 	client.fullScan = false;
 	const flecs::id_t retain = world.id<RetainOnClients>();
+	std::vector<flecs::entity_t> resumed; // back in view this pass
 	for (flecs::entity_t entity : recheck)
 	{
 		auto record = server.entities.find(entity);
@@ -1567,6 +1568,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		{
 			known->second.paused = false;
 			Queue(client, entity, known->second, tick); // catch up from what the client holds
+			resumed.push_back(entity);                  // and get what was held back meanwhile
 		}
 	}
 
@@ -1638,13 +1640,16 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		if (!known->second.paused) // what the client may be sent can change with its mask or owner
 			Queue(client, entity, known->second, NextDue(tick, known->second.netId, known->second.tierInterval));
 		const EntityRecord &record = RecordOf(server, entity);
-		const uint64_t mask = effectiveMask(entity, record);
+		// Out of the client's view but kept by it (paused): nothing new of the entity is sent,
+		// only what the client may no longer have is taken away. The rest waits for its return.
+		const bool paused = known->second.paused;
+		const uint64_t mask = paused ? known->second.mask & effectiveMask(entity, record) : effectiveMask(entity, record);
 		const uint64_t inserted = mask & ~known->second.mask;
 		const uint64_t removed = known->second.mask & ~mask;
 		bool hasParent;
 		uint32_t parentNetId;
 		parentOf(record, hasParent, parentNetId);
-		const bool parentChanged = hasParent != known->second.hasParentSent || parentNetId != known->second.parentSent;
+		const bool parentChanged = !paused && (hasParent != known->second.hasParentSent || parentNetId != known->second.parentSent);
 		if (!inserted && !removed && !parentChanged)
 			return;
 		changes.push_back({record.netId, false, entity, removed, inserted, parentChanged, hasParent, parentNetId});
@@ -1661,6 +1666,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		client.stats.removals += PopCount(removed);
 	};
 	for (flecs::entity_t entity : pass.structure)
+		checkStructure(entity);
+	for (flecs::entity_t entity : resumed)
 		checkStructure(entity);
 	// The client changed sides (a VisibleAmong relationship of its entity): every entity it knows
 	// that has such a component is checked. (One handled above with a change is skipped.)

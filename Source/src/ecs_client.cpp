@@ -1617,8 +1617,8 @@ void RestoreInputs(flecs::world &world, State &state, uint32_t tick)
 }
 
 // Sets every controlled entity's input components to the newest input recorded: what the game
-// wrote last. With an input delay the components held another tick's input meanwhile (the tick
-// simulated, the ticks replayed), and the game reads its own back between frames.
+// wrote last. With an input delay the components held the simulated tick's input meanwhile, and
+// the game reads its own back between frames.
 static void RestoreNewestInputs(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
@@ -1901,6 +1901,24 @@ void Rollback(flecs::world &world, State &state)
 				unborn.push_back({serverEntity, local, born});
 			}
 		}
+		// What the game wrote into its input components since the last frame is not recorded yet
+		// (a game that sets an input when it changes): the replay puts each tick's input there,
+		// and the game's goes back after it.
+		struct LiveInput
+		{
+			uint64_t serverEntity;
+			uint32_t input;
+			Encoded value;
+		};
+		std::vector<LiveInput> liveInputs;
+		{
+			const WriteContext live{w, current};
+			for (uint64_t serverEntity : client.controlled)
+				if (auto controlled = client.remote.find(serverEntity); controlled != client.remote.end() && ecs_is_alive(w, controlled->second.local))
+					for (uint32_t i = 0; i < state.inputs.size(); ++i)
+						if (ecs_has_id(w, controlled->second.local, state.inputs[i].value.id))
+							liveInputs.push_back({serverEntity, i, EncodeComponent(w, controlled->second.local, state.inputs[i].value, live)});
+		}
 		RecordPredictions(world, state, entities, from);
 		timeline.rollingBack = true;
 		for (uint32_t tick = from + 1; tick != current; ++tick)
@@ -1935,8 +1953,15 @@ void Rollback(flecs::world &world, State &state)
 		after.simulationTick = current;
 		after.rollingBack = false;
 		++after.rollbacks;
-		if (state.delaying)
-			RestoreNewestInputs(world, state); // the replay left the last replayed tick's
+		for (const LiveInput &live : liveInputs) // the replay left the last replayed tick's
+		{
+			auto controlled = client.remote.find(live.serverEntity); // again: applying runs game observers
+			if (controlled == client.remote.end() || !ecs_is_alive(w, controlled->second.local))
+				continue;
+			ReadContext read = State::MakeReadContext(w, &client, current);
+			EncodedReader in(live.value);
+			ApplyComponent(w, controlled->second.local, state.inputs[live.input].value, in, read);
+		}
 	}
 	// The error, from what was shown to the corrected prediction at the same tick.
 	for (Shown &entry : shown)
@@ -2819,7 +2844,13 @@ void ClientDelayInputs(flecs::world &world, State &state)
 			auto remote = client.remote.find(serverEntity); // again: applying runs game observers
 			if (remote == client.remote.end() || i >= remote->second.inputs.size() || !ecs_is_alive(w, local))
 				break;
-			if (const Encoded *input = SampleAtOrBefore(remote->second.inputs[i], tick))
+			// Before the first delayed input's own tick the oldest one stands, as it does for the
+			// server (SendInputs gives a tick before the oldest input kept that one).
+			const History &history = remote->second.inputs[i];
+			const Encoded *input = SampleAtOrBefore(history, tick);
+			if (!input && !history.empty())
+				input = &history.front().second;
+			if (input)
 			{
 				const Encoded delayed = *input;
 				ReadContext read = State::MakeReadContext(w, &client, tick);

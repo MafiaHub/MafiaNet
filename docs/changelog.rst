@@ -18,6 +18,12 @@ Unreleased
 * ``ClientConfig::inputDelayTicks``: an input made now is for a tick that many ticks ahead. The server has it that
   much earlier and the client simulates that much less far ahead, so mispredictions are fewer and shallower, for that
   much input latency.
+* Fixed: an input a game wrote between two frames (one that sets its input when it changes, not every frame) was lost
+  when the next frame rolled back: the replay left the last replayed tick's input in the component. What the game
+  wrote is put back after a replay.
+* Fixed: an entity kept by a client while out of its view (``RetainOnClients``) was still sent the components it
+  gained meanwhile, with their values. Nothing new of a paused entity is sent until it is back in view; removals
+  still are.
 * Fixed: a ``Predicted`` entity with several ``Predict`` components rolled back and replayed every time the server
   sent a value of one of them and not of the others (those had not changed): a component without a value for the tick
   was taken for a misprediction. Only what the server sent for a tick is compared now.

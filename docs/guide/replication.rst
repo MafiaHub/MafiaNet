@@ -260,7 +260,9 @@ the entity; they do not fragment tables and go away with the client:
 An entity that becomes invisible is despawned on that client; when it becomes visible again it is
 spawned with its current state. With ``ecs::RetainOnClients`` it stays on the client instead,
 paused, and catches up from what the client holds when it comes back (worth it for entities that
-come and go often); ``HiddenFrom`` still despawns it.
+come and go often); ``HiddenFrom`` still despawns it. While it is paused nothing new of it is
+sent, values or components: a component it gains meanwhile, or one a new audience would give the
+client, is inserted when it comes back. A component the client may no longer have is still removed.
 
 Component audiences
 ~~~~~~~~~~~~~~~~~~~
@@ -526,7 +528,8 @@ The client keeps an ``ecs::Timeline`` singleton, updated every ``ReceivePhase``:
   mispredictions are fewer and replay fewer ticks, for that much latency between pressing and
   seeing (fighting and racing games trade a few ticks this way). Between frames the input
   components hold what the game wrote, whether it writes them every frame or when they change;
-  during ``SimulatePhase`` they hold the input of the tick simulated. A delay longer than the
+  during ``SimulatePhase`` they hold the input of the tick simulated. Until the first delayed
+  input's own tick, that input stands for the ticks before it on both peers. A delay longer than the
   client's lead only makes the inputs reach the server earlier: the client stays ahead of what it
   receives. Keep it below ``ServerConfig::maxInputLeadTicks``.
 

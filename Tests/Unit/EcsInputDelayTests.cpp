@@ -64,6 +64,7 @@ protected:
 	flecs::entity avatar;
 	// The speed each simulation read, by the tick simulated (the client's outside replays).
 	std::map<uint32_t, float> clientUsed, serverUsed;
+	std::map<uint32_t, float> firstUsed;          // the client's, from the tick it took control
 	std::map<uint32_t, float> clientAt, serverAt; // the avatar's x after each tick
 	bool pad = true;                              // the client writes its input every frame: the tick it is made in
 	bool bump = false;                            // the server alone moves the avatar (a rollback)
@@ -118,6 +119,7 @@ protected:
 		EXPECT_TRUE(RunUntil([&]
 		                     { return Mirror(client, avatar).has<ecs::Predicted>() && avatar.has<ecs::InputStatus>(); }));
 		Frames(150); // the lead settles
+		firstUsed = clientUsed;
 		clientUsed.clear();
 		serverUsed.clear();
 		return client;
@@ -343,4 +345,65 @@ TEST_F(EcsInputDelay, TheFirstInputStandsForTheTicksBeforeItsOwn)
 			++compared;
 		}
 	EXPECT_GT(compared, 15);
+}
+
+namespace ecs_input_delay_tests_detail
+{
+// A game that sets its input when it changes writes one between two frames, and the next frame
+// rolls back: the replay must not cost the game what it wrote.
+class EcsInputWrites : public EcsInputDelay
+{
+protected:
+	void AWriteJustBeforeARollbackIsKept(uint32_t delay)
+	{
+		pad = false;
+		flecs::world &client = Start(delay);
+		flecs::entity mirror = Mirror(client, avatar);
+		const uint32_t before = client.get<ecs::Timeline>().rollbacks;
+		bump = true;
+		int frames = 0;
+		while (frames < 100 && client.get<ecs::Timeline>().rollbacks == before)
+		{
+			++frames;
+			const float written = static_cast<float>(100 + frames);
+			mirror.set(Drive{written});
+			Frame();
+			ASSERT_EQ(written, mirror.get<Drive>().speed) << "after frame " << frames;
+		}
+		ASSERT_GT(client.get<ecs::Timeline>().rollbacks, before);
+		// And it is the input the simulation gets to, not an older one recorded again.
+		const float last = static_cast<float>(100 + frames);
+		clientUsed.clear();
+		Frames(static_cast<int>(delay) + 5);
+		ASSERT_FALSE(clientUsed.empty());
+		EXPECT_EQ(last, clientUsed.rbegin()->second);
+	}
+};
+}
+
+TEST_F(EcsInputWrites, AWriteJustBeforeARollbackIsKept)
+{
+	AWriteJustBeforeARollbackIsKept(0);
+}
+
+TEST_F(EcsInputWrites, AWriteJustBeforeARollbackIsKeptWithADelay)
+{
+	AWriteJustBeforeARollbackIsKept(3);
+}
+
+TEST_F(EcsInputDelay, TheTicksBeforeTheFirstDelayedInputUseTheOldestOne)
+{
+	// The client writes a different input every frame from the moment it takes control. Until the
+	// first one's own tick the simulation has only that one to go by, as the server does.
+	Start(3);
+	ASSERT_FALSE(firstUsed.empty());
+	const uint32_t first = firstUsed.begin()->first;
+	int checked = 0;
+	for (uint32_t tick = first; tick != first + 3; ++tick)
+		if (auto used = firstUsed.find(tick); used != firstUsed.end())
+		{
+			EXPECT_EQ(static_cast<float>(first % 1000), used->second) << "at tick " << tick << ", control from " << first;
+			++checked;
+		}
+	EXPECT_GE(checked, 2);
 }

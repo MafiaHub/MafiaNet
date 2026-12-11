@@ -211,6 +211,79 @@ TEST_F(EcsAudience, AClientThatConnectsLaterGetsWhatItsTeamSees)
 	                     { return Sees(late, soldier); }));
 }
 
+namespace ecs_audience_tests_detail
+{
+// A whitelist server with one client and a red soldier the client keeps while it is out of view
+// (RetainOnClients): shown with VisibleTo, hidden (paused, still on the client) without.
+class EcsAudienceRetained : public EcsAudience
+{
+protected:
+	void StartRetained()
+	{
+		ecs::ServerConfig config;
+		config.visibility = ecs::VisibilityPolicy::Whitelist;
+		StartServer(config);
+		red = server.entity();
+		soldier = server.entity().add<ecs::Replicated>().add<ecs::RetainOnClients>().set(Health{100}).add<Team>(red);
+		AddClient();
+		ASSERT_TRUE(RunUntil([&]
+		                     { return AllAuthorized(); }));
+		Show();
+		ASSERT_TRUE(RunUntil([&]
+		                     { return Spawned(Red(), soldier); }));
+	}
+
+	void Show() { soldier.add<ecs::VisibleTo>(ClientEntity(0)); }
+
+	void Hide()
+	{
+		soldier.remove<ecs::VisibleTo>(ClientEntity(0));
+		Frames(5);
+		ASSERT_TRUE(Spawned(Red(), soldier)) << "not kept by the client";
+	}
+};
+}
+
+TEST_F(EcsAudienceRetained, AnEntityOutOfViewGetsNoComponentForANewAudience)
+{
+	ASSERT_NO_FATAL_FAILURE(StartRetained());
+	ASSERT_FALSE(Sees(Red(), soldier));
+	ASSERT_NO_FATAL_FAILURE(Hide());
+	ClientEntity(0).add<Team>(red);
+	Frames(10);
+	EXPECT_FALSE(Sees(Red(), soldier)) << "a component of an entity the client may not see was sent";
+	Show();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Sees(Red(), soldier); }));
+	EXPECT_EQ(100, Points(Red(), soldier));
+}
+
+TEST_F(EcsAudienceRetained, AnEntityOutOfViewGetsNoComponentAddedMeanwhile)
+{
+	ASSERT_NO_FATAL_FAILURE(StartRetained());
+	ASSERT_NO_FATAL_FAILURE(Hide());
+	soldier.set(Position{9});
+	Frames(10);
+	EXPECT_FALSE(Mirror(Red(), soldier).has<Position>()) << "a component of an entity the client may not see was sent";
+	Show();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Mirror(Red(), soldier).has<Position>(); }));
+	EXPECT_EQ(9, Mirror(Red(), soldier).get<Position>().x);
+}
+
+TEST_F(EcsAudienceRetained, AnEntityOutOfViewStillLosesAComponentItsClientMayNoLongerHave)
+{
+	ASSERT_NO_FATAL_FAILURE(StartRetained());
+	ClientEntity(0).add<Team>(red);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Sees(Red(), soldier); }));
+	ASSERT_NO_FATAL_FAILURE(Hide());
+	ClientEntity(0).remove<Team>(red);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !Sees(Red(), soldier); }));
+	EXPECT_TRUE(Spawned(Red(), soldier));
+}
+
 namespace audience_test
 {
 struct Wallet
