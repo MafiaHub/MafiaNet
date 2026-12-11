@@ -191,6 +191,15 @@ struct ClientConfig
 	uint32_t inputMarginTicks = 2;
 	/// Each input message repeats this many past inputs (lost datagrams are covered by later ones).
 	uint32_t inputRedundancy = 8;
+	/// Input delay, in ticks (0: none): an input made now is for the tick that many ticks ahead.
+	/// The client simulates that tick with it then, the server has it that much earlier, and the
+	/// client simulates that much less far ahead of the server: mispredictions are fewer and replay
+	/// fewer ticks, for that much latency between an input and its effect on screen (what
+	/// fighting and racing games do). Between frames the input components hold what the game
+	/// wrote; during SimulatePhase they hold the input of the tick simulated. A delay longer than
+	/// the client's lead only makes the inputs reach the server earlier (the client stays ahead of
+	/// what it receives); keep it below ServerConfig::maxInputLeadTicks.
+	uint32_t inputDelayTicks = 0;
 	/// Predicted ticks kept for rollback; a correction older than this snaps without replay.
 	uint32_t maxRollbackTicks = 64;
 	/// Mark Controlled entities Predicted automatically.

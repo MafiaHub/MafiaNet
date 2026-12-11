@@ -51,6 +51,18 @@ enum class Audience : uint8_t
 	Owner ///< only the client that owns the entity
 };
 
+/// Relationship trait, on a replicated component entity, to a relationship of the game's:
+/// `world.component<Health>().add<ecs::VisibleAmong>(world.id<Team>())`. The component then goes
+/// only to the clients whose connection entity shares a target of that relationship with the
+/// entity (the soldier has (Team, red): the clients with (Team, red) get its Health), and to the
+/// entity's owner. The others see the entity without the component, as if it did not have it;
+/// when a client or the entity changes sides the component is inserted or removed on the client.
+/// Server-side only: it costs nothing on the wire and is not part of the protocol hash. A
+/// component is either Audience::Owner or VisibleAmong, not both.
+struct VisibleAmong
+{
+};
+
 /// Who writes a replicated component.
 enum class Writer : uint8_t
 {
@@ -122,6 +134,18 @@ struct Extrapolate
 /// simulated value, and a confirmed value that differs from the prediction for its tick rolls
 /// back and replays SimulatePhase.
 struct Predict
+{
+};
+
+/// Trait, on a component that is not replicated: state the simulation keeps beside the replicated
+/// values (a cooldown, an ammunition count, a random state) is part of the prediction. On Predicted
+/// entities, on the entities a client spawned with PreSpawned, and for a singleton component
+/// (flecs::Singleton), the client records it every tick and a rollback that replays restores it to
+/// what it was at the restored tick: its value, or its absence (a component the prediction added
+/// since is removed, one it removed is put back). Without it a replay starts from the state the
+/// client had got to and counts the replayed ticks twice. The component must have a value Flecs can
+/// copy. Nothing travels, and it is not part of the protocol hash: a server ignores it.
+struct PredictLocal
 {
 };
 

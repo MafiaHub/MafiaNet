@@ -326,6 +326,20 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   (`world.set(ecs::Client{nullptr, {}})`) and free `state.client` / `state.server`: read the role again after
   such a call (`Send`), and finish with the role's state before the deletions (`ClientTakeDespawns` classifies
   first, deletes last).
+- A test fixture must not hide a constant fault: a `Predicted` entity that rolled back every frame made several
+  rollback tests pass for the wrong reason. Assert the quiet state too (`Timeline::rollbacks` unchanged over a
+  run with a correct prediction) before testing what a rollback does. A client simulates several ticks ahead,
+  so a rollback restores a tick *before* what a test set up a few frames ago: set it up 40 frames earlier.
+- A library system that must run after the game's `OnUpdate` systems and before its `SimulatePhase` ones is a
+  `SimulatePhase` system created in the module (lower entity id: it runs first), not a new phase: changing what
+  `SimulatePhase` depends on reorders it against `OnValidate` / `PostUpdate`. Exclude it from the replay
+  (`SimulateSystems`).
+- After `git stash` / `pop` around a build, touch the headers that changed: an object built in between is not
+  rebuilt and crashes with a stale struct layout.
+- GCC rejects two things in tests that Clang and MSVC accept (CI's `linux-native` jobs build the tests with
+  GCC and `-Werror`): a reference bound through a temporary world, `const auto &t = it.world().get<T>()`
+  (`-Wdangling-reference`: copy the value), and a gtest macro as the unbraced body of an `if`
+  (`-Wdangling-else`: brace it). No GCC on this machine: grep new test files for both before pushing.
 - When several guards protect one behaviour, disable each alone and watch a test fail; a guard no test misses
   is either given the test that needs it or removed (per-sample gap tracking in frame interpolation was).
 - Tests: `Tests/Unit/Ecs*Tests.cpp` on the simulated network via `Tests/Unit/EcsFixture.h` (each world drains its

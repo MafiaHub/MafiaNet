@@ -260,7 +260,37 @@ the entity; they do not fragment tables and go away with the client:
 An entity that becomes invisible is despawned on that client; when it becomes visible again it is
 spawned with its current state. With ``ecs::RetainOnClients`` it stays on the client instead,
 paused, and catches up from what the client holds when it comes back (worth it for entities that
-come and go often); ``HiddenFrom`` still despawns it.
+come and go often); ``HiddenFrom`` still despawns it. While it is paused nothing new of it is
+sent, values or components: a component it gains meanwhile, or one a new audience would give the
+client, is inserted when it comes back. A component the client may no longer have is still removed.
+
+Component audiences
+~~~~~~~~~~~~~~~~~~~
+
+Visibility decides which entities a client gets. Which of an entity's components it gets is the
+component's audience: every client that sees the entity (``Audience::All``, the default), its
+owner alone (``Audience::Owner``), or the clients on the same side as the entity:
+
+.. code-block:: cpp
+
+   struct Team {};                                         // the game's relationship
+   world.component<Health>().add<ecs::Replicate>()
+       .add<ecs::VisibleAmong>(world.id<Team>());          // health bars are for the team
+
+   soldier.add<Team>(red);                                 // the entity's side
+   clientEntity.add<Team>(red);                            // the connection's side
+
+* A ``VisibleAmong`` component goes to the clients whose connection entity shares a target of the
+  relationship with the entity, and to the entity's owner. The others get the entity without the
+  component, as if it did not have it: nothing of it is sent to them, so nothing can be read out
+  of the traffic.
+* An entity or a client can have several targets (a spectator added to both teams); an entity with
+  none shows the component to its owner only.
+* When the entity or the client changes sides (the pair is added or removed, or its target
+  deleted), the component is inserted on the client with its current value, or removed. It costs
+  a check of the entity, or of the entities the client knows that have such a component.
+* It is the server's rule alone: nothing on the wire, not part of the protocol hash. The
+  relationship itself is the game's and is not replicated.
 
 Hierarchies
 -----------
@@ -492,6 +522,16 @@ The client keeps an ``ecs::Timeline`` singleton, updated every ``ReceivePhase``:
          world.progress();
      }
 
+* **Input delay.** With ``ClientConfig::inputDelayTicks`` (0 by default) an input made now is
+  for the tick that many ticks ahead. The client simulates that tick with it then, the server has
+  it that much earlier, and the client simulates that much less far ahead of the server:
+  mispredictions are fewer and replay fewer ticks, for that much latency between pressing and
+  seeing (fighting and racing games trade a few ticks this way). Between frames the input
+  components hold what the game wrote, whether it writes them every frame or when they change;
+  during ``SimulatePhase`` they hold the input of the tick simulated. Until the first delayed
+  input's own tick, that input stands for the ticks before it on both peers. A delay longer than the
+  client's lead only makes the inputs reach the server earlier: the client stays ahead of what it
+  receives. Keep it below ``ServerConfig::maxInputLeadTicks``.
 
 Inputs are lightyear's ``ActionState``: a component type with the ``ecs::Input`` trait, set by the
 client on an entity it controls and set by the server on the same entity for the tick it was
@@ -631,7 +671,26 @@ Both are client-side, opt-in per component, as traits on the same replicated com
   confirmed state and runs the ``SimulatePhase`` systems again for every tick since, with each
   tick's recorded inputs (``Timeline::rollingBack`` is true meanwhile); beyond
   ``maxRollbackTicks``, or without ``SimulatePhase`` systems, it snaps to the newest confirmed
-  value. Keep in ``SimulatePhase`` only what may run several times a frame.
+  value. Keep in ``SimulatePhase`` only what may run several times a frame. Only the components
+  the server sent for a tick are compared with the prediction: one that did not change says
+  nothing against it.
+* **Local state.** A replay starts from the restored tick, so everything the simulation reads
+  must be what it was then. What is replicated is; what the simulation keeps beside it (a
+  cooldown, an ammunition count, a random state) is not, unless its component has the
+  ``ecs::PredictLocal`` trait:
+
+  .. code-block:: cpp
+
+     world.component<Cooldown>().add<ecs::PredictLocal>();            // not replicated
+     world.component<Dice>().add(flecs::Singleton).add<ecs::PredictLocal>();
+
+  On ``Predicted`` entities, on the entities the client spawned with ``PreSpawned``, and for a
+  singleton component, the client records such a component every tick and a rollback that replays
+  restores it: its value, or its absence (a component the prediction added since is removed, one
+  it removed is put back). Without the trait a replay counts the replayed ticks twice in that
+  state. The component must be one Flecs can copy; nothing of it travels, a server ignores the
+  trait, and it is not part of the protocol hash. A rollback that snaps instead of replaying
+  leaves local state as it is.
 * **Correction.** A rollback changes the prediction at once, and an entity shown from it jumps.
   With ``ClientConfig::correctionTicks`` (0, off, by default), the ``Predict`` components that also
   have ``Interpolate`` get ``Interpolated<T>`` on ``Predicted`` entities: the prediction plus what

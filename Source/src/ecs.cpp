@@ -146,6 +146,27 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 	state.rules.clear();
 	state.messages.clear();
 	state.inputs.clear();
+	state.localRules.clear();
+	for (flecs::entity_t component : CollectWith(w, world.id<PredictLocal>()))
+	{
+		flecs::entity traits(w, component);
+		LocalRule rule;
+		rule.value.id = component;
+		rule.value.name = traits.symbol().c_str();
+		rule.value.info = ecs_get_type_info(w, component);
+		if (traits.has<Replicate>() || traits.has<Input>() || traits.has<Message>())
+		{
+			error = rule.value.name + ": PredictLocal is for components that are not replicated (Predict is for those that are)";
+			return false;
+		}
+		if (!rule.value.info || rule.value.info->size <= 0 || (rule.value.info->hooks.flags & ECS_TYPE_HOOK_COPY_ILLEGAL))
+		{
+			error = rule.value.name + ": PredictLocal needs a copyable component with a value";
+			return false;
+		}
+		rule.singleton = ecs_has_id(w, component, EcsSingleton);
+		state.localRules.push_back(std::move(rule));
+	}
 	for (flecs::entity_t component : CollectWith(w, world.id<Replicate>()))
 	{
 		flecs::entity traits(w, component);
@@ -202,6 +223,15 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 				return false;
 			}
 			rule.rewindTicks = std::max<uint32_t>(1, lagCompensate->ticks);
+		}
+		if (const flecs::entity_t among = ecs_get_target(w, component, world.id<VisibleAmong>(), 0))
+		{
+			if (rule.options.audience == Audience::Owner)
+			{
+				error = rule.value.name + ": a component is either Audience::Owner or VisibleAmong";
+				return false;
+			}
+			rule.among = among;
 		}
 		if (!rule.value.tokenLanes.empty() && rule.options.writer != Writer::Server)
 		{
@@ -467,12 +497,29 @@ void SyncPresentSystem(flecs::world &world, State &state)
 	state.presenting = wanted;
 }
 
+// The DelayInputs system likewise: only for a client with ClientConfig::inputDelayTicks.
+void SyncDelaySystem(flecs::world &world, State &state)
+{
+	const bool wanted = state.role == Role::Client && state.client->config.inputDelayTicks > 0;
+	if (wanted == state.delaying)
+		return;
+	flecs::entity system = world.lookup("mafianet::ecs::DelayInputs");
+	if (!system)
+		return;
+	if (wanted)
+		system.enable();
+	else
+		system.disable();
+	state.delaying = wanted;
+}
+
 void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state);
 
 void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
 {
 	ReconcileRole(world, state);
 	SyncPresentSystem(world, *state);
+	SyncDelaySystem(world, *state);
 }
 
 void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state)
@@ -713,7 +760,9 @@ Replication::Replication(flecs::world &world)
 
 	// Traits.
 	world.component<Replicate>("Replicate");
+	world.component<VisibleAmong>("VisibleAmong");
 	world.component<Predict>("Predict");
+	world.component<PredictLocal>("PredictLocal");
 	world.component<Interpolate>("Interpolate");
 	world.component<Validate>("Validate");
 	world.component<Input>("Input");
@@ -816,6 +865,16 @@ Replication::Replication(flecs::world &world)
 		auto state = detail::FindState(real);
 		if (state && state->role == detail::Role::Client)
 			detail::ClientPresentPredicted(real, *state); })
+	    .disable();
+	// Input delay: created here, before any system of the game, so it runs first in SimulatePhase
+	// (after the game's OnUpdate systems wrote the inputs). Enabled only for a client with
+	// ClientConfig::inputDelayTicks; never replayed by a rollback.
+	world.system("DelayInputs").kind<SimulatePhase>().immediate().run([](flecs::iter &it)
+	                                                                  {
+		flecs::world real = it.world().get_world();
+		auto state = detail::FindState(real);
+		if (state && state->role == detail::Role::Client)
+			detail::ClientDelayInputs(real, *state); })
 	    .disable();
 	world.system("Send").kind<SendPhase>().immediate().run([](flecs::iter &it)
 	                                                       {

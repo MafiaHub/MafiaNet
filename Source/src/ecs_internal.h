@@ -599,8 +599,17 @@ struct Rule
 	bool predicted = false;
 	bool extrapolate = false; // ecs::Extrapolate
 	uint32_t rewindTicks = 0; // ecs::LagCompensate (server: values kept for ecs::Rewind)
+	// ecs::VisibleAmong: the relationship a client must share a target of with the entity (0: none).
+	flecs::entity_t among = 0;
 	Interpolate interpolate;
 	Validate validate;
+};
+
+// A component with the PredictLocal trait (client: recorded and rolled back with the prediction).
+struct LocalRule
+{
+	ValueType value;        // its id and type info (no codec)
+	bool singleton = false; // flecs::Singleton: kept for the component's own entity
 };
 
 struct MessageType
@@ -781,6 +790,9 @@ struct ClientRecord
 	// The pass visits only what changed. The first pass after authorization (or a change of the
 	// visibility policy) checks every entity instead.
 	bool fullScan = true;
+	// A VisibleAmong relationship of the client's entity changed: the components of every entity
+	// it knows are checked again at its next pass.
+	bool audienceDirty = false;
 	// A fingerprint of the visible set at the last diff (unchanged: no diff needed).
 	uint64_t viewFingerprint = 0;
 	bool tiersStale = false;   // entities were spawned since the tiers were last assigned
@@ -864,7 +876,7 @@ struct ServerSide
 	bool shareEncodings = false;                       // more than one authorized client this pass
 	bool anySendInterval = false, anyPriority = false; // this pass
 	// Rule masks by option.
-	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0;
+	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0, amongMask = 0;
 };
 
 // -------------------------------------------------------------------------------------------
@@ -1041,6 +1053,9 @@ struct ClientSide
 	bool simulationStarted = false;
 	// Ticks added to the simulation target from the server's InputLead reports.
 	double leadCorrection = 0;
+	// Input delay: the ticks of ClientConfig::inputDelayTicks taken off the simulation target this
+	// frame (all of them, unless the client would fall behind what it receives).
+	double inputDelayApplied = 0;
 	// The interpolation clock (Timeline::interpolationTick) and the origin clock (the server time
 	// owner updates are stamped with: now, as the server would date it), both advanced by the time
 	// elapsed since lastClockMs.
@@ -1073,6 +1088,22 @@ struct ClientSide
 	// Spawned again by a replay (their key is known): deleted once the replay is over, never from
 	// the observer that finds them (the game is still setting their components).
 	std::vector<flecs::entity_t> preSpawnRepeats;
+	// PredictLocal: per entity that is part of the prediction (and per singleton component), per
+	// local rule, its values by simulation tick, oldest first, within maxRollbackTicks. `absent`:
+	// the entity did not have the component from that tick on.
+	struct LocalSample
+	{
+		uint32_t tick = 0;
+		std::unique_ptr<Scratch> value; // storage, reused
+		bool absent = false;
+	};
+	struct LocalEntity
+	{
+		std::vector<std::vector<LocalSample>> rules;
+		uint32_t seen = 0; // the generation it was last recorded in
+	};
+	std::unordered_map<flecs::entity_t, LocalEntity> localHistory;
+	uint32_t localGeneration = 0;
 	// Frame interpolation (ClientConfig::frameInterpolation): per presented entity and interpolated
 	// rule, what the last tick showed and what the one before did. `blended`: PresentFrame wrote
 	// Interpolated<T> since, and the next tick puts its own value back first.
@@ -1155,6 +1186,7 @@ struct State
 	std::vector<Rule> rules;
 	std::vector<MessageType> messages;
 	std::vector<InputType> inputs;
+	std::vector<LocalRule> localRules; // PredictLocal components (not on the wire)
 	std::unordered_map<flecs::id_t, uint32_t> ruleByComponent;
 	std::unordered_map<flecs::id_t, uint32_t> messageByComponent;
 	std::unordered_map<flecs::id_t, uint32_t> inputByComponent;
@@ -1165,6 +1197,7 @@ struct State
 	RakPeerInterface *peer = nullptr;
 	std::unique_ptr<SharedPeerTap> tap; // sharedPeer: attached to peer while the role runs
 	bool presenting = false;            // the PresentPredicted system is enabled
+	bool delaying = false;              // the DelayInputs system is enabled (ClientConfig::inputDelayTicks)
 	State() = default;
 	State(const State &) = delete;
 	State &operator=(const State &) = delete;
@@ -1259,6 +1292,9 @@ void ClientAfterReceive(flecs::world &world, State &state);
 void ClientSend(flecs::world &world, State &state);
 // Frame interpolation: Interpolated<T> between the last two ticks' values, and back on the last
 // tick's before the next tick reads it.
+// Input delay, before the game's SimulatePhase systems: what the game wrote is kept for the tick
+// it is for, and the input components take the input of the tick simulated.
+void ClientDelayInputs(flecs::world &world, State &state);
 void ClientPresentFrame(flecs::world &world, State &state, float fraction);
 void ClientRestoreFrame(flecs::world &world, State &state);
 // The PredictedDespawn tags added this frame: kept (an entity replication knows) or deleted.
