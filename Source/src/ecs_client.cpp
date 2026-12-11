@@ -299,7 +299,13 @@ void UpdateTimeline(flecs::world &world, State &state)
 	}
 	client.originClock.Advance(timeline.serverTick + ping / (2.0 * client.tickMs), client.frameTicks, slew, ResyncTicks, snapped);
 	const double exact = timeline.serverTick + ping / client.tickMs + client.leadCorrection;
-	const double target = std::ceil(exact) + client.config.inputMarginTicks;
+	// Input delay: inputs are for that many ticks ahead, so the simulation can be that many ticks
+	// less far ahead for them to arrive as early. Never behind what the client receives: a value
+	// must find the tick it is for already simulated.
+	const double undelayed = std::ceil(exact) + client.config.inputMarginTicks;
+	const double floorTick = std::ceil(timeline.serverTick) + 2;
+	client.inputDelayApplied = state.delaying ? std::max(0.0, std::min<double>(client.config.inputDelayTicks, undelayed - floorTick)) : 0.0;
+	const double target = undelayed - client.inputDelayApplied;
 	const uint32_t targetTick = WrapTick(target);
 	const int32_t drift = static_cast<int32_t>(targetTick - timeline.simulationTick);
 	// Stretching time: the fractional distance to the target (0.5 ticks ahead of the exact
@@ -1313,6 +1319,10 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		// Late inputs are repeated by the server: catch up at once. Early ones only cost latency:
 		// ease off slowly, and not at all within a two-tick band, so the tick stays steady.
 		const int32_t margin = static_cast<int32_t>(client.config.inputMarginTicks);
+		// The part of an input delay the simulation tick could not take makes the inputs early by
+		// as much: that is the delay's doing, not a lead to give back.
+		if (state.delaying)
+			lead -= static_cast<int32_t>(static_cast<double>(client.config.inputDelayTicks) - client.inputDelayApplied);
 		if (lead < margin)
 			client.leadCorrection += margin - lead;
 		else if (lead > margin + 2)
@@ -1556,12 +1566,19 @@ void RewindPreSpawned(flecs::world &world, State &state, uint32_t from)
 }
 
 // The local inputs of every controlled entity for \a tick (recorded each frame by Send).
+// How many ticks of inputs an entity keeps: what a rollback replays, what a message repeats, and
+// the ticks an input delay records ahead.
+static uint32_t InputCapacity(const ClientSide &client)
+{
+	return client.config.maxRollbackTicks + std::max<uint32_t>(client.config.inputRedundancy, 1) + client.config.inputDelayTicks + 8;
+}
+
 void RecordInputs(flecs::world &world, State &state, uint32_t tick)
 {
 	auto &client = *state.client;
-	if (state.inputs.empty())
-		return;
-	const uint32_t capacity = client.config.maxRollbackTicks + std::max<uint32_t>(client.config.inputRedundancy, 1) + 8;
+	if (state.inputs.empty() || state.delaying)
+		return; // with an input delay they were recorded before the simulation (ClientDelayInputs)
+	const uint32_t capacity = InputCapacity(client);
 	const WriteContext context{world.c_ptr(), tick};
 	// Where the others are presented now (InputStatus::viewTick).
 	const double viewTick = world.get<Timeline>().interpolationTick;
@@ -1599,13 +1616,42 @@ void RestoreInputs(flecs::world &world, State &state, uint32_t tick)
 	}
 }
 
+// Sets every controlled entity's input components to the newest input recorded: what the game
+// wrote last. With an input delay the components held another tick's input meanwhile (the tick
+// simulated, the ticks replayed), and the game reads its own back between frames.
+static void RestoreNewestInputs(flecs::world &world, State &state)
+{
+	auto &client = *state.client;
+	flecs::world_t *w = world.c_ptr();
+	const std::vector<uint64_t> controlled(client.controlled.begin(), client.controlled.end()); // observers run below
+	for (uint64_t serverEntity : controlled)
+	{
+		auto found = client.remote.find(serverEntity);
+		if (found == client.remote.end() || !ecs_is_alive(w, found->second.local))
+			continue;
+		const flecs::entity_t local = found->second.local;
+		for (uint32_t i = 0; i < state.inputs.size(); ++i)
+		{
+			// Looked up each time: applying a value runs game observers, which may change the map.
+			auto remote = client.remote.find(serverEntity);
+			if (remote == client.remote.end() || i >= remote->second.inputs.size() || remote->second.inputs[i].empty() || !ecs_is_alive(w, local))
+				continue;
+			const Encoded newest = remote->second.inputs[i].back().second;
+			ReadContext context = State::MakeReadContext(w, &client, remote->second.inputs[i].back().first);
+			EncodedReader in(newest);
+			ApplyComponent(w, local, state.inputs[i].value, in, context);
+		}
+	}
+}
+
 // The game's SimulatePhase systems, in declaration order.
 std::vector<flecs::entity_t> SimulateSystems(flecs::world &world)
 {
 	std::vector<flecs::entity_t> systems;
+	const flecs::entity_t delayInputs = world.lookup("mafianet::ecs::DelayInputs").id(); // the library's own: not the game's
 	ForEachWith(world.c_ptr(), world.id<SimulatePhase>(), [&](flecs::entity_t entity)
 	            {
-		if (ecs_has_id(world.c_ptr(), entity, EcsSystem) && !ecs_has_id(world.c_ptr(), entity, EcsDisabled))
+		if (entity != delayInputs && ecs_has_id(world.c_ptr(), entity, EcsSystem) && !ecs_has_id(world.c_ptr(), entity, EcsDisabled))
 			systems.push_back(entity); });
 	std::sort(systems.begin(), systems.end(), [](flecs::entity_t a, flecs::entity_t b)
 	          { return static_cast<uint32_t>(a) < static_cast<uint32_t>(b); });
@@ -1889,6 +1935,8 @@ void Rollback(flecs::world &world, State &state)
 		after.simulationTick = current;
 		after.rollingBack = false;
 		++after.rollbacks;
+		if (state.delaying)
+			RestoreNewestInputs(world, state); // the replay left the last replayed tick's
 	}
 	// The error, from what was shown to the corrected prediction at the same tick.
 	for (Shown &entry : shown)
@@ -2309,7 +2357,8 @@ void SendInputs(flecs::world &world, State &state)
 	auto &client = *state.client;
 	if (state.inputs.empty())
 		return;
-	const uint32_t newest = world.get<Timeline>().simulationTick;
+	// With an input delay the newest input is for that many ticks ahead.
+	const uint32_t newest = world.get<Timeline>().simulationTick + (state.delaying ? client.config.inputDelayTicks : 0);
 	const uint32_t count = std::max<uint32_t>(1, std::min<uint32_t>(client.config.inputRedundancy, static_cast<uint32_t>(MaxInputsPerMessage)));
 	BitStream value;
 	for (uint64_t serverEntity : client.controlled)
@@ -2739,6 +2788,48 @@ void ClientRestoreFrame(flecs::world &world, State &state)
 	}
 }
 
+void ClientDelayInputs(flecs::world &world, State &state)
+{
+	auto &client = *state.client;
+	if (client.state != ClientStatus::State::Authorized || state.inputs.empty())
+		return;
+	flecs::world_t *w = world.c_ptr();
+	const Timeline timeline = world.get<Timeline>();
+	const uint32_t tick = timeline.simulationTick, ahead = tick + client.config.inputDelayTicks;
+	const uint32_t capacity = InputCapacity(client);
+	const WriteContext context{w, ahead};
+	const std::vector<uint64_t> controlled(client.controlled.begin(), client.controlled.end()); // observers run below
+	for (uint64_t serverEntity : controlled)
+	{
+		auto found = client.remote.find(serverEntity);
+		if (found == client.remote.end() || !ecs_is_alive(w, found->second.local))
+			continue;
+		const flecs::entity_t local = found->second.local;
+		found->second.inputs.resize(state.inputs.size());
+		// What the game wrote is the input of the tick `ahead`. (The first one also stands for the
+		// ticks up to it, on both peers: a tick before the oldest input kept is given that one.)
+		for (uint32_t i = 0; i < state.inputs.size(); ++i)
+			if (ecs_has_id(w, local, state.inputs[i].value.id))
+				PushSample(found->second.inputs[i], ahead, EncodeComponent(w, local, state.inputs[i].value, context), capacity);
+		// Where the others are presented now, when the input is made (InputStatus::viewTick).
+		PushSample(found->second.viewTicks, ahead, timeline.interpolationTick, capacity);
+		// The simulation reads the input of the tick it simulates.
+		for (uint32_t i = 0; i < state.inputs.size(); ++i)
+		{
+			auto remote = client.remote.find(serverEntity); // again: applying runs game observers
+			if (remote == client.remote.end() || i >= remote->second.inputs.size() || !ecs_is_alive(w, local))
+				break;
+			if (const Encoded *input = SampleAtOrBefore(remote->second.inputs[i], tick))
+			{
+				const Encoded delayed = *input;
+				ReadContext read = State::MakeReadContext(w, &client, tick);
+				EncodedReader in(delayed);
+				ApplyComponent(w, local, state.inputs[i].value, in, read);
+			}
+		}
+	}
+}
+
 void ClientTakeDespawns(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
@@ -2803,6 +2894,8 @@ void ClientSend(flecs::world &world, State &state)
 	}
 	SendOwnerWrites(world, state);
 	SendInputs(world, state);
+	if (state.delaying)
+		RestoreNewestInputs(world, state); // the simulation read the tick's input: the game's is back
 	for (auto &message : client.outgoing)
 	{
 		const char channel = message->channel == Channel::Ordered ? client.config.updateChannel : 0;

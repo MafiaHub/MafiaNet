@@ -6,6 +6,21 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
+* ``ecs::PredictLocal``: a trait for components that are not replicated but that the predicted simulation reads and
+  writes (a cooldown, an ammunition count, a random state). On ``Predicted`` entities, on the entities a client spawned
+  with ``PreSpawned`` and for singleton components, the client records them every tick and a rollback that replays
+  restores their value, or their absence, at the restored tick. Without it a replay counted the replayed ticks twice
+  in such state.
+* ``ecs::VisibleAmong``: component audiences. ``world.component<Health>().add<ecs::VisibleAmong>(world.id<Team>())``
+  sends the component only to the clients whose connection entity shares a target of the game's relationship with
+  the entity, and to the entity's owner; the others get the entity without it. A change of sides inserts or removes
+  the component on the client. Server-side only: nothing on the wire.
+* ``ClientConfig::inputDelayTicks``: an input made now is for a tick that many ticks ahead. The server has it that
+  much earlier and the client simulates that much less far ahead, so mispredictions are fewer and shallower, for that
+  much input latency.
+* Fixed: a ``Predicted`` entity with several ``Predict`` components rolled back and replayed every time the server
+  sent a value of one of them and not of the others (those had not changed): a component without a value for the tick
+  was taken for a misprediction. Only what the server sent for a tick is compared now.
 * Predicted spawns: an entity spawned by simulation code both peers run (a projectile fired by an input) with
   ``ecs::PreSpawned{salt}`` shows on the predicting client at once, and when the server's spawn of it arrives the
   client's entity becomes the server's (``Remote``, ``Predicted``) instead of a second one appearing (lightyear's

@@ -497,12 +497,29 @@ void SyncPresentSystem(flecs::world &world, State &state)
 	state.presenting = wanted;
 }
 
+// The DelayInputs system likewise: only for a client with ClientConfig::inputDelayTicks.
+void SyncDelaySystem(flecs::world &world, State &state)
+{
+	const bool wanted = state.role == Role::Client && state.client->config.inputDelayTicks > 0;
+	if (wanted == state.delaying)
+		return;
+	flecs::entity system = world.lookup("mafianet::ecs::DelayInputs");
+	if (!system)
+		return;
+	if (wanted)
+		system.enable();
+	else
+		system.disable();
+	state.delaying = wanted;
+}
+
 void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state);
 
 void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
 {
 	ReconcileRole(world, state);
 	SyncPresentSystem(world, *state);
+	SyncDelaySystem(world, *state);
 }
 
 void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state)
@@ -848,6 +865,16 @@ Replication::Replication(flecs::world &world)
 		auto state = detail::FindState(real);
 		if (state && state->role == detail::Role::Client)
 			detail::ClientPresentPredicted(real, *state); })
+	    .disable();
+	// Input delay: created here, before any system of the game, so it runs first in SimulatePhase
+	// (after the game's OnUpdate systems wrote the inputs). Enabled only for a client with
+	// ClientConfig::inputDelayTicks; never replayed by a rollback.
+	world.system("DelayInputs").kind<SimulatePhase>().immediate().run([](flecs::iter &it)
+	                                                                  {
+		flecs::world real = it.world().get_world();
+		auto state = detail::FindState(real);
+		if (state && state->role == detail::Role::Client)
+			detail::ClientDelayInputs(real, *state); })
 	    .disable();
 	world.system("Send").kind<SendPhase>().immediate().run([](flecs::iter &it)
 	                                                       {

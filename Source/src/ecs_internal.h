@@ -1053,6 +1053,9 @@ struct ClientSide
 	bool simulationStarted = false;
 	// Ticks added to the simulation target from the server's InputLead reports.
 	double leadCorrection = 0;
+	// Input delay: the ticks of ClientConfig::inputDelayTicks taken off the simulation target this
+	// frame (all of them, unless the client would fall behind what it receives).
+	double inputDelayApplied = 0;
 	// The interpolation clock (Timeline::interpolationTick) and the origin clock (the server time
 	// owner updates are stamped with: now, as the server would date it), both advanced by the time
 	// elapsed since lastClockMs.
@@ -1194,6 +1197,7 @@ struct State
 	RakPeerInterface *peer = nullptr;
 	std::unique_ptr<SharedPeerTap> tap; // sharedPeer: attached to peer while the role runs
 	bool presenting = false;            // the PresentPredicted system is enabled
+	bool delaying = false;              // the DelayInputs system is enabled (ClientConfig::inputDelayTicks)
 	State() = default;
 	State(const State &) = delete;
 	State &operator=(const State &) = delete;
@@ -1288,6 +1292,9 @@ void ClientAfterReceive(flecs::world &world, State &state);
 void ClientSend(flecs::world &world, State &state);
 // Frame interpolation: Interpolated<T> between the last two ticks' values, and back on the last
 // tick's before the next tick reads it.
+// Input delay, before the game's SimulatePhase systems: what the game wrote is kept for the tick
+// it is for, and the input components take the input of the tick simulated.
+void ClientDelayInputs(flecs::world &world, State &state);
 void ClientPresentFrame(flecs::world &world, State &state, float fraction);
 void ClientRestoreFrame(flecs::world &world, State &state);
 // The PredictedDespawn tags added this frame: kept (an entity replication knows) or deleted.

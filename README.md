@@ -58,6 +58,8 @@ MafiaNet started as a fork of RakNet and SLikeNet. Most of it has since been rew
 - Owner-written components with server validation, tick-stamped inputs, prediction with rollback and smoothed corrections, predicted spawns and despawns, and interpolation with extrapolation and blending
 - Lag compensation: the server rewinds components to the tick a client saw them at (`ecs::Rewind`)
 - Hierarchies: `ChildOf` parents replicate, and children are visible with their parent
+- Component audiences: a component can go to a team only (`ecs::VisibleAmong`), not to everyone who sees the entity
+- Rollback of local simulation state (`ecs::PredictLocal`) and input delay (`ClientConfig::inputDelayTicks`)
 - Frame interpolation for games that render faster than they tick (`ecs::PresentFrame`)
 - Simulation authority can be delegated to nearby clients, with capacity limits, pins and vetoes
 
