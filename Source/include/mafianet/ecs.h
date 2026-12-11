@@ -71,6 +71,7 @@
 #include <flecs.h>
 
 #include <cstdint>
+#include <optional>
 
 namespace MafiaNet
 {
@@ -109,6 +110,37 @@ RAK_DLL_EXPORT bool QueueServerMessage(flecs::world &world, flecs::entity_t type
 RAK_DLL_EXPORT bool QueueClientMessage(flecs::world &world, flecs::entity_t type, const void *message);
 /// Test and fuzzing seam: handles \a packet as if ReceivePhase had taken it from the peer.
 RAK_DLL_EXPORT void HandlePacket(flecs::world &world, const Packet &packet);
+RAK_DLL_EXPORT bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t component, double tick, void *out);
+}
+
+/// Client, with ClientConfig::frameInterpolation: call it when rendering between two ticks, with
+/// how far the frame is into the next tick (the game's accumulator over its step, 0 to 1; clamped).
+/// Every Interpolated<T> is set to that \a fraction of the way from what the tick before the last
+/// showed to what the last tick showed, with the component's lerp; a value first shown at the last
+/// tick, or a teleport (Interpolate's discontinuity, Presentation::snapped), is shown as it is. The
+/// values are written in place, without OnSet, and the next tick puts its own back at the start of
+/// ReceivePhase (a system before it, in flecs::OnLoad, still reads the last frame's). Does nothing
+/// in a world that is not such a client.
+///
+///     accumulator += frameSeconds;
+///     for (; accumulator >= step; accumulator -= step)
+///         world.progress();
+///     ecs::PresentFrame(world, static_cast<float>(accumulator / step));
+///     Render(world);                                  // reads Interpolated<T>
+RAK_DLL_EXPORT void PresentFrame(flecs::world &world, float fraction);
+
+/// Server: the value of \a entity's T (a replicated component with the LagCompensate trait) as it
+/// was at server tick \a tick, which may be fractional: interpolated with the Interpolate lerp
+/// when T has one, else the value it held then. Empty when the server is not running, T is not
+/// kept, or \a tick is further back than LagCompensate::ticks or before the entity had T. A tick
+/// at or past the newest value gives the current one.
+template <class T>
+std::optional<T> Rewind(flecs::world &world, flecs::entity entity, double tick)
+{
+	T value{};
+	if (detail::RewindValue(world, entity.id(), world.component<T>().id(), tick, &value))
+		return value;
+	return std::nullopt;
 }
 
 /// Server: encodes \a message (a ServerToClient Message type) for \a target now; it is sent by the

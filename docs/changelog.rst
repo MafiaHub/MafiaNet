@@ -132,6 +132,44 @@ Every incoming session needs an application decision before it connects.
   carry the time their owner read them (one byte in most updates), so remote
   entities are presented on their owner's timeline, not the server relay's.
   ``ecs::Presentation`` describes what is shown for each entity.
+* ``ClientConfig::inputDelayTicks`` makes an input apply that many ticks
+  ahead: the server has it earlier and the client simulates less far ahead,
+  so mispredictions are fewer and shallower, for that much input latency.
+  ``ClientConfig::correctionTicks`` smooths a misprediction: ``Predict``
+  components that also have ``Interpolate`` get ``Interpolated<T>`` on
+  ``Predicted`` entities, the prediction plus what is left of the last
+  rollback's error, which shrinks to nothing over those ticks.
+* ``ecs::PredictLocal`` is for components that are not replicated but that
+  the predicted simulation reads and writes (a cooldown, an ammunition
+  count, a random state): the client records them every tick and a rollback
+  restores their value, or their absence, at the restored tick.
+* Predicted spawns and despawns. An entity spawned by simulation code both
+  peers run (a projectile fired by an input) with ``ecs::PreSpawned{salt}``
+  shows on the predicting client at once and becomes the server's entity
+  when its spawn arrives. ``ecs::PredictedDespawn`` hides an entity on the
+  client at once; the server deletes it at the end of its tick. The client
+  undoes either when the server disagrees or says nothing within
+  ``ClientConfig::predictionTimeoutTicks``.
+* Lag compensation: with the ``ecs::LagCompensate{ticks}`` trait the server
+  keeps a component's values for that many ticks, on the time clients
+  present them at, and ``ecs::Rewind<T>(world, entity, tick)`` gives one as
+  it was at a past server tick. ``InputStatus::viewTick`` says which tick a
+  client presented the others at when it made its inputs, so a server can
+  check a hit against where the target was on the shooter's screen.
+* Hierarchies replicate: a replicated entity's replicated parent
+  (``ChildOf``, or Flecs' ``Parent`` component) is its parent on the
+  clients, and a child is visible to a client exactly when its parent is.
+* Component audiences: ``ecs::VisibleAmong`` on a component, with one of the
+  game's relationships as target (a team), sends the component only to the
+  clients whose connection entity shares a target of that relationship with
+  the entity, and to the entity's owner. The others get the entity without
+  it.
+* Frame interpolation: with ``ClientConfig::frameInterpolation``, a game
+  that renders more often than it ticks calls
+  ``ecs::PresentFrame(world, fraction)`` between ticks, and every
+  ``Interpolated<T>`` is that fraction of the way from what the tick before
+  showed to what the last tick showed. ``Predicted`` and ``PreSpawned``
+  entities then have ``Interpolated<T>`` too.
 * ``MafiaNet::Server`` / ``Client`` and replication share a peer with
   ``ServerConfig::sharedPeer``. ``Samples/EcsReplication`` shows a session.
 * ``ecs::FindClient(world, guid)`` returns a server's ``ConnectedClient``

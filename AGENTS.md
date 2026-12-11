@@ -194,7 +194,10 @@ For debugging, run a binary directly with a filter: `./build/Tests/IntegrationTe
 
 ## Writing Tests
 
-**Every change to library code in `Source/` needs tests, written in the new paradigm.** Do not create new test harnesses, `main()` functions, standalone test executables, or sample apps that act as tests — add GoogleTest cases to the existing suites. New `.cpp` files under `Tests/Unit/` and `Tests/Integration/` are picked up automatically by the build (glob); no CMake edits are needed unless you add a new directory.
+**Every change to library code in `Source/` needs tests, written in the new paradigm**, test first: watch each new
+test fail for the reason it names before writing the code. A guard added without its own red test is proven by
+disabling it and watching a test fail, then restoring it. A test that fails for another reason (a wrong test type, a
+transient the feature does not own) is fixed in the test, and that is said in the commit or PR. Do not create new test harnesses, `main()` functions, standalone test executables, or sample apps that act as tests — add GoogleTest cases to the existing suites. New `.cpp` files under `Tests/Unit/` and `Tests/Integration/` are picked up automatically by the build (glob); no CMake edits are needed unless you add a new directory.
 
 **Default to Unit; escalate to Integration only when the behavior under test genuinely requires real sockets or threads.** Ask: can this be tested by calling the API synchronously? Serialization, containers, builders, dispatch tables, ID assignment, string/GUID utilities, replica-visibility queries — all Unit.
 
@@ -266,6 +269,79 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   never change a component while iterating its tables (collect first); do not create entities inside a module
   constructor (they land in the module scope); running a pipeline from inside a system crashes, run systems with
   `ecs_run` instead; Flecs 4.2 has no `ecs_is_deferred` (use `ecs_stage_is_readonly`).
+- More Flecs rules, each learned from a bug:
+  - Never delete an entity or add/remove components on it from an observer the game's own command triggered: an
+    observer runs while that command is applied (tables locked), and the game's next `set()` on the entity asserts
+    `ecs_is_alive`. Record the entity and act on it after the frame step (`preSpawnRepeats` is the pattern).
+  - An `immediate()` system forces a sync point every frame in every world that imports the module. A library system
+    that only some configurations need is created `.disable()`d and enabled only while needed (`SyncPresentSystem`).
+  - "Not copyable" for Flecs is `ECS_TYPE_HOOK_COPY_ILLEGAL`, set only for types that are not trivially copyable: a
+    struct with deleted copies but defaulted moves is memcpy-copyable and gets no flag. Check the flag wherever a
+    value is copied (`Scratch::Assign` does), reject at `BuildProtocol` what cannot work, and test with a type that
+    has a non-trivial member (`std::unique_ptr`).
+  - Flecs 4.2 C++ has no `world.defer_begin()`; a test that needs deferred commands runs them from a system
+    (`world.system().kind(0).run(...).run()`). `member()` takes the member pointer first: `.member(&T::x, "x")`.
+  - Observers (and queries) skip disabled entities unless built with `.query_flags(EcsQueryMatchDisabled)`, and
+    that includes replication's own: a disabled entity that is deleted is not seen going. Enable it first
+    (`DeleteDespawned`). A tag that must hide its entity carries `(With, Disabled)` (`PredictedDespawn`); `With`
+    only adds, so undoing removes both.
+  - Flecs deletes children with their parent. Before the client deletes a remote entity, the remote children it
+    still keeps are taken from under it (`DetachChildren`); every deletion path of a remote entity needs it.
+    Flecs' `Parent` component keeps a `ChildOf` pair, so `(ChildOf, *)` observers see both; read a parent with
+    `ecs_get_parent`.
+  - Look a Flecs API up in its docs (Context7, `/sandermertens/flecs`, version 4.2) before relying on when it runs,
+    what it defers or what it allocates; do not guess.
+- Replication hot paths (anything run per entity per tick, per input, per owner update) do not heap-allocate in
+  steady state: recycle storage (`KeepRewind` reuses the slot that left the window), keep per-tick data in one
+  container entry rather than parallel maps, and prefer `std::unique_ptr` to `std::shared_ptr` when nothing shares.
+- MSVC's `std::deque` (and `std::list`, `std::map`) move constructors are not `noexcept`: a `std::vector` of them is
+  copied, not moved, when it grows, so a `std::vector<std::deque<T>>` with a move-only `T` (a `unique_ptr` member)
+  fails to compile on Windows only. libc++ and libstdc++ accept it, so a macOS or Linux build proves nothing: use a
+  `std::vector<std::vector<T>>` (or keep `T` copyable).
+- Every per-tick record the client sends describes the tick it is for, not the message: the client repeats or skips
+  ticks while steering its simulation tick, and a repeated input keeps what it was made with (its view tick).
+  Integration-style unit tests must run long enough to cross a skipped tick (`Timeline::adjustedTicks`).
+- Client entity identity: a value can name an entity before its spawn arrives (a placeholder is made for it), and a
+  rollback can replay ticks before a predicted entity existed. Code that binds a local entity to a server one
+  (adoption) must handle a live placeholder, and replays must not simulate entities before their first confirmed
+  tick (they are disabled until it). Never keep a pointer, reference or iterator into client bookkeeping across calls that run
+  game observers (`set`, `add`, `remove`, `ecs_delete`, including a placeholder's deletion, which removes
+  pairs that target it): they may spawn predictions and grow it. Finish with an entry before the call,
+  index rather than iterate, or take the batch out of the list first (`DeletePreSpawned`). Tests prove
+  it with a game observer that spawns 64 predictions, run under ASan.
+- Values that cross the public API or the wire as doubles are checked with `std::isfinite`, never `x == x` (removed
+  under `/fp:fast`); infinities count as malformed.
+- End-to-end tests compare what a client showed with what the server computed only once presentation settled: the
+  first frames after a spawn or an owner change are placed or blended (`Presentation::snapped`, `blending`).
+- Test conditions on mirrors must not hold vacuously: `ParentOf(a) == Mirror(b).id()` is true while both are 0,
+  and `ecs::FindRemote(client, serverEntity)` is 0 as soon as the server deleted the entity, before the client
+  heard. Require `Spawned()` first, or keep the mirror's id and wait on `client.is_alive(id)`. Only one
+  `SimulatedNetwork` exists at a time: a test that compares two runs is a plain `TEST` with one fixture object
+  after the other (`LossyRun`).
+- `ci/format.sh` formats tracked files only (`git ls-files`): `git add` a new file before running it, or CI's
+  format job fails on a file the local check never saw. GCC 13 at `-O2` rejects `v.insert(v.end(), other.begin(),
+  other.end())` inside a loop that indexes `v` (`-Wstringop-overflow`, Linux Release only): push the elements back
+  one by one there.
+- A library function that deletes entities or sets components runs game observers, which may stop the role
+  (`world.set(ecs::Client{nullptr, {}})`) and free `state.client` / `state.server`: read the role again after
+  such a call (`Send`), and finish with the role's state before the deletions (`ClientTakeDespawns` classifies
+  first, deletes last).
+- A test fixture must not hide a constant fault: a `Predicted` entity that rolled back every frame made several
+  rollback tests pass for the wrong reason. Assert the quiet state too (`Timeline::rollbacks` unchanged over a
+  run with a correct prediction) before testing what a rollback does. A client simulates several ticks ahead,
+  so a rollback restores a tick *before* what a test set up a few frames ago: set it up 40 frames earlier.
+- A library system that must run after the game's `OnUpdate` systems and before its `SimulatePhase` ones is a
+  `SimulatePhase` system created in the module (lower entity id: it runs first), not a new phase: changing what
+  `SimulatePhase` depends on reorders it against `OnValidate` / `PostUpdate`. Exclude it from the replay
+  (`SimulateSystems`).
+- After `git stash` / `pop` around a build, touch the headers that changed: an object built in between is not
+  rebuilt and crashes with a stale struct layout.
+- GCC rejects two things in tests that Clang and MSVC accept (CI's `linux-native` jobs build the tests with
+  GCC and `-Werror`): a reference bound through a temporary world, `const auto &t = it.world().get<T>()`
+  (`-Wdangling-reference`: copy the value), and a gtest macro as the unbraced body of an `if`
+  (`-Wdangling-else`: brace it). No GCC on this machine: grep new test files for both before pushing.
+- When several guards protect one behaviour, disable each alone and watch a test fail; a guard no test misses
+  is either given the test that needs it or removed (per-sample gap tracking in frame interpolation was).
 - Tests: `Tests/Unit/Ecs*Tests.cpp` on the simulated network via `Tests/Unit/EcsFixture.h` (each world drains its
   own peer: `SetReceiveEnabled(peer, false)`; peers are declared before worlds so they outlive them),
   `Tests/Integration/EcsLoopbackTests.cpp` over UDP, and the `ecs_wire` fuzz harness (`ecs::detail::HandlePacket`
@@ -345,7 +421,7 @@ cutting a release, bump **every** location below to the new version:
 | `docs/conf.py` | `version` and `release` |
 | `docs/Doxyfile` | `PROJECT_NUMBER` |
 | `docs/changelog.rst` | Add a new `Version X.Y.Z` section at the top |
-| `README.md` | Add a new `### Version X.Y.Z (Latest)` entry under Changelog and drop `(Latest)` from the previous one |
+| `README.md` | `GIT_TAG vX.Y.Z` in the FetchContent snippet (the README has no changelog: release notes live only in `docs/changelog.rst`) |
 
 For a wire-breaking release, set `RAKNET_PROTOCOL_VERSION` one above the last
 published transport protocol. Changes that ship together share that number.
@@ -356,7 +432,7 @@ For 1.0.0 the baseline is v0.26.0 (protocol 7), so the release uses protocol 8.
 1. Determine the previous release boundary (e.g. `git log --reverse <prev-tag>..HEAD`,
    or the last `Version` entry in `docs/changelog.rst` if no tag exists).
 2. Summarize the changes since then from the commit history and write changelog
-   entries in `docs/changelog.rst` and `README.md`.
+   entries in `docs/changelog.rst`.
 3. Bump the version in **all** files in the table above.
 4. Commit: `git commit -am "chore(release): vX.Y.Z"`.
 5. Tag: `git tag -a vX.Y.Z -m "MafiaNet vX.Y.Z"`.

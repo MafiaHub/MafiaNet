@@ -9,6 +9,7 @@
 #include "mafianet/message_identifiers.h"
 #include "mafianet/peer_interface.h"
 
+#include <cstring>
 #include <algorithm>
 #include <iterator>
 #include <cmath>
@@ -43,6 +44,104 @@ uint32_t NetIdQuarantine(const ServerSide &side)
 	return std::max<uint32_t>(256, side.config.deltaHistoryTicks * 4);
 }
 
+// Ticks from \a now to \a time, both tick times that wrap at 2^32 (\a time with a fraction, possibly
+// below zero: a view tick from before the wrap), taken within half the range.
+static double TickOffset(double time, uint32_t now)
+{
+	double offset = std::fmod(time - static_cast<double>(now), 4294967296.0);
+	if (offset >= 2147483648.0)
+		offset -= 4294967296.0;
+	else if (offset < -2147483648.0)
+		offset += 4294967296.0;
+	return offset;
+}
+
+// Keeps the entity's value of LagCompensate rule \a ruleIndex as of \a time (ecs::Rewind), or its
+// absence (\a absent: the component is being removed).
+void KeepRewind(flecs::world_t *w, const State &s, const ServerSide &side, EntityRecord &record, flecs::entity_t entity, uint32_t ruleIndex, double time, bool owner,
+                bool absent = false)
+{
+	const Rule &rule = s.rules[ruleIndex];
+	const void *value = absent ? nullptr : ecs_get_id(w, entity, rule.value.id);
+	if (!absent && !value)
+		return;
+	record.rewind.resize(s.rules.size());
+	auto &samples = record.rewind[ruleIndex];
+	const uint32_t now = side.tick + 1;
+	// Set again for the same time: that sample takes the new value. Otherwise the storage of a
+	// sample that left the window is reused: a moving entity allocates nothing in steady state.
+	if (samples.empty() || TickOffset(samples.back().time, now) < TickOffset(time, now))
+	{
+		std::unique_ptr<Scratch> storage;
+		const double oldest = -static_cast<double>(rule.rewindTicks);
+		if (samples.size() > 1 && TickOffset(samples[1].time, now) <= oldest)
+		{
+			storage = std::move(samples.front().value);
+			samples.erase(samples.begin());
+		}
+		samples.push_back({time, std::move(storage), owner});
+		std::size_t expired = 0;
+		while (samples.size() - expired > 1 && TickOffset(samples[expired + 1].time, now) <= oldest)
+			++expired;
+		samples.erase(samples.begin(), samples.begin() + static_cast<std::ptrdiff_t>(expired));
+	}
+	EntityRecord::RewindSample &sample = samples.back();
+	sample.owner = owner;
+	sample.absent = absent;
+	if (absent)
+		return; // its storage is kept for the next value
+	if (!sample.value)
+		sample.value = std::make_unique<Scratch>(rule.value);
+	sample.value->Assign(value);
+}
+
+// The parent of \a entity (ChildOf or Flecs' Parent) when it is replicated too, else 0.
+static flecs::entity_t ReplicatedParent(flecs::world_t *w, const ServerSide &side, flecs::entity_t entity)
+{
+	const flecs::entity_t parent = ecs_get_parent(w, entity);
+	return parent && side.entities.count(parent) ? parent : 0;
+}
+
+// \a entity's parent is \a parent now (0: none): the children lists follow.
+static void SetParent(ServerSide &side, EntityRecord &record, flecs::entity_t entity, flecs::entity_t parent)
+{
+	if (record.parent)
+		if (auto siblings = side.children.find(record.parent); siblings != side.children.end())
+		{
+			auto &list = siblings->second;
+			if (auto at = std::find(list.begin(), list.end(), entity); at != list.end())
+			{
+				*at = list.back();
+				list.pop_back();
+			}
+			if (list.empty())
+				side.children.erase(siblings);
+		}
+	record.parent = parent;
+	if (parent)
+		side.children[parent].push_back(entity);
+}
+
+// The parents of the entities whose hierarchy may have changed, read before the pass: a changed
+// one is sent (structure) and decides the entity's visibility (and its children's, which each
+// client's pass rechecks with it).
+static void SyncParents(flecs::world_t *w, ServerSide &side)
+{
+	for (flecs::entity_t entity : side.parentDirty)
+	{
+		auto record = side.entities.find(entity);
+		if (record == side.entities.end() || !ecs_is_alive(w, entity))
+			continue;
+		const flecs::entity_t parent = ReplicatedParent(w, side, entity);
+		if (parent == record->second.parent)
+			continue;
+		SetParent(side, record->second, entity, parent);
+		side.structureDirty.insert(entity);
+		side.visibilityDirty.insert(entity);
+	}
+	side.parentDirty.clear();
+}
+
 void TrackEntity(flecs::world_t *w, State &s, ServerSide &side, flecs::entity_t entity, uint32_t changeTick)
 {
 	EntityRecord record;
@@ -58,10 +157,25 @@ void TrackEntity(flecs::world_t *w, State &s, ServerSide &side, flecs::entity_t 
 	else
 		record.netId = AllocateNetId(side);
 	side.entityByNetId[record.netId] = entity;
-	(void) w;
+	if (const auto *preSpawned = flecs::entity(w, entity).try_get<PreSpawned>())
+	{
+		record.preSpawned = true;
+		record.preSpawnSalt = preSpawned->salt;
+		record.preSpawnTick = side.tick + 1;
+	}
 	// The NetworkId component is set at the next pass (not from inside an observer).
 	side.unnamed.push_back(entity);
+	for (uint32_t i = 0; i < s.rules.size(); ++i)
+		if (s.rules[i].rewindTicks)
+			KeepRewind(w, s, side, record, entity, i, changeTick, false);
 	side.entities[entity] = std::move(record);
+	// Its parent, and its children's (it may be the parent they were waiting for).
+	side.parentDirty.insert(entity);
+	ecs_iter_t children = ecs_children(w, entity);
+	while (ecs_children_next(&children))
+		for (int32_t i = 0; i < children.count; ++i)
+			if (side.entities.count(children.entities[i]))
+				side.parentDirty.insert(children.entities[i]);
 	side.interestDirty.insert(entity);
 	side.ownerDirty.insert(entity);
 	side.structureDirty.insert(entity);
@@ -75,6 +189,7 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 	auto keep = [&](flecs::entity_t id)
 	{ server.observers.push_back(id); };
 
+	flecs::world_t *wptr = world.c_ptr();
 	auto markStructure = [](State &, ServerSide &side, flecs::entity_t entity)
 	{
 		if (side.entities.count(entity))
@@ -84,24 +199,36 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 	{
 		const Rule &rule = state->rules[ruleIndex];
 		// Additions and removals change the entity's component mask (read at the next pass); an
-		// addition starts the component's value history afresh.
-		keep(Observe(world, rule.value.id, flecs::OnAdd, weak, [ruleIndex](State &, ServerSide &side, flecs::entity_t entity)
+		// addition starts the component's value history afresh, and its rewind history with the
+		// value it is constructed with (add<T>() alone sets nothing).
+		keep(Observe(world, rule.value.id, flecs::OnAdd, weak, [ruleIndex, wptr](State &s, ServerSide &side, flecs::entity_t entity)
 		             {
 			auto record = side.entities.find(entity);
 			if (record == side.entities.end())
 				return;
 			record->second.addedSincePass |= uint64_t(1) << ruleIndex;
-			side.structureDirty.insert(entity); }));
+			side.structureDirty.insert(entity);
+			if (s.rules[ruleIndex].rewindTicks)
+				KeepRewind(wptr, s, side, record->second, entity, ruleIndex, side.tick + 1, false); }));
 		keep(Observe(world, rule.value.id, flecs::OnRemove, weak, markStructure));
+		// A removal is kept too: the entity had no value from then on (ecs::Rewind).
+		if (rule.rewindTicks)
+			keep(Observe(world, rule.value.id, flecs::OnRemove, weak, [ruleIndex, wptr](State &s, ServerSide &side, flecs::entity_t entity)
+			             {
+				auto record = side.entities.find(entity);
+				if (record != side.entities.end())
+					KeepRewind(wptr, s, side, record->second, entity, ruleIndex, side.tick + 1, false, true); }));
 		// A tag has no value: only its addition matters.
 		if (rule.value.empty)
 			continue;
-		keep(Observe(world, rule.value.id, flecs::OnSet, weak, [ruleIndex](State &, ServerSide &side, flecs::entity_t entity)
+		keep(Observe(world, rule.value.id, flecs::OnSet, weak, [ruleIndex, wptr](State &s, ServerSide &side, flecs::entity_t entity)
 		             {
 			auto record = side.entities.find(entity);
 			if (record == side.entities.end())
 				return;
 			const uint32_t tick = side.tick + 1;
+			if (s.rules[ruleIndex].rewindTicks)
+				KeepRewind(wptr, s, side, record->second, entity, ruleIndex, tick, side.applyingOwnerEntity == entity);
 			record->second.changeTick[ruleIndex] = tick;
 			record->second.lastChange = tick;
 			// Written by the server (not by its owner's update): the value is dated by the server.
@@ -110,7 +237,6 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			side.valueDirty.insert(entity); }));
 	}
 	// Tracking starts when the tag is added; values set before count as changed then.
-	flecs::world_t *wptr = world.c_ptr();
 	keep(Observe(world, world.id<Replicated>(), flecs::OnAdd, weak, [wptr](State &s, ServerSide &side, flecs::entity_t entity)
 	             { TrackEntity(wptr, s, side, entity, side.tick + 1); }));
 	// The NetworkId stays on an entity that stops being Replicated (removing it from an OnRemove
@@ -120,6 +246,20 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		auto record = side.entities.find(entity);
 		if (record != side.entities.end())
 		{
+			// Out of the hierarchy: its children have no replicated parent any more.
+			SetParent(side, record->second, entity, 0);
+			if (auto children = side.children.find(entity); children != side.children.end())
+			{
+				for (flecs::entity_t child : children->second)
+				{
+					if (auto childRecord = side.entities.find(child); childRecord != side.entities.end())
+						childRecord->second.parent = 0;
+					side.structureDirty.insert(child);
+					side.visibilityDirty.insert(child);
+				}
+				side.children.erase(children);
+			}
+			side.parentDirty.erase(entity);
 			const uint32_t netId = record->second.netId;
 			side.despawned.emplace_back(entity, netId);
 			side.entityByNetId.erase(netId);
@@ -134,6 +274,45 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		side.corrections.erase(entity);
 		if (side.grid)
 			side.grid->Remove(entity); }));
+	// Set after Replicated: the key is the tick being simulated now.
+	keep(Observe(world, world.id<PreSpawned>(), flecs::OnSet, weak, [wptr](State &, ServerSide &side, flecs::entity_t entity)
+	             {
+		auto record = side.entities.find(entity);
+		if (record == side.entities.end())
+			return;
+		record->second.preSpawned = true;
+		record->second.preSpawnSalt = flecs::entity(wptr, entity).get<PreSpawned>().salt;
+		record->second.preSpawnTick = side.tick + 1; }));
+	// VisibleAmong: who shares what changed. On a replicated entity, its components are checked
+	// again; on a client's entity, those of every entity the client knows.
+	{
+		std::vector<flecs::entity_t> relationships;
+		for (const Rule &rule : state->rules)
+			if (rule.among && std::find(relationships.begin(), relationships.end(), rule.among) == relationships.end())
+				relationships.push_back(rule.among);
+		auto markAudience = [](State &, ServerSide &side, flecs::entity_t entity)
+		{
+			if (side.entities.count(entity))
+				side.structureDirty.insert(entity);
+			if (auto client = side.clientByEntity.find(entity); client != side.clientByEntity.end())
+				if (auto record = side.clients.find(client->second); record != side.clients.end())
+					record->second.audienceDirty = true;
+		};
+		for (flecs::entity_t relationship : relationships)
+		{
+			keep(Observe(world, ecs_pair(relationship, EcsWildcard), flecs::OnAdd, weak, markAudience));
+			keep(Observe(world, ecs_pair(relationship, EcsWildcard), flecs::OnRemove, weak, markAudience));
+		}
+	}
+	// Hierarchy: read again before the next pass. Flecs' Parent component keeps a ChildOf pair
+	// too, so these observers see it change.
+	auto markParent = [](State &, ServerSide &side, flecs::entity_t entity)
+	{
+		if (side.entities.count(entity))
+			side.parentDirty.insert(entity);
+	};
+	keep(Observe(world, ecs_pair(EcsChildOf, EcsWildcard), flecs::OnAdd, weak, markParent));
+	keep(Observe(world, ecs_pair(EcsChildOf, EcsWildcard), flecs::OnRemove, weak, markParent));
 	auto markVisibility = [](State &, ServerSide &side, flecs::entity_t entity)
 	{
 		if (side.entities.count(entity))
@@ -403,6 +582,20 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			record->second.origin = record->second.originFloor = origin;
 			record->second.hasOrigin = record->second.hasOriginFloor = true;
 		}
+		// The values kept for ecs::Rewind go on the owner's time, where the other clients present
+		// them (without an origin time, the tick they were set for).
+		if (record != server.entities.end())
+			for (auto &samples : record->second.rewind)
+				if (!samples.empty() && samples.back().owner)
+				{
+					samples.back().owner = false;
+					if (!kept || !wrote || !record->second.hasOrigin)
+						continue;
+					samples.back().time = static_cast<double>(record->second.origin.tick) + static_cast<double>(record->second.origin.fraction) / OriginFraction;
+					const uint32_t now = server.tick + 1;
+					while (samples.size() > 1 && TickOffset(samples[samples.size() - 2].time, now) >= TickOffset(samples.back().time, now))
+						samples.erase(samples.end() - 2);
+				}
 		if (malformed)
 		{
 			++client.stats.rejected;
@@ -440,10 +633,11 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 	BitStream payload;
 	Encoded current;
 	auto &buffer = client.inputs[{entity, static_cast<uint32_t>(index)}];
+	uint64_t viewLag = 0;
 	for (uint64_t i = 0; i < count; ++i)
 	{
 		// Newest first; "same" repeats the input of the newer tick.
-		bool same;
+		bool same, sameLag;
 		if (!in.Read(same) || (same && i == 0) || (!same && !ReadFramed(in, payload)))
 		{
 			++client.stats.rejected;
@@ -451,12 +645,17 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 		}
 		if (!same)
 			current = Encoded::From(payload);
+		if (!in.Read(sameLag) || (sameLag && i == 0) || (!sameLag && (!ReadVarBits(in, viewLag) || viewLag > MaxOriginAge)))
+		{
+			++client.stats.rejected;
+			return;
+		}
 		const uint32_t tick = newest - static_cast<uint32_t>(i);
+		if (i == 0)
+			buffer.viewLag = static_cast<double>(viewLag) / OriginFraction;
 		if (TickNewer(first, tick) || TickNewer(tick, first + server.config.maxInputLeadTicks))
-			continue; // too late, or implausibly early
-		if (buffer.ticks.count(tick))
-			continue;
-		buffer.ticks.emplace(tick, current);
+			continue;                                                                                      // too late, or implausibly early
+		buffer.ticks.emplace(tick, BufferedInput{current, static_cast<double>(viewLag) / OriginFraction}); // a tick already held keeps its input
 	}
 	buffer.seen = true;
 }
@@ -1259,20 +1458,68 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			}
 		}
 	}
+	// A child is visible with its parent (lightyear's ReplicateLike): up the hierarchy, an entity
+	// the client owns is visible and one hidden from it is not; the root decides the rest.
 	auto visible = [&](flecs::entity_t entity, const EntityRecord &record)
 	{
-		if (record.owner == client.entity)
-			return true;
-		if (clientAlive && ecs_has_id(w, entity, hiddenFrom))
-			return false;
+		const EntityRecord *at = &record;
+		for (uint32_t depth = 0;; ++depth)
+		{
+			if (at->owner == client.entity)
+				return true;
+			if (clientAlive && ecs_has_id(w, entity, hiddenFrom))
+				return false;
+			if (!at->parent || depth == MaxHierarchyDepth)
+				break;
+			auto parent = server.entities.find(at->parent);
+			if (parent == server.entities.end())
+				break;
+			entity = at->parent;
+			at = &parent->second;
+		}
 		if (clientAlive && ecs_has_id(w, entity, visibleTo))
 			return true;
-		if (record.spatial && server.grid)
+		if (at->spatial && server.grid)
 			return std::binary_search(client.inView.begin(), client.inView.end(), entity);
 		return server.config.visibility == VisibilityPolicy::All;
 	};
-	auto effectiveMask = [&](const EntityRecord &record)
-	{ return record.owner == client.entity ? record.mask : record.mask & ~server.ownerOnlyMask; };
+	// The parent a client is told about: the network id of the entity's replicated parent.
+	auto parentOf = [&](const EntityRecord &record, bool &has, uint32_t &netId)
+	{
+		auto parent = record.parent ? server.entities.find(record.parent) : server.entities.end();
+		has = parent != server.entities.end();
+		netId = has ? parent->second.netId : 0;
+	};
+	// The components of an entity this client gets: all of them when it owns the entity; otherwise
+	// none of the owner's alone, and of the VisibleAmong ones those whose relationship gives the
+	// entity and the client's entity a target in common.
+	auto effectiveMask = [&](flecs::entity_t entity, const EntityRecord &record)
+	{
+		if (record.owner == client.entity)
+			return record.mask;
+		uint64_t mask = record.mask & ~server.ownerOnlyMask;
+		if (!(mask & server.amongMask))
+			return mask;
+		for (uint32_t i = 0; i < ruleCount; ++i)
+		{
+			const uint64_t bit = uint64_t(1) << i;
+			if (!(mask & server.amongMask & bit))
+				continue;
+			const flecs::entity_t relationship = state.rules[i].among;
+			bool shared = false;
+			if (clientAlive)
+				for (int32_t t = 0; !shared; ++t)
+				{
+					const flecs::entity_t target = ecs_get_target(w, entity, relationship, t);
+					if (!target)
+						break;
+					shared = ecs_has_id(w, client.entity, ecs_pair(relationship, target));
+				}
+			if (!shared)
+				mask &= ~bit;
+		}
+		return mask;
+	};
 
 	// --- Update: despawns, spawns, insertions, removals and authority (reliable, ordered) ---
 	std::vector<uint32_t> despawnIds;
@@ -1292,8 +1539,15 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	}
 	const std::vector<flecs::entity_t> &changedVisibility = client.fullScan ? *pass.all : pass.visibility;
 	recheck.insert(recheck.end(), changedVisibility.begin(), changedVisibility.end());
+	// What is rechecked, its children are too: they are visible with it.
+	if (!server.children.empty())
+		for (std::size_t i = 0; i < recheck.size(); ++i)
+			if (auto children = server.children.find(recheck[i]); children != server.children.end())
+				for (flecs::entity_t child : children->second)
+					recheck.push_back(child);
 	client.fullScan = false;
 	const flecs::id_t retain = world.id<RetainOnClients>();
+	std::vector<flecs::entity_t> resumed; // back in view this pass
 	for (flecs::entity_t entity : recheck)
 	{
 		auto record = server.entities.find(entity);
@@ -1314,6 +1568,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		{
 			known->second.paused = false;
 			Queue(client, entity, known->second, tick); // catch up from what the client holds
+			resumed.push_back(entity);                  // and get what was held back meanwhile
 		}
 	}
 
@@ -1345,6 +1600,9 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		bool spawn;
 		flecs::entity_t entity;
 		uint64_t removed, inserted;
+		bool parentChanged; // always on a spawn
+		bool hasParent;
+		uint32_t parentNetId;
 	};
 	std::vector<Change> changes;
 	auto &insertedNow = client.insertedNow;
@@ -1357,9 +1615,14 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			continue;
 		client.tiersStale = true;
 		const EntityRecord &record = RecordOf(server, entity);
-		const uint64_t mask = effectiveMask(record);
-		changes.push_back({record.netId, true, entity, 0, mask});
+		const uint64_t mask = effectiveMask(entity, record);
+		bool hasParent;
+		uint32_t parentNetId;
+		parentOf(record, hasParent, parentNetId);
+		changes.push_back({record.netId, true, entity, 0, mask, true, hasParent, parentNetId});
 		KnownEntity fresh;
+		fresh.hasParentSent = hasParent;
+		fresh.parentSent = parentNetId;
 		fresh.mask = mask;
 		fresh.ackedTick = tick;
 		fresh.baseFloor = tick;
@@ -1369,20 +1632,31 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		authorityCheck.push_back(entity);
 		++client.stats.spawns;
 	}
-	for (flecs::entity_t entity : pass.structure)
+	auto checkStructure = [&](flecs::entity_t entity)
 	{
 		auto known = client.known.find(entity);
 		if (known == client.known.end() || insertedNow.count(entity))
-			continue;
+			return;
 		if (!known->second.paused) // what the client may be sent can change with its mask or owner
 			Queue(client, entity, known->second, NextDue(tick, known->second.netId, known->second.tierInterval));
 		const EntityRecord &record = RecordOf(server, entity);
-		const uint64_t mask = effectiveMask(record);
+		// Out of the client's view but kept by it (paused): nothing new of the entity is sent,
+		// only what the client may no longer have is taken away. The rest waits for its return.
+		const bool paused = known->second.paused;
+		const uint64_t mask = paused ? known->second.mask & effectiveMask(entity, record) : effectiveMask(entity, record);
 		const uint64_t inserted = mask & ~known->second.mask;
 		const uint64_t removed = known->second.mask & ~mask;
+		bool hasParent;
+		uint32_t parentNetId;
+		parentOf(record, hasParent, parentNetId);
+		const bool parentChanged = !paused && (hasParent != known->second.hasParentSent || parentNetId != known->second.parentSent);
+		if (!inserted && !removed && !parentChanged)
+			return;
+		changes.push_back({record.netId, false, entity, removed, inserted, parentChanged, hasParent, parentNetId});
+		known->second.hasParentSent = hasParent;
+		known->second.parentSent = parentNetId;
 		if (!inserted && !removed)
-			continue;
-		changes.push_back({record.netId, false, entity, removed, inserted});
+			return;
 		known->second.mask = mask;
 		// The client holds the inserted values from this tick only: no older baselines.
 		if (inserted)
@@ -1390,6 +1664,22 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		insertedNow[entity] = inserted;
 		client.stats.insertions += PopCount(inserted);
 		client.stats.removals += PopCount(removed);
+	};
+	for (flecs::entity_t entity : pass.structure)
+		checkStructure(entity);
+	for (flecs::entity_t entity : resumed)
+		checkStructure(entity);
+	// The client changed sides (a VisibleAmong relationship of its entity): every entity it knows
+	// that has such a component is checked. (One handled above with a change is skipped.)
+	if (client.audienceDirty)
+	{
+		client.audienceDirty = false;
+		std::vector<flecs::entity_t> audience;
+		for (const auto &[entity, known] : client.known)
+			if (RecordOf(server, entity).mask & server.amongMask)
+				audience.push_back(entity);
+		for (flecs::entity_t entity : audience)
+			checkStructure(entity);
 	}
 	std::sort(changes.begin(), changes.end(), [](const Change &a, const Change &b)
 	          { return a.netId < b.netId; });
@@ -1456,6 +1746,26 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			update.Write(change.spawn);
 			if (!change.spawn)
 				WriteRuleSet(update, change.removed, ruleCount);
+			else
+			{
+				// Its PreSpawned key: the salt, and the tick it was spawned in as an age.
+				const EntityRecord &record = RecordOf(server, change.entity);
+				update.Write(record.preSpawned);
+				if (record.preSpawned)
+				{
+					WriteVarBits(update, record.preSpawnSalt);
+					WriteVarBits(update, static_cast<uint32_t>(tick - record.preSpawnTick));
+				}
+			}
+			// Its parent: on a spawn, and when it changed (a bit otherwise).
+			if (!change.spawn)
+				update.Write(change.parentChanged);
+			if (change.parentChanged)
+			{
+				update.Write(change.hasParent);
+				if (change.hasParent)
+					WriteVarBits(update, change.parentNetId);
+			}
 			WriteInserted(update, state, RecordOf(server, change.entity), change.inserted, OriginAge(RecordOf(server, change.entity), tick),
 			              client.traffic.empty() ? nullptr : client.traffic.data());
 		}
@@ -1822,6 +2132,8 @@ void ServerStart(flecs::world &world, const std::shared_ptr<State> &state)
 			server.onceMask |= bit;
 		if (rule.value.empty)
 			server.tagMask |= bit;
+		if (rule.among)
+			server.amongMask |= bit;
 	}
 	world.ensure<ReplicationTick>().value = 0;
 	InstallObservers(world, state);
@@ -1883,6 +2195,50 @@ void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid)
 		flecs::entity(world, client.entity).remove<AuthorizedClient>();
 }
 
+// Copies a value of \a type (a constructed destination).
+bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t component, double tick, void *out)
+{
+	auto state = FindState(world);
+	if (!state || state->role != Role::Server || !out)
+		return false;
+	auto ruleIndex = state->ruleByComponent.find(component);
+	if (ruleIndex == state->ruleByComponent.end())
+		return false;
+	const Rule &rule = state->rules[ruleIndex->second];
+	const ServerSide &server = *state->server;
+	auto record = server.entities.find(entity);
+	if (!rule.rewindTicks || record == server.entities.end() || !std::isfinite(tick))
+		return false;
+	const uint32_t now = server.tick + 1;
+	const double wanted = TickOffset(tick, now);
+	if (-wanted > rule.rewindTicks)
+		return false; // further back than kept: a client may not ask for any past it likes
+	if (ruleIndex->second >= record->second.rewind.size())
+		return false;
+	const auto &samples = record->second.rewind[ruleIndex->second];
+	// The newest value at or before the tick, and the one after it.
+	std::size_t at = samples.size();
+	for (std::size_t i = samples.size(); i-- > 0;)
+		if (TickOffset(samples[i].time, now) <= wanted)
+		{
+			at = i;
+			break;
+		}
+	if (at == samples.size() || samples[at].absent)
+		return false; // before the entity had it, or it had none then
+	const EntityRecord::RewindSample &before = samples[at];
+	if (at + 1 < samples.size() && !samples[at + 1].absent && rule.interpolate.mix)
+	{
+		const EntityRecord::RewindSample &after = samples[at + 1];
+		const double from = TickOffset(before.time, now);
+		const double fraction = (wanted - from) / (TickOffset(after.time, now) - from);
+		rule.interpolate.mix(before.value->Get(), after.value->Get(), static_cast<float>(fraction), out);
+	}
+	else
+		CopyValue(rule.value, out, before.value->Get());
+	return true;
+}
+
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid)
 {
 	auto found = state.server->clients.find(guid);
@@ -1938,7 +2294,17 @@ void ServerAfterReceive(flecs::world &world, State &state)
 		if (!client.authorized)
 			continue;
 		ReadContext context = State::MakeReadContext(w, nullptr, simulated, &server);
-		std::map<flecs::entity_t, bool> fresh;
+		// Per entity: whether all its inputs arrived, and the view of its status. The inputs that
+		// arrived were all made at this tick, with one view: it is the status's. Without any, the
+		// newest view of those kept. Never the order the input types were registered in.
+		struct Status
+		{
+			bool allFresh = true;
+			bool anyFresh = false;
+			double view = 0;
+			bool hasView = false;
+		};
+		std::map<flecs::entity_t, Status> statuses;
 		for (auto it = client.inputs.begin(); it != client.inputs.end();)
 		{
 			const flecs::entity_t entity = it->first.first;
@@ -1953,7 +2319,7 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			auto found = buffer.ticks.find(simulated);
 			if (found != buffer.ticks.end())
 			{
-				EncodedReader in(found->second);
+				EncodedReader in(found->second.value);
 				arrived = ApplyComponent(w, entity, state.inputs[it->first.second].value, in, context);
 				if (arrived)
 					++client.stats.inputs;
@@ -1962,15 +2328,48 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			}
 			else if (buffer.seen)
 				++client.stats.inputsMissed;
-			auto entry = fresh.emplace(entity, arrived);
-			if (!entry.second)
-				entry.first->second = entry.first->second && arrived;
+			// A missed input keeps the previous one, and the view it was made with.
+			if (arrived)
+			{
+				buffer.appliedView = static_cast<double>(simulated) - found->second.viewLag;
+				buffer.hasAppliedView = true;
+			}
+			const double view = buffer.hasAppliedView ? buffer.appliedView : static_cast<double>(simulated) - buffer.viewLag;
+			Status &status = statuses[entity];
+			status.allFresh = status.allFresh && arrived;
+			if (arrived && !status.anyFresh)
+			{
+				status.anyFresh = true;
+				status.view = view;
+				status.hasView = true;
+			}
+			else if (!status.anyFresh && (!status.hasView || TickOffset(view, simulated) > TickOffset(status.view, simulated)))
+			{
+				status.view = view;
+				status.hasView = true;
+			}
 			buffer.ticks.erase(buffer.ticks.begin(), buffer.ticks.upper_bound(simulated));
 			++it;
 		}
-		for (const auto &[entity, allFresh] : fresh)
-			flecs::entity(w, entity).set<InputStatus>({simulated, allFresh});
+		for (const auto &[entity, status] : statuses)
+			flecs::entity(w, entity).set<InputStatus>({simulated, status.allFresh, status.view});
 	}
+}
+
+void DeleteDespawned(flecs::world &world)
+{
+	flecs::world_t *w = world.c_ptr();
+	const flecs::id_t tag = world.id<PredictedDespawn>();
+	if (!ecs_count_id(w, tag))
+		return;
+	for (flecs::entity_t entity : CollectWith(w, tag))
+		if (ecs_is_alive(w, entity))
+		{
+			// Enabled first: observers (replication's own, which despawn it) do not see a disabled
+			// entity go.
+			ecs_enable(w, entity, true);
+			ecs_delete(w, entity);
+		}
 }
 
 void ServerSend(flecs::world &world, State &state)
@@ -2006,6 +2405,7 @@ void ServerSend(flecs::world &world, State &state)
 			flecs::entity(w, entity).set<NetworkId>({found->second.netId});
 	}
 	server.unnamed.clear();
+	SyncParents(w, server);
 	// Component masks of the entities whose replicated components changed.
 	for (flecs::entity_t entity : server.structureDirty)
 	{

@@ -260,7 +260,71 @@ the entity; they do not fragment tables and go away with the client:
 An entity that becomes invisible is despawned on that client; when it becomes visible again it is
 spawned with its current state. With ``ecs::RetainOnClients`` it stays on the client instead,
 paused, and catches up from what the client holds when it comes back (worth it for entities that
-come and go often); ``HiddenFrom`` still despawns it.
+come and go often); ``HiddenFrom`` still despawns it. While it is paused nothing new of it is
+sent, values or components: a component it gains meanwhile, or one a new audience would give the
+client, is inserted when it comes back. A component the client may no longer have is still removed.
+
+Component audiences
+~~~~~~~~~~~~~~~~~~~
+
+Visibility decides which entities a client gets. Which of an entity's components it gets is the
+component's audience: every client that sees the entity (``Audience::All``, the default), its
+owner alone (``Audience::Owner``), or the clients on the same side as the entity:
+
+.. code-block:: cpp
+
+   struct Team {};                                         // the game's relationship
+   world.component<Health>().add<ecs::Replicate>()
+       .add<ecs::VisibleAmong>(world.id<Team>());          // health bars are for the team
+
+   soldier.add<Team>(red);                                 // the entity's side
+   clientEntity.add<Team>(red);                            // the connection's side
+
+* A ``VisibleAmong`` component goes to the clients whose connection entity shares a target of the
+  relationship with the entity, and to the entity's owner. The others get the entity without the
+  component, as if it did not have it: nothing of it is sent to them, so nothing can be read out
+  of the traffic.
+* An entity or a client can have several targets (a spectator added to both teams); an entity with
+  none shows the component to its owner only.
+* When the entity or the client changes sides (the pair is added or removed, or its target
+  deleted), the component is inserted on the client with its current value, or removed. It costs
+  a check of the entity, or of the entities the client knows that have such a component.
+* It is the server's rule alone: nothing on the wire, not part of the protocol hash. The
+  relationship itself is the game's and is not replicated.
+
+Hierarchies
+-----------
+
+A replicated entity whose parent is replicated too has the same parent on the clients:
+
+.. code-block:: cpp
+
+   flecs::entity car = world.entity().add<ecs::Replicated>().set(Transform{});
+   flecs::entity wheel = world.entity().add<ecs::Replicated>().set(Transform{}).child_of(car);
+   driver.child_of(car);                        // gets in: the clients see the driver under the car
+   driver.remove(flecs::ChildOf, car);          // gets out
+
+* The parent is ``ChildOf`` or Flecs' ``Parent`` component on the server; a client always gets
+  ``ChildOf`` (read it with ``entity.parent()``). It travels with the entity's spawn and whenever
+  it changes, a bit when there is none. A parent that is not ``Replicated`` is not sent: the child
+  has no parent on the clients, until the parent becomes replicated.
+* A child is visible to a client exactly when its parent is (lightyear's ``ReplicateLike``): the
+  wheels of a car out of view are not sent, whatever their own ``Spatial``, ``VisibleTo`` or the
+  visibility policy say. Up the hierarchy, an entity the client owns is visible with everything
+  under it, an entity ``HiddenFrom`` the client is hidden with everything under it, and the root
+  decides the rest with its own rules. Hierarchies deeper than 64 levels are cut there.
+* Spawns are written by network id, so a child can arrive before its parent (in the same update,
+  or passes earlier when a spawn budget defers the parent). It has no parent until the parent is
+  spawned, then goes under it: no placeholder is made for a parent.
+* Deleting a parent on the server deletes its children (Flecs), and all are despawned. A client
+  deletes the children with the parent, once what it presents has reached their despawn.
+* A client can keep a child whose parent leaves its view: its own entity (``OwnedBy`` it) is always
+  visible. The child then stays, without a parent, and goes back under the parent when that is
+  spawned again. Entities the game itself put under a remote entity are deleted with it, as Flecs
+  does.
+* Transforms are the game's: replication carries the relationship, not a local-to-world rule. A
+  child's replicated position is whatever the server's component holds (relative to its parent,
+  if that is what the game stores).
 
 Messages
 --------
@@ -458,6 +522,16 @@ The client keeps an ``ecs::Timeline`` singleton, updated every ``ReceivePhase``:
          world.progress();
      }
 
+* **Input delay.** With ``ClientConfig::inputDelayTicks`` (0 by default) an input made now is
+  for the tick that many ticks ahead. The client simulates that tick with it then, the server has
+  it that much earlier, and the client simulates that much less far ahead of the server:
+  mispredictions are fewer and replay fewer ticks, for that much latency between pressing and
+  seeing (fighting and racing games trade a few ticks this way). Between frames the input
+  components hold what the game wrote, whether it writes them every frame or when they change;
+  during ``SimulatePhase`` they hold the input of the tick simulated. Until the first delayed
+  input's own tick, that input stands for the ticks before it on both peers. A delay longer than the
+  client's lead only makes the inputs reach the server earlier: the client stays ahead of what it
+  receives. Keep it below ``ServerConfig::maxInputLeadTicks``.
 
 Inputs are lightyear's ``ActionState``: a component type with the ``ecs::Input`` trait, set by the
 client on an entity it controls and set by the server on the same entity for the tick it was
@@ -482,7 +556,9 @@ On the server, ``ecs::InputStatus{tick, fresh}`` on the entity says whether the 
 being simulated arrived (``fresh`` is false when one was late or lost and the previous value is
 kept). Each input message repeats the last ``inputRedundancy`` inputs, so a lost datagram is
 covered by the next one; each tick of ``inputMarginTicks`` survives one more consecutive loss.
-Inputs for an entity the client does not own are ignored.
+Inputs for an entity the client does not own are ignored. ``InputStatus::viewTick`` is the server
+tick the client presented the other entities at when it made those inputs (its
+``Timeline::interpolationTick``): see `Lag compensation`_.
 
 Prediction and interpolation
 ----------------------------
@@ -595,7 +671,199 @@ Both are client-side, opt-in per component, as traits on the same replicated com
   confirmed state and runs the ``SimulatePhase`` systems again for every tick since, with each
   tick's recorded inputs (``Timeline::rollingBack`` is true meanwhile); beyond
   ``maxRollbackTicks``, or without ``SimulatePhase`` systems, it snaps to the newest confirmed
-  value. Keep in ``SimulatePhase`` only what may run several times a frame.
+  value. Keep in ``SimulatePhase`` only what may run several times a frame. Only the components
+  the server sent for a tick are compared with the prediction: one that did not change says
+  nothing against it.
+* **Local state.** A replay starts from the restored tick, so everything the simulation reads
+  must be what it was then. What is replicated is; what the simulation keeps beside it (a
+  cooldown, an ammunition count, a random state) is not, unless its component has the
+  ``ecs::PredictLocal`` trait:
+
+  .. code-block:: cpp
+
+     world.component<Cooldown>().add<ecs::PredictLocal>();            // not replicated
+     world.component<Dice>().add(flecs::Singleton).add<ecs::PredictLocal>();
+
+  On ``Predicted`` entities, on the entities the client spawned with ``PreSpawned``, and for a
+  singleton component, the client records such a component every tick and a rollback that replays
+  restores it: its value, or its absence (a component the prediction added since is removed, one
+  it removed is put back). Without the trait a replay counts the replayed ticks twice in that
+  state. The component must be one Flecs can copy; nothing of it travels, a server ignores the
+  trait, and it is not part of the protocol hash. A rollback that snaps instead of replaying
+  leaves local state as it is.
+* **Correction.** A rollback changes the prediction at once, and an entity shown from it jumps.
+  With ``ClientConfig::correctionTicks`` (0, off, by default), the ``Predict`` components that also
+  have ``Interpolate`` get ``Interpolated<T>`` on ``Predicted`` entities: the prediction plus what
+  is left of the last rollback's error, which shrinks to nothing over that many ticks (lightyear's
+  correction). ``T`` stays the simulation's; render ``Interpolated<T>`` where an entity has it and
+  ``T`` otherwise (a shot this client spawned is shown from ``T`` until the server adopts it, unless frame interpolation is on). It is set after ``SimulatePhase`` (in ``flecs::PreStore``), from the same lerp.
+
+  .. code-block:: cpp
+
+     ecs::ClientConfig config;
+     config.predictControlled = true;
+     config.correctionTicks = 8;                    // a misprediction is joined over 8 ticks
+
+Predicted spawns
+~~~~~~~~~~~~~~~~
+
+A projectile fired by an input should appear when the player fires, not a round trip later
+(lightyear's ``PreSpawned``). Spawn it in a ``SimulatePhase`` system that both peers run, with
+``ecs::PreSpawned``:
+
+.. code-block:: cpp
+
+   world.system<const Fire, const Position>("FireShots").kind<ecs::SimulatePhase>().each(
+       [](flecs::entity shooter, const Fire &fire, const Position &p) {
+           if (!fire.pressed)
+               return;
+           // The shooter's network id tells its shots from another shooter's in the same tick.
+           const uint64_t id = shooter.has<ecs::NetworkId>() ? shooter.get<ecs::NetworkId>().value
+                                                             : shooter.get<ecs::Remote>().networkId;
+           shooter.world().entity().add<ecs::Replicated>().set(ecs::PreSpawned{id}).set(p).set(Shot{40});
+       });
+
+* The client that predicts the shooter shows its shot at once. The server spawns its own, and
+  its spawn carries the shot's key: the tick being simulated when ``PreSpawned`` was set (the
+  server's ``ReplicationTick + 1``, the client's ``Timeline::simulationTick``) and the salt. The
+  client's shot *becomes* the server's entity (``Remote``, ``Predicted``) instead of a second one
+  appearing; the server's values are then checked against what was predicted for their tick, as
+  for any prediction, and a difference rolls back.
+* The salt must tell apart the entities spawned in one tick that could be confused: the shooter's
+  network id, and a shot index when one input fires several.
+* A shot the server never spawns (it refused the input, or decided otherwise) is deleted once the
+  server is ``ClientConfig::predictionTimeoutTicks`` (16) past its tick. One the server spawns
+  later than that (a spawn budget, interest) arrives as an ordinary spawn.
+* A rollback that replays deletes the shots spawned after the restored tick, which the replay
+  spawns again, and restores the older ones to what was predicted for that tick. A replay that
+  spawns a shot the server already adopted spawns nothing: the duplicate is deleted once the
+  replay is over. A rollback that snaps instead (past ``maxRollbackTicks``, or without
+  ``SimulatePhase`` systems) leaves the shots the server has not adopted as they are, until their
+  adoption or timeout.
+* Shots the server has not adopted belong to the session: they are deleted when the client stops
+  or its connection ends.
+* A value that names the shot before its spawn arrives (the shooter's ``LastShot``, sent in the
+  same update) makes the client a placeholder for it. The client's own shot still becomes the
+  server's: the placeholder is deleted and the entity references that named it (reflected
+  ``flecs::Entity`` members of replicated components) name the shot, with an ``OnSet`` for each
+  component changed. References inside collections or opaque types are not repointed.
+* A replay that starts before a predicted entity existed (a correction from before the shot's
+  tick, arriving after its adoption) leaves it out (disabled) until the tick of its first
+  confirmed value, which it starts from: it is not moved through ticks it did not exist in.
+
+Predicted despawns
+~~~~~~~~~~~~~~~~~~
+
+The shot should also disappear when it hits, not a round trip later (lightyear's prediction
+despawn). Where the simulation both peers run decides an entity is gone, add
+``ecs::PredictedDespawn`` instead of deleting it:
+
+.. code-block:: cpp
+
+   world.system<const Position>("HitWalls").with<Shot>().kind<ecs::SimulatePhase>().each(
+       [](flecs::entity shot, const Position &p) {
+           if (Game::HitsAWall(p))
+               shot.add<ecs::PredictedDespawn>();
+       });
+
+* The tag brings ``flecs::Disabled`` with it: from then on no query sees the entity, the
+  simulation's and the renderer's included.
+* The server deletes the entity at the end of its tick (``SendPhase``), which despawns it on the
+  clients as any deletion does. So does a world that is neither server nor client.
+* A client keeps the entity, disabled, until the server's despawn arrives and deletes it. Kept, a
+  misprediction can be undone; the client removes the tag and enables the entity again when
+
+  * a rollback replays from before the despawn: the replay despawns it again if it still happens
+    (the entity is simulated up to that tick, as the first time);
+  * the server sends a value of the entity for the tick of the despawn or a later one: it still
+    had it then. A ``Predicted`` entity rolls back to that value; one the client does not predict
+    takes it as usual;
+  * the server has not despawned it once it is ``ClientConfig::predictionTimeoutTicks`` (16) past
+    the tick of the despawn (an entity whose values do not change says nothing otherwise).
+
+* An entity replication does not know of (an effect local to the client) is deleted at the end of
+  the frame, as is anything given the tag before the client is authorized.
+* Observers do not see disabled entities by default: to react to the tag itself, build the
+  observer with ``.query_flags(EcsQueryMatchDisabled)``.
+
+Frame interpolation
+~~~~~~~~~~~~~~~~~~~
+
+A game that renders more often than it ticks (a 30 Hz simulation on a 144 Hz display) would show
+every entity moving in steps. With ``ClientConfig::frameInterpolation``, call
+``ecs::PresentFrame`` before rendering, with how far the frame is into the next tick:
+
+.. code-block:: cpp
+
+   ecs::ClientConfig config;
+   config.frameInterpolation = true;
+
+   accumulator += frameSeconds;
+   for (; accumulator >= step; accumulator -= step)
+       world.progress();                                           // the ticks due
+   ecs::PresentFrame(world, static_cast<float>(accumulator / step));
+   Render(world);                                                  // reads Interpolated<T>
+
+* Every ``Interpolated<T>`` is then that fraction of the way from what the tick before the last
+  showed to what the last tick showed, with the component's lerp (lightyear's
+  ``FrameInterpolate``). As any fixed-step interpolation, it shows one tick behind.
+* It covers what ticks present: remote entities (their interpolation, extrapolation and blends,
+  entities lingering after their despawn included) and ``Predicted`` entities, which get
+  ``Interpolated<T>`` for their ``Predict`` components that have ``Interpolate`` (the corrected
+  value with ``correctionTicks``, the prediction without). The entities this client spawned with
+  ``PreSpawned`` get it too, before the server adopts them. Render ``Interpolated<T>`` where an
+  entity has it, ``T`` otherwise.
+* A value is not blended from one it does not continue: one first shown at the last tick, a
+  teleport (the discontinuity given to ``Interpolate::With``), or an entity placed that tick
+  (``Presentation::snapped``) is shown as it is.
+* The values are written in place: no ``OnSet`` between ticks, nothing allocated per frame. The
+  next tick puts its own value back at the start of ``ReceivePhase``, so the systems from there
+  on and what ticks show are the same with or without frames. A system that runs before it
+  (``flecs::OnStart``, ``flecs::OnLoad``) still reads the last frame's.
+* It costs a copy of each presented value per tick and one lerp per value and frame.
+
+Lag compensation
+----------------
+
+A client shows the others in the past (``Timeline::interpolationTick``), so when its player aims
+at an entity, the server's entity has moved on. With the ``ecs::LagCompensate{ticks}`` trait on a
+replicated component, the server keeps its values for that many ticks, on the time clients
+present them at (the tick the server set them for, or the origin time of an owner's update), and
+``ecs::Rewind<T>(world, entity, tick)`` gives one as it was at a server tick, interpolated with
+the component's ``Interpolate`` lerp (without one, the value it held then).
+
+.. code-block:: cpp
+
+   world.component<Hitbox>().member<float>("x").member<float>("y")
+       .add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpHitbox)).set(ecs::LagCompensate{32});
+
+   // Server, while simulating the shooter's input: where was the target on its screen?
+   world.system<const Fire, const ecs::InputStatus>("Hits").kind<ecs::SimulatePhase>().each(
+       [&](flecs::entity shooter, const Fire &fire, const ecs::InputStatus &status) {
+           if (auto hitbox = ecs::Rewind<Hitbox>(world, target, status.viewTick))
+               if (Hits(fire, *hitbox))
+                   Damage(target);
+       });
+
+* ``InputStatus::viewTick`` is the tick the client presented the others at when it made the
+  inputs. Each input carries it, as a lag behind its own tick (a bit when it is the newer
+  input's), and a repeated input keeps the one it was made with.
+* An entity a client presents further back than the others (an owner-written one whose owner's
+  uplink is slow, one updated seldom: ``Presentation::delayTicks``) is rewound best to the
+  ``Presentation::tick`` the client read when it aimed: send it in the input or in a message.
+* A tick further back than ``LagCompensate::ticks`` is refused (empty), so a client cannot ask
+  for any past it likes; a tick at or past the newest value gives the current one. A tick when
+  the entity did not have the component (removed, not added yet) is empty too, and a rewind never
+  interpolates across such a gap. Ticks wrap like ``ReplicationTick``; a view tick from before the
+  wrap may be below zero.
+* A missed input keeps the previous one, and ``InputStatus::viewTick`` stays that input's. An
+  entity with several input types has one view: that of the inputs that arrived for the tick (all
+  made at that tick, with the same view), or, when none did, the newest of those kept.
+* An entity that gets the component back with ``add<T>()`` rewinds to the value it was constructed
+  with from then on, like one given it with ``set()``.
+* Values are kept as set, not quantized, and the rewind interpolates between them in a straight line: a
+  client that showed the entity curved (``Smooth()``), extrapolated or blending sees it a little
+  elsewhere.
 
 Bandwidth
 ---------

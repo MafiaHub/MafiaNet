@@ -191,10 +191,38 @@ struct ClientConfig
 	uint32_t inputMarginTicks = 2;
 	/// Each input message repeats this many past inputs (lost datagrams are covered by later ones).
 	uint32_t inputRedundancy = 8;
+	/// Input delay, in ticks (0: none): an input made now is for the tick that many ticks ahead.
+	/// The client simulates that tick with it then, the server has it that much earlier, and the
+	/// client simulates that much less far ahead of the server: mispredictions are fewer and replay
+	/// fewer ticks, for that much latency between an input and its effect on screen (what
+	/// fighting and racing games do). Between frames the input components hold what the game
+	/// wrote; during SimulatePhase they hold the input of the tick simulated. A delay longer than
+	/// the client's lead only makes the inputs reach the server earlier (the client stays ahead of
+	/// what it receives); keep it below ServerConfig::maxInputLeadTicks.
+	uint32_t inputDelayTicks = 0;
 	/// Predicted ticks kept for rollback; a correction older than this snaps without replay.
 	uint32_t maxRollbackTicks = 64;
 	/// Mark Controlled entities Predicted automatically.
 	bool predictControlled = false;
+	/// Ticks over which what is presented of a Predicted entity joins a corrected prediction
+	/// instead of jumping to it (lightyear's correction). With it, the Predict components that also
+	/// have Interpolate get Interpolated<T> on Predicted entities: the prediction plus what is left of
+	/// the error of the last rollback, which shrinks to nothing over these ticks. Render
+	/// Interpolated<T> where an entity has it, T otherwise. 0: off, nothing presented, a rollback
+	/// shows at once.
+	double correctionTicks = 0;
+	/// For a game that renders more often than it ticks: what each tick shows is kept, and
+	/// ecs::PresentFrame(world, fraction), called between two ticks, sets every Interpolated<T> to
+	/// that fraction of the way from what the tick before showed to what the last one showed
+	/// (lightyear's FrameInterpolate; it shows one tick behind, as any fixed-step interpolation).
+	/// With it Predicted entities, and the entities this client spawned with PreSpawned, have
+	/// Interpolated<T> for their Predict components that have Interpolate, as with correctionTicks.
+	bool frameInterpolation = false;
+	/// How long the server has to confirm what this client's prediction spawned or despawned: an
+	/// entity spawned with PreSpawned is deleted, and one despawned with PredictedDespawn is enabled
+	/// again, when the server's spawn or despawn of it has not come once the server is this many
+	/// ticks past the tick it happened in (the server did not do it: a misprediction).
+	uint32_t predictionTimeoutTicks = 16;
 	/// Keep the simulation tick on target by stretching time instead of repeating or skipping a
 	/// tick: Timeline::tickScale says how much longer (above 1) or shorter (below 1) the game should
 	/// make its next fixed steps, within 10% (lightyear and Unity Netcode do the same). A tick is
@@ -578,6 +606,38 @@ struct InputStatus
 {
 	uint32_t tick = 0;
 	bool fresh = false;
+	/// The server tick the client presented remote entities at when it made these inputs
+	/// (its Timeline::interpolationTick; \a tick when it is not known): rewind what it aimed at to
+	/// it with ecs::Rewind(). An entity the client presents further back (one written by another
+	/// client, or updated seldom: Presentation::delayTicks) is better rewound to the
+	/// Presentation::tick the client sends itself, in an input or a message.
+	double viewTick = 0;
+};
+
+/// Set on an entity spawned by simulation code both peers run (a projectile fired by an input), on
+/// the server and on the client that predicts it (lightyear's PreSpawned). The client shows its own
+/// entity at once; when the server's spawn of the same entity arrives, the client's becomes it
+/// (Remote, Predicted) instead of a second one appearing. The two are matched by the tick being
+/// simulated when PreSpawned was set (the server's ReplicationTick + 1, the client's
+/// Timeline::simulationTick) and \a salt, which tells apart the entities spawned in one tick: the
+/// shooter's network id (NetworkId on the server, Remote on the client), a shot index. A client
+/// entity the server did not spawn is deleted once ClientConfig::predictionTimeoutTicks have passed.
+struct PreSpawned
+{
+	uint64_t salt = 0;
+};
+
+/// Added where simulation code both peers run despawns an entity (a shot that hit; lightyear's
+/// prediction despawn). It comes with flecs::Disabled: no query sees the entity from then on. The
+/// server deletes the entity at the end of its tick, which despawns it on the clients as usual. A
+/// client keeps it, disabled, until the server's despawn arrives, so a misprediction can bring it
+/// back: the client removes the tag and enables the entity when a rollback goes back to before the
+/// despawn (the replay despawns it again if it still happens), when the server sends a value of it
+/// for that tick or later, or when the server has not despawned it within
+/// ClientConfig::predictionTimeoutTicks. An entity replication does not know of (local to the
+/// world) is deleted at the end of the frame, as in a world that is neither server nor client.
+struct PredictedDespawn
+{
 };
 
 /// Client: this entity is predicted. Its components with the Predict trait keep the locally

@@ -9,6 +9,7 @@
 #include "mafianet/message_identifiers.h"
 #include "mafianet/peer_interface.h"
 
+#include <cmath>
 #include <algorithm>
 
 namespace MafiaNet
@@ -145,6 +146,27 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 	state.rules.clear();
 	state.messages.clear();
 	state.inputs.clear();
+	state.localRules.clear();
+	for (flecs::entity_t component : CollectWith(w, world.id<PredictLocal>()))
+	{
+		flecs::entity traits(w, component);
+		LocalRule rule;
+		rule.value.id = component;
+		rule.value.name = traits.symbol().c_str();
+		rule.value.info = ecs_get_type_info(w, component);
+		if (traits.has<Replicate>() || traits.has<Input>() || traits.has<Message>())
+		{
+			error = rule.value.name + ": PredictLocal is for components that are not replicated (Predict is for those that are)";
+			return false;
+		}
+		if (!rule.value.info || rule.value.info->size <= 0 || (rule.value.info->hooks.flags & ECS_TYPE_HOOK_COPY_ILLEGAL))
+		{
+			error = rule.value.name + ": PredictLocal needs a copyable component with a value";
+			return false;
+		}
+		rule.singleton = ecs_has_id(w, component, EcsSingleton);
+		state.localRules.push_back(std::move(rule));
+	}
 	for (flecs::entity_t component : CollectWith(w, world.id<Replicate>()))
 	{
 		flecs::entity traits(w, component);
@@ -192,6 +214,24 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 				return false;
 			}
 			rule.validate = *validate;
+		}
+		if (const auto *lagCompensate = traits.try_get<LagCompensate>())
+		{
+			if (rule.value.empty || (rule.value.info->hooks.flags & ECS_TYPE_HOOK_COPY_ILLEGAL))
+			{
+				error = rule.value.name + ": LagCompensate needs a copyable component with a value";
+				return false;
+			}
+			rule.rewindTicks = std::max<uint32_t>(1, lagCompensate->ticks);
+		}
+		if (const flecs::entity_t among = ecs_get_target(w, component, world.id<VisibleAmong>(), 0))
+		{
+			if (rule.options.audience == Audience::Owner)
+			{
+				error = rule.value.name + ": a component is either Audience::Owner or VisibleAmong";
+				return false;
+			}
+			rule.among = among;
 		}
 		if (!rule.value.tokenLanes.empty() && rule.options.writer != Writer::Server)
 		{
@@ -438,7 +478,51 @@ void Fail(flecs::world &world, State &state, RakPeerInterface *peer, std::string
 }
 
 // Starts, stops and reconfigures replication from the Server / Client singletons.
+// The PresentPredicted system runs only for a client with ClientConfig::correctionTicks or
+// frameInterpolation: an immediate system makes a sync point, which no other world should pay for.
+void SyncPresentSystem(flecs::world &world, State &state)
+{
+	const bool wanted = state.role == Role::Client && (state.client->config.correctionTicks > 0 || state.client->config.frameInterpolation);
+	if (wanted == state.presenting)
+		return;
+	if (!wanted && state.role == Role::Client)
+		ClientWithdrawPredicted(world, state);
+	flecs::entity system = world.lookup("mafianet::ecs::PresentPredicted");
+	if (!system)
+		return;
+	if (wanted)
+		system.enable();
+	else
+		system.disable();
+	state.presenting = wanted;
+}
+
+// The DelayInputs system likewise: only for a client with ClientConfig::inputDelayTicks.
+void SyncDelaySystem(flecs::world &world, State &state)
+{
+	const bool wanted = state.role == Role::Client && state.client->config.inputDelayTicks > 0;
+	if (wanted == state.delaying)
+		return;
+	flecs::entity system = world.lookup("mafianet::ecs::DelayInputs");
+	if (!system)
+		return;
+	if (wanted)
+		system.enable();
+	else
+		system.disable();
+	state.delaying = wanted;
+}
+
+void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state);
+
 void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
+{
+	ReconcileRole(world, state);
+	SyncPresentSystem(world, *state);
+	SyncDelaySystem(world, *state);
+}
+
+void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state)
 {
 	const Server *server = world.try_get<Server>();
 	const Client *client = world.try_get<Client>();
@@ -461,6 +545,11 @@ void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
 		if (!BuildProtocol(world, *state, error))
 		{
 			Fail(world, *state, wanted, error);
+			return;
+		}
+		if (client && !(std::isfinite(client->config.correctionTicks) && client->config.correctionTicks >= 0))
+		{
+			Fail(world, *state, wanted, "ClientConfig::correctionTicks must be a finite number of ticks, 0 or more");
 			return;
 		}
 		if (server)
@@ -519,6 +608,8 @@ void Reconcile(flecs::world &world, const std::shared_ptr<State> &state)
 	{
 		ClientConfig config = client->config;
 		config.updateChannel = state->client->config.updateChannel;
+		if (!(std::isfinite(config.correctionTicks) && config.correctionTicks >= 0))
+			config.correctionTicks = state->client->config.correctionTicks; // refused: the running value stays
 		state->client->config = config;
 	}
 }
@@ -669,7 +760,9 @@ Replication::Replication(flecs::world &world)
 
 	// Traits.
 	world.component<Replicate>("Replicate");
+	world.component<VisibleAmong>("VisibleAmong");
 	world.component<Predict>("Predict");
+	world.component<PredictLocal>("PredictLocal");
 	world.component<Interpolate>("Interpolate");
 	world.component<Validate>("Validate");
 	world.component<Input>("Input");
@@ -679,6 +772,7 @@ Replication::Replication(flecs::world &world)
 	world.component<SmallestThree>("SmallestThree");
 	world.component<Extrapolate>("Extrapolate");
 	world.component<Token>("Token");
+	world.component<LagCompensate>("LagCompensate").member<uint32_t>("ticks");
 
 	// Roles and singletons. Server and Client are not flecs::Singleton: a client's messages are
 	// emitted on the Client singleton's entity.
@@ -726,6 +820,9 @@ Replication::Replication(flecs::world &world)
 	// Time and prediction.
 	world.component<InputStatus>("InputStatus");
 	world.component<Predicted>("Predicted");
+	world.component<PreSpawned>("PreSpawned").member<uint64_t>("salt");
+	// Despawned in the simulation: no query sees the entity from then on.
+	world.component<PredictedDespawn>("PredictedDespawn").add(flecs::With, flecs::Disabled);
 	world.component<Despawning>("Despawning");
 	world.component<Presentation>("Presentation");
 
@@ -759,6 +856,26 @@ Replication::Replication(flecs::world &world)
 	                                                             {
 		flecs::world real = it.world().get_world();
 		Receive(real); });
+	// What Predicted entities present, from this frame's prediction (after SimulatePhase, before
+	// the game's OnStore systems draw it).
+	// Enabled only while the world is a client with ClientConfig::correctionTicks.
+	world.system("PresentPredicted").kind(flecs::PreStore).immediate().run([](flecs::iter &it)
+	                                                                       {
+		flecs::world real = it.world().get_world();
+		auto state = detail::FindState(real);
+		if (state && state->role == detail::Role::Client)
+			detail::ClientPresentPredicted(real, *state); })
+	    .disable();
+	// Input delay: created here, before any system of the game, so it runs first in SimulatePhase
+	// (after the game's OnUpdate systems wrote the inputs). Enabled only for a client with
+	// ClientConfig::inputDelayTicks; never replayed by a rollback.
+	world.system("DelayInputs").kind<SimulatePhase>().immediate().run([](flecs::iter &it)
+	                                                                  {
+		flecs::world real = it.world().get_world();
+		auto state = detail::FindState(real);
+		if (state && state->role == detail::Role::Client)
+			detail::ClientDelayInputs(real, *state); })
+	    .disable();
 	world.system("Send").kind<SendPhase>().immediate().run([](flecs::iter &it)
 	                                                       {
 		flecs::world real = it.world().get_world();
@@ -771,6 +888,8 @@ void Receive(flecs::world &world)
 	detail::Reconcile(world, state);
 	if (state->role == detail::Role::None)
 		return;
+	if (state->role == detail::Role::Client)
+		detail::ClientRestoreFrame(world, *state); // before anything reads what was shown
 	if (auto *packets = world.try_get_mut<ReceivedPackets>())
 		packets->packets.clear();
 	RakPeerInterface &peer = *state->peer;
@@ -812,12 +931,24 @@ void Receive(flecs::world &world)
 void Send(flecs::world &world)
 {
 	auto state = detail::FindState(world);
+	if (state && state->role == detail::Role::Client)
+		detail::ClientTakeDespawns(world, *state);
+	else
+		detail::DeleteDespawned(world); // before the server's pass: their despawns go now
+	// Read now: the deletions above run game observers, which may have stopped replication.
 	if (!state || state->role == detail::Role::None)
 		return;
 	if (state->role == detail::Role::Server)
 		detail::ServerSend(world, *state);
 	else
 		detail::ClientSend(world, *state);
+}
+
+void PresentFrame(flecs::world &world, float fraction)
+{
+	auto state = detail::FindState(world);
+	if (state && state->role == detail::Role::Client)
+		detail::ClientPresentFrame(world, *state, fraction);
 }
 
 uint64_t ProtocolHash(flecs::world &world)

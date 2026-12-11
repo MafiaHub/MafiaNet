@@ -51,6 +51,18 @@ enum class Audience : uint8_t
 	Owner ///< only the client that owns the entity
 };
 
+/// Relationship trait, on a replicated component entity, to a relationship of the game's:
+/// `world.component<Health>().add<ecs::VisibleAmong>(world.id<Team>())`. The component then goes
+/// only to the clients whose connection entity shares a target of that relationship with the
+/// entity (the soldier has (Team, red): the clients with (Team, red) get its Health), and to the
+/// entity's owner. The others see the entity without the component, as if it did not have it;
+/// when a client or the entity changes sides the component is inserted or removed on the client.
+/// Server-side only: it costs nothing on the wire and is not part of the protocol hash. A
+/// component is either Audience::Owner or VisibleAmong, not both.
+struct VisibleAmong
+{
+};
+
 /// Who writes a replicated component.
 enum class Writer : uint8_t
 {
@@ -125,6 +137,18 @@ struct Predict
 {
 };
 
+/// Trait, on a component that is not replicated: state the simulation keeps beside the replicated
+/// values (a cooldown, an ammunition count, a random state) is part of the prediction. On Predicted
+/// entities, on the entities a client spawned with PreSpawned, and for a singleton component
+/// (flecs::Singleton), the client records it every tick and a rollback that replays restores it to
+/// what it was at the restored tick: its value, or its absence (a component the prediction added
+/// since is removed, one it removed is put back). Without it a replay starts from the state the
+/// client had got to and counts the replayed ticks twice. The component must have a value Flecs can
+/// copy. Nothing travels, and it is not part of the protocol hash: a server ignores it.
+struct PredictLocal
+{
+};
+
 /// Trait, on a replicated component entity: remote entities that are neither Controlled nor
 /// Predicted present the component as Interpolated<T>, sampled at Timeline::interpolationTick.
 struct Interpolate
@@ -140,6 +164,8 @@ struct Interpolate
 	std::function<void(const void *from, const void *to, float fraction, void *out)> mix;
 	std::function<void(flecs::entity entity, const void *value)> present;
 	std::function<const void *(flecs::entity entity)> presented;
+	/// Removes Interpolated<T> from an entity (corrections turned off). With() fills it.
+	std::function<void(flecs::entity entity)> withdraw;
 	/// Past its newest value an entity keeps moving the way its last two values did, for at most
 	/// this many ticks, then comes back to the newest value over as many (0: it stays on the newest
 	/// value). The lerp is called with fractions above 1. Costs nothing on the wire.
@@ -168,6 +194,8 @@ struct Interpolate
 			const Interpolated<T> *shown = entity.try_get<Interpolated<T>>();
 			return shown ? &shown->value : nullptr;
 		};
+		trait.withdraw = [](flecs::entity entity)
+		{ entity.remove<Interpolated<T>>(); };
 		return trait;
 	}
 
@@ -196,6 +224,16 @@ struct Interpolate
 		{ return discontinuous(*static_cast<const T *>(from), *static_cast<const T *>(to), ticks); };
 		return trait;
 	}
+};
+
+/// Trait, on a replicated component entity: the server keeps its values for the last \a ticks ticks,
+/// on the time clients present them at (an owner's values on their owner's time, the server's on
+/// the tick it set them for), so that ecs::Rewind() gives what a client saw (lag compensation:
+/// check a hit against where the target was on the shooter's screen). Not part of the wire; read
+/// when the server starts.
+struct LagCompensate
+{
+	uint32_t ticks = 32;
 };
 
 /// Trait, on a Writer::Owner component entity (server): accepts or refuses each owner write
