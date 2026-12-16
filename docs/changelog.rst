@@ -10,7 +10,7 @@ MafiaNet 1.0 is the first stable release. Connections are encrypted by default, 
 replication is ECS-first on Flecs, and the RakNet-era containers, allocators, strings and retired extensions are
 gone. Changes are measured against 0.26.0; 0.27.0 was never tagged and is folded in here.
 
-**Upgrading from 0.26.0 is a coordinated rollout.** The transport protocol goes from 7 to 12, ECS replication has a
+**Upgrading from 0.26.0 is a coordinated rollout.** The transport protocol version goes from 7 to 8, ECS replication has a
 wire version and protocol hash of its own, and the public C++ API and ABI change throughout. Rebuild every native
 consumer and deploy clients and servers together; older peers get ``ID_INCOMPATIBLE_PROTOCOL_VERSION``.
 
@@ -27,7 +27,7 @@ consumer and deploy clients and servers together; older peers get ``ID_INCOMPATI
 
 **Encrypted connections**
 
-* Every UDP connection is encrypted and authenticated with libsodium by default (protocol 9). The handshake follows
+* Every UDP connection is encrypted and authenticated with libsodium by default. The handshake follows
   GameNetworkingSockets: ``ID_OPEN_CONNECTION_REPLY_1`` carries a stateless challenge that the server checks before
   it allocates anything, each side sends an ephemeral X25519 key, and from ``ID_CONNECTION_REQUEST`` on every
   datagram is sealed with a per-session key and checked against a replay window. A datagram that fails to open is
@@ -54,7 +54,7 @@ consumer and deploy clients and servers together; older peers get ``ID_INCOMPATI
   ``Startup()`` instead of falling back. A dual-stack socket binds only a port that is free for IPv4 too; on macOS an
   OS-assigned port could otherwise collide with an ``AF_INET`` socket. See :doc:`advanced/ipv6-support`.
 * ``Connect()`` on a dual-stack peer races the host's IPv6 and IPv4 addresses (Happy Eyeballs, RFC 8305).
-* ``SystemAddress`` has a portable 19-byte IPv6 encoding (protocol 8) and IPv4-mapped literals are canonicalized to
+* ``SystemAddress`` has a portable 19-byte IPv6 encoding and IPv4-mapped literals are canonicalized to
   ``AF_INET``. ABI change: ``sizeof(SystemAddress)`` changed.
 
 **ECS replication**
@@ -173,7 +173,7 @@ consumer and deploy clients and servers together; older peers get ``ID_INCOMPATI
   ``alloca``, ``_FILE_AND_LINE_``). Replace the global ``operator new`` / ``delete`` to control allocation.
   ``RakNetSmartPtr`` is ``std::shared_ptr``; owned buffers come back as ``std::unique_ptr<unsigned char[]>``.
 * ``RakString`` and ``RakWString`` are replaced by ``std::string`` (UTF-8). BitStream strings carry a 32-bit byte count,
-  keep embedded NULs and are limited to 16 MiB (protocol 11). See :doc:`basics/creating-packets`.
+  keep embedded NULs and are limited to 16 MiB. See :doc:`basics/creating-packets`.
 * ``MafiaNet::to_string(value)`` replaces the pointer-returning ``SystemAddress::ToString`` / ``AddressOrGUID::ToString``
   overloads and ``ToString_Old``. ``FormatText()`` replaces ``FormatString`` / ``FormatStringTS``. ``PacketLogger::FormatLine``
   takes the destination capacity. ``StringTable`` owns its strings (``AddString(text)``) and enforces its wire
@@ -186,7 +186,7 @@ consumer and deploy clients and servers together; older peers get ``ID_INCOMPATI
   ``TeamManager`` and ``TeamBalancer``; RPC3; the SQLite, MySQL and PostgreSQL extensions; Autopatcher; the Scaleform
   samples. Remove their names from ``MAFIANET_DISABLED_FEATURES``. Their wire ids are gone: application message ids
   start at ``ID_USER_PACKET_ENUM`` (90).
-* Dead platforms (Xbox 360, PS3, PS4, Vita, Native Client) and their preprocessor branches are removed (protocol 10).
+* Dead platforms (Xbox 360, PS3, PS4, Vita, Native Client) and their preprocessor branches are removed.
   MafiaNet targets Linux, macOS and Windows.
 
 **Other changes**
