@@ -111,6 +111,23 @@ TEST_F(EcsHierarchy, AReparentedChildMovesToItsNewParent)
 	EXPECT_FALSE(Mirror(client, driver).has(flecs::ChildOf, Mirror(client, car)));
 }
 
+TEST_F(EcsHierarchy, ParentAndChildSwappedInOnePassSwapOnTheClient)
+{
+	// The new child has the lower network id: the client reads it going under the other before it
+	// reads the other leaving it, which would make a ChildOf cycle Flecs recurses on forever.
+	flecs::world &client = Start();
+	flecs::entity car = Replicated();
+	flecs::entity driver = Replicated().child_of(car);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Under(client, driver, car); }));
+	ASSERT_LT(car.get<ecs::NetworkId>().value, driver.get<ecs::NetworkId>().value);
+	driver.remove(flecs::ChildOf, car);
+	car.child_of(driver);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Under(client, car, driver); }));
+	EXPECT_EQ(0u, ParentOf(client, driver));
+}
+
 TEST_F(EcsHierarchy, AChildLeftByItsParentHasNone)
 {
 	flecs::world &client = Start();

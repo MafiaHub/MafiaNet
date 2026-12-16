@@ -695,27 +695,46 @@ static void ForgetOrphan(ClientSide &client, uint64_t parentId, uint64_t childId
 		it = it->second == childId ? client.orphans.erase(it) : std::next(it);
 }
 
+// \a entity is \a of or one of its ancestors. Bounded by \a limit steps.
+static bool IsSelfOrAncestor(flecs::world_t *w, flecs::entity_t entity, flecs::entity_t of, size_t limit)
+{
+	for (flecs::entity_t at = of; at && limit; at = ecs_get_parent(w, at), --limit)
+		if (at == entity)
+			return true;
+	return limit == 0;
+}
+
 // Puts the entity of \a childId under its server parent when that one is spawned here; until it
-// is, the child has no parent and waits for it (orphans).
-void AttachParent(flecs::world &world, ClientSide &client, uint64_t childId)
+// is, the child has no parent and waits for it (orphans). Returns false, leaving the child without
+// a parent, when the parent is the child or below it: Flecs recurses forever on a ChildOf cycle.
+// The server's hierarchy has none, but within one update the client reads a child going under its
+// own child before it reads that one leaving it (a swap); the caller tries again after the update.
+bool AttachParent(flecs::world &world, ClientSide &client, uint64_t childId)
 {
 	flecs::world_t *w = world.c_ptr();
 	auto child = client.remote.find(childId);
 	if (child == client.remote.end() || !ecs_is_alive(w, child->second.local))
-		return;
+		return true;
 	const flecs::entity_t local = child->second.local;
+	bool attached = true;
 	if (child->second.hasParent)
 	{
 		auto parent = client.remote.find(child->second.parent);
 		if (parent != client.remote.end() && ecs_is_alive(w, parent->second.local) && ecs_has_id(w, parent->second.local, world.id<Remote>()))
 		{
-			ecs_add_pair(w, local, EcsChildOf, parent->second.local);
-			return;
+			if (!IsSelfOrAncestor(w, local, parent->second.local, client.remote.size() + 1))
+			{
+				ecs_add_pair(w, local, EcsChildOf, parent->second.local);
+				return true;
+			}
+			attached = false;
 		}
-		client.orphans.emplace(child->second.parent, childId);
+		else
+			client.orphans.emplace(child->second.parent, childId);
 	}
 	if (ecs_has_pair(w, local, EcsChildOf, EcsWildcard))
 		ecs_remove_pair(w, local, EcsChildOf, EcsWildcard);
+	return attached;
 }
 
 // Before the local entity of \a networkId is deleted: the children this client still keeps (they
@@ -935,6 +954,7 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 		return false;
 	ReadContext context = State::MakeReadContext(w, &client, tick);
 	GapReader changeIds;
+	std::vector<uint64_t> cyclic; // children whose parent was below them when read
 	for (uint64_t i = 0; i < changes; ++i)
 	{
 		uint64_t networkId;
@@ -981,7 +1001,8 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 				ForgetOrphan(client, child.parent, networkId);
 			child.hasParent = hasParent;
 			child.parent = parent;
-			AttachParent(world, client, networkId);
+			if (!AttachParent(world, client, networkId))
+				cyclic.push_back(networkId);
 		}
 		RemoteEntity &remote = client.remote[networkId];
 		for (uint32_t r = 0; r < ruleCount; ++r)
@@ -1003,6 +1024,10 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 		if (!spawn)
 			client.stats.insertions += applied;
 	}
+	// The whole update read, the server's hierarchy is whole again: a cycle left now is the server's
+	// (malformed), and the child stays without a parent.
+	for (uint64_t childId : cyclic)
+		AttachParent(world, client, childId);
 	if (!ApplyAuthority(world, state, in, tick, context))
 		return false;
 	client.lastUpdateTick = tick;
