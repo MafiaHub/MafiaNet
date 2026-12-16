@@ -7087,9 +7087,14 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 		    timeMS > remoteSystem->sessionConfigStartTime &&
 		    timeMS - remoteSystem->sessionConfigStartTime > GetSessionTimeoutFor(remoteSystem))
 		{
-			// Only the connecting side reports a failure; a server just drops the half-open slot.
-			if (remoteSystem->sessionConfigIsConnectingSide)
+			// Only the connecting side reports a failure; a server just drops the half-open slot, unless our own
+			// Connect() was absorbed into it (cross-connection tie-break): that one is still owed its answer.
+			const bool absorbedAttemptUnanswered = remoteSystem->absorbedOurConnectAttempt && !remoteSystem->connectionReportedToApplication;
+			remoteSystem->absorbedOurConnectAttempt = false;
+			if (remoteSystem->sessionConfigIsConnectingSide || absorbedAttemptUnanswered)
 			{
+				if (!remoteSystem->sessionConfigIsConnectingSide)
+					ProduceSessionAbandoned(remoteSystem);
 				Packet *timeoutPacket = AllocPacket(sizeof(MessageID));
 				timeoutPacket->data[0] = (unsigned char) ID_CONNECTION_ATTEMPT_FAILED;
 				timeoutPacket->bitSize = sizeof(MessageID) * 8;

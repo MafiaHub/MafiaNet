@@ -68,6 +68,7 @@ struct Node
 	RakPeerInterface *peer = nullptr;
 	SystemAddress address; // 127.0.0.1:<bound port>
 	int partner = -1;
+	std::vector<SystemAddress> crashedAddresses; // earlier processes of this node, which others may still hold
 	std::map<int, Link> links;
 };
 
@@ -336,6 +337,25 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 			}
 	};
 
+	// \a self still holds a connection to \a other: its current process (a reconnect closed it, and the close
+	// waits for the remote's acknowledgement) or a crashed one (its single incoming slot may be that one until
+	// the timeout is detected, which takes longer than kTimeoutMs on a loaded machine). A round then would be
+	// refused (ALREADY_CONNECTED_TO_ENDPOINT, or AcceptSession: Full) because of the churn, not on its own.
+	auto stillHolds = [&](int self, int other)
+	{
+		auto holds = [&](const SystemAddress &address)
+		{
+			const ConnectionState state = nodes[(size_t) self].peer->GetConnectionState(address);
+			return state == IS_CONNECTED || state == IS_CONNECTING || state == IS_PENDING || state == IS_DISCONNECTING || state == IS_SILENTLY_DISCONNECTING;
+		};
+		if (holds(nodes[(size_t) other].address))
+			return true;
+		for (const SystemAddress &crashed : nodes[(size_t) other].crashedAddresses)
+			if (holds(crashed))
+				return true;
+		return false;
+	};
+
 	auto drive = [&](TimeMS now)
 	{
 		for (int i = 1; i <= kClients; ++i)
@@ -349,7 +369,8 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 			const int a = 1 + 2 * p, b = 2 + 2 * p;
 			Link &ab = nodes[(size_t) a].links[b];
 			Link &ba = nodes[(size_t) b].links[a];
-			if (ab.wanted && ba.wanted && ab.state == Link::Idle && ba.state == Link::Idle && now >= std::max(ab.nextAttemptMs, ba.nextAttemptMs))
+			if (ab.wanted && ba.wanted && ab.state == Link::Idle && ba.state == Link::Idle && now >= std::max(ab.nextAttemptMs, ba.nextAttemptMs) &&
+			    !stillHolds(a, b) && !stillHolds(b, a))
 				crossConnect(a, b, now);
 		}
 		for (int i = 0; i <= kClients; ++i)
@@ -447,6 +468,7 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 			{
 				// Crash: gone without a word; a new process (new port, new GUID) takes its place.
 				byAddress.erase(node.address);
+				node.crashedAddresses.push_back(node.address);
 				Destroy(node.peer);
 				node.peer = NewPeer(4, 1, &node.address);
 				ASSERT_NE(nullptr, node.peer);

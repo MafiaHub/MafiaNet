@@ -523,6 +523,31 @@ TEST(CrossConnectionConvert, AbsorbedAttemptFailsWhenTheWinningConnectionDiesBef
 	EXPECT_NE(IS_CONNECTED, p.higher->GetConnectionState(lowerAddress));
 }
 
+// The same, when the winning connection ends by the session timeout: the higher peer's application never decides
+// on the lower peer's session request (its decision is lost, or it is full and drops it), so the half-open slot is
+// closed at the timeout, with ID_SESSION_CONFIG_ABANDONED. The absorbed Connect() is still owed its answer.
+TEST(CrossConnectionConvert, AbsorbedAttemptFailsWhenTheWinningSessionTimesOut)
+{
+	SimulatedNetwork net;
+	net.onSessionRequest = [](RakPeer &, const Packet &) {};
+	const GuidOrderedPair p = AddGuidOrderedPair(net);
+	const SystemAddress lowerAddress = net.AddressOf(p.lower);
+	p.higher->SetSessionTimeout(2000);
+	p.lower->SetSessionTimeout(2000);
+
+	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(p.lower, p.higher));
+	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(p.higher, p.lower));
+	ASSERT_TRUE(net.RunUntil([&]
+	                         { return net.Received(p.higher, ID_SESSION_CONFIG_REQUEST); }, 2000, 1));
+	ASSERT_NE(IS_PENDING, p.higher->GetConnectionState(lowerAddress)) << "precondition: the higher peer's attempt was absorbed";
+	net.Step(10000);
+
+	EXPECT_EQ(1u, CountOf(net, p.higher, ID_SESSION_CONFIG_ABANDONED));
+	EXPECT_EQ(1u, CountOf(net, p.higher, ID_CONNECTION_ATTEMPT_FAILED)) << "the absorbed Connect() was never answered";
+	EXPECT_EQ(0u, CountOf(net, p.higher, ID_NEW_INCOMING_CONNECTION));
+	EXPECT_EQ(1u, CountOf(net, p.lower, ID_CONNECTION_ATTEMPT_FAILED));
+}
+
 // Before the winner's ID_CONNECTION_REQUEST arrives the higher peer's attempt is still its own: if the lower peer
 // vanishes then, the attempt runs out of retries and fails, exactly once.
 TEST(CrossConnectionConvert, PendingAttemptFailsWhenTheLowerPeerVanishesAfterBeingAnswered)
