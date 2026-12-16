@@ -8,6 +8,7 @@
   <p><strong>Encrypted UDP transport and ECS replication for multiplayer games, in C++17</strong></p>
 
   <p>
+    <a href="https://github.com/MafiaHub/MafiaNet/releases/latest"><img src="https://img.shields.io/github/v/release/MafiaHub/MafiaNet.svg" alt="Latest release" /></a>
     <a href="https://github.com/MafiaHub/MafiaNet/actions/workflows/build.yml"><img src="https://github.com/MafiaHub/MafiaNet/actions/workflows/build.yml/badge.svg" alt="Build & Test" /></a>
     <a href="https://mafianet.mafiahub.dev"><img src="https://img.shields.io/badge/docs-mafianet.mafiahub.dev-blue.svg" alt="Documentation" /></a>
     <a href="https://discord.gg/eBQ4QHX"><img src="https://img.shields.io/discord/402098213114347520.svg?label=Discord&logo=discord&logoColor=white" alt="Discord" /></a>
@@ -31,10 +32,11 @@ MafiaNet is a networking library for server-authoritative multiplayer games. It 
 MafiaNet started as a fork of RakNet and SLikeNet. Most of it has since been rewritten. It targets
 **Linux, macOS and Windows**.
 
-> [!WARNING]
-> MafiaNet is pre-1.0. A minor release can break the API, the ABI and the wire protocol, and each release
-> lists those breaks in the [changelog](docs/changelog.rst). Build clients and servers from the same
-> version and deploy them together.
+> [!NOTE]
+> MafiaNet 1.0 is the first stable release. From 1.0 on, versions follow [Semantic Versioning](https://semver.org/):
+> breaking changes to the API, the ABI or the wire protocol come only with a new major version, and the
+> [changelog](docs/changelog.rst) lists them with migration notes. Upgrading from 0.x is a coordinated rollout:
+> see the [1.0.0 release notes](https://github.com/MafiaHub/MafiaNet/releases/tag/v1.0.0).
 
 ## Features
 
@@ -89,10 +91,12 @@ FetchContent_MakeAvailable(MafiaNet)
 target_link_libraries(game PRIVATE MafiaNet::MafiaNetStatic)   # or MafiaNet::MafiaNet (shared)
 ```
 
-Or from an installed package (`cmake --install`):
+Or from an installed package: build and `cmake --install` it, or unpack a prebuilt archive for Linux, macOS or
+Windows from the [releases page](https://github.com/MafiaHub/MafiaNet/releases), and add its directory to
+`CMAKE_PREFIX_PATH` (libsodium is still found on your machine):
 
 ```cmake
-find_package(MafiaNet REQUIRED)
+find_package(MafiaNet 1.0 REQUIRED)            # any 1.x
 target_link_libraries(game PRIVATE MafiaNet::MafiaNet)
 ```
 

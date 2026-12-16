@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Doxygen
-        run: sudo apt-get install -y doxygen
+        run: sudo apt-get update -qq && sudo apt-get install -y doxygen
 
       - name: Set up Python
         uses: actions/setup-python@v5
