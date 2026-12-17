@@ -49,17 +49,18 @@ struct Loop
 	unsigned int count = 0;
 	void (*fn)(void *, unsigned int) = nullptr;
 	void *context = nullptr;
-	std::atomic<unsigned int> next{0};
+	// Wider than count: every thread's last fetch goes past it, which must not wrap back to index 0.
+	std::atomic<uint64_t> next{0};
 	std::mutex errorMutex;
 	std::exception_ptr error;
 
 	void Drain()
 	{
-		for (unsigned int i = next.fetch_add(1, std::memory_order_relaxed); i < count; i = next.fetch_add(1, std::memory_order_relaxed))
+		for (uint64_t i = next.fetch_add(1, std::memory_order_relaxed); i < count; i = next.fetch_add(1, std::memory_order_relaxed))
 		{
 			try
 			{
-				fn(context, i);
+				fn(context, static_cast<unsigned int>(i));
 			}
 			catch (...)
 			{
