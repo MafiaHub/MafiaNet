@@ -240,7 +240,9 @@ struct ClientConfig
 /// Singleton: replicate this world as a server over \a peer (started, accepting connections).
 /// Replication starts at the next ReceivePhase and freezes the protocol (the components and
 /// messages registered by then). Setting it again updates the configuration; removing it stops
-/// replication and destroys the client entities. The peer must outlive the world or the removal.
+/// replication at once and destroys the client entities; replication then holds nothing of the peer,
+/// which may be destroyed before the world. The peer must outlive the removal, or the world when
+/// the role is never removed.
 struct Server
 {
 	Server() = default;

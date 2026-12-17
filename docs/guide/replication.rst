@@ -65,7 +65,10 @@ Quick start
 ``ecs::SimulatePhase`` (after ``OnUpdate``) is where the game's fixed-tick simulation goes, and
 ``ecs::SendPhase`` (after ``OnStore``) replicates what the frame changed. Setting ``ecs::Server`` or
 ``ecs::Client`` outside a frame starts replication at once (inside a frame, at the next
-``ReceivePhase``); removing it stops replication and deletes the client or remote entities. If you
+``ReceivePhase``); removing it stops replication at once (inside a frame, when the frame's commands
+are applied) and deletes the client or remote entities. Replication then holds nothing of the peer,
+so the peer may be destroyed before the world: remove the role first. A world destroyed while it
+still replicates detaches from its peer, which must then outlive it. If you
 do not use ``world.progress()``, call ``ecs::Receive(world)`` and ``ecs::Send(world)`` yourself.
 
 The model

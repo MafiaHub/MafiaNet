@@ -3,6 +3,14 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Unreleased
+----------
+
+**ECS replication**
+
+* Removing ``ecs::Server`` / ``ecs::Client`` stops replication at once instead of at the next ``ReceivePhase``, and
+  replication lets go of the peer then: the peer may be destroyed before the world.
+
 Version 1.0.0
 -------------
 

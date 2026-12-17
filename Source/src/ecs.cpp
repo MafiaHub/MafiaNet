@@ -851,6 +851,21 @@ Replication::Replication(flecs::world &world)
 	};
 	world.observer("RetryServer").with<Server>().event(flecs::OnSet).each(retry);
 	world.observer("RetryClient").with<Client>().event(flecs::OnSet).each(retry);
+	// Removing a role stops replication at once and lets go of the peer, so the game may destroy the
+	// peer before the world. The singleton is still there while OnRemove runs: stopped directly.
+	auto stop = [](flecs::iter &it, detail::Role role)
+	{
+		flecs::world world = it.world().get_world();
+		if (ecs_is_fini(world.c_ptr()))
+			return; // the world is going: ~State lets go of the peer, which outlives it
+		auto state = detail::FindState(world);
+		if (state && state->role == role)
+			detail::StopRole(world, *state);
+	};
+	world.observer("StopServer").with<Server>().event(flecs::OnRemove).each([stop](flecs::iter &it, size_t)
+	                                                                        { stop(it, detail::Role::Server); });
+	world.observer("StopClient").with<Client>().event(flecs::OnRemove).each([stop](flecs::iter &it, size_t)
+	                                                                        { stop(it, detail::Role::Client); });
 
 	world.system("Receive").kind<ReceivePhase>().immediate().run([](flecs::iter &it)
 	                                                             {
