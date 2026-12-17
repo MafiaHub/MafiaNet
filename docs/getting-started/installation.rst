@@ -67,6 +67,9 @@ Every GitHub release attaches prebuilt install trees (``MafiaNet-<version>-<plat
    * - ``linux-x86_64`` (built on Ubuntu 22.04)
      - Links the system's shared ``libsodium.so.23`` (``libsodium23`` package) at run time.
      - Link the shared libsodium too (``libsodium-dev``).
+   * - ``linux-x86_64-tsan``
+     - Not included.
+     - Built with ``-fsanitize=thread``; link the shared libsodium (``libsodium-dev``). See below.
    * - ``macos-x86_64``, ``macos-arm64``
      - Links Homebrew's shared libsodium (``brew install libsodium``) at run time.
      - Link the shared libsodium too.
@@ -74,3 +77,8 @@ Every GitHub release attaches prebuilt install trees (``MafiaNet-<version>-<plat
      - Contains libsodium (static, ``/MD``): nothing to install.
      - Link the static libsodium (vcpkg ``x64-windows-static-md`` / ``x86-windows-static-md``), found through
        ``sodium_DIR`` / ``CMAKE_PREFIX_PATH`` or vcpkg's ``unofficial-sodium`` package.
+
+The ``linux-x86_64-tsan`` archive holds only the static libraries (MafiaNet and its bundled Flecs, Opus and RNNoise),
+compiled with ThreadSanitizer, for a consumer's own ThreadSanitizer build: TSan needs every library in the process
+instrumented. Link it only into a ``-fsanitize=thread`` build, and run that with ``ci/tsan.supp`` (shipped in the
+archive as ``share/MafiaNet/tsan.supp``) among the suppressions.

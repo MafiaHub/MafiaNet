@@ -12,6 +12,8 @@ name: Release
 # find_package(MafiaNet) without compiling the engine themselves. libsodium is a
 # dependency resolved on the consumer's machine via find_dependency.
 #
+# Linux also gets a ThreadSanitizer-instrumented static archive (linux-tsan).
+#
 # workflow_dispatch without a tag input runs the builds and uploads workflow
 # artifacts only (dry run). With a tag input, it builds that tag's sources and
 # publishes/updates the release for it — for tags that predate this workflow
@@ -93,6 +95,58 @@ jobs:
           if [ -n "${RELEASE_TAG}" ]; then VERSION="${RELEASE_TAG#v}"; else VERSION="${GITHUB_SHA::8}"; fi
           NAME="MafiaNet-${VERSION}-linux-x86_64"
           cmake --install build --prefix "stage/${NAME}"
+          cp LICENSE.md README.md "stage/${NAME}/"
+          tar -C stage -czf "${NAME}.tar.gz" "${NAME}"
+          echo "PACKAGE_NAME=${NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE_NAME }}
+          path: ${{ env.PACKAGE_NAME }}.tar.gz
+          if-no-files-found: error
+
+  # Static libraries instrumented with ThreadSanitizer, for consumers' own TSan
+  # builds (TSan needs every library in the process instrumented). Built with the
+  # GCC of ubuntu-24.04 (GitHub's ubuntu-latest), whose TSan runtime the
+  # consumer links; RelWithDebInfo-style flags as in the tsan preset, so reports
+  # name inlined frames and ci/tsan.supp matches them. ci/tsan.supp ships in the
+  # archive as share/MafiaNet/tsan.supp.
+  linux-tsan:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    container: ubuntu:24.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq build-essential cmake git ca-certificates libsodium-dev pkg-config
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - name: Configure
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_C_FLAGS_RELEASE=-O2 -g -DNDEBUG" "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -g -DNDEBUG" \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+            -DMAFIANET_SANITIZER=thread \
+            -DMAFIANET_BUILD_SHARED=OFF \
+            -DMAFIANET_BUILD_STATIC=ON
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - name: Package
+        shell: bash
+        run: |
+          if [ -n "${RELEASE_TAG}" ]; then VERSION="${RELEASE_TAG#v}"; else VERSION="${GITHUB_SHA::8}"; fi
+          NAME="MafiaNet-${VERSION}-linux-x86_64-tsan"
+          cmake --install build --prefix "stage/${NAME}"
+          install -D -m 644 ci/tsan.supp "stage/${NAME}/share/MafiaNet/tsan.supp"
           cp LICENSE.md README.md "stage/${NAME}/"
           tar -C stage -czf "${NAME}.tar.gz" "${NAME}"
           echo "PACKAGE_NAME=${NAME}" >> "$GITHUB_ENV"
@@ -213,7 +267,7 @@ jobs:
   # e.g. when the release was created manually first) and attach every archive.
   release:
     if: github.event_name == 'push' || github.event.inputs.tag != ''
-    needs: [verify-version, linux, windows, macos]
+    needs: [verify-version, linux, linux-tsan, windows, macos]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
       contents: write

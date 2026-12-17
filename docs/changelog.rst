@@ -23,6 +23,9 @@ Unreleased
   ``unofficial-sodium`` package when ``Findsodium`` finds nothing (and the other way round for a build made with
   ``MAFIANET_USE_UNOFFICIAL_SODIUM``): a consumer no longer defines a ``sodium`` target for it. How each release
   archive links libsodium is documented in :doc:`getting-started/installation`.
+* **ThreadSanitizer release archive.** Each release also attaches ``MafiaNet-<version>-linux-x86_64-tsan``: the static
+  libraries built with ``-fsanitize=thread`` (GCC of Ubuntu 24.04), with ``ci/tsan.supp`` as
+  ``share/MafiaNet/tsan.supp``, so a consumer's TSan CI need not rebuild MafiaNet.
 
 Version 1.0.0
 -------------
