@@ -1116,7 +1116,9 @@ bool SetOwner(flecs::world &world, flecs::entity entity, PeerGuid guid)
 		entity.remove<OwnedBy>(flecs::Wildcard);
 		return true;
 	}
-	if (const flecs::entity_t client = FindClient(world, guid))
+	// A closed connection's entity, kept until its closure is handled, is not the GUID's next one.
+	const flecs::entity_t client = detail::ServerClientClosed(*state, guid) ? 0 : FindClient(world, guid);
+	if (client)
 	{
 		entity.remove<OwnerGuid>();
 		entity.add<OwnedBy>(client);

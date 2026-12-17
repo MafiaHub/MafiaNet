@@ -487,7 +487,9 @@ static void ResolvePendingOwners(flecs::world &world, ServerSide &server)
 void Drop(flecs::world &world, State &state, PeerGuid guid)
 {
 	auto &server = *state.server;
-	DropPendingOwners(world, guid);
+	// Ownership waiting for the GUID's next connection, already up behind this closure, stays.
+	if (state.peer->GetConnectionState(ToGuid(guid)) != IS_CONNECTED)
+		DropPendingOwners(world, guid);
 	auto found = server.clients.find(guid);
 	if (found == server.clients.end())
 		return;
@@ -2264,6 +2266,7 @@ void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid)
 	closed.lastHeardMs = client.lastHeardMs;
 	closed.stats = client.stats;
 	closed.traffic = std::move(client.traffic);
+	closed.closed = true;
 	client = std::move(closed);
 	if (ecs_is_alive(world.c_ptr(), client.entity))
 		flecs::entity(world, client.entity).remove<AuthorizedClient>();
@@ -2311,6 +2314,12 @@ bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t co
 	else
 		CopyValue(rule.value, out, before.value->Get());
 	return true;
+}
+
+bool ServerClientClosed(const State &state, PeerGuid guid)
+{
+	auto found = state.server->clients.find(guid);
+	return found != state.server->clients.end() && found->second.closed;
 }
 
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid)

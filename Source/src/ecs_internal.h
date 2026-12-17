@@ -840,6 +840,9 @@ struct ClientRecord
 	// The connection is being closed for a message flood (FloodAction::Disconnect): its records are
 	// ignored until the peer reports the close.
 	bool closingForMessageFlood = false;
+	// The connection closed and its closure waits for the shared peer's poller: a new connection of
+	// the GUID may already be up (ServerConnectionClosing).
+	bool closed = false;
 	ReplicationStats stats;
 };
 
@@ -1315,6 +1318,8 @@ void ServerSend(flecs::world &world, State &state);
 // PredictedDespawn on a world that is not a client: the entities with it are deleted (end of frame).
 void DeleteDespawned(flecs::world &world);
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid);
+// The GUID's record is a closed connection waiting for its closure (shared peer).
+bool ServerClientClosed(const State &state, PeerGuid guid);
 uint32_t AllocateNetId(ServerSide &side);
 
 // Client (ecs_client.cpp).
