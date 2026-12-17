@@ -65,7 +65,10 @@ Quick start
 ``ecs::SimulatePhase`` (after ``OnUpdate``) is where the game's fixed-tick simulation goes, and
 ``ecs::SendPhase`` (after ``OnStore``) replicates what the frame changed. Setting ``ecs::Server`` or
 ``ecs::Client`` outside a frame starts replication at once (inside a frame, at the next
-``ReceivePhase``); removing it stops replication and deletes the client or remote entities. If you
+``ReceivePhase``); removing it stops replication at once (inside a frame, when the frame's commands
+are applied) and deletes the client or remote entities. Replication then holds nothing of the peer,
+so the peer may be destroyed before the world: remove the role first. A world destroyed while it
+still replicates detaches from its peer, which must then outlive it. If you
 do not use ``world.progress()``, call ``ecs::Receive(world)`` and ``ecs::Send(world)`` yourself.
 
 The model
@@ -106,6 +109,17 @@ Connections are entities
       flecs::entity client(world, ecs::FindClient(world, guid));
       if (client)
           client.set(Account{name});                      // your per-client component
+
+Initial snapshot
+   A client knows when the world it joined is in: the ``ecs::SnapshotApplied`` singleton tag is
+   added once every entity the server found visible to it at its first pass (after admission with
+   ``requireAdmission``) has been spawned with its values, however many passes the spawn budget
+   took. It is added once per session and removed when the session ends.
+
+   .. code-block:: cpp
+
+      world.observer().with<ecs::SnapshotApplied>().event(flecs::OnAdd).each([](flecs::iter &, size_t)
+                                                                             { HideLoadingScreen(); });
 
 Change detection
    A component change is replicated when Flecs reports it: ``set<T>()``, or a write through
@@ -182,6 +196,12 @@ Entity references
    world's entity, in-process). Reflected ``flecs::Entity`` members are mapped automatically; a
    reference to an entity the client has not received yet (or that is not replicated yet) maps to
    a placeholder that becomes that entity when it is spawned.
+
+   The network id is the id both peers share, so a game needs no id component of its own:
+   ``ecs::GetNetworkId(world, entity)`` gives it on either peer (on the server from the moment the
+   entity is ``Replicated``, before its ``NetworkId`` component is set at the next pass), and
+   ``ecs::FindByNetworkId(world, id)`` gives back the server's entity on a server and the mirror
+   on a client. Do not keep an id across the entity's deletion: it is reused after the quarantine.
 
 Hand-written codecs
    The ``ecs::Codec`` trait replaces reflection for one type: ``Codec::Of<T>(write, read, id,
@@ -263,6 +283,39 @@ paused, and catches up from what the client holds when it comes back (worth it f
 come and go often); ``HiddenFrom`` still despawns it. While it is paused nothing new of it is
 sent, values or components: a component it gains meanwhile, or one a new audience would give the
 client, is inserted when it comes back. A component the client may no longer have is still removed.
+
+Viewer rules
+   ``ecs::ViewerFilter`` on an entity is a rule replication evaluates for every client, those that
+   connect later included, instead of pairs the game keeps per connection: ``ViewerFilter::Only({guids})``
+   or ``ViewerFilter::AllExcept({guids})``. A client it does not admit is treated as with
+   ``HiddenFrom`` (the owner still sees the entity; children follow; a retained entity is
+   despawned). Set it again to change the rule, remove it to lift it.
+
+   .. code-block:: cpp
+
+      nameTag.set(ecs::ViewerFilter::AllExcept({playerGuid}));   // everyone but the player it follows
+      privateNote.set(ecs::ViewerFilter::Only({a, b}));
+
+What a client sees
+   The server answers from what its last pass decided, every rule considered: ``ecs::IsVisibleTo(world,
+   entity, client)`` (the client was sent the entity and holds it live, not paused),
+   ``ecs::VisibleEntities(world, client, out)`` and ``ecs::VisibleClients(world, entity, out)``. A
+   change made this frame shows after the next ``SendPhase``. Use them for game logic that must agree
+   with replication (who can hear a sound, whom to send a message about an entity).
+
+Admission
+   A client is replicated to as soon as its protocol hash matches, before the game knows who it is.
+   With ``ServerConfig::requireAdmission`` nothing reaches an authorized client (not what it owns,
+   not ``AlwaysRelevant`` or ``VisibleTo`` entities) until the game adds ``ecs::Admitted`` to its
+   connection entity; removing the tag despawns everything on that client, retained entities too.
+   Broadcast messages skip clients not admitted, while ``ToClients::Only`` reaches them, for a login
+   exchange. ``Delegated`` entities are not given to them.
+
+   .. code-block:: cpp
+
+      config.requireAdmission = true;
+      // ... once the player logged in:
+      flecs::entity(world, ecs::FindClient(world, guid)).add<ecs::Admitted>();
 
 Component audiences
 ~~~~~~~~~~~~~~~~~~~
@@ -456,6 +509,13 @@ Authority
 Following lightyear's ``ControlledBy``/``Controlled``, the server gives a client control of an
 entity with the ``(ecs::OwnedBy, clientEntity)`` relationship (exclusive); the owner's copy gets
 ``ecs::Controlled``. Every change of owner (and every correction) starts a new authority epoch.
+
+A connection is known by its guid before its client entity exists (the session layer reported it,
+replication has not run since). ``ecs::SetOwner(world, entity, guid)`` adds ``OwnedBy`` at once
+when the client entity exists, and otherwise, if the peer has that connection, sets
+``ecs::OwnerGuid{guid}``: the next pass that finds the connection's entity turns it into
+``OwnedBy``, and it is removed if the connection ends first. ``UNASSIGNED_PEER_GUID`` gives the
+entity back to the server.
 
 The ``Replicate`` trait decides who writes and who receives a component:
 

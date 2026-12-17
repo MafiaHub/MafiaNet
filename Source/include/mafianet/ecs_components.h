@@ -161,6 +161,13 @@ struct ServerConfig
 	/// loses AuthorizedClient, and a new connection of the same GUID waits for it to go. Read when
 	/// the server starts.
 	bool sharedPeer = false;
+	/// Replicate to a client only once the game admits it: an authorized client (its protocol hash
+	/// matched) is sent nothing, not even what it owns, what is AlwaysRelevant or what has a
+	/// (VisibleTo, client) pair, until ecs::Admitted is added to its ConnectedClient entity.
+	/// Removing the tag despawns everything on that client (RetainOnClients included). Broadcast
+	/// messages skip clients not admitted; a ToClients::Only message reaches them (a login flow).
+	/// May be changed while the server runs.
+	bool requireAdmission = false;
 };
 
 struct ClientConfig
@@ -240,7 +247,9 @@ struct ClientConfig
 /// Singleton: replicate this world as a server over \a peer (started, accepting connections).
 /// Replication starts at the next ReceivePhase and freezes the protocol (the components and
 /// messages registered by then). Setting it again updates the configuration; removing it stops
-/// replication and destroys the client entities. The peer must outlive the world or the removal.
+/// replication at once and destroys the client entities; replication then holds nothing of the peer,
+/// which may be destroyed before the world. The peer must outlive the removal, or the world when
+/// the role is never removed.
 struct Server
 {
 	Server() = default;
@@ -308,6 +317,13 @@ struct AuthorizedClient
 {
 };
 
+/// Server, on a ConnectedClient entity, with ServerConfig::requireAdmission: the game admitted the
+/// client (it logged in, its player was created); replication to it starts. Removing it despawns
+/// everything on the client. Without requireAdmission it changes nothing.
+struct Admitted
+{
+};
+
 /// Server relationship, (VisibleTo, client) on a replicated entity: always visible to that client,
 /// whatever interest and the policy say. Does not fragment tables; removed with the client.
 struct VisibleTo
@@ -318,6 +334,44 @@ struct VisibleTo
 /// (unless it owns the entity). Does not fragment tables; removed with the client.
 struct HiddenFrom
 {
+};
+
+/// Server, on a replicated entity: which connections may see it, by guid, as a rule replication
+/// evaluates for every client, those that connect later included (no pair per client to keep).
+/// A client it does not admit is treated as with (HiddenFrom, client): never sent the entity nor
+/// its children, unless it owns it, and a RetainOnClients entity is despawned. Interest and the
+/// policy still decide for the clients it admits. Set it again to change the rule (a label that
+/// follows a player: AllExcept({that player})); remove it to lift it.
+struct ViewerFilter
+{
+	/// Set: only these connections (empty: none).
+	std::optional<std::vector<PeerGuid>> only;
+	/// Never these connections.
+	std::vector<PeerGuid> except;
+
+	static ViewerFilter Only(std::vector<PeerGuid> guids)
+	{
+		ViewerFilter filter;
+		filter.only = std::move(guids);
+		return filter;
+	}
+	static ViewerFilter AllExcept(std::vector<PeerGuid> guids)
+	{
+		ViewerFilter filter;
+		filter.except = std::move(guids);
+		return filter;
+	}
+	bool Admits(PeerGuid guid) const
+	{
+		auto in = [guid](const std::vector<PeerGuid> &list)
+		{
+			for (PeerGuid entry : list)
+				if (entry == guid)
+					return true;
+			return false;
+		};
+		return (!only || in(*only)) && !in(except);
+	}
 };
 
 /// Singleton. Server: the tick of the last replication pass (incremented by every SendPhase); the
@@ -339,6 +393,15 @@ struct ClientStatus
 	};
 	State state = State::Disconnected;
 	PeerGuid server{};
+};
+
+/// Client singleton tag: the initial snapshot is applied. Added once per session, when every
+/// entity the server found visible to this client at its first pass (after authorization, and
+/// after admission with ServerConfig::requireAdmission) has been spawned here with its values,
+/// however many passes the spawn budget spread them over. Observe its OnAdd to leave a loading
+/// screen. Removed when the session ends (disconnect, or the role removed).
+struct SnapshotApplied
+{
 };
 
 /// A packet replication did not consume (connection lifecycle and ID_ECS_REPLICATION are
@@ -524,6 +587,16 @@ struct ReplicationPriority
 /// entity. Exclusive; removed when the client disconnects (the server takes the entity back).
 struct OwnedBy
 {
+};
+
+/// Server, on a replicated entity: give it to the connection with this guid, whose ConnectedClient
+/// entity may not exist yet (connected at the transport, not yet seen by a ReceivePhase). The next
+/// SendPhase that finds the connection's entity replaces it with (OwnedBy, client); it is removed,
+/// the entity left as it was, if that connection ends or the server stops first. ecs::SetOwner() sets
+/// it when needed.
+struct OwnerGuid
+{
+	PeerGuid guid{};
 };
 
 /// Server, on an owned entity: destroy it when its owner disconnects (an avatar), instead of

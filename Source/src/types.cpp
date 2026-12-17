@@ -667,3 +667,23 @@ const SystemAddress UNASSIGNED_SYSTEM_ADDRESS;
 const RakNetGUID UNASSIGNED_RAKNET_GUID((uint64_t) -1);
 #endif
 }
+std::string SystemAddress::ToString(bool writePort, char portDelineator) const
+{
+	char buffer[TO_STRING_BUFFER_SIZE];
+	ToString(writePort, buffer, sizeof(buffer), portDelineator);
+	return buffer;
+}
+
+std::string RakNetGUID::ToString() const
+{
+	char buffer[64];
+	ToString(buffer, sizeof(buffer));
+	return buffer;
+}
+
+std::string AddressOrGUID::ToString(bool writePort) const
+{
+	char buffer[SystemAddress::TO_STRING_BUFFER_SIZE];
+	ToString(writePort, buffer, sizeof(buffer));
+	return buffer;
+}

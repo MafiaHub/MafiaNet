@@ -49,6 +49,7 @@ enum class Kind : uint8_t
 	InputLead,   // server -> client, unreliable: i32 smallest lead of the client's inputs lately
 	Tokens,      // server -> client, reliable ordered (update channel): u32 tick, (id, string) definitions
 	Alive,       // client -> server, unreliable, every AliveIntervalMs: its replication loop runs
+	Snapshot,    // server -> client, reliable ordered (update channel), once: the initial spawns were all sent
 };
 
 // How often a client tells the server its replication loop runs (Kind::Alive), so a client
@@ -79,7 +80,7 @@ inline bool TickNewer(uint32_t a, uint32_t b)
 }
 // Bumped when the records change shape without the registered components changing (part of the
 // protocol hash, so peers of different versions refuse each other).
-constexpr uint8_t WireVersion = 3;
+constexpr uint8_t WireVersion = 4;
 
 // Origin time: when an owner read the values of an update from its game, as server-tick time in
 // 1 / OriginFraction ticks. The server relays it with owner-written values as an age (units back
@@ -772,6 +773,16 @@ struct ClientRecord
 	RakNetGUID rakGuid;
 	SystemAddress address;
 	bool authorized = false;
+	// Its entity has ecs::Admitted (ServerConfig::requireAdmission).
+	bool admitted = false;
+	// Kind::Snapshot went: every entity visible at its first served pass was spawned.
+	bool snapshotSent = false;
+	// The initial snapshot's entities not yet spawned or gone from view, taken at the first served
+	// pass (snapshotTaken); spawns queued later do not hold the snapshot back.
+	bool snapshotTaken = false;
+	std::unordered_set<flecs::entity_t> snapshotPending;
+	// Whether the server replicates to it now: authorized, and admitted when admission is required.
+	bool Served(const ServerConfig &config) const { return authorized && (admitted || !config.requireAdmission); }
 	// This pass: the components inserted per entity (not mutations yet), and whether anything was
 	// sent (else a heartbeat goes).
 	std::unordered_map<flecs::entity_t, uint64_t> insertedNow;
@@ -829,6 +840,9 @@ struct ClientRecord
 	// The connection is being closed for a message flood (FloodAction::Disconnect): its records are
 	// ignored until the peer reports the close.
 	bool closingForMessageFlood = false;
+	// The connection closed and its closure waits for the shared peer's poller: a new connection of
+	// the GUID may already be up (ServerConnectionClosing).
+	bool closed = false;
 	ReplicationStats stats;
 };
 
@@ -1207,6 +1221,11 @@ struct State
 	RakPeerInterface *failedPeer = nullptr;
 	std::unique_ptr<ServerSide> server;
 	std::unique_ptr<ClientSide> client;
+	// Replication calls under way (ActiveCall). A role removed by a game observer they run is
+	// stopped once the outermost returns (stopRequested): until then its state stays.
+	uint32_t active = 0;
+	bool stopRequested = false;
+	bool Running() const { return role != Role::None && !stopRequested; }
 
 	static ReadContext MakeReadContext(flecs::world_t *world, ClientSide *client, uint32_t tick, ServerSide *server = nullptr)
 	{
@@ -1252,6 +1271,23 @@ struct Runtime
 // Builds the protocol from the traits registered in \a world: false (with a reason) when a type
 // cannot be carried.
 bool BuildProtocol(flecs::world &world, State &state, std::string &error);
+// Stops the role now, or once the replication calls under way returned.
+void StopRole(flecs::world &world, State &state);
+// A replication call that runs game observers: a role they remove is stopped when it returns.
+struct ActiveCall
+{
+	ActiveCall(flecs::world &world, std::shared_ptr<State> state)
+	    : world(world), state(std::move(state)) { ++this->state->active; }
+	ActiveCall(const ActiveCall &) = delete;
+	ActiveCall &operator=(const ActiveCall &) = delete;
+	~ActiveCall()
+	{
+		if (--state->active == 0 && state->stopRequested)
+			StopRole(world, *state);
+	}
+	flecs::world &world;
+	std::shared_ptr<State> state;
+};
 std::shared_ptr<State> StateOf(flecs::world &world);
 std::shared_ptr<State> FindState(const flecs::world &world);
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, PeerGuid to);
@@ -1282,6 +1318,8 @@ void ServerSend(flecs::world &world, State &state);
 // PredictedDespawn on a world that is not a client: the entities with it are deleted (end of frame).
 void DeleteDespawned(flecs::world &world);
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid);
+// The GUID's record is a closed connection waiting for its closure (shared peer).
+bool ServerClientClosed(const State &state, PeerGuid guid);
 uint32_t AllocateNetId(ServerSide &side);
 
 // Client (ecs_client.cpp).

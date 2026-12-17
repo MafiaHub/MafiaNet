@@ -90,6 +90,7 @@ set(MAFIANET_SOURCES
     src/table.cpp
     src/table_serializer.cpp
     src/tcp_interface.cpp
+    src/thread_pool_executor.cpp
     src/threadsafe_packet_logger.cpp
     src/udp_forwarder.cpp
     src/udp_proxy_client.cpp
@@ -194,6 +195,7 @@ set(MAFIANET_HEADERS
     include/mafianet/packet_pool.h
     include/mafianet/packet_priority.h
     include/mafianet/parallel_executor.h
+    include/mafianet/thread_pool_executor.h
     include/mafianet/instance_ptr.h
     include/mafianet/peer_handle.h
     include/mafianet/server.h

@@ -129,11 +129,12 @@ first of these that applies:
    the static library.
 
 The installed ``MafiaNetConfig.cmake`` looks for libsodium in the package the
-build used: a build made with ``MAFIANET_USE_UNOFFICIAL_SODIUM`` runs
-``find_dependency(unofficial-sodium CONFIG)``, other builds use the installed
-``Findsodium.cmake``. In both cases, a ``sodium`` target that already exists
-when ``find_package(MafiaNet)`` runs is used as is. Only
-``MafiaNet::MafiaNetStatic`` needs libsodium at that point; see
+build used first, then in the other one: vcpkg's ``unofficial-sodium`` package
+(a build made with ``MAFIANET_USE_UNOFFICIAL_SODIUM``), or the installed
+``Findsodium.cmake``. A project using vcpkg therefore needs no ``sodium`` alias
+of ``unofficial-sodium::sodium`` before ``find_package(MafiaNet)``. A ``sodium``
+target that already exists when ``find_package(MafiaNet)`` runs is used as is.
+Only ``MafiaNet::MafiaNetStatic`` needs libsodium at that point; see
 :doc:`installation`.
 
 ``ci/sodium-provider`` is a parent project that provides libsodium in the

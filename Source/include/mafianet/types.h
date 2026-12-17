@@ -28,6 +28,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <string>
 
 namespace MafiaNet
 {
@@ -221,6 +222,8 @@ struct RAK_DLL_EXPORT SystemAddress
 	// THREADSAFE
 	void ToString(bool writePort, char *dest, char portDelineator = '|') const;
 	void ToString(bool writePort, char *dest, size_t destLength, char portDelineator = '|') const;
+	/// The same text, as an owning string (the same as MafiaNet::to_string(address, writePort, portDelineator)).
+	std::string ToString(bool writePort = true, char portDelineator = '|') const;
 
 	/// Set the system address from a printable IP string, for example "192.0.2.1" or "2001:db8:63b3:1::3490"
 	/// You can write the port as well, using the portDelineator, for example "192.0.2.1|1234"
@@ -310,6 +313,8 @@ struct RAK_DLL_EXPORT RakNetGUID
 	// THREADSAFE
 	void ToString(char *dest) const;
 	void ToString(char *dest, size_t destSize) const;
+	/// The same text, as an owning string (the same as MafiaNet::to_string(guid)).
+	std::string ToString() const;
 
 	bool FromString(const char *source);
 
@@ -382,6 +387,8 @@ struct RAK_DLL_EXPORT AddressOrGUID
 	static unsigned long ToInteger(const AddressOrGUID &aog);
 	void ToString(bool writePort, char *dest) const;
 	void ToString(bool writePort, char *dest, size_t destLength) const;
+	/// The GUID if assigned, otherwise the address, as an owning string.
+	std::string ToString(bool writePort = true) const;
 
 	AddressOrGUID() {}
 	AddressOrGUID(const AddressOrGUID &input)

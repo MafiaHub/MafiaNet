@@ -323,6 +323,8 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		keep(Observe(world, id, flecs::OnAdd, weak, markVisibility));
 		keep(Observe(world, id, flecs::OnRemove, weak, markVisibility));
 	}
+	keep(Observe(world, world.id<ViewerFilter>(), flecs::OnSet, weak, markVisibility));
+	keep(Observe(world, world.id<ViewerFilter>(), flecs::OnRemove, weak, markVisibility));
 
 	auto markInterest = [](State &, ServerSide &side, flecs::entity_t entity)
 	{
@@ -358,6 +360,16 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		record->second.lastOwnerSeq = 0;
 		record->second.hasOrigin = record->second.hasOriginFloor = false;
 		side.corrections.insert(entity); }));
+	// Admission: the client's view is checked again in full at its next pass.
+	for (flecs::entity_t event : {flecs::OnAdd, flecs::OnRemove})
+		keep(Observe(world, world.id<Admitted>(), event, weak, [event](State &, ServerSide &side, flecs::entity_t entity)
+		             {
+			auto guid = side.clientByEntity.find(entity);
+			if (guid == side.clientByEntity.end())
+				return;
+			ClientRecord &client = side.clients[guid->second];
+			client.admitted = event == flecs::OnAdd;
+			client.fullScan = true; }));
 	const flecs::id_t ownedBy = ecs_pair(world.id<OwnedBy>(), EcsWildcard);
 	keep(Observe(world, ownedBy, flecs::OnAdd, weak, markOwner));
 	keep(Observe(world, ownedBy, flecs::OnRemove, weak, markOwner));
@@ -447,9 +459,37 @@ void ForgetKnown(ServerSide &server, ClientRecord &client)
 	}
 }
 
+// Ownership by guid waiting for \a guid's client entity: the connection ended, it never comes.
+static void DropPendingOwners(flecs::world &world, PeerGuid guid)
+{
+	const flecs::id_t pendingId = world.id<OwnerGuid>();
+	if (!ecs_count_id(world.c_ptr(), pendingId))
+		return;
+	for (flecs::entity_t entity : CollectWith(world.c_ptr(), pendingId))
+		if (flecs::entity(world, entity).get<OwnerGuid>().guid == guid)
+			flecs::entity(world, entity).remove<OwnerGuid>();
+}
+
+// Ownership by guid whose connection has its client entity now becomes (OwnedBy, client).
+static void ResolvePendingOwners(flecs::world &world, ServerSide &server)
+{
+	const flecs::id_t pendingId = world.id<OwnerGuid>();
+	if (!ecs_count_id(world.c_ptr(), pendingId))
+		return;
+	for (flecs::entity_t entity : CollectWith(world.c_ptr(), pendingId))
+	{
+		auto client = server.clients.find(flecs::entity(world, entity).get<OwnerGuid>().guid);
+		if (client != server.clients.end() && !client->second.closed && ecs_is_alive(world.c_ptr(), client->second.entity))
+			flecs::entity(world, entity).remove<OwnerGuid>().add<OwnedBy>(client->second.entity);
+	}
+}
+
 void Drop(flecs::world &world, State &state, PeerGuid guid)
 {
 	auto &server = *state.server;
+	// Ownership waiting for the GUID's next connection, already up behind this closure, stays.
+	if (state.peer->GetConnectionState(ToGuid(guid)) != IS_CONNECTED)
+		DropPendingOwners(world, guid);
 	auto found = server.clients.find(guid);
 	if (found == server.clients.end())
 		return;
@@ -964,10 +1004,11 @@ void Delegate(flecs::world &world, ServerSide &server)
 		PeerGuid current = UNASSIGNED_PEER_GUID;
 		for (auto &[guid, client] : server.clients)
 		{
-			if (!client.authorized || !ecs_is_alive(w, client.entity))
-				continue;
+			// The incumbent first: an owner no longer served is no candidate, and loses the entity.
 			if (client.entity == record->second.owner)
 				current = guid;
+			if (!client.Served(server.config) || !ecs_is_alive(w, client.entity))
+				continue;
 			if (policy.graceMs && now - client.lastHeardMs > policy.graceMs)
 			{
 				stalled.push_back(guid);
@@ -1460,14 +1501,50 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	}
 	// A child is visible with its parent (lightyear's ReplicateLike): up the hierarchy, an entity
 	// the client owns is visible and one hidden from it is not; the root decides the rest.
-	auto visible = [&](flecs::entity_t entity, const EntityRecord &record)
+	// Not admitted yet (ServerConfig::requireAdmission): nothing is.
+	const bool served = client.Served(server.config);
+	// Hidden from the client by the entity itself: (HiddenFrom, client), or a ViewerFilter that does
+	// not admit it.
+	const flecs::id_t viewerFilter = world.id<ViewerFilter>();
+	const bool anyFilter = ecs_count_id(w, viewerFilter) > 0;
+	auto hidden = [&](flecs::entity_t entity)
+	{
+		if (clientAlive && ecs_has_id(w, entity, hiddenFrom))
+			return true;
+		if (!anyFilter)
+			return false;
+		const auto *filter = static_cast<const ViewerFilter *>(ecs_get_id(w, entity, viewerFilter));
+		return filter && !filter->Admits(client.guid);
+	};
+	// Hidden from the client by the entity's own rule or an ancestor's (its owner sees it).
+	auto hiddenInLine = [&](flecs::entity_t entity, const EntityRecord &record)
 	{
 		const EntityRecord *at = &record;
 		for (uint32_t depth = 0;; ++depth)
 		{
 			if (at->owner == client.entity)
+				return false;
+			if (hidden(entity))
 				return true;
-			if (clientAlive && ecs_has_id(w, entity, hiddenFrom))
+			if (!at->parent || depth == MaxHierarchyDepth)
+				return false;
+			auto parent = server.entities.find(at->parent);
+			if (parent == server.entities.end())
+				return false;
+			entity = at->parent;
+			at = &parent->second;
+		}
+	};
+	auto visible = [&](flecs::entity_t entity, const EntityRecord &record)
+	{
+		if (!served)
+			return false;
+		const EntityRecord *at = &record;
+		for (uint32_t depth = 0;; ++depth)
+		{
+			if (at->owner == client.entity)
+				return true;
+			if (hidden(entity))
 				return false;
 			if (!at->parent || depth == MaxHierarchyDepth)
 				break;
@@ -1526,6 +1603,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	auto forget = [&](flecs::entity_t entity, uint32_t netId)
 	{
 		client.pendingSpawns.erase(entity);
+		client.snapshotPending.erase(entity);
 		if (!client.known.erase(entity))
 			return;
 		client.knownRemoved.push_back(entity);
@@ -1556,8 +1634,9 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		auto known = client.known.find(entity);
 		if (!visible(entity, record->second))
 		{
-			// Retained: kept on the client, paused (an explicit HiddenFrom still despawns).
-			if (known != client.known.end() && ecs_has_id(w, entity, retain) && !(clientAlive && ecs_has_id(w, entity, hiddenFrom)))
+			// Retained: kept on the client, paused (HiddenFrom or a ViewerFilter on it or an ancestor
+			// still despawns).
+			if (served && known != client.known.end() && ecs_has_id(w, entity, retain) && !hiddenInLine(entity, record->second))
 				known->second.paused = true;
 			else
 				forget(entity, record->second.netId);
@@ -1570,6 +1649,11 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			Queue(client, entity, known->second, tick); // catch up from what the client holds
 			resumed.push_back(entity);                  // and get what was held back meanwhile
 		}
+	}
+	if (served && !client.snapshotTaken)
+	{
+		client.snapshotTaken = true;
+		client.snapshotPending = client.pendingSpawns;
 	}
 
 	// Spawns wait for the spawn budget: owned entities first, then the nearest.
@@ -1611,6 +1695,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	for (flecs::entity_t entity : spawns)
 	{
 		client.pendingSpawns.erase(entity);
+		client.snapshotPending.erase(entity);
 		if (!server.entities.count(entity))
 			continue;
 		client.tiersStale = true;
@@ -1786,6 +1871,17 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		++client.stats.updateMessages;
 		client.stats.despawns += despawnIds.size();
 		sentSomething = true;
+	}
+
+	// The initial snapshot: once the spawns of the first served pass (all that was visible then, a
+	// full scan) have all gone or left the view, however many passes the spawn budget took. After
+	// the update, on its channel: the client has applied every spawn when it reads it.
+	if (served && client.snapshotTaken && !client.snapshotSent && client.snapshotPending.empty())
+	{
+		client.snapshotSent = true;
+		BitStream snapshot;
+		BeginRecord(snapshot, Kind::Snapshot);
+		SendRecord(state, snapshot, Reliability::ReliableOrdered, server.config.updateChannel, client.rakGuid);
 	}
 
 	// Ordered messages follow the update on its channel; the others go their own way.
@@ -2149,6 +2245,9 @@ void ServerStop(flecs::world &world, State &state)
 	state.role = Role::None;
 	for (flecs::entity_t entity : CollectWith(world.c_ptr(), world.id<NetworkId>()))
 		flecs::entity(world, entity).remove<NetworkId>();
+	// Ownership waiting for a connection: replication ends every connection here.
+	for (flecs::entity_t entity : CollectWith(world.c_ptr(), world.id<OwnerGuid>()))
+		flecs::entity(world, entity).remove<OwnerGuid>();
 	for (flecs::entity_t observer : server->observers)
 		if (ecs_is_alive(world.c_ptr(), observer))
 			ecs_delete(world.c_ptr(), observer);
@@ -2190,6 +2289,7 @@ void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid)
 	closed.lastHeardMs = client.lastHeardMs;
 	closed.stats = client.stats;
 	closed.traffic = std::move(client.traffic);
+	closed.closed = true;
 	client = std::move(closed);
 	if (ecs_is_alive(world.c_ptr(), client.entity))
 		flecs::entity(world, client.entity).remove<AuthorizedClient>();
@@ -2237,6 +2337,12 @@ bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t co
 	else
 		CopyValue(rule.value, out, before.value->Get());
 	return true;
+}
+
+bool ServerClientClosed(const State &state, PeerGuid guid)
+{
+	auto found = state.server->clients.find(guid);
+	return found != state.server->clients.end() && found->second.closed;
 }
 
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid)
@@ -2384,6 +2490,7 @@ void ServerSend(flecs::world &world, State &state)
 	// CorrectOwner commands were applied when added (see InstallObservers); the tags go now.
 	for (flecs::entity_t entity : CollectWith(w, world.id<CorrectOwner>()))
 		flecs::entity(w, entity).remove<CorrectOwner>();
+	ResolvePendingOwners(world, server);
 	const std::unordered_set<flecs::entity_t> authorityChanged = SyncOwners(world, server);
 
 	// Reserved ids of entities that died before they were replicated go back.

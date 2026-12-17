@@ -3,6 +3,50 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Unreleased
+----------
+
+**ECS replication**
+
+* Removing ``ecs::Server`` / ``ecs::Client`` stops replication at once instead of at the next ``ReceivePhase``, and
+  replication lets go of the peer then: the peer may be destroyed before the world.
+* ``ServerConfig::requireAdmission`` and the ``ecs::Admitted`` tag: nothing replicates to an authorized client until
+  the game admits it, and removing the tag despawns everything on it. Broadcast messages and delegation skip clients
+  not admitted.
+* ``ecs::SnapshotApplied``: a client singleton tag added once the initial snapshot (every entity visible to the client at
+  its first served pass) is spawned, whatever the spawn budget. The ECS wire version goes from 3 to 4.
+* ``ecs::GetNetworkId(world, entity)`` and ``ecs::FindByNetworkId(world, id)`` work on both peers, so the network id can
+  be the game's shared entity id (the server knows it from the moment the entity is ``Replicated``).
+* ``ecs::IsVisibleTo``, ``ecs::VisibleEntities`` and ``ecs::VisibleClients``: what the server's last pass decided each
+  client sees, every visibility rule considered.
+* ``ecs::ViewerFilter``: a per-entity rule (only these connections, all but these) that replication evaluates for every
+  client, later ones included, in place of ``HiddenFrom`` pairs kept by the game.
+* ``ecs::SetOwner(world, entity, guid)`` and ``ecs::OwnerGuid``: ownership by guid before the connection's client
+  entity exists, turned into ``OwnedBy`` by the next pass that finds it and dropped if the connection ends first.
+
+**Threading and packaging**
+
+* **ThreadPoolExecutor.** ``mafianet/thread_pool_executor.h`` is a ready-made ``ParallelExecutor`` for
+  ``ecs::ServerConfig::executor``. A nested or concurrent ``ParallelFor()`` runs inline; an exception thrown by an
+  iteration is rethrown once every iteration has returned. See :doc:`advanced/threading`.
+* **Owning ToString members.** ``SystemAddress::ToString(writePort, portDelineator)``, ``RakNetGUID::ToString()`` and
+  ``AddressOrGUID::ToString(writePort)`` return a ``std::string``, like ``MafiaNet::to_string()``. The buffer
+  overloads stay.
+* **libsodium from vcpkg without an alias.** The installed ``MafiaNetConfig.cmake`` falls back to vcpkg's
+  ``unofficial-sodium`` package when ``Findsodium`` finds nothing (and the other way round for a build made with
+  ``MAFIANET_USE_UNOFFICIAL_SODIUM``): a consumer no longer defines a ``sodium`` target for it. How each release
+  archive links libsodium is documented in :doc:`getting-started/installation`.
+* **ThreadSanitizer release archive.** Each release also attaches ``MafiaNet-<version>-linux-x86_64-tsan``: the static
+  libraries built with ``-fsanitize=thread`` (GCC of Ubuntu 24.04), with ``ci/tsan.supp`` as
+  ``share/MafiaNet/tsan.supp``, so a consumer's TSan CI need not rebuild MafiaNet.
+* **Two worlds on two threads under ThreadSanitizer.** The fetched Flecs is built with ``FLECS_DISABLE_COUNTERS``:
+  its process-wide allocation counters raced between a server and a client world in one process. ``ci/tsan.supp``
+  covers ``flecs::_::type_impl<T>::init`` (a same-value write by design).
+* **Threading documented.** :doc:`advanced/threading` says what may run concurrently with ``sharedPeer`` (the poller's
+  ``Receive()`` beside ``world.progress()``: yes; starting or stopping the role: no, ``AttachPlugin`` /
+  ``DetachPlugin`` are not synchronized with ``Receive()``) and that the player roster may be read from any thread.
+  ``SharedPeerThreadLayout`` runs that layout under the tsan preset.
+
 Version 1.0.0
 -------------
 

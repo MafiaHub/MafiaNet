@@ -346,11 +346,15 @@ std::shared_ptr<State> FindState(const flecs::world &world)
 
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, PeerGuid to)
 {
+	if (state.stopRequested)
+		return; // the game removed the role: nothing more goes out
 	state.peer->Send(&bits, Priority::High, reliability, channel, ToGuid(to), false);
 }
 
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, const RakNetGUID &to)
 {
+	if (state.stopRequested)
+		return;
 	state.peer->Send(&bits, Priority::High, reliability, channel, to, false);
 }
 
@@ -393,9 +397,11 @@ bool QueueServerMessage(flecs::world &world, flecs::entity_t type, const void *m
 	{
 		if (!client.authorized)
 			continue;
-		const bool chosen = target.mode == ToClients::Mode::Broadcast ||
+		// Broadcasts go to the clients replicated to (admitted ones, with ServerConfig::requireAdmission).
+		const bool served = client.Served(server.config);
+		const bool chosen = (target.mode == ToClients::Mode::Broadcast && served) ||
 		                    (target.mode == ToClients::Mode::Direct && client.entity == target.client) ||
-		                    (target.mode == ToClients::Mode::BroadcastExcept && client.entity != target.client);
+		                    (target.mode == ToClients::Mode::BroadcastExcept && served && client.entity != target.client);
 		if (!chosen)
 			continue;
 		auto outgoing = std::make_unique<OutgoingMessage>();
@@ -431,8 +437,9 @@ bool QueueClientMessage(flecs::world &world, flecs::entity_t type, const void *m
 void HandlePacket(flecs::world &world, const Packet &packet)
 {
 	auto state = FindState(world);
-	if (!state || state->role == Role::None || packet.length == 0)
+	if (!state || !state->Running() || packet.length == 0)
 		return;
+	const ActiveCall active(world, state);
 	if (state->role == Role::Server)
 		ServerHandlePacket(world, *state, packet);
 	else
@@ -456,10 +463,14 @@ void AssignNullString(void *data)
 	static_cast<std::string *>(data)->clear();
 }
 
-namespace ecs_detail
-{
 void StopRole(flecs::world &world, State &state)
 {
+	if (state.active > 0)
+	{
+		state.stopRequested = true;
+		return;
+	}
+	++state.active; // a stop requested by the observers the teardown runs is this one
 	if (state.tap && state.peer)
 		state.peer->DetachPlugin(state.tap.get());
 	state.tap.reset();
@@ -469,7 +480,12 @@ void StopRole(flecs::world &world, State &state)
 		ClientStop(world, state);
 	state.role = Role::None;
 	state.peer = nullptr;
+	--state.active;
+	state.stopRequested = false;
 }
+
+namespace ecs_detail
+{
 
 void Fail(flecs::world &world, State &state, RakPeerInterface *peer, std::string message)
 {
@@ -599,7 +615,7 @@ void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state)
 		ServerConfig config = server->config;
 		config.interest = state->server->config.interest;
 		config.updateChannel = state->server->config.updateChannel;
-		if (config.visibility != state->server->config.visibility)
+		if (config.visibility != state->server->config.visibility || config.requireAdmission != state->server->config.requireAdmission)
 			for (auto &entry : state->server->clients)
 				entry.second.fullScan = true;
 		state->server->config = config;
@@ -781,6 +797,7 @@ Replication::Replication(flecs::world &world)
 	world.component<ProtocolError>("ProtocolError").add(flecs::Singleton);
 	world.component<ReplicationTick>("ReplicationTick").add(flecs::Singleton);
 	world.component<ClientStatus>("ClientStatus").add(flecs::Singleton);
+	world.component<SnapshotApplied>("SnapshotApplied").add(flecs::Singleton);
 	world.component<Timeline>("Timeline").add(flecs::Singleton);
 	world.component<ReceivedPackets>("ReceivedPackets").add(flecs::Singleton);
 	world.component<detail::Runtime>("Runtime").add(flecs::Singleton);
@@ -794,6 +811,8 @@ Replication::Replication(flecs::world &world)
 	world.component<NetworkId>("NetworkId");
 	world.component<ConnectedClient>("ConnectedClient");
 	world.component<AuthorizedClient>("AuthorizedClient");
+	world.component<Admitted>("Admitted");
+	world.component<ViewerFilter>("ViewerFilter");
 	world.component<VisibleTo>("VisibleTo").add(flecs::DontFragment).add(flecs::OnDeleteTarget, flecs::Remove);
 	world.component<HiddenFrom>("HiddenFrom").add(flecs::DontFragment).add(flecs::OnDeleteTarget, flecs::Remove);
 
@@ -811,6 +830,7 @@ Replication::Replication(flecs::world &world)
 
 	// Authority.
 	world.component<OwnedBy>("OwnedBy").add(flecs::Exclusive).add(flecs::OnDeleteTarget, flecs::Remove);
+	world.component<OwnerGuid>("OwnerGuid");
 	world.component<DespawnWithOwner>("DespawnWithOwner");
 	world.component<CorrectOwner>("CorrectOwner");
 	world.component<Controlled>("Controlled");
@@ -846,11 +866,26 @@ Replication::Replication(flecs::world &world)
 		flecs::world world = it.world().get_world();
 		auto state = detail::StateOf(world);
 		state->failedPeer = nullptr;
-		if (!ecs_stage_is_readonly(world.c_ptr()))
+		if (!ecs_stage_is_readonly(world.c_ptr()) && state->active == 0) // else at the next ReceivePhase
 			detail::Reconcile(world, state);
 	};
 	world.observer("RetryServer").with<Server>().event(flecs::OnSet).each(retry);
 	world.observer("RetryClient").with<Client>().event(flecs::OnSet).each(retry);
+	// Removing a role stops replication at once and lets go of the peer, so the game may destroy the
+	// peer before the world. The singleton is still there while OnRemove runs: stopped directly.
+	auto stop = [](flecs::iter &it, detail::Role role)
+	{
+		flecs::world world = it.world().get_world();
+		if (ecs_is_fini(world.c_ptr()))
+			return; // the world is going: ~State lets go of the peer, which outlives it
+		auto state = detail::FindState(world);
+		if (state && state->role == role)
+			detail::StopRole(world, *state);
+	};
+	world.observer("StopServer").with<Server>().event(flecs::OnRemove).each([stop](flecs::iter &it, size_t)
+	                                                                        { stop(it, detail::Role::Server); });
+	world.observer("StopClient").with<Client>().event(flecs::OnRemove).each([stop](flecs::iter &it, size_t)
+	                                                                        { stop(it, detail::Role::Client); });
 
 	world.system("Receive").kind<ReceivePhase>().immediate().run([](flecs::iter &it)
 	                                                             {
@@ -888,6 +923,7 @@ void Receive(flecs::world &world)
 	detail::Reconcile(world, state);
 	if (state->role == detail::Role::None)
 		return;
+	const detail::ActiveCall active(world, state);
 	if (state->role == detail::Role::Client)
 		detail::ClientRestoreFrame(world, *state); // before anything reads what was shown
 	if (auto *packets = world.try_get_mut<ReceivedPackets>())
@@ -898,7 +934,7 @@ void Receive(flecs::world &world)
 		// Shared peer: another poller receives; the plugin queued what replication needs.
 		for (detail::SharedPeerTap::Received &received : state->tap->Take())
 		{
-			if (state->role == detail::Role::None)
+			if (!state->Running())
 				break;
 			if (received.closing)
 			{
@@ -918,10 +954,12 @@ void Receive(flecs::world &world)
 	else
 		for (Packet *packet = peer.Receive(); packet; peer.DeallocatePacket(packet), packet = peer.Receive())
 		{
-			if (state->role == detail::Role::None)
+			if (!state->Running())
 				continue; // stopped from inside a handler: drain the rest unprocessed
 			detail::HandlePacket(world, *packet);
 		}
+	if (!state->Running())
+		return;
 	if (state->role == detail::Role::Server)
 		detail::ServerAfterReceive(world, *state);
 	else if (state->role == detail::Role::Client)
@@ -931,12 +969,18 @@ void Receive(flecs::world &world)
 void Send(flecs::world &world)
 {
 	auto state = detail::FindState(world);
-	if (state && state->role == detail::Role::Client)
+	if (!state)
+	{
+		detail::DeleteDespawned(world);
+		return;
+	}
+	const detail::ActiveCall active(world, state);
+	if (state->role == detail::Role::Client)
 		detail::ClientTakeDespawns(world, *state);
 	else
 		detail::DeleteDespawned(world); // before the server's pass: their despawns go now
 	// Read now: the deletions above run game observers, which may have stopped replication.
-	if (!state || state->role == detail::Role::None)
+	if (!state->Running())
 		return;
 	if (state->role == detail::Role::Server)
 		detail::ServerSend(world, *state);
@@ -977,6 +1021,113 @@ flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity)
 		return 0;
 	const auto *id = serverEntity.try_get<NetworkId>();
 	return id ? FindRemote(world, *id) : 0;
+}
+
+NetworkId GetNetworkId(flecs::world &world, flecs::entity_t entity)
+{
+	auto state = detail::FindState(world);
+	if (!state || !entity)
+		return {};
+	if (state->role == detail::Role::Server)
+	{
+		auto found = state->server->entities.find(entity);
+		return found == state->server->entities.end() ? NetworkId{} : NetworkId{found->second.netId};
+	}
+	if (state->role == detail::Role::Client)
+	{
+		auto found = state->client->serverOf.find(entity);
+		return found == state->client->serverOf.end() ? NetworkId{} : NetworkId{static_cast<uint32_t>(found->second)};
+	}
+	return {};
+}
+
+flecs::entity_t FindByNetworkId(flecs::world &world, NetworkId id)
+{
+	auto state = detail::FindState(world);
+	if (!state || id.value == 0)
+		return 0;
+	if (state->role == detail::Role::Server)
+	{
+		auto found = state->server->entityByNetId.find(id.value);
+		return found == state->server->entityByNetId.end() ? 0 : found->second;
+	}
+	return FindRemote(world, id);
+}
+
+namespace detail
+{
+// The record of the running server's client with ConnectedClient entity \a client, or null.
+static ClientRecord *ClientOf(flecs::world &world, flecs::entity_t client)
+{
+	auto state = FindState(world);
+	if (!state || state->role != Role::Server)
+		return nullptr;
+	auto guid = state->server->clientByEntity.find(client);
+	if (guid == state->server->clientByEntity.end())
+		return nullptr;
+	auto found = state->server->clients.find(guid->second);
+	return found == state->server->clients.end() ? nullptr : &found->second;
+}
+
+static bool LiveOn(const ClientRecord &client, flecs::entity_t entity)
+{
+	auto known = client.known.find(entity);
+	return known != client.known.end() && !known->second.paused;
+}
+}
+
+bool IsVisibleTo(flecs::world &world, flecs::entity_t entity, flecs::entity_t client)
+{
+	const detail::ClientRecord *record = detail::ClientOf(world, client);
+	return record && detail::LiveOn(*record, entity);
+}
+
+void VisibleEntities(flecs::world &world, flecs::entity_t client, std::vector<flecs::entity_t> &out)
+{
+	out.clear();
+	if (const detail::ClientRecord *record = detail::ClientOf(world, client))
+		for (const auto &[entity, known] : record->known)
+			if (!known.paused)
+				out.push_back(entity);
+}
+
+void VisibleClients(flecs::world &world, flecs::entity_t entity, std::vector<flecs::entity_t> &out)
+{
+	out.clear();
+	auto state = detail::FindState(world);
+	if (!state || state->role != detail::Role::Server)
+		return;
+	auto record = state->server->entities.find(entity);
+	if (record == state->server->entities.end())
+		return;
+	for (const detail::EntityRecord::Knower &knower : record->second.knownBy)
+		if (detail::LiveOn(*knower.client, entity))
+			out.push_back(knower.client->entity);
+}
+
+bool SetOwner(flecs::world &world, flecs::entity entity, PeerGuid guid)
+{
+	auto state = detail::FindState(world);
+	if (!state || state->role != detail::Role::Server || !entity.is_alive())
+		return false;
+	if (guid == UNASSIGNED_PEER_GUID)
+	{
+		entity.remove<OwnerGuid>();
+		entity.remove<OwnedBy>(flecs::Wildcard);
+		return true;
+	}
+	// A closed connection's entity, kept until its closure is handled, is not the GUID's next one.
+	const flecs::entity_t client = detail::ServerClientClosed(*state, guid) ? 0 : FindClient(world, guid);
+	if (client)
+	{
+		entity.remove<OwnerGuid>();
+		entity.add<OwnedBy>(client);
+		return true;
+	}
+	if (state->peer->GetConnectionState(ToGuid(guid)) != IS_CONNECTED)
+		return false;
+	entity.set(OwnerGuid{guid});
+	return true;
 }
 
 flecs::entity_t FindClient(flecs::world &world, PeerGuid guid)

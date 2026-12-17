@@ -59,6 +59,28 @@ TEST(GuidUtil, AddressOrGuidPrefersAnAssignedGuid)
 	EXPECT_EQ("123", to_string(value, false));
 }
 
+// The members return an owning string too, matching the buffer overloads and to_string().
+TEST(GuidUtil, OwningToStringMembersMatchTheBufferOverloads)
+{
+	const SystemAddress address("192.0.2.9", 4321);
+	EXPECT_EQ("192.0.2.9|4321", address.ToString());
+	EXPECT_EQ("192.0.2.9", address.ToString(false));
+	EXPECT_EQ("192.0.2.9:4321", address.ToString(true, ':'));
+	char buffer[SystemAddress::TO_STRING_BUFFER_SIZE];
+	address.ToString(true, buffer, sizeof(buffer));
+	EXPECT_EQ(std::string(buffer), address.ToString());
+	EXPECT_EQ("UNASSIGNED_SYSTEM_ADDRESS", UNASSIGNED_SYSTEM_ADDRESS.ToString());
+
+	for (uint64_t sample : kSamples)
+		EXPECT_EQ(to_string(RakNetGUID(sample)), RakNetGUID(sample).ToString());
+
+	AddressOrGUID value(address);
+	EXPECT_EQ("192.0.2.9|4321", value.ToString());
+	EXPECT_EQ("192.0.2.9", value.ToString(false));
+	value.rakNetGuid = RakNetGUID(77);
+	EXPECT_EQ("77", value.ToString());
+}
+
 TEST(GuidUtil, UnassignedSentinelStringifiesToDocumentedLabel)
 {
 	EXPECT_EQ(to_string(UNASSIGNED_RAKNET_GUID), std::string("UNASSIGNED_RAKNET_GUID"));

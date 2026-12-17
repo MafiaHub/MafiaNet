@@ -45,6 +45,18 @@ else()
     set(FLECS_TESTS OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(flecs)
     set(MAFIANET_FLECS_FETCHED_TARGETS)
+    # Flecs counts allocations in plain process-wide integers (ecs_os_api_*_count,
+    # ecs_block_allocator_*_count, ecs_stack_allocator_*_count) that every world increments: two
+    # worlds on two threads (a server and a client in one process) race on them, which
+    # ThreadSanitizer reports. Nothing in MafiaNet reads them (they only feed Flecs' statistics
+    # addon), and FLECS_ACCURATE_COUNTERS, which makes them atomic, does not build with GCC on
+    # Flecs 4.2.0, so they are compiled out. Only Flecs' own sources use the macros: PRIVATE.
+    foreach(_mafianet_flecs_target flecs_static flecs)
+        if(TARGET ${_mafianet_flecs_target})
+            target_compile_definitions(${_mafianet_flecs_target} PRIVATE FLECS_DISABLE_COUNTERS)
+        endif()
+    endforeach()
+    unset(_mafianet_flecs_target)
     if(TARGET flecs_static)
         set_target_properties(flecs_static PROPERTIES FOLDER "Dependencies" POSITION_INDEPENDENT_CODE ON)
         if(NOT TARGET flecs::flecs_static)
