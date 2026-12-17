@@ -13,25 +13,35 @@ namespace MafiaNet
 {
 namespace thread_pool_executor_detail
 {
-// The pool whose loop this thread is running an iteration of.
-static thread_local const void *runningPool = nullptr;
-
-// Marks this thread as inside a pool's loop, and restores what it was however the loop ends.
+// Marks this thread as inside a pool's loop, and restores what it was however the loop ends. The frames
+// chain, so a loop nested through other pools still knows every pool this thread is inside.
 class InLoop
 {
 public:
 	explicit InLoop(const void *pool)
-	    : previous(runningPool)
+	    : pool(pool), previous(innermost)
 	{
-		runningPool = pool;
+		innermost = this;
 	}
-	~InLoop() { runningPool = previous; }
+	~InLoop() { innermost = previous; }
 	InLoop(const InLoop &) = delete;
 	InLoop &operator=(const InLoop &) = delete;
 
+	static bool Inside(const void *pool)
+	{
+		for (const InLoop *frame = innermost; frame != nullptr; frame = frame->previous)
+			if (frame->pool == pool)
+				return true;
+		return false;
+	}
+
 private:
-	const void *previous;
+	static thread_local const InLoop *innermost;
+	const void *pool;
+	const InLoop *previous;
 };
+
+thread_local const InLoop *InLoop::innermost = nullptr;
 
 // One loop: the iterations still to hand out and the first exception one threw.
 struct Loop
@@ -144,7 +154,7 @@ void MafiaNet::ThreadPoolExecutor::ParallelFor(unsigned int count, void (*fn)(vo
 	std::unique_lock<std::mutex> owner(impl->runMutex, std::defer_lock);
 	// Inline: nested in one of our iterations, nobody to share with, one iteration, or another caller
 	// holds the workers.
-	if (runningPool == impl.get() || impl->threads.empty() || count == 1 || !owner.try_lock())
+	if (InLoop::Inside(impl.get()) || impl->threads.empty() || count == 1 || !owner.try_lock())
 	{
 		const InLoop inLoop(impl.get());
 		loop.Drain();

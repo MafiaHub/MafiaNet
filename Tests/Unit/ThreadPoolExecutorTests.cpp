@@ -85,6 +85,28 @@ TEST(ThreadPoolExecutor, NestedParallelForRunsInlineOnTheIterationsThread)
 	EXPECT_EQ(0, mismatches.load());
 }
 
+// A -> B -> A on one thread: the inner A loop sees it is still inside A, though B ran in between, and
+// runs inline instead of taking A's workers again (whose run mutex this thread already holds).
+TEST(ThreadPoolExecutor, NestedThroughAnotherPoolStillRunsInline)
+{
+	ThreadPoolExecutor a(2);
+	ThreadPoolExecutor b(0);
+	std::atomic<int> mismatches{0};
+	std::atomic<int> inner{0};
+	ParallelRun(a, 8, [&](unsigned int)
+	            {
+		const std::thread::id outer = std::this_thread::get_id();
+		ParallelRun(b, 2, [&](unsigned int)
+		    {
+			ParallelRun(a, 8, [&](unsigned int)
+			    {
+				++inner;
+				if (std::this_thread::get_id() != outer)
+					++mismatches; }); }); });
+	EXPECT_EQ(128, inner.load());
+	EXPECT_EQ(0, mismatches.load());
+}
+
 // A second caller does not wait for the workers another caller holds: its loop runs on its own thread.
 TEST(ThreadPoolExecutor, ConcurrentCallerRunsInlineWhileThePoolIsBusy)
 {
