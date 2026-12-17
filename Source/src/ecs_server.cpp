@@ -2245,6 +2245,9 @@ void ServerStop(flecs::world &world, State &state)
 	state.role = Role::None;
 	for (flecs::entity_t entity : CollectWith(world.c_ptr(), world.id<NetworkId>()))
 		flecs::entity(world, entity).remove<NetworkId>();
+	// Ownership waiting for a connection: replication ends every connection here.
+	for (flecs::entity_t entity : CollectWith(world.c_ptr(), world.id<OwnerGuid>()))
+		flecs::entity(world, entity).remove<OwnerGuid>();
 	for (flecs::entity_t observer : server->observers)
 		if (ecs_is_alive(world.c_ptr(), observer))
 			ecs_delete(world.c_ptr(), observer);

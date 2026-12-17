@@ -103,6 +103,16 @@ TEST_F(PendingOwner, DroppedWhenTheConnectionEndsFirst)
 	EXPECT_FALSE(avatar.has<ecs::OwnedBy>(flecs::Wildcard));
 }
 
+TEST_F(PendingOwner, DroppedWhenTheServerStops)
+{
+	StartServer();
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Health{1});
+	ConnectWithoutServerFrame();
+	ASSERT_TRUE(ecs::SetOwner(server, avatar, Guid(0)));
+	server.remove<ecs::Server>();
+	EXPECT_FALSE(avatar.has<ecs::OwnerGuid>()) << "a restarted server would give it to the GUID's next connection";
+}
+
 TEST_F(PendingOwner, AnExistingClientOwnsAtOnce)
 {
 	EcsNet::StartServer();

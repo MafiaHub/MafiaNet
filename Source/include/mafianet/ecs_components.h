@@ -592,7 +592,8 @@ struct OwnedBy
 /// Server, on a replicated entity: give it to the connection with this guid, whose ConnectedClient
 /// entity may not exist yet (connected at the transport, not yet seen by a ReceivePhase). The next
 /// SendPhase that finds the connection's entity replaces it with (OwnedBy, client); it is removed,
-/// the entity left as it was, if that connection ends first. ecs::SetOwner() sets it when needed.
+/// the entity left as it was, if that connection ends or the server stops first. ecs::SetOwner() sets
+/// it when needed.
 struct OwnerGuid
 {
 	PeerGuid guid{};
