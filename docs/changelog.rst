@@ -39,6 +39,9 @@ Unreleased
 * **ThreadSanitizer release archive.** Each release also attaches ``MafiaNet-<version>-linux-x86_64-tsan``: the static
   libraries built with ``-fsanitize=thread`` (GCC of Ubuntu 24.04), with ``ci/tsan.supp`` as
   ``share/MafiaNet/tsan.supp``, so a consumer's TSan CI need not rebuild MafiaNet.
+* **Two worlds on two threads under ThreadSanitizer.** The fetched Flecs is built with ``FLECS_DISABLE_COUNTERS``:
+  its process-wide allocation counters raced between a server and a client world in one process. ``ci/tsan.supp``
+  covers ``flecs::_::type_impl<T>::init`` (a same-value write by design).
 
 Version 1.0.0
 -------------

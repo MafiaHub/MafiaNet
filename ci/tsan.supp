@@ -39,3 +39,10 @@ race:MafiaNet::RakPeer::RemoveFromActiveSystemList
 race:MafiaNet::RakPeer::AssignSystemAddressToRemoteSystemList
 race:MafiaNet::RakPeer::ParseConnectionRequestPacket
 race:MafiaNet::RakPeer::SetOccasionalPing
+
+# --- Flecs (third-party), only with two worlds on two threads in one process ---
+# flecs::_::type_impl<T>::init rewrites the process-wide static s_has_data each time any world
+# registers T, always to the same value, while another world reads it through size()/alignment().
+# By design in Flecs' C++ API (one id cache per process); harmless. Flecs' allocation counters,
+# the other two-world race, are compiled out instead (FLECS_DISABLE_COUNTERS, cmake/FetchFlecs.cmake).
+race:flecs::_::type_impl*::init
