@@ -459,9 +459,35 @@ void ForgetKnown(ServerSide &server, ClientRecord &client)
 	}
 }
 
+// Ownership by guid waiting for \a guid's client entity: the connection ended, it never comes.
+static void DropPendingOwners(flecs::world &world, PeerGuid guid)
+{
+	const flecs::id_t pendingId = world.id<OwnerGuid>();
+	if (!ecs_count_id(world.c_ptr(), pendingId))
+		return;
+	for (flecs::entity_t entity : CollectWith(world.c_ptr(), pendingId))
+		if (flecs::entity(world, entity).get<OwnerGuid>().guid == guid)
+			flecs::entity(world, entity).remove<OwnerGuid>();
+}
+
+// Ownership by guid whose connection has its client entity now becomes (OwnedBy, client).
+static void ResolvePendingOwners(flecs::world &world, ServerSide &server)
+{
+	const flecs::id_t pendingId = world.id<OwnerGuid>();
+	if (!ecs_count_id(world.c_ptr(), pendingId))
+		return;
+	for (flecs::entity_t entity : CollectWith(world.c_ptr(), pendingId))
+	{
+		auto client = server.clients.find(flecs::entity(world, entity).get<OwnerGuid>().guid);
+		if (client != server.clients.end() && ecs_is_alive(world.c_ptr(), client->second.entity))
+			flecs::entity(world, entity).remove<OwnerGuid>().add<OwnedBy>(client->second.entity);
+	}
+}
+
 void Drop(flecs::world &world, State &state, PeerGuid guid)
 {
 	auto &server = *state.server;
+	DropPendingOwners(world, guid);
 	auto found = server.clients.find(guid);
 	if (found == server.clients.end())
 		return;
@@ -2424,6 +2450,7 @@ void ServerSend(flecs::world &world, State &state)
 	// CorrectOwner commands were applied when added (see InstallObservers); the tags go now.
 	for (flecs::entity_t entity : CollectWith(w, world.id<CorrectOwner>()))
 		flecs::entity(w, entity).remove<CorrectOwner>();
+	ResolvePendingOwners(world, server);
 	const std::unordered_set<flecs::entity_t> authorityChanged = SyncOwners(world, server);
 
 	// Reserved ids of entities that died before they were replicated go back.

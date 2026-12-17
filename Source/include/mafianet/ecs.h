@@ -204,6 +204,12 @@ RAK_DLL_EXPORT void VisibleEntities(flecs::world &world, flecs::entity_t client,
 /// Server: the ConnectedClient entity of every client \a entity IsVisibleTo(), into \a out (cleared
 /// first; no order).
 RAK_DLL_EXPORT void VisibleClients(flecs::world &world, flecs::entity_t entity, std::vector<flecs::entity_t> &out);
+/// Server: gives \a entity to the connection with \a guid: (OwnedBy, client) at once when its
+/// ConnectedClient entity exists, else ecs::OwnerGuid when the peer has the connection (it becomes
+/// (OwnedBy, client) once the entity does, or is dropped when the connection ends first).
+/// UNASSIGNED_PEER_GUID gives the entity back to the server (removes both). \return false, and
+/// changes nothing, when the world is not a running server or no such connection exists.
+RAK_DLL_EXPORT bool SetOwner(flecs::world &world, flecs::entity entity, PeerGuid guid);
 /// Server: the interest grid, for settings beyond the components (category limits, distance
 /// bands, observer refresh, look-ahead); null when interest is off or the server is not running.
 RAK_DLL_EXPORT InterestGrid *GetInterestGrid(flecs::world &world);

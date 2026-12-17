@@ -816,6 +816,7 @@ Replication::Replication(flecs::world &world)
 
 	// Authority.
 	world.component<OwnedBy>("OwnedBy").add(flecs::Exclusive).add(flecs::OnDeleteTarget, flecs::Remove);
+	world.component<OwnerGuid>("OwnerGuid");
 	world.component<DespawnWithOwner>("DespawnWithOwner");
 	world.component<CorrectOwner>("CorrectOwner");
 	world.component<Controlled>("Controlled");
@@ -1079,6 +1080,29 @@ void VisibleClients(flecs::world &world, flecs::entity_t entity, std::vector<fle
 	for (const detail::EntityRecord::Knower &knower : record->second.knownBy)
 		if (detail::LiveOn(*knower.client, entity))
 			out.push_back(knower.client->entity);
+}
+
+bool SetOwner(flecs::world &world, flecs::entity entity, PeerGuid guid)
+{
+	auto state = detail::FindState(world);
+	if (!state || state->role != detail::Role::Server || !entity.is_alive())
+		return false;
+	if (guid == UNASSIGNED_PEER_GUID)
+	{
+		entity.remove<OwnerGuid>();
+		entity.remove<OwnedBy>(flecs::Wildcard);
+		return true;
+	}
+	if (const flecs::entity_t client = FindClient(world, guid))
+	{
+		entity.remove<OwnerGuid>();
+		entity.add<OwnedBy>(client);
+		return true;
+	}
+	if (state->peer->GetConnectionState(ToGuid(guid)) != IS_CONNECTED)
+		return false;
+	entity.set(OwnerGuid{guid});
+	return true;
 }
 
 flecs::entity_t FindClient(flecs::world &world, PeerGuid guid)

@@ -21,6 +21,8 @@ Unreleased
   client sees, every visibility rule considered.
 * ``ecs::ViewerFilter``: a per-entity rule (only these connections, all but these) that replication evaluates for every
   client, later ones included, in place of ``HiddenFrom`` pairs kept by the game.
+* ``ecs::SetOwner(world, entity, guid)`` and ``ecs::OwnerGuid``: ownership by guid before the connection's client
+  entity exists, turned into ``OwnedBy`` by the next pass that finds it and dropped if the connection ends first.
 
 **Threading and packaging**
 

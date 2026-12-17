@@ -510,6 +510,13 @@ Following lightyear's ``ControlledBy``/``Controlled``, the server gives a client
 entity with the ``(ecs::OwnedBy, clientEntity)`` relationship (exclusive); the owner's copy gets
 ``ecs::Controlled``. Every change of owner (and every correction) starts a new authority epoch.
 
+A connection is known by its guid before its client entity exists (the session layer reported it,
+replication has not run since). ``ecs::SetOwner(world, entity, guid)`` adds ``OwnedBy`` at once
+when the client entity exists, and otherwise, if the peer has that connection, sets
+``ecs::OwnerGuid{guid}``: the next pass that finds the connection's entity turns it into
+``OwnedBy``, and it is removed if the connection ends first. ``UNASSIGNED_PEER_GUID`` gives the
+entity back to the server.
+
 The ``Replicate`` trait decides who writes and who receives a component:
 
 .. code-block:: cpp
