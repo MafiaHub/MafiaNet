@@ -284,6 +284,18 @@ come and go often); ``HiddenFrom`` still despawns it. While it is paused nothing
 sent, values or components: a component it gains meanwhile, or one a new audience would give the
 client, is inserted when it comes back. A component the client may no longer have is still removed.
 
+Viewer rules
+   ``ecs::ViewerFilter`` on an entity is a rule replication evaluates for every client, those that
+   connect later included, instead of pairs the game keeps per connection: ``ViewerFilter::Only({guids})``
+   or ``ViewerFilter::AllExcept({guids})``. A client it does not admit is treated as with
+   ``HiddenFrom`` (the owner still sees the entity; children follow; a retained entity is
+   despawned). Set it again to change the rule, remove it to lift it.
+
+   .. code-block:: cpp
+
+      nameTag.set(ecs::ViewerFilter::AllExcept({playerGuid}));   // everyone but the player it follows
+      privateNote.set(ecs::ViewerFilter::Only({a, b}));
+
 What a client sees
    The server answers from what its last pass decided, every rule considered: ``ecs::IsVisibleTo(world,
    entity, client)`` (the client was sent the entity and holds it live, not paused),

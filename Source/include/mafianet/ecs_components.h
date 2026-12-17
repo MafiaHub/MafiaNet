@@ -336,6 +336,44 @@ struct HiddenFrom
 {
 };
 
+/// Server, on a replicated entity: which connections may see it, by guid, as a rule replication
+/// evaluates for every client, those that connect later included (no pair per client to keep).
+/// A client it does not admit is treated as with (HiddenFrom, client): never sent the entity nor
+/// its children, unless it owns it, and a RetainOnClients entity is despawned. Interest and the
+/// policy still decide for the clients it admits. Set it again to change the rule (a label that
+/// follows a player: AllExcept({that player})); remove it to lift it.
+struct ViewerFilter
+{
+	/// Set: only these connections (empty: none).
+	std::optional<std::vector<PeerGuid>> only;
+	/// Never these connections.
+	std::vector<PeerGuid> except;
+
+	static ViewerFilter Only(std::vector<PeerGuid> guids)
+	{
+		ViewerFilter filter;
+		filter.only = std::move(guids);
+		return filter;
+	}
+	static ViewerFilter AllExcept(std::vector<PeerGuid> guids)
+	{
+		ViewerFilter filter;
+		filter.except = std::move(guids);
+		return filter;
+	}
+	bool Admits(PeerGuid guid) const
+	{
+		auto in = [guid](const std::vector<PeerGuid> &list)
+		{
+			for (PeerGuid entry : list)
+				if (entry == guid)
+					return true;
+			return false;
+		};
+		return (!only || in(*only)) && !in(except);
+	}
+};
+
 /// Singleton. Server: the tick of the last replication pass (incremented by every SendPhase); the
 /// frame between two passes simulates tick value + 1. Client: the newest server tick received.
 struct ReplicationTick

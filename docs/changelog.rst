@@ -19,6 +19,8 @@ Unreleased
   be the game's shared entity id (the server knows it from the moment the entity is ``Replicated``).
 * ``ecs::IsVisibleTo``, ``ecs::VisibleEntities`` and ``ecs::VisibleClients``: what the server's last pass decided each
   client sees, every visibility rule considered.
+* ``ecs::ViewerFilter``: a per-entity rule (only these connections, all but these) that replication evaluates for every
+  client, later ones included, in place of ``HiddenFrom`` pairs kept by the game.
 
 **Threading and packaging**
 

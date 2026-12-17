@@ -798,6 +798,7 @@ Replication::Replication(flecs::world &world)
 	world.component<ConnectedClient>("ConnectedClient");
 	world.component<AuthorizedClient>("AuthorizedClient");
 	world.component<Admitted>("Admitted");
+	world.component<ViewerFilter>("ViewerFilter");
 	world.component<VisibleTo>("VisibleTo").add(flecs::DontFragment).add(flecs::OnDeleteTarget, flecs::Remove);
 	world.component<HiddenFrom>("HiddenFrom").add(flecs::DontFragment).add(flecs::OnDeleteTarget, flecs::Remove);
 
