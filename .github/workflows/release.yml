@@ -12,7 +12,8 @@ name: Release
 # find_package(MafiaNet) without compiling the engine themselves. libsodium is a
 # dependency resolved on the consumer's machine via find_dependency.
 #
-# Linux also gets a ThreadSanitizer-instrumented static archive (linux-tsan).
+# Linux also gets a ThreadSanitizer-instrumented static archive (linux-tsan),
+# attached when it builds; its failure does not block the release.
 #
 # workflow_dispatch without a tag input runs the builds and uploads workflow
 # artifacts only (dry run). With a tag input, it builds that tag's sources and
@@ -265,8 +266,14 @@ jobs:
 
   # Create the GitHub release for the tag (or update it if it already exists,
   # e.g. when the release was created manually first) and attach every archive.
+  # linux-tsan is waited for but not required: a failed TSan build must not
+  # hold back the standard archives, which are published without it.
   release:
-    if: github.event_name == 'push' || github.event.inputs.tag != ''
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'push' || github.event.inputs.tag != '') &&
+      needs.verify-version.result == 'success' && needs.linux.result == 'success' &&
+      needs.windows.result == 'success' && needs.macos.result == 'success'
     needs: [verify-version, linux, linux-tsan, windows, macos]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
