@@ -78,6 +78,7 @@ MafiaNet Documentation
    advanced/debugging-disconnects
    advanced/session-handshake-security
    advanced/encryption-wire-format
+   advanced/threading
 
 .. toctree::
    :maxdepth: 2

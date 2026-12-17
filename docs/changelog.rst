@@ -11,6 +11,12 @@ Unreleased
 * Removing ``ecs::Server`` / ``ecs::Client`` stops replication at once instead of at the next ``ReceivePhase``, and
   replication lets go of the peer then: the peer may be destroyed before the world.
 
+**Threading and packaging**
+
+* **ThreadPoolExecutor.** ``mafianet/thread_pool_executor.h`` is a ready-made ``ParallelExecutor`` for
+  ``ecs::ServerConfig::executor``. A nested or concurrent ``ParallelFor()`` runs inline; an exception thrown by an
+  iteration is rethrown once every iteration has returned. See :doc:`advanced/threading`.
+
 Version 1.0.0
 -------------
 
