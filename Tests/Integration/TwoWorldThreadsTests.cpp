@@ -56,6 +56,7 @@ TEST(TwoWorldThreads, ServerAndClientWorldsReplicateFromTheirOwnThreads)
 	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, clientPeer->Connect("127.0.0.1", port, nullptr, 0));
 
 	std::atomic<bool> stop{false};
+	std::atomic<bool> move{false}; // y stays 0 until every spawn arrived, so only an update can make it nonzero
 	std::atomic<int> mirrored{0};
 	std::atomic<int> settled{0};
 	std::thread serverThread([&]
@@ -67,7 +68,7 @@ TEST(TwoWorldThreads, ServerAndClientWorldsReplicateFromTheirOwnThreads)
 		{
 			// Churn, so that both worlds allocate and free while the other runs.
 			for (int i = 0; i < entityCount; ++i)
-				entities[i].set(Position{static_cast<float>(i), static_cast<float>(1 + frame % 100)});
+				entities[i].set(Position{static_cast<float>(i), move ? static_cast<float>(1 + frame % 100) : 0.0f});
 			flecs::entity scratch = server.entity().set(Position{});
 			scratch.destruct();
 			server.progress();
@@ -91,11 +92,16 @@ TEST(TwoWorldThreads, ServerAndClientWorldsReplicateFromTheirOwnThreads)
 		} });
 
 	const TimeMS start = GetTimeMS();
-	while (GetTimeMS() - start < 15000 && (mirrored < entityCount || settled < entityCount))
+	while (GetTimeMS() - start < 15000 && mirrored < entityCount)
+		RakSleep(30);
+	const int spawnedStill = settled;
+	move = true;
+	while (GetTimeMS() - start < 30000 && mirrored == entityCount && settled < entityCount)
 		RakSleep(30);
 	stop = true;
 	serverThread.join();
 	clientThread.join();
 	EXPECT_EQ(entityCount, mirrored.load());
+	EXPECT_EQ(0, spawnedStill) << "the spawns carry y = 0";
 	EXPECT_EQ(entityCount, settled.load()) << "every mirror follows its entity's updates";
 }
