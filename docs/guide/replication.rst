@@ -197,6 +197,12 @@ Entity references
    reference to an entity the client has not received yet (or that is not replicated yet) maps to
    a placeholder that becomes that entity when it is spawned.
 
+   The network id is the id both peers share, so a game needs no id component of its own:
+   ``ecs::GetNetworkId(world, entity)`` gives it on either peer (on the server from the moment the
+   entity is ``Replicated``, before its ``NetworkId`` component is set at the next pass), and
+   ``ecs::FindByNetworkId(world, id)`` gives back the server's entity on a server and the mirror
+   on a client. Do not keep an id across the entity's deletion: it is reused after the quarantine.
+
 Hand-written codecs
    The ``ecs::Codec`` trait replaces reflection for one type: ``Codec::Of<T>(write, read, id,
    version)`` for quantization or compression, ``Codec::Archive<T>()`` for a type with

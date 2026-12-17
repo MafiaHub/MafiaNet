@@ -998,6 +998,37 @@ flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity)
 	return id ? FindRemote(world, *id) : 0;
 }
 
+NetworkId GetNetworkId(flecs::world &world, flecs::entity_t entity)
+{
+	auto state = detail::FindState(world);
+	if (!state || !entity)
+		return {};
+	if (state->role == detail::Role::Server)
+	{
+		auto found = state->server->entities.find(entity);
+		return found == state->server->entities.end() ? NetworkId{} : NetworkId{found->second.netId};
+	}
+	if (state->role == detail::Role::Client)
+	{
+		auto found = state->client->serverOf.find(entity);
+		return found == state->client->serverOf.end() ? NetworkId{} : NetworkId{static_cast<uint32_t>(found->second)};
+	}
+	return {};
+}
+
+flecs::entity_t FindByNetworkId(flecs::world &world, NetworkId id)
+{
+	auto state = detail::FindState(world);
+	if (!state || id.value == 0)
+		return 0;
+	if (state->role == detail::Role::Server)
+	{
+		auto found = state->server->entityByNetId.find(id.value);
+		return found == state->server->entityByNetId.end() ? 0 : found->second;
+	}
+	return FindRemote(world, id);
+}
+
 flecs::entity_t FindClient(flecs::world &world, PeerGuid guid)
 {
 	auto state = detail::FindState(world);

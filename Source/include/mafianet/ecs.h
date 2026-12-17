@@ -168,6 +168,15 @@ RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, NetworkId id);
 /// Client: the local entity replicating \a serverEntity (a server world's entity, for a server and
 /// a client in one process: tests, tools), or 0.
 RAK_DLL_EXPORT flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity);
+/// The network id both peers know an entity by, to use as the game's shared entity id. Server: the
+/// id of a Replicated entity, from the moment it is tracked (before the pass that sets its NetworkId
+/// component). Client: the id of the server entity a remote entity (or placeholder) replicates. Zero
+/// for any other entity, and in a world that is not a running server or client. A freed id is
+/// reused once its quarantine is over.
+RAK_DLL_EXPORT NetworkId GetNetworkId(flecs::world &world, flecs::entity_t entity);
+/// The entity with network id \a id, on either peer: on a server its Replicated entity, on a client
+/// FindRemote(world, id). 0 when none.
+RAK_DLL_EXPORT flecs::entity_t FindByNetworkId(flecs::world &world, NetworkId id);
 /// Server: the ConnectedClient entity of the connection with \a guid, or 0: the world is not a
 /// running server, no such connection, or it ended. A lookup in the index replication keeps, in
 /// constant time. The entity is returned from the moment its ConnectedClient is added (OnAdd and
