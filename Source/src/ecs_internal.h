@@ -1214,6 +1214,11 @@ struct State
 	RakPeerInterface *failedPeer = nullptr;
 	std::unique_ptr<ServerSide> server;
 	std::unique_ptr<ClientSide> client;
+	// Replication calls under way (ActiveCall). A role removed by a game observer they run is
+	// stopped once the outermost returns (stopRequested): until then its state stays.
+	uint32_t active = 0;
+	bool stopRequested = false;
+	bool Running() const { return role != Role::None && !stopRequested; }
 
 	static ReadContext MakeReadContext(flecs::world_t *world, ClientSide *client, uint32_t tick, ServerSide *server = nullptr)
 	{
@@ -1259,6 +1264,23 @@ struct Runtime
 // Builds the protocol from the traits registered in \a world: false (with a reason) when a type
 // cannot be carried.
 bool BuildProtocol(flecs::world &world, State &state, std::string &error);
+// Stops the role now, or once the replication calls under way returned.
+void StopRole(flecs::world &world, State &state);
+// A replication call that runs game observers: a role they remove is stopped when it returns.
+struct ActiveCall
+{
+	ActiveCall(flecs::world &world, std::shared_ptr<State> state)
+	    : world(world), state(std::move(state)) { ++this->state->active; }
+	ActiveCall(const ActiveCall &) = delete;
+	ActiveCall &operator=(const ActiveCall &) = delete;
+	~ActiveCall()
+	{
+		if (--state->active == 0 && state->stopRequested)
+			StopRole(world, *state);
+	}
+	flecs::world &world;
+	std::shared_ptr<State> state;
+};
 std::shared_ptr<State> StateOf(flecs::world &world);
 std::shared_ptr<State> FindState(const flecs::world &world);
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, PeerGuid to);

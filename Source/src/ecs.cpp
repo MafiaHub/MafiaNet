@@ -346,11 +346,15 @@ std::shared_ptr<State> FindState(const flecs::world &world)
 
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, PeerGuid to)
 {
+	if (state.stopRequested)
+		return; // the game removed the role: nothing more goes out
 	state.peer->Send(&bits, Priority::High, reliability, channel, ToGuid(to), false);
 }
 
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, const RakNetGUID &to)
 {
+	if (state.stopRequested)
+		return;
 	state.peer->Send(&bits, Priority::High, reliability, channel, to, false);
 }
 
@@ -433,8 +437,9 @@ bool QueueClientMessage(flecs::world &world, flecs::entity_t type, const void *m
 void HandlePacket(flecs::world &world, const Packet &packet)
 {
 	auto state = FindState(world);
-	if (!state || state->role == Role::None || packet.length == 0)
+	if (!state || !state->Running() || packet.length == 0)
 		return;
+	const ActiveCall active(world, state);
 	if (state->role == Role::Server)
 		ServerHandlePacket(world, *state, packet);
 	else
@@ -458,10 +463,14 @@ void AssignNullString(void *data)
 	static_cast<std::string *>(data)->clear();
 }
 
-namespace ecs_detail
-{
 void StopRole(flecs::world &world, State &state)
 {
+	if (state.active > 0)
+	{
+		state.stopRequested = true;
+		return;
+	}
+	++state.active; // a stop requested by the observers the teardown runs is this one
 	if (state.tap && state.peer)
 		state.peer->DetachPlugin(state.tap.get());
 	state.tap.reset();
@@ -471,7 +480,12 @@ void StopRole(flecs::world &world, State &state)
 		ClientStop(world, state);
 	state.role = Role::None;
 	state.peer = nullptr;
+	--state.active;
+	state.stopRequested = false;
 }
+
+namespace ecs_detail
+{
 
 void Fail(flecs::world &world, State &state, RakPeerInterface *peer, std::string message)
 {
@@ -852,7 +866,7 @@ Replication::Replication(flecs::world &world)
 		flecs::world world = it.world().get_world();
 		auto state = detail::StateOf(world);
 		state->failedPeer = nullptr;
-		if (!ecs_stage_is_readonly(world.c_ptr()))
+		if (!ecs_stage_is_readonly(world.c_ptr()) && state->active == 0) // else at the next ReceivePhase
 			detail::Reconcile(world, state);
 	};
 	world.observer("RetryServer").with<Server>().event(flecs::OnSet).each(retry);
@@ -909,6 +923,7 @@ void Receive(flecs::world &world)
 	detail::Reconcile(world, state);
 	if (state->role == detail::Role::None)
 		return;
+	const detail::ActiveCall active(world, state);
 	if (state->role == detail::Role::Client)
 		detail::ClientRestoreFrame(world, *state); // before anything reads what was shown
 	if (auto *packets = world.try_get_mut<ReceivedPackets>())
@@ -919,7 +934,7 @@ void Receive(flecs::world &world)
 		// Shared peer: another poller receives; the plugin queued what replication needs.
 		for (detail::SharedPeerTap::Received &received : state->tap->Take())
 		{
-			if (state->role == detail::Role::None)
+			if (!state->Running())
 				break;
 			if (received.closing)
 			{
@@ -939,10 +954,12 @@ void Receive(flecs::world &world)
 	else
 		for (Packet *packet = peer.Receive(); packet; peer.DeallocatePacket(packet), packet = peer.Receive())
 		{
-			if (state->role == detail::Role::None)
+			if (!state->Running())
 				continue; // stopped from inside a handler: drain the rest unprocessed
 			detail::HandlePacket(world, *packet);
 		}
+	if (!state->Running())
+		return;
 	if (state->role == detail::Role::Server)
 		detail::ServerAfterReceive(world, *state);
 	else if (state->role == detail::Role::Client)
@@ -952,12 +969,18 @@ void Receive(flecs::world &world)
 void Send(flecs::world &world)
 {
 	auto state = detail::FindState(world);
-	if (state && state->role == detail::Role::Client)
+	if (!state)
+	{
+		detail::DeleteDespawned(world);
+		return;
+	}
+	const detail::ActiveCall active(world, state);
+	if (state->role == detail::Role::Client)
 		detail::ClientTakeDespawns(world, *state);
 	else
 		detail::DeleteDespawned(world); // before the server's pass: their despawns go now
 	// Read now: the deletions above run game observers, which may have stopped replication.
-	if (!state || state->role == detail::Role::None)
+	if (!state->Running())
 		return;
 	if (state->role == detail::Role::Server)
 		detail::ServerSend(world, *state);

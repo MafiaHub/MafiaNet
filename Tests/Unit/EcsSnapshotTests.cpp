@@ -99,3 +99,35 @@ TEST_F(Snapshot, GoesWithTheSession)
 	client.remove<ecs::Client>();
 	EXPECT_FALSE(client.has<ecs::SnapshotApplied>());
 }
+
+TEST_F(Snapshot, AnObserverOfItsRemovalMayStopTheClientOnDisconnect)
+{
+	StartServer();
+	server.entity().add<ecs::Replicated>().set(Health{1});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.has<ecs::SnapshotApplied>() && RemoteCount(client) == 1; }));
+	client.observer().with<ecs::SnapshotApplied>().event(flecs::OnRemove).each([](flecs::iter &it, size_t)
+	                                                                           { it.world().remove<ecs::Client>(); });
+	serverPeer->CloseConnection(clients[0].peer->GetMyGUID(), true);
+	Frames(30);
+	EXPECT_FALSE(client.has<ecs::Client>());
+	EXPECT_FALSE(client.has<ecs::SnapshotApplied>());
+	EXPECT_EQ(0, RemoteCount(client));
+}
+
+TEST_F(Snapshot, AnObserverOfARemoteDeletionMayStopTheClientOnDisconnect)
+{
+	StartServer();
+	server.entity().add<ecs::Replicated>().set(Health{1});
+	server.entity().add<ecs::Replicated>().set(Health{2});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.has<ecs::SnapshotApplied>() && RemoteCount(client) == 2; }));
+	client.observer<const Health>().event(flecs::OnRemove).each([](flecs::entity e, const Health &)
+	                                                            { e.world().remove<ecs::Client>(); });
+	serverPeer->CloseConnection(clients[0].peer->GetMyGUID(), true);
+	Frames(30);
+	EXPECT_FALSE(client.has<ecs::Client>());
+	EXPECT_EQ(0, RemoteCount(client));
+}
