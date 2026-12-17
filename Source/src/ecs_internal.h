@@ -772,6 +772,10 @@ struct ClientRecord
 	RakNetGUID rakGuid;
 	SystemAddress address;
 	bool authorized = false;
+	// Its entity has ecs::Admitted (ServerConfig::requireAdmission).
+	bool admitted = false;
+	// Whether the server replicates to it now: authorized, and admitted when admission is required.
+	bool Served(const ServerConfig &config) const { return authorized && (admitted || !config.requireAdmission); }
 	// This pass: the components inserted per entity (not mutations yet), and whether anything was
 	// sent (else a heartbeat goes).
 	std::unordered_map<flecs::entity_t, uint64_t> insertedNow;

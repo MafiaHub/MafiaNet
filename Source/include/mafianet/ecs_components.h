@@ -161,6 +161,13 @@ struct ServerConfig
 	/// loses AuthorizedClient, and a new connection of the same GUID waits for it to go. Read when
 	/// the server starts.
 	bool sharedPeer = false;
+	/// Replicate to a client only once the game admits it: an authorized client (its protocol hash
+	/// matched) is sent nothing, not even what it owns, what is AlwaysRelevant or what has a
+	/// (VisibleTo, client) pair, until ecs::Admitted is added to its ConnectedClient entity.
+	/// Removing the tag despawns everything on that client (RetainOnClients included). Broadcast
+	/// messages skip clients not admitted; a ToClients::Only message reaches them (a login flow).
+	/// May be changed while the server runs.
+	bool requireAdmission = false;
 };
 
 struct ClientConfig
@@ -307,6 +314,13 @@ struct ConnectedClient
 
 /// Server: the client's protocol hash matched; replication to it is active.
 struct AuthorizedClient
+{
+};
+
+/// Server, on a ConnectedClient entity, with ServerConfig::requireAdmission: the game admitted the
+/// client (it logged in, its player was created); replication to it starts. Removing it despawns
+/// everything on the client. Without requireAdmission it changes nothing.
+struct Admitted
 {
 };
 

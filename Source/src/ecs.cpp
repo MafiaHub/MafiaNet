@@ -393,9 +393,11 @@ bool QueueServerMessage(flecs::world &world, flecs::entity_t type, const void *m
 	{
 		if (!client.authorized)
 			continue;
-		const bool chosen = target.mode == ToClients::Mode::Broadcast ||
+		// Broadcasts go to the clients replicated to (admitted ones, with ServerConfig::requireAdmission).
+		const bool served = client.Served(server.config);
+		const bool chosen = (target.mode == ToClients::Mode::Broadcast && served) ||
 		                    (target.mode == ToClients::Mode::Direct && client.entity == target.client) ||
-		                    (target.mode == ToClients::Mode::BroadcastExcept && client.entity != target.client);
+		                    (target.mode == ToClients::Mode::BroadcastExcept && served && client.entity != target.client);
 		if (!chosen)
 			continue;
 		auto outgoing = std::make_unique<OutgoingMessage>();
@@ -599,7 +601,7 @@ void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state)
 		ServerConfig config = server->config;
 		config.interest = state->server->config.interest;
 		config.updateChannel = state->server->config.updateChannel;
-		if (config.visibility != state->server->config.visibility)
+		if (config.visibility != state->server->config.visibility || config.requireAdmission != state->server->config.requireAdmission)
 			for (auto &entry : state->server->clients)
 				entry.second.fullScan = true;
 		state->server->config = config;
@@ -794,6 +796,7 @@ Replication::Replication(flecs::world &world)
 	world.component<NetworkId>("NetworkId");
 	world.component<ConnectedClient>("ConnectedClient");
 	world.component<AuthorizedClient>("AuthorizedClient");
+	world.component<Admitted>("Admitted");
 	world.component<VisibleTo>("VisibleTo").add(flecs::DontFragment).add(flecs::OnDeleteTarget, flecs::Remove);
 	world.component<HiddenFrom>("HiddenFrom").add(flecs::DontFragment).add(flecs::OnDeleteTarget, flecs::Remove);
 

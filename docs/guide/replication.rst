@@ -267,6 +267,20 @@ come and go often); ``HiddenFrom`` still despawns it. While it is paused nothing
 sent, values or components: a component it gains meanwhile, or one a new audience would give the
 client, is inserted when it comes back. A component the client may no longer have is still removed.
 
+Admission
+   A client is replicated to as soon as its protocol hash matches, before the game knows who it is.
+   With ``ServerConfig::requireAdmission`` nothing reaches an authorized client (not what it owns,
+   not ``AlwaysRelevant`` or ``VisibleTo`` entities) until the game adds ``ecs::Admitted`` to its
+   connection entity; removing the tag despawns everything on that client, retained entities too.
+   Broadcast messages skip clients not admitted, while ``ToClients::Only`` reaches them, for a login
+   exchange. ``Delegated`` entities are not given to them.
+
+   .. code-block:: cpp
+
+      config.requireAdmission = true;
+      // ... once the player logged in:
+      flecs::entity(world, ecs::FindClient(world, guid)).add<ecs::Admitted>();
+
 Component audiences
 ~~~~~~~~~~~~~~~~~~~
 

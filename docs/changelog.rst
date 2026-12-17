@@ -10,6 +10,9 @@ Unreleased
 
 * Removing ``ecs::Server`` / ``ecs::Client`` stops replication at once instead of at the next ``ReceivePhase``, and
   replication lets go of the peer then: the peer may be destroyed before the world.
+* ``ServerConfig::requireAdmission`` and the ``ecs::Admitted`` tag: nothing replicates to an authorized client until
+  the game admits it, and removing the tag despawns everything on it. Broadcast messages and delegation skip clients
+  not admitted.
 
 **Threading and packaging**
 

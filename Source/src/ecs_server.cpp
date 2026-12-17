@@ -358,6 +358,16 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		record->second.lastOwnerSeq = 0;
 		record->second.hasOrigin = record->second.hasOriginFloor = false;
 		side.corrections.insert(entity); }));
+	// Admission: the client's view is checked again in full at its next pass.
+	for (flecs::entity_t event : {flecs::OnAdd, flecs::OnRemove})
+		keep(Observe(world, world.id<Admitted>(), event, weak, [event](State &, ServerSide &side, flecs::entity_t entity)
+		             {
+			auto guid = side.clientByEntity.find(entity);
+			if (guid == side.clientByEntity.end())
+				return;
+			ClientRecord &client = side.clients[guid->second];
+			client.admitted = event == flecs::OnAdd;
+			client.fullScan = true; }));
 	const flecs::id_t ownedBy = ecs_pair(world.id<OwnedBy>(), EcsWildcard);
 	keep(Observe(world, ownedBy, flecs::OnAdd, weak, markOwner));
 	keep(Observe(world, ownedBy, flecs::OnRemove, weak, markOwner));
@@ -964,7 +974,7 @@ void Delegate(flecs::world &world, ServerSide &server)
 		PeerGuid current = UNASSIGNED_PEER_GUID;
 		for (auto &[guid, client] : server.clients)
 		{
-			if (!client.authorized || !ecs_is_alive(w, client.entity))
+			if (!client.Served(server.config) || !ecs_is_alive(w, client.entity))
 				continue;
 			if (client.entity == record->second.owner)
 				current = guid;
@@ -1460,8 +1470,12 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	}
 	// A child is visible with its parent (lightyear's ReplicateLike): up the hierarchy, an entity
 	// the client owns is visible and one hidden from it is not; the root decides the rest.
+	// Not admitted yet (ServerConfig::requireAdmission): nothing is.
+	const bool served = client.Served(server.config);
 	auto visible = [&](flecs::entity_t entity, const EntityRecord &record)
 	{
+		if (!served)
+			return false;
 		const EntityRecord *at = &record;
 		for (uint32_t depth = 0;; ++depth)
 		{
@@ -1557,7 +1571,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		if (!visible(entity, record->second))
 		{
 			// Retained: kept on the client, paused (an explicit HiddenFrom still despawns).
-			if (known != client.known.end() && ecs_has_id(w, entity, retain) && !(clientAlive && ecs_has_id(w, entity, hiddenFrom)))
+			if (served && known != client.known.end() && ecs_has_id(w, entity, retain) && !(clientAlive && ecs_has_id(w, entity, hiddenFrom)))
 				known->second.paused = true;
 			else
 				forget(entity, record->second.netId);
