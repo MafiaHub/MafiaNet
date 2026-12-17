@@ -34,6 +34,32 @@ too, and every thread takes the next index until none is left. Any ``ParallelExe
 
 Destroying the pool while a ``ParallelFor()`` runs, or from inside an iteration, is undefined.
 
+A shared peer: one poller, one world
+------------------------------------
+
+With ``ecs::ServerConfig::sharedPeer`` or ``ecs::ClientConfig::sharedPeer``, another poller drains the peer
+(``MafiaNet::Server``, ``MafiaNet::Client`` or the game's own ``Receive()`` loop), and the world takes its packets
+from a plugin as that poller receives. The poller and the world may run on different threads:
+
+* **Safe concurrently:** the poller calling ``Receive()`` / ``DeallocatePacket()`` (or ``Server::poll()``) while
+  another thread runs ``world.progress()``. Replication's plugin hands packets over under its own lock, and
+  replication sends through the peer's thread-safe ``Send``.
+* **Not concurrent with the poller:** starting and stopping the role, that is setting ``ecs::Server`` /
+  ``ecs::Client`` on the world (the first ``progress()`` after it attaches the plugin), removing it, and destroying
+  the world (both detach it). ``AttachPlugin()`` and ``DetachPlugin()`` change the plugin list ``Receive()``
+  walks without a lock. Start the role before the poller thread starts receiving and stop it after that thread
+  stopped, or do both on the poller's thread.
+
+Each world is used by one thread at a time, as Flecs requires.
+
+The player roster
+-----------------
+
+``AcceptPlayer()``, ``GetPlayerId()``, ``GetPlayerGuid()`` and ``GetPlayerList()`` may be called from any thread,
+concurrently with each other, with the peer's network thread and with the thread that calls ``Receive()``. The
+roster is behind one lock; each call sees a consistent state, though a connection may close right after a call
+returned.
+
 Two Flecs worlds in one process
 -------------------------------
 

@@ -42,6 +42,10 @@ Unreleased
 * **Two worlds on two threads under ThreadSanitizer.** The fetched Flecs is built with ``FLECS_DISABLE_COUNTERS``:
   its process-wide allocation counters raced between a server and a client world in one process. ``ci/tsan.supp``
   covers ``flecs::_::type_impl<T>::init`` (a same-value write by design).
+* **Threading documented.** :doc:`advanced/threading` says what may run concurrently with ``sharedPeer`` (the poller's
+  ``Receive()`` beside ``world.progress()``: yes; starting or stopping the role: no, ``AttachPlugin`` /
+  ``DetachPlugin`` are not synchronized with ``Receive()``) and that the player roster may be read from any thread.
+  ``SharedPeerThreadLayout`` runs that layout under the tsan preset.
 
 Version 1.0.0
 -------------
