@@ -1516,6 +1516,25 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		const auto *filter = static_cast<const ViewerFilter *>(ecs_get_id(w, entity, viewerFilter));
 		return filter && !filter->Admits(client.guid);
 	};
+	// Hidden from the client by the entity's own rule or an ancestor's (its owner sees it).
+	auto hiddenInLine = [&](flecs::entity_t entity, const EntityRecord &record)
+	{
+		const EntityRecord *at = &record;
+		for (uint32_t depth = 0;; ++depth)
+		{
+			if (at->owner == client.entity)
+				return false;
+			if (hidden(entity))
+				return true;
+			if (!at->parent || depth == MaxHierarchyDepth)
+				return false;
+			auto parent = server.entities.find(at->parent);
+			if (parent == server.entities.end())
+				return false;
+			entity = at->parent;
+			at = &parent->second;
+		}
+	};
 	auto visible = [&](flecs::entity_t entity, const EntityRecord &record)
 	{
 		if (!served)
@@ -1615,8 +1634,9 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		auto known = client.known.find(entity);
 		if (!visible(entity, record->second))
 		{
-			// Retained: kept on the client, paused (an explicit HiddenFrom still despawns).
-			if (served && known != client.known.end() && ecs_has_id(w, entity, retain) && !hidden(entity))
+			// Retained: kept on the client, paused (HiddenFrom or a ViewerFilter on it or an ancestor
+			// still despawns).
+			if (served && known != client.known.end() && ecs_has_id(w, entity, retain) && !hiddenInLine(entity, record->second))
 				known->second.paused = true;
 			else
 				forget(entity, record->second.netId);

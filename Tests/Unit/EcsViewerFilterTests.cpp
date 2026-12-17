@@ -114,6 +114,32 @@ TEST_F(ViewerFilters, DespawnsARetainedEntity)
 	                     { return !World(0).is_alive(mirror); }));
 }
 
+TEST_F(ViewerFilters, DespawnsARetainedChildOfAnEntityItHides)
+{
+	Connect(1);
+	flecs::entity parent = server.entity().add<ecs::Replicated>().set(Health{1});
+	flecs::entity child = server.entity().add<ecs::Replicated>().add<ecs::RetainOnClients>().set(Health{2}).child_of(parent);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(World(0), parent) && Spawned(World(0), child); }));
+	const flecs::entity_t mirror = ecs::FindRemote(World(0), child);
+	parent.set(ecs::ViewerFilter::AllExcept({Guid(0)}));
+	EXPECT_TRUE(RunUntil([&]
+	                     { return !World(0).is_alive(mirror); }));
+}
+
+TEST_F(ViewerFilters, DespawnsARetainedChildOfAnEntityHiddenFromTheClient)
+{
+	Connect(1);
+	flecs::entity parent = server.entity().add<ecs::Replicated>().set(Health{1});
+	flecs::entity child = server.entity().add<ecs::Replicated>().add<ecs::RetainOnClients>().set(Health{2}).child_of(parent);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(World(0), parent) && Spawned(World(0), child); }));
+	const flecs::entity_t mirror = ecs::FindRemote(World(0), child);
+	parent.add<ecs::HiddenFrom>(ClientEntity(0));
+	EXPECT_TRUE(RunUntil([&]
+	                     { return !World(0).is_alive(mirror); }));
+}
+
 TEST(ViewerFilter, Admits)
 {
 	const PeerGuid a{1}, b{2};
