@@ -3,8 +3,11 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
-Unreleased
-----------
+Version 1.0.1
+-------------
+
+**Upgrading from 1.0.0 is a coordinated rollout:** the ECS wire version goes from 3 to 4 (``ecs::SnapshotApplied``), so
+1.0.0 and 1.0.1 peers refuse each other. Rebuild and deploy clients and servers together.
 
 **ECS replication**
 
