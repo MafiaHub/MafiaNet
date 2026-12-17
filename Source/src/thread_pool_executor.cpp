@@ -88,6 +88,17 @@ struct MafiaNet::ThreadPoolExecutor::Impl
 	unsigned int pending = 0; // workers still inside the current loop
 	Loop *loop = nullptr;
 
+	void Stop()
+	{
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			stopping = true;
+		}
+		wake.notify_all();
+		for (std::thread &thread : threads)
+			thread.join();
+	}
+
 	void Work()
 	{
 		uint64_t seen = 0;
@@ -118,9 +129,18 @@ MafiaNet::ThreadPoolExecutor::ThreadPoolExecutor(unsigned int workers)
     : impl(new Impl)
 {
 	impl->threads.reserve(workers);
-	for (unsigned int i = 0; i < workers; ++i)
-		impl->threads.emplace_back([this]
-		                           { impl->Work(); });
+	try
+	{
+		for (unsigned int i = 0; i < workers; ++i)
+			impl->threads.emplace_back([this]
+			                           { impl->Work(); });
+	}
+	catch (...)
+	{
+		// Destroying a joinable thread terminates: stop the workers already started before unwinding.
+		impl->Stop();
+		throw;
+	}
 }
 
 MafiaNet::ThreadPoolExecutor::ThreadPoolExecutor()
@@ -130,13 +150,7 @@ MafiaNet::ThreadPoolExecutor::ThreadPoolExecutor()
 
 MafiaNet::ThreadPoolExecutor::~ThreadPoolExecutor()
 {
-	{
-		std::lock_guard<std::mutex> lock(impl->mutex);
-		impl->stopping = true;
-	}
-	impl->wake.notify_all();
-	for (std::thread &thread : impl->threads)
-		thread.join();
+	impl->Stop();
 }
 
 unsigned int MafiaNet::ThreadPoolExecutor::GetWorkerCount() const
