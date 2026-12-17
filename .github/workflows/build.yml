@@ -281,6 +281,12 @@ jobs:
             -DMAFIANET_CONSUMER_STATIC=ON
           cmake --build consumer-static
           ./consumer-static/consumer
+          # A vcpkg-style consumer: libsodium only through the unofficial-sodium package, no alias.
+          cmake -S ci/consumer -B consumer-static-unofficial -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/install;$PWD/ci/sodium-provider/unofficial-sodium" \
+            -DMAFIANET_CONSUMER_STATIC=ON -DCMAKE_DISABLE_FIND_PACKAGE_sodium=ON
+          cmake --build consumer-static-unofficial
+          ./consumer-static-unofficial/consumer
           if [ "$RUNNER_OS" = "Linux" ]; then
             cmake -S ci/consumer -B consumer-static-nopc -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/install" \
               -DMAFIANET_CONSUMER_STATIC=ON -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON

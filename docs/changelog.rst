@@ -19,6 +19,10 @@ Unreleased
 * **Owning ToString members.** ``SystemAddress::ToString(writePort, portDelineator)``, ``RakNetGUID::ToString()`` and
   ``AddressOrGUID::ToString(writePort)`` return a ``std::string``, like ``MafiaNet::to_string()``. The buffer
   overloads stay.
+* **libsodium from vcpkg without an alias.** The installed ``MafiaNetConfig.cmake`` falls back to vcpkg's
+  ``unofficial-sodium`` package when ``Findsodium`` finds nothing (and the other way round for a build made with
+  ``MAFIANET_USE_UNOFFICIAL_SODIUM``): a consumer no longer defines a ``sodium`` target for it. How each release
+  archive links libsodium is documented in :doc:`getting-started/installation`.
 
 Version 1.0.0
 -------------

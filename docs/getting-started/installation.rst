@@ -52,3 +52,25 @@ project that enables only C++ (``project(Game LANGUAGES CXX)``).
 
 ``ci/consumer`` in the repository is a minimal project of this kind; CI builds it against an installed
 package on Linux, macOS and Windows.
+
+Release archives
+----------------
+
+Every GitHub release attaches prebuilt install trees (``MafiaNet-<version>-<platform>``). How they link libsodium:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Archive
+     - ``MafiaNet`` (shared)
+     - ``MafiaNetStatic``
+   * - ``linux-x86_64`` (built on Ubuntu 22.04)
+     - Links the system's shared ``libsodium.so.23`` (``libsodium23`` package) at run time.
+     - Link the shared libsodium too (``libsodium-dev``).
+   * - ``macos-x86_64``, ``macos-arm64``
+     - Links Homebrew's shared libsodium (``brew install libsodium``) at run time.
+     - Link the shared libsodium too.
+   * - ``windows-x64``, ``windows-x86``
+     - Contains libsodium (static, ``/MD``): nothing to install.
+     - Link the static libsodium (vcpkg ``x64-windows-static-md`` / ``x86-windows-static-md``), found through
+       ``sodium_DIR`` / ``CMAKE_PREFIX_PATH`` or vcpkg's ``unofficial-sodium`` package.

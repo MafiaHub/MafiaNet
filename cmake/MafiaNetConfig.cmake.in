@@ -14,44 +14,57 @@ set(_MafiaNet_SODIUM_PACKAGE @MAFIANET_CONFIG_SODIUM_PACKAGE@)
 #    development files;
 #  - MafiaNet::MafiaNetStatic is an archive, so whoever links it must also link libsodium, of the same
 #    flavour (static or shared) MafiaNet was built against.
-# libsodium is looked for in the package the build used: vcpkg's unofficial-sodium config package (built
-# with MAFIANET_USE_UNOFFICIAL_SODIUM), or the bundled Findsodium module, with the flavour recorded at build
-# time (the consumer's own setting is restored after).
-# It is required when the static library is the only one installed; otherwise it is looked for quietly,
-# and if it is missing only MafiaNet::MafiaNetStatic becomes unusable (see below).
-# A consumer that already provides a `sodium` target (for example by add_subdirectory of libsodium) is
-# not asked to make it findable on disk.
-if(TARGET sodium)
-  # already provided by the consumer
-elseif(_MafiaNet_SODIUM_PACKAGE STREQUAL "unofficial-sodium")
-  if(_MafiaNet_HAS_STATIC AND NOT _MafiaNet_HAS_SHARED)
-    find_dependency(unofficial-sodium CONFIG)
-  else()
+# The exported targets link a `sodium` target. A consumer that already provides one (for example by
+# add_subdirectory of libsodium) is not asked to make libsodium findable on disk. Otherwise it is looked
+# for in the package the build used first, then in the other one:
+#  - vcpkg's unofficial-sodium config package (unofficial-sodium::sodium, wrapped in a `sodium` target);
+#  - the bundled Findsodium module, with the flavour recorded at build time (the consumer's own setting
+#    is restored after).
+# A consumer using vcpkg therefore needs no `sodium` alias of its own, whichever way MafiaNet was built.
+# libsodium is required when the static library is the only one installed; otherwise it is looked for
+# quietly, and if it is missing only MafiaNet::MafiaNetStatic becomes unusable (see below).
+macro(_MafiaNet_find_unofficial_sodium)
+  if(NOT TARGET sodium)
     find_package(unofficial-sodium CONFIG QUIET)
+    if(TARGET unofficial-sodium::sodium)
+      add_library(sodium INTERFACE IMPORTED)
+      set_target_properties(sodium PROPERTIES INTERFACE_LINK_LIBRARIES unofficial-sodium::sodium)
+    endif()
   endif()
-  # The exported targets link `sodium`, as the build did.
-  if(TARGET unofficial-sodium::sodium)
-    add_library(sodium INTERFACE IMPORTED)
-    set_target_properties(sodium PROPERTIES INTERFACE_LINK_LIBRARIES unofficial-sodium::sodium)
-  endif()
-else()
-  if(DEFINED sodium_USE_STATIC_LIBS)
-    set(_MafiaNet_saved_sodium_USE_STATIC_LIBS "${sodium_USE_STATIC_LIBS}")
-  endif()
-  set(sodium_USE_STATIC_LIBS ${_MafiaNet_SODIUM_STATIC})
-  list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
-  if(_MafiaNet_HAS_STATIC AND NOT _MafiaNet_HAS_SHARED)
-    find_dependency(sodium 1.0.18)
-  else()
+endmacro()
+
+macro(_MafiaNet_find_bundled_sodium)
+  if(NOT TARGET sodium)
+    if(DEFINED sodium_USE_STATIC_LIBS)
+      set(_MafiaNet_saved_sodium_USE_STATIC_LIBS "${sodium_USE_STATIC_LIBS}")
+    endif()
+    set(sodium_USE_STATIC_LIBS ${_MafiaNet_SODIUM_STATIC})
+    list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
     find_package(sodium 1.0.18 QUIET)
+    list(REMOVE_AT CMAKE_MODULE_PATH 0)
+    if(DEFINED _MafiaNet_saved_sodium_USE_STATIC_LIBS)
+      set(sodium_USE_STATIC_LIBS "${_MafiaNet_saved_sodium_USE_STATIC_LIBS}")
+      unset(_MafiaNet_saved_sodium_USE_STATIC_LIBS)
+    else()
+      unset(sodium_USE_STATIC_LIBS)
+    endif()
   endif()
-  list(REMOVE_AT CMAKE_MODULE_PATH 0)
-  if(DEFINED _MafiaNet_saved_sodium_USE_STATIC_LIBS)
-    set(sodium_USE_STATIC_LIBS "${_MafiaNet_saved_sodium_USE_STATIC_LIBS}")
-    unset(_MafiaNet_saved_sodium_USE_STATIC_LIBS)
-  else()
-    unset(sodium_USE_STATIC_LIBS)
-  endif()
+endmacro()
+
+if(_MafiaNet_SODIUM_PACKAGE STREQUAL "unofficial-sodium")
+  _MafiaNet_find_unofficial_sodium()
+  _MafiaNet_find_bundled_sodium()
+else()
+  _MafiaNet_find_bundled_sodium()
+  _MafiaNet_find_unofficial_sodium()
+endif()
+
+if(_MafiaNet_HAS_STATIC AND NOT _MafiaNet_HAS_SHARED AND NOT TARGET sodium)
+  set(MafiaNet_FOUND FALSE)
+  set(MafiaNet_NOT_FOUND_MESSAGE "MafiaNet needs libsodium (>= 1.0.18), found neither through the bundled Findsodium "
+                                 "module nor vcpkg's unofficial-sodium package. Install libsodium, set sodium_DIR on "
+                                 "Windows, or define a `sodium` target before find_package(MafiaNet).")
+  return()
 endif()
 
 find_dependency(Threads)
@@ -64,7 +77,7 @@ if(TARGET MafiaNet::MafiaNetStatic AND NOT TARGET sodium)
   # links MafiaNet::MafiaNetStatic: MafiaNet::MafiaNet stays usable.
   message(STATUS "MafiaNet: libsodium (>= 1.0.18) development files not found; MafiaNet::MafiaNetStatic "
                  "cannot be linked (MafiaNet::MafiaNet can). Install libsodium, or set sodium_DIR on Windows "
-                 "(unofficial-sodium_DIR for a build made with MAFIANET_USE_UNOFFICIAL_SODIUM).")
+                 "(or provide vcpkg's unofficial-sodium package).")
   set_property(TARGET MafiaNet::MafiaNetStatic APPEND PROPERTY
                INTERFACE_LINK_LIBRARIES MafiaNet::libsodium_not_found_install_libsodium_to_link_MafiaNetStatic)
 endif()
