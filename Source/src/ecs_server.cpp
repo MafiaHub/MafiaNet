@@ -479,7 +479,7 @@ static void ResolvePendingOwners(flecs::world &world, ServerSide &server)
 	for (flecs::entity_t entity : CollectWith(world.c_ptr(), pendingId))
 	{
 		auto client = server.clients.find(flecs::entity(world, entity).get<OwnerGuid>().guid);
-		if (client != server.clients.end() && ecs_is_alive(world.c_ptr(), client->second.entity))
+		if (client != server.clients.end() && !client->second.closed && ecs_is_alive(world.c_ptr(), client->second.entity))
 			flecs::entity(world, entity).remove<OwnerGuid>().add<OwnedBy>(client->second.entity);
 	}
 }

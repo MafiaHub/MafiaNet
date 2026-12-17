@@ -370,6 +370,76 @@ TEST(SharedPeerOwner, AReconnectingGuidOwnsWhatItWasGivenBeforeItsClosureWasHand
 	world.remove<ecs::Server>();
 }
 
+// As above, with server passes run while the poller still holds the closure: the pending grant waits for the
+// new connection instead of attaching to the closed one's entity, which the closure then deletes.
+TEST(SharedPeerOwner, APendingGrantDoesNotAttachToTheClosedConnectionsEntity)
+{
+	SimulatedNetwork net;
+	RakPeer *server = net.AddPeer(4, 4);
+	RakPeer *remote = net.AddPeer(1);
+	ASSERT_NE(nullptr, server);
+	ASSERT_NE(nullptr, remote);
+	net.SetReceiveEnabled(server, false); // the test is the server's poller
+	flecs::world world;
+	world.import <Protocol>();
+	ecs::ServerConfig config;
+	config.sharedPeer = true;
+	world.set(ecs::Server{server, config});
+	auto poll = [&](MessageID wanted) -> Packet *
+	{
+		for (int i = 0; i < 500; ++i)
+		{
+			net.Step(10);
+			world.progress();
+			while (Packet *packet = server->Receive())
+			{
+				if (packet->data[0] == wanted)
+					return packet;
+				if (packet->data[0] == ID_SESSION_CONFIG_REQUEST)
+					server->AcceptSession(packet->guid, nullptr, 0);
+				server->DeallocatePacket(packet);
+			}
+		}
+		return nullptr;
+	};
+	const PeerGuid guid = ToPeerGuid(remote->GetMyGUID());
+	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(remote, server));
+	Packet *accepted = poll(ID_NEW_INCOMING_CONNECTION);
+	ASSERT_NE(nullptr, accepted);
+	server->DeallocatePacket(accepted);
+	world.progress();
+	const flecs::entity_t first = ecs::FindClient(world, guid);
+	ASSERT_NE(0u, first);
+
+	remote->CloseConnection(server->GetMyGUID(), true);
+	Packet *closure = poll(ID_DISCONNECTION_NOTIFICATION);
+	ASSERT_NE(nullptr, closure);
+	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(remote, server));
+	Packet *again = poll(ID_NEW_INCOMING_CONNECTION);
+	ASSERT_NE(nullptr, again);
+	server->DeallocatePacket(again);
+	flecs::entity car = world.entity().add<ecs::Replicated>().set(Health{1});
+	EXPECT_TRUE(ecs::SetOwner(world, car, guid));
+	for (int i = 0; i < 5; ++i)
+	{
+		net.Step(10);
+		world.progress();
+	}
+	EXPECT_FALSE(car.has<ecs::OwnedBy>(first));
+
+	server->DeallocatePacket(closure);
+	for (int i = 0; i < 5; ++i)
+	{
+		net.Step(10);
+		world.progress();
+	}
+	const flecs::entity_t second = ecs::FindClient(world, guid);
+	ASSERT_NE(0u, second);
+	EXPECT_NE(first, second);
+	EXPECT_TRUE(car.has<ecs::OwnedBy>(second));
+	world.remove<ecs::Server>();
+}
+
 TEST(PacketDeallocationNotify, PluginIsToldOnceWhenTheFollowedPacketIsDeallocated)
 {
 	SimulatedNetwork net;
