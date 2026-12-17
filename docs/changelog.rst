@@ -16,6 +16,9 @@ Unreleased
 * **ThreadPoolExecutor.** ``mafianet/thread_pool_executor.h`` is a ready-made ``ParallelExecutor`` for
   ``ecs::ServerConfig::executor``. A nested or concurrent ``ParallelFor()`` runs inline; an exception thrown by an
   iteration is rethrown once every iteration has returned. See :doc:`advanced/threading`.
+* **Owning ToString members.** ``SystemAddress::ToString(writePort, portDelineator)``, ``RakNetGUID::ToString()`` and
+  ``AddressOrGUID::ToString(writePort)`` return a ``std::string``, like ``MafiaNet::to_string()``. The buffer
+  overloads stay.
 
 Version 1.0.0
 -------------

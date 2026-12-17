@@ -70,6 +70,10 @@ Converting to String
    // IP only
    const std::string ip = MafiaNet::to_string(addr, false);   // "192.168.1.100"
 
+   // The member returns an owning string too (RakNetGUID and AddressOrGUID have the same)
+   const std::string same = addr.ToString();            // "192.168.1.100|60000"
+   const std::string colon = addr.ToString(true, ':');  // "192.168.1.100:60000"
+
    // With buffer (thread-safe)
    char buffer[MafiaNet::SystemAddress::TO_STRING_BUFFER_SIZE];
    addr.ToString(true, buffer, sizeof(buffer));
