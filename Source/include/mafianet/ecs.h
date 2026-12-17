@@ -72,6 +72,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace MafiaNet
 {
@@ -192,6 +193,17 @@ RAK_DLL_EXPORT flecs::entity_t FindByNetworkId(flecs::world &world, NetworkId id
 /// that connects again while its previous connection's entity lives gives that entity until the
 /// ReceivePhase that deletes it and creates the new connection's, and the new one from then on.
 RAK_DLL_EXPORT flecs::entity_t FindClient(flecs::world &world, PeerGuid guid);
+/// Server: whether \a entity is visible to the client of ConnectedClient entity \a client, as the
+/// last pass decided, everything considered (interest, the visibility policy, VisibleTo, HiddenFrom,
+/// ViewerFilter, ownership, hierarchy, admission): the client was sent its spawn and has it live,
+/// not paused out of view (RetainOnClients). False for anything else, and when the world is not a
+/// running server. A change takes effect at the next SendPhase.
+RAK_DLL_EXPORT bool IsVisibleTo(flecs::world &world, flecs::entity_t entity, flecs::entity_t client);
+/// Server: every entity IsVisibleTo() \a client, into \a out (cleared first; no order).
+RAK_DLL_EXPORT void VisibleEntities(flecs::world &world, flecs::entity_t client, std::vector<flecs::entity_t> &out);
+/// Server: the ConnectedClient entity of every client \a entity IsVisibleTo(), into \a out (cleared
+/// first; no order).
+RAK_DLL_EXPORT void VisibleClients(flecs::world &world, flecs::entity_t entity, std::vector<flecs::entity_t> &out);
 /// Server: the interest grid, for settings beyond the components (category limits, distance
 /// bands, observer refresh, look-ahead); null when interest is off or the server is not running.
 RAK_DLL_EXPORT InterestGrid *GetInterestGrid(flecs::world &world);

@@ -17,6 +17,8 @@ Unreleased
   its first served pass) is spawned, whatever the spawn budget. The ECS wire version goes from 3 to 4.
 * ``ecs::GetNetworkId(world, entity)`` and ``ecs::FindByNetworkId(world, id)`` work on both peers, so the network id can
   be the game's shared entity id (the server knows it from the moment the entity is ``Replicated``).
+* ``ecs::IsVisibleTo``, ``ecs::VisibleEntities`` and ``ecs::VisibleClients``: what the server's last pass decided each
+  client sees, every visibility rule considered.
 
 **Threading and packaging**
 

@@ -284,6 +284,13 @@ come and go often); ``HiddenFrom`` still despawns it. While it is paused nothing
 sent, values or components: a component it gains meanwhile, or one a new audience would give the
 client, is inserted when it comes back. A component the client may no longer have is still removed.
 
+What a client sees
+   The server answers from what its last pass decided, every rule considered: ``ecs::IsVisibleTo(world,
+   entity, client)`` (the client was sent the entity and holds it live, not paused),
+   ``ecs::VisibleEntities(world, client, out)`` and ``ecs::VisibleClients(world, entity, out)``. A
+   change made this frame shows after the next ``SendPhase``. Use them for game logic that must agree
+   with replication (who can hear a sound, whom to send a message about an entity).
+
 Admission
    A client is replicated to as soon as its protocol hash matches, before the game knows who it is.
    With ``ServerConfig::requireAdmission`` nothing reaches an authorized client (not what it owns,

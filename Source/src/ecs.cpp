@@ -1029,6 +1029,57 @@ flecs::entity_t FindByNetworkId(flecs::world &world, NetworkId id)
 	return FindRemote(world, id);
 }
 
+namespace detail
+{
+// The record of the running server's client with ConnectedClient entity \a client, or null.
+static ClientRecord *ClientOf(flecs::world &world, flecs::entity_t client)
+{
+	auto state = FindState(world);
+	if (!state || state->role != Role::Server)
+		return nullptr;
+	auto guid = state->server->clientByEntity.find(client);
+	if (guid == state->server->clientByEntity.end())
+		return nullptr;
+	auto found = state->server->clients.find(guid->second);
+	return found == state->server->clients.end() ? nullptr : &found->second;
+}
+
+static bool LiveOn(const ClientRecord &client, flecs::entity_t entity)
+{
+	auto known = client.known.find(entity);
+	return known != client.known.end() && !known->second.paused;
+}
+}
+
+bool IsVisibleTo(flecs::world &world, flecs::entity_t entity, flecs::entity_t client)
+{
+	const detail::ClientRecord *record = detail::ClientOf(world, client);
+	return record && detail::LiveOn(*record, entity);
+}
+
+void VisibleEntities(flecs::world &world, flecs::entity_t client, std::vector<flecs::entity_t> &out)
+{
+	out.clear();
+	if (const detail::ClientRecord *record = detail::ClientOf(world, client))
+		for (const auto &[entity, known] : record->known)
+			if (!known.paused)
+				out.push_back(entity);
+}
+
+void VisibleClients(flecs::world &world, flecs::entity_t entity, std::vector<flecs::entity_t> &out)
+{
+	out.clear();
+	auto state = detail::FindState(world);
+	if (!state || state->role != detail::Role::Server)
+		return;
+	auto record = state->server->entities.find(entity);
+	if (record == state->server->entities.end())
+		return;
+	for (const detail::EntityRecord::Knower &knower : record->second.knownBy)
+		if (detail::LiveOn(*knower.client, entity))
+			out.push_back(knower.client->entity);
+}
+
 flecs::entity_t FindClient(flecs::world &world, PeerGuid guid)
 {
 	auto state = detail::FindState(world);
