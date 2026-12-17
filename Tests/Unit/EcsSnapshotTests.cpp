@@ -65,6 +65,42 @@ TEST_F(Snapshot, AddedOnceEveryInitialSpawnIsApplied)
 	EXPECT_EQ(1, added);
 }
 
+TEST_F(Snapshot, LaterSpawnsDoNotHoldItBack)
+{
+	ecs::ServerConfig config;
+	config.spawnsPerPass = 1;
+	StartServer(config);
+	for (int i = 0; i < 5; ++i)
+		server.entity().add<ecs::Replicated>().set(Health{static_cast<float>(i)});
+	Frame();
+	flecs::world &client = AddClient();
+	// A new entity every frame keeps the spawn queue from ever emptying.
+	EXPECT_TRUE(RunUntil([&]
+	                     {
+		server.entity().add<ecs::Replicated>().set(Health{-1});
+		return client.has<ecs::SnapshotApplied>(); }));
+	EXPECT_GE(RemoteCount(client), 5);
+}
+
+TEST_F(Snapshot, AnInitialEntityHiddenBeforeItsSpawnIsNotWaitedFor)
+{
+	ecs::ServerConfig config;
+	config.spawnsPerPass = 1;
+	StartServer(config);
+	std::vector<flecs::entity> initial;
+	for (int i = 0; i < 5; ++i)
+		initial.push_back(server.entity().add<ecs::Replicated>().set(Health{static_cast<float>(i)}));
+	Frame();
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return ClientEntity(0).is_valid() && RemoteCount(client) >= 1; }));
+	for (flecs::entity entity : initial)
+		if (!Spawned(client, entity))
+			entity.add<ecs::HiddenFrom>(ClientEntity(0));
+	EXPECT_TRUE(RunUntil([&]
+	                     { return client.has<ecs::SnapshotApplied>(); }));
+}
+
 TEST_F(Snapshot, AnEmptyWorldIsASnapshotToo)
 {
 	StartServer();

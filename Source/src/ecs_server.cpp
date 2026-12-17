@@ -1582,6 +1582,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	auto forget = [&](flecs::entity_t entity, uint32_t netId)
 	{
 		client.pendingSpawns.erase(entity);
+		client.snapshotPending.erase(entity);
 		if (!client.known.erase(entity))
 			return;
 		client.knownRemoved.push_back(entity);
@@ -1627,6 +1628,11 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			resumed.push_back(entity);                  // and get what was held back meanwhile
 		}
 	}
+	if (served && !client.snapshotTaken)
+	{
+		client.snapshotTaken = true;
+		client.snapshotPending = client.pendingSpawns;
+	}
 
 	// Spawns wait for the spawn budget: owned entities first, then the nearest.
 	std::vector<flecs::entity_t> spawns(client.pendingSpawns.begin(), client.pendingSpawns.end());
@@ -1667,6 +1673,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	for (flecs::entity_t entity : spawns)
 	{
 		client.pendingSpawns.erase(entity);
+		client.snapshotPending.erase(entity);
 		if (!server.entities.count(entity))
 			continue;
 		client.tiersStale = true;
@@ -1845,9 +1852,9 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	}
 
 	// The initial snapshot: once the spawns of the first served pass (all that was visible then, a
-	// full scan) have all gone, however many passes the spawn budget took. After the update, on its
-	// channel: the client has applied every spawn when it reads it.
-	if (served && !client.snapshotSent && client.pendingSpawns.empty())
+	// full scan) have all gone or left the view, however many passes the spawn budget took. After
+	// the update, on its channel: the client has applied every spawn when it reads it.
+	if (served && client.snapshotTaken && !client.snapshotSent && client.snapshotPending.empty())
 	{
 		client.snapshotSent = true;
 		BitStream snapshot;

@@ -777,6 +777,10 @@ struct ClientRecord
 	bool admitted = false;
 	// Kind::Snapshot went: every entity visible at its first served pass was spawned.
 	bool snapshotSent = false;
+	// The initial snapshot's entities not yet spawned or gone from view, taken at the first served
+	// pass (snapshotTaken); spawns queued later do not hold the snapshot back.
+	bool snapshotTaken = false;
+	std::unordered_set<flecs::entity_t> snapshotPending;
 	// Whether the server replicates to it now: authorized, and admitted when admission is required.
 	bool Served(const ServerConfig &config) const { return authorized && (admitted || !config.requireAdmission); }
 	// This pass: the components inserted per entity (not mutations yet), and whether anything was
