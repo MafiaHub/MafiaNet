@@ -49,6 +49,7 @@ enum class Kind : uint8_t
 	InputLead,   // server -> client, unreliable: i32 smallest lead of the client's inputs lately
 	Tokens,      // server -> client, reliable ordered (update channel): u32 tick, (id, string) definitions
 	Alive,       // client -> server, unreliable, every AliveIntervalMs: its replication loop runs
+	Snapshot,    // server -> client, reliable ordered (update channel), once: the initial spawns were all sent
 };
 
 // How often a client tells the server its replication loop runs (Kind::Alive), so a client
@@ -79,7 +80,7 @@ inline bool TickNewer(uint32_t a, uint32_t b)
 }
 // Bumped when the records change shape without the registered components changing (part of the
 // protocol hash, so peers of different versions refuse each other).
-constexpr uint8_t WireVersion = 3;
+constexpr uint8_t WireVersion = 4;
 
 // Origin time: when an owner read the values of an update from its game, as server-tick time in
 // 1 / OriginFraction ticks. The server relays it with owner-written values as an age (units back
@@ -774,6 +775,8 @@ struct ClientRecord
 	bool authorized = false;
 	// Its entity has ecs::Admitted (ServerConfig::requireAdmission).
 	bool admitted = false;
+	// Kind::Snapshot went: every entity visible at its first served pass was spawned.
+	bool snapshotSent = false;
 	// Whether the server replicates to it now: authorized, and admitted when admission is required.
 	bool Served(const ServerConfig &config) const { return authorized && (admitted || !config.requireAdmission); }
 	// This pass: the components inserted per entity (not mutations yet), and whether anything was

@@ -1802,6 +1802,17 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		sentSomething = true;
 	}
 
+	// The initial snapshot: once the spawns of the first served pass (all that was visible then, a
+	// full scan) have all gone, however many passes the spawn budget took. After the update, on its
+	// channel: the client has applied every spawn when it reads it.
+	if (served && !client.snapshotSent && client.pendingSpawns.empty())
+	{
+		client.snapshotSent = true;
+		BitStream snapshot;
+		BeginRecord(snapshot, Kind::Snapshot);
+		SendRecord(state, snapshot, Reliability::ReliableOrdered, server.config.updateChannel, client.rakGuid);
+	}
+
 	// Ordered messages follow the update on its channel; the others go their own way.
 	for (auto &message : client.outgoing)
 	{

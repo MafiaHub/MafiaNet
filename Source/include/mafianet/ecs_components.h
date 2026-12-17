@@ -357,6 +357,15 @@ struct ClientStatus
 	PeerGuid server{};
 };
 
+/// Client singleton tag: the initial snapshot is applied. Added once per session, when every
+/// entity the server found visible to this client at its first pass (after authorization, and
+/// after admission with ServerConfig::requireAdmission) has been spawned here with its values,
+/// however many passes the spawn budget spread them over. Observe its OnAdd to leave a loading
+/// screen. Removed when the session ends (disconnect, or the role removed).
+struct SnapshotApplied
+{
+};
+
 /// A packet replication did not consume (connection lifecycle and ID_ECS_REPLICATION are
 /// consumed), copied so it outlives the transport's buffer. \a client is the ConnectedClient
 /// entity of the sender on a server, 0 elsewhere.

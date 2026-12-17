@@ -13,6 +13,8 @@ Unreleased
 * ``ServerConfig::requireAdmission`` and the ``ecs::Admitted`` tag: nothing replicates to an authorized client until
   the game admits it, and removing the tag despawns everything on it. Broadcast messages and delegation skip clients
   not admitted.
+* ``ecs::SnapshotApplied``: a client singleton tag added once the initial snapshot (every entity visible to the client at
+  its first served pass) is spawned, whatever the spawn budget. The ECS wire version goes from 3 to 4.
 
 **Threading and packaging**
 

@@ -110,6 +110,17 @@ Connections are entities
       if (client)
           client.set(Account{name});                      // your per-client component
 
+Initial snapshot
+   A client knows when the world it joined is in: the ``ecs::SnapshotApplied`` singleton tag is
+   added once every entity the server found visible to it at its first pass (after admission with
+   ``requireAdmission``) has been spawned with its values, however many passes the spawn budget
+   took. It is added once per session and removed when the session ends.
+
+   .. code-block:: cpp
+
+      world.observer().with<ecs::SnapshotApplied>().event(flecs::OnAdd).each([](flecs::iter &, size_t)
+                                                                             { HideLoadingScreen(); });
+
 Change detection
    A component change is replicated when Flecs reports it: ``set<T>()``, or a write through
    ``ensure<T>()`` / ``get_mut<T>()`` / a system's ``T&`` followed by ``modified<T>()``. A raw

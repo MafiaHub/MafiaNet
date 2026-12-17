@@ -783,6 +783,7 @@ Replication::Replication(flecs::world &world)
 	world.component<ProtocolError>("ProtocolError").add(flecs::Singleton);
 	world.component<ReplicationTick>("ReplicationTick").add(flecs::Singleton);
 	world.component<ClientStatus>("ClientStatus").add(flecs::Singleton);
+	world.component<SnapshotApplied>("SnapshotApplied").add(flecs::Singleton);
 	world.component<Timeline>("Timeline").add(flecs::Singleton);
 	world.component<ReceivedPackets>("ReceivedPackets").add(flecs::Singleton);
 	world.component<detail::Runtime>("Runtime").add(flecs::Singleton);

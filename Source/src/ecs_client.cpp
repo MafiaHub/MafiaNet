@@ -104,6 +104,7 @@ static void DeletePreSpawned(flecs::world_t *w, ClientSide &client)
 
 void ResetSession(flecs::world &world, ClientSide &client)
 {
+	world.remove<SnapshotApplied>();
 	DeletePreSpawned(world.c_ptr(), client);
 	for (auto &[serverEntity, remote] : client.remote)
 		if (ecs_is_alive(world.c_ptr(), remote.local))
@@ -1335,6 +1336,9 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		DrainBuffered(world, state);
 		return;
 	}
+	case Kind::Snapshot:
+		world.add<SnapshotApplied>();
+		return;
 	case Kind::InputLead:
 	{
 		// How far ahead the client's inputs arrived at worst lately: steer it to the margin.
