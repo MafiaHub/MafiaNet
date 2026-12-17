@@ -1002,10 +1002,11 @@ void Delegate(flecs::world &world, ServerSide &server)
 		PeerGuid current = UNASSIGNED_PEER_GUID;
 		for (auto &[guid, client] : server.clients)
 		{
-			if (!client.Served(server.config) || !ecs_is_alive(w, client.entity))
-				continue;
+			// The incumbent first: an owner no longer served is no candidate, and loses the entity.
 			if (client.entity == record->second.owner)
 				current = guid;
+			if (!client.Served(server.config) || !ecs_is_alive(w, client.entity))
+				continue;
 			if (policy.graceMs && now - client.lastHeardMs > policy.graceMs)
 			{
 				stalled.push_back(guid);

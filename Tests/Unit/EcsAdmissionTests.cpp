@@ -126,6 +126,27 @@ TEST_F(Admission, DelegationPassesOverClientsNotAdmitted)
 	                     { return car.has<ecs::OwnedBy>(ClientEntity(0)); }));
 }
 
+TEST_F(Admission, DelegationTakesAnEntityFromAnOwnerNoLongerAdmitted)
+{
+	ecs::ServerConfig config;
+	config.requireAdmission = true;
+	config.interest = {{0, 0}, {1000, 1000}, 50};
+	config.delegationInterval = 1;
+	Connect(config);
+	ClientEntity(0).add<ecs::Admitted>();
+	flecs::entity car = server.entity().add<ecs::Replicated>().set(Health{1}).set(ecs::Spatial{{100, 100}});
+	ecs::Delegated delegated;
+	delegated.policy.acquireRange = 150;
+	delegated.policy.releaseRange = 200;
+	car.set(delegated);
+	ClientEntity(0).set(ecs::InterestObserver{{110, 100}, 300, 350});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return car.has<ecs::OwnedBy>(ClientEntity(0)); }));
+	ClientEntity(0).remove<ecs::Admitted>();
+	EXPECT_TRUE(RunUntil([&]
+	                     { return !car.has<ecs::OwnedBy>(flecs::Wildcard); }));
+}
+
 TEST_F(Admission, TurningItOffWhileRunningReplicatesToEveryone)
 {
 	ecs::ServerConfig config;
