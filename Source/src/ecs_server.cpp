@@ -1167,8 +1167,9 @@ void PickBaselines(const State &state, const EntityRecord &record, const KnownEn
 }
 
 // A mutation body, encoded once per pass for each (entity, mask, baselines) and shared by every
-// client that acknowledged the same ticks (kept on the entity's record: no lookup).
-const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, EntityRecord::EncodedBody &scratch)
+// client that acknowledged the same ticks (kept on the entity's record: no lookup). One that cannot
+// be shared is added to privateBodies.
+const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, std::deque<EntityRecord::EncodedBody> &privateBodies)
 {
 	const bool countBits = state.server->config.componentStats;
 	auto encode = [&](EntityRecord::EncodedBody &out)
@@ -1182,8 +1183,8 @@ const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &
 	};
 	if (!state.server->shareEncodings)
 	{
-		encode(scratch);
-		return scratch;
+		encode(privateBodies.emplace_back());
+		return privateBodies.back();
 	}
 	auto &cache = *record.encoded;
 	auto find = [&](uint64_t published) -> const EntityRecord::EncodedBody *
@@ -1208,8 +1209,8 @@ const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &
 	const unsigned count = (published >> 8) == tick ? static_cast<unsigned>(published & 0xff) : 0;
 	if (count >= EntityRecord::EncodeCache::Slots)
 	{
-		encode(scratch); // more distinct baselines this pass than slots: this client's own
-		return scratch;
+		encode(privateBodies.emplace_back()); // more distinct baselines this pass than slots: this client's own
+		return privateBodies.back();
 	}
 	auto &slot = cache.slots[count];
 	slot.mask = mask;
@@ -2039,8 +2040,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	{
 		uint32_t base, prev;
 		PickBaselines(state, *candidate.record, *candidate.known, candidate.changed, tick, base, prev);
-		privateBodies.emplace_back();
-		const EntityRecord::EncodedBody &encoded = SharedMutationBody(state, *candidate.record, candidate.changed, tick, base, prev, privateBodies.back());
+		const EntityRecord::EncodedBody &encoded = SharedMutationBody(state, *candidate.record, candidate.changed, tick, base, prev, privateBodies);
 		const Encoded &body = encoded.bits;
 		const uint64_t entryBytes = BITS_TO_BYTES(body.bits + 8);
 		if (byteBudget && usedBytes && usedBytes + entryBytes > byteBudget)

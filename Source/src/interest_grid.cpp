@@ -63,7 +63,7 @@ public:
 		// The rectangles cells was built from for a radius observer (count 0 for explicit cells), so an update can tell
 		// that the cell set is unchanged without building it.
 		CellSpans spans;
-		std::unordered_set<NetworkID> visible; // membership only (the order is in ordered)
+		std::vector<NetworkID> visible; // membership only, sorted (the order is in ordered)
 		std::vector<NetworkID> ordered;
 		std::set<NetworkID> required;
 		// The cell holding a radius observer's position, filed in observersAt; -1 when not filed.
@@ -160,7 +160,7 @@ public:
 		std::vector<Ranked> ranked;
 		std::vector<void *> hits;
 		// The membership a rebuild is building, published into the observer only once it is complete.
-		std::unordered_set<NetworkID> stagedVisible;
+		std::vector<NetworkID> stagedVisible;
 		std::vector<NetworkID> stagedOrdered;
 		std::unordered_map<NetworkID, unsigned> stagedIntervals;
 		// Objects of each limited category counted so far, by CategoryLimit::slot.
@@ -389,7 +389,7 @@ public:
 	{
 		for (auto &entry : observers)
 		{
-			if (entry.second.visible.count(id))
+			if (Holds(entry.second, id))
 			{
 				entry.second.dirty = true;
 			}
@@ -439,7 +439,7 @@ public:
 				{
 					observer.stale = true;
 				}
-				else if (observer.visible.count(id))
+				else if (Holds(observer, id))
 				{
 					// A capped holder: the move can change which objects win the cap.
 					observer.dirty = true;
@@ -783,6 +783,10 @@ public:
 			}
 		observer.cells = std::move(next);
 	}
+	static bool Holds(const Observer &observer, NetworkID id)
+	{
+		return std::binary_search(observer.visible.begin(), observer.visible.end(), id);
+	}
 	bool Eligible(PeerGuid guid, const Observer &observer, const Record &record) const
 	{
 		return observer.world == record.scope.world && VirtualWorldsCanSee(observer.dimension, record.scope.dimension) && AudienceAllows(guid, record.id);
@@ -819,7 +823,7 @@ public:
 				return;
 			double d = 0;
 			double r = 0;
-			const bool held = observer.visible.count(record.id) != 0;
+			const bool held = Holds(observer, record.id);
 			if constexpr (kPlain)
 			{
 				const double dx = static_cast<double>(record.scope.position.x) - foci.points[0].x;
@@ -971,9 +975,10 @@ public:
 					}
 				}
 			}
-			stagedVisible.insert(item.id);
+			stagedVisible.push_back(item.id);
 			stagedOrdered.push_back(item.id);
 		}
+		std::sort(stagedVisible.begin(), stagedVisible.end());
 		bool capped = observer.limit && counted >= observer.limit;
 		for (const auto &entry : categoryLimits)
 		{
@@ -982,6 +987,8 @@ public:
 		// Dependency children of every visible object follow it, uncounted, while eligible.
 		if (!children.empty())
 		{
+			// A child has one parent, so it is reached at most once here: only the picks above can already hold it.
+			const auto picked = static_cast<std::ptrdiff_t>(stagedVisible.size());
 			for (size_t i = 0; i < stagedOrdered.size(); ++i)
 			{
 				auto found = children.find(stagedOrdered[i]);
@@ -994,7 +1001,7 @@ public:
 				const unsigned ticks = parentInterval == stagedIntervals.end() ? 1 : parentInterval->second;
 				for (auto child : found->second)
 				{
-					if (stagedVisible.count(child))
+					if (std::binary_search(stagedVisible.begin(), stagedVisible.begin() + picked, child))
 					{
 						// Already visible on its own: a spatial pick still follows its parent's interval; a required or always-visible one keeps 1.
 						if (banded && !observer.required.count(child) && !alwaysVisible.count(child))
@@ -1015,7 +1022,7 @@ public:
 						continue;
 					}
 					++counters.dependencyPulls;
-					stagedVisible.insert(child);
+					stagedVisible.push_back(child);
 					stagedOrdered.push_back(child);
 					if (ticks > 1)
 					{
@@ -1023,6 +1030,8 @@ public:
 					}
 				}
 			}
+			std::sort(stagedVisible.begin() + picked, stagedVisible.end());
+			std::inplace_merge(stagedVisible.begin(), stagedVisible.begin() + picked, stagedVisible.end());
 		}
 		// Publish only now: an audience predicate that threw above leaves the previous membership (and dirty) intact.
 		observer.visible.swap(stagedVisible);
@@ -1195,8 +1204,9 @@ void InterestGrid::Remove(NetworkID id)
 		return;
 	for (auto &[guid, observer] : impl->observers)
 	{
-		if (observer.visible.erase(id))
+		if (auto held = std::lower_bound(observer.visible.begin(), observer.visible.end(), id); held != observer.visible.end() && *held == id)
 		{
+			observer.visible.erase(held);
 			observer.dirty = true;
 			observer.intervals.erase(id);
 		}

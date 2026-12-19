@@ -461,6 +461,55 @@ TEST_F(EcsTraffic, MixedRuleSetsAndBaselinesConverge)
 	EXPECT_EQ(0u, client.get<ecs::ReplicationStats>().rejected);
 }
 
+TEST_F(EcsTraffic, MoreBaselinesThanSharedEncodingsConverge)
+{
+	// Twelve clients two ticks apart in round trip acknowledge different ticks: more baselines per
+	// entity and pass than it keeps shared encodings for, so the rest are encoded per client.
+	std::vector<flecs::entity> entities;
+	for (int i = 0; i < 20; ++i)
+		entities.push_back(server.entity().add<ecs::Replicated>().set(Sample{}).set(Level{0}));
+	for (int i = 0; i < 12; ++i)
+		AddClient();
+	auto mirrored = [&](bool values)
+	{
+		for (auto &client : clients)
+			for (const flecs::entity &entity : entities)
+			{
+				if (!Spawned(*client.world, entity))
+					return false;
+				const flecs::entity mirror = Mirror(*client.world, entity);
+				if (values && (mirror.get<Sample>().value != entity.get<Sample>().value || mirror.get<Sample>().padding[6] != entity.get<Sample>().padding[6] || mirror.get<Level>().value != entity.get<Level>().value))
+					return false;
+			}
+		return true;
+	};
+	ASSERT_TRUE(RunUntil([&]
+	                     { return mirrored(false); }));
+	for (size_t c = 0; c < clients.size(); ++c)
+	{
+		SimulatedNetwork::LinkRule rule;
+		rule.delayMs = 10 * static_cast<uint32_t>(c + 1);
+		net.SetLinkBothWays(clients[c].peer, serverPeer, rule);
+	}
+	for (uint32_t frame = 1; frame <= 60; ++frame)
+	{
+		for (size_t i = 0; i < entities.size(); ++i)
+		{
+			entities[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+			if (i % 2)
+				entities[i].set(Level{static_cast<uint8_t>(frame + i)});
+		}
+		Frame();
+	}
+	ASSERT_TRUE(RunUntil([&]
+	                     { return mirrored(true); }));
+	for (size_t c = 0; c < clients.size(); ++c)
+	{
+		EXPECT_EQ(0u, ClientStats(*clients[c].world).rejected);
+		EXPECT_GT(ClientEntity(c).get<ecs::ComponentTraffic>().Find(server.id<Sample>())->mutationBits, 0u);
+	}
+}
+
 namespace ecs_bandwidth_tests_detail
 {
 // One entity every tick, the rest every 6th, ranked by score.

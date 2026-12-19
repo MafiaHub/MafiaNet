@@ -731,6 +731,37 @@ TEST(InterestGrid, RemovingAParentClearsItsChildren)
 	EXPECT_EQ(Visible(grid, camera), std::vector<NetworkID>{1});
 }
 
+TEST(InterestGrid, PulledChildrenAndRemovalsKeepTheHeldSetExact)
+{
+	InterestGrid grid;
+	const PeerGuid camera{1};
+	ASSERT_TRUE(grid.Configure({{0, 0}, {1000, 1000}, 50}));
+	ASSERT_TRUE(grid.SetObserverRadius(camera, {100, 100}, 50, 80));
+	ASSERT_TRUE(grid.Track(90, {{110, 100}}));
+	ASSERT_TRUE(grid.Track(70, {{120, 100}}));
+	ASSERT_TRUE(grid.Track(50, {{130, 100}}));
+	ASSERT_TRUE(grid.Track(95, {{140, 100}}));
+	ASSERT_TRUE(grid.Track(65, {{900, 900}}));
+	ASSERT_TRUE(grid.Track(5, {{900, 100}}));
+	ASSERT_TRUE(grid.SetDependency(95, 90));
+	ASSERT_TRUE(grid.SetDependency(65, 70));
+	ASSERT_TRUE(grid.SetDependency(5, 50));
+	auto visible = Visible(grid, camera);
+	EXPECT_EQ(visible.size(), 6u);
+	EXPECT_EQ(std::set<NetworkID>(visible.begin(), visible.end()), (std::set<NetworkID>{5, 50, 65, 70, 90, 95}));
+	// Pulled in by its parent, the child is held: it stays within the leave radius once the parent goes.
+	ASSERT_TRUE(grid.SetPosition(5, {165, 100}));
+	ASSERT_TRUE(grid.SetPosition(50, {900, 500}));
+	ASSERT_TRUE(grid.Track(61, {{100, 165}}));
+	visible = Visible(grid, camera);
+	EXPECT_EQ(std::set<NetworkID>(visible.begin(), visible.end()), (std::set<NetworkID>{5, 65, 70, 90, 95}));
+	// A removed object is no longer held: tracked again at the same distance, it is new to the observer.
+	grid.Remove(70);
+	ASSERT_TRUE(grid.Track(70, {{166, 100}}));
+	visible = Visible(grid, camera);
+	EXPECT_EQ(std::set<NetworkID>(visible.begin(), visible.end()), (std::set<NetworkID>{5, 90, 95}));
+}
+
 TEST(InterestGrid, ChildEligibilityChangesReachTheParentsViewers)
 {
 	InterestGrid grid;
