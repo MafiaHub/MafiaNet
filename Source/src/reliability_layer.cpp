@@ -61,6 +61,20 @@ bool IsOlderMessageNumber(MessageNumberType a, MessageNumberType b)
 	const uint32_t distance = (b.val - a.val) & 0x00FFFFFFu;
 	return distance != 0 && distance < 0x00800000u;
 }
+
+// The current time in CCTimeType units, read on the first call and kept in `clock` (0 until then).
+CCTimeType ExpiryClock(CCTimeType &clock)
+{
+	if (clock == 0)
+	{
+#if CC_TIME_TYPE_BYTES == 4
+		clock = static_cast<CCTimeType>(MafiaNet::GetTimeUS() / 1000);
+#else
+		clock = MafiaNet::GetTimeUS();
+#endif
+	}
+	return clock;
+}
 } // namespace reliability_layer_detail
 using namespace reliability_layer_detail;
 
@@ -1853,6 +1867,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 
 	CCTimeType timeSinceLastTick = time - lastUpdateTime;
 	lastUpdateTime = time;
+	CCTimeType expiryClock = 0; // see ExpiryClock
 #if CC_TIME_TYPE_BYTES == 4
 	if (timeSinceLastTick > 100)
 		timeSinceLastTick = 100;
@@ -2174,8 +2189,10 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 					}
 
 					// Past its lifetime it is worth nothing to the receiver: dropped here, before it takes
-					// any of the bandwidth that newer messages behind it need.
-					if (internalPacket->expiresAt != 0 && time >= internalPacket->expiresAt)
+					// any of the bandwidth that newer messages behind it need. Checked against a clock read
+					// for this connection: `time` was read once for the whole update cycle, before every
+					// connection updated ahead of this one.
+					if (internalPacket->expiresAt != 0 && ExpiryClock(expiryClock) >= internalPacket->expiresAt)
 					{
 						HeapPop(outgoingPacketBuffer);
 						statistics.messageInSendBuffer[(int) internalPacket->priority]--;

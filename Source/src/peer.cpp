@@ -1431,7 +1431,10 @@ static MafiaNet::TimeUS ExpiryOf(TimeMS lifetimeMs)
 }
 
 DatagramFanOutResult RakPeer::SendDatagramToMany(const char *data, int length, const DatagramSendOptions &options, const RakNetGUID *targets, unsigned count)
+try
 {
+	// The lifetime counts from the call, not from after the targets are resolved and the payload copied.
+	const MafiaNet::TimeUS expiresAt = ExpiryOf(options.lifetimeMs);
 	if (!data || length <= 0 || !targets || !count || static_cast<unsigned>(options.priority) >= NUMBER_OF_PRIORITIES ||
 	    static_cast<unsigned char>(options.orderingChannel) >= NUMBER_OF_ORDERED_STREAMS ||
 	    (options.reliability != Reliability::Unreliable && options.reliability != Reliability::UnreliableSequenced))
@@ -1473,13 +1476,17 @@ DatagramFanOutResult RakPeer::SendDatagramToMany(const char *data, int length, c
 	bcs->allowFragmentation = false;
 	bcs->connectionMode = RemoteSystemStruct::NO_ACTION;
 	bcs->receipt = 0;
-	bcs->expiresAt = ExpiryOf(options.lifetimeMs);
+	bcs->expiresAt = expiresAt;
 	bcs->command = BufferedCommandStruct::BCS_SEND_TO_MANY;
 	const DatagramFanOutResult result{DatagramSendStatus::Queued, static_cast<unsigned>(bcs->targets.size())};
 	bufferedCommands.Push(std::move(bcs));
 	if (options.priority == MafiaNet::Priority::Immediate)
 		quitAndDataEvents.SetEvent();
 	return result;
+}
+catch (const std::bad_alloc &)
+{
+	return {DatagramSendStatus::OutOfMemory};
 }
 
 void RakPeer::SendToManyImmediate(BufferedCommandStruct &command, MafiaNet::TimeUS currentTime)
@@ -1502,7 +1509,9 @@ void RakPeer::SendToManyImmediate(BufferedCommandStruct &command, MafiaNet::Time
 }
 
 DatagramSendResult RakPeer::QueueDatagram(const char *data, uint64_t bits, const DatagramSendOptions &options, const AddressOrGUID target)
+try
 {
+	const MafiaNet::TimeUS expiresAt = ExpiryOf(options.lifetimeMs);
 	const auto reliability = options.reliability;
 	if (!bits || static_cast<unsigned>(options.priority) >= NUMBER_OF_PRIORITIES || static_cast<unsigned char>(options.orderingChannel) >= NUMBER_OF_ORDERED_STREAMS ||
 	    (reliability != Reliability::Unreliable && reliability != Reliability::UnreliableSequenced && reliability != Reliability::UnreliableWithAckReceipt))
@@ -1513,9 +1522,13 @@ DatagramSendResult RakPeer::QueueDatagram(const char *data, uint64_t bits, const
 	if (bits > BYTES_TO_BITS(ReliabilityLayer::MaxUnfragmentedPayload(remote.mtu, encryptionMode, reliability)))
 		return {DatagramSendStatus::TooLarge};
 	const auto receipt = IncrementNextSendReceipt();
-	if (!SendBuffered(data, static_cast<BitSize_t>(bits), options.priority, reliability, options.orderingChannel, remote.guid, false, RemoteSystemStruct::NO_ACTION, receipt, false, 0, ExpiryOf(options.lifetimeMs)))
+	if (!SendBuffered(data, static_cast<BitSize_t>(bits), options.priority, reliability, options.orderingChannel, remote.guid, false, RemoteSystemStruct::NO_ACTION, receipt, false, 0, expiresAt))
 		return {DatagramSendStatus::OutOfMemory};
 	return {DatagramSendStatus::Queued, receipt};
+}
+catch (const std::bad_alloc &)
+{
+	return {DatagramSendStatus::OutOfMemory};
 }
 
 void RakPeer::SendLoopback(const char *data, const int length)

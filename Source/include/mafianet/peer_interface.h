@@ -667,8 +667,9 @@ public:
 
 	/// Set how long to wait before giving up on sending an unreliable message
 	/// Useful if the network is clogged up. Applies to every unreliable message on every connection;
-	/// DatagramSendOptions::lifetimeMs gives one message a shorter one. Dropped messages are counted in
-	/// RakNetStatistics::expiredUnreliableMessages.
+	/// DatagramSendOptions::lifetimeMs gives one message a shorter one. Enforced by a cull every half
+	/// timeout, so a message may still be sent up to half a timeout late; a lifetime is checked when the
+	/// message would be sent. Dropped messages are counted in RakNetStatistics::expiredUnreliableMessages.
 	/// Set to 0 or less to never timeout.  Defaults to 1000.
 	/// \param[in] timeoutMS How many ms to wait before simply not sending an unreliable message.
 	virtual void SetUnreliableTimeout(MafiaNet::TimeMS timeoutMS) = 0;

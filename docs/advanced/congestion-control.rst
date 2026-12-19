@@ -106,9 +106,10 @@ counted in ``RakNetStatistics::expiredUnreliableMessages``.
    peer->SendDatagram(frame, frameLength, options, guid);
 
 A lifetime applies only to unreliable messages sent whole, which is what ``SendDatagram`` sends.
-``SetUnreliableTimeout()`` (1000 ms by default) is the same limit for every unreliable message on
-every connection. A message is dropped when the first of the two runs out, and drops from either
-are counted in that statistic. With ``Reliability::UnreliableWithAckReceipt`` a dropped message
+``SetUnreliableTimeout()`` (1000 ms by default) is a looser limit for every unreliable message on
+every connection. A lifetime is checked when the message would be sent. The timeout is not: it is
+enforced by a cull that runs every half timeout, so a message can still be sent up to half a
+timeout after its timeout has run out. Drops from either are counted in that statistic. With ``Reliability::UnreliableWithAckReceipt`` a dropped message
 is reported as ``ID_SND_RECEIPT_LOSS``.
 
 One message, many connections
