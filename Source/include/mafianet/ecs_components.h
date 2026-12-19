@@ -289,18 +289,32 @@ struct Replicated
 {
 };
 
-/// Server, on every Replicated entity (set by replication, read-only): the entity's id on the
-/// wire. Network ids are small and dense (a freed id is reused only after a quarantine), so they
-/// cost a few bits; a client finds its copy with FindRemote().
+/// Server, on every Replicated entity (set by replication, read-only): the id both peers know the
+/// entity by; a client finds its copy with FindRemote(). It is an index and a generation. Indices
+/// are small and dense, so naming an entity costs a few bits: a freed one is given to a new entity
+/// once its quarantine is over, with the next generation. No two entities ever have the same id,
+/// so one kept past its entity names nothing (FindByNetworkId) rather than whatever has its index
+/// now. \c value is the index for an index never used before (generation 0), and exact in a double.
 struct NetworkId
 {
-	uint32_t value = 0;
+	uint64_t value = 0;
+
+	static constexpr unsigned IndexBits = 32;
+	static constexpr unsigned GenerationBits = 21;
+	/// An index that reached it is not given again.
+	static constexpr uint32_t MaxGeneration = (uint32_t(1) << GenerationBits) - 1;
+
+	uint32_t Index() const { return static_cast<uint32_t>(value); }
+	uint32_t Generation() const { return static_cast<uint32_t>(value >> IndexBits); }
+	static NetworkId Of(uint32_t index, uint32_t generation) { return NetworkId{(static_cast<uint64_t>(generation) << IndexBits) | index}; }
+	/// Whether \a value is one an id can have (what a peer sent is checked with it).
+	static bool Valid(uint64_t value) { return (value >> (IndexBits + GenerationBits)) == 0; }
 };
 
 /// Client: the entity was spawned by replication, from the server entity with this NetworkId.
 struct Remote
 {
-	uint32_t networkId = 0;
+	uint64_t networkId = 0;
 };
 
 /// Server: one entity per connected peer, from ID_NEW_INCOMING_CONNECTION to its disconnect (with

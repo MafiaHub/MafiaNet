@@ -144,6 +144,27 @@ unsigned OriginAgeBits(int64_t age)
 	return count - 1 + OriginWidths[count - 1];
 }
 
+void WriteNetworkId(BitStream &out, uint64_t id)
+{
+	const NetworkId parts{id};
+	WriteVarBits(out, parts.Index());
+	out.Write(parts.Generation() != 0);
+	if (parts.Generation())
+		WriteVarBits(out, parts.Generation());
+}
+
+bool ReadNetworkId(BitStream &in, uint64_t &id)
+{
+	uint64_t index, generation = 0;
+	bool recycled;
+	if (!ReadVarBits(in, index) || index > 0xffffffffull || !in.Read(recycled))
+		return false;
+	if (recycled && (!ReadVarBits(in, generation) || generation == 0 || generation > NetworkId::MaxGeneration))
+		return false;
+	id = NetworkId::Of(static_cast<uint32_t>(index), static_cast<uint32_t>(generation)).value;
+	return true;
+}
+
 void WriteGap(BitStream &out, uint64_t gap)
 {
 	WriteTiered(out, gap, GapWidths);
@@ -1101,6 +1122,8 @@ void WriteAbsolute(const ValueType &type, const Lanes &lanes, BitStream &out)
 			WriteVarBits(out, ZigZag(static_cast<int64_t>(v)));
 			break;
 		case LaneKind::Entity:
+			WriteNetworkId(out, v);
+			break;
 		case LaneKind::Token:
 			WriteVarBits(out, v);
 			break;
@@ -1131,6 +1154,7 @@ bool ReadLaneAbsolute(const ValueType &type, const Lane &lane, BitStream &in, ui
 		return true;
 	}
 	case LaneKind::Entity:
+		return ReadNetworkId(in, v);
 	case LaneKind::Token:
 		return ReadVarBits(in, v) && v <= 0xffffffffull;
 	case LaneKind::Blob:
@@ -1388,6 +1412,15 @@ void DeltaInto(const ValueType &type, const Lanes &lanes, const Lanes &base, Out
 			out.Value(v, lane.bits);
 			break;
 		case LaneKind::Entity:
+		{
+			// As WriteNetworkId.
+			const NetworkId id{v};
+			out.Var(id.Index());
+			out.Bit(id.Generation() != 0);
+			if (id.Generation())
+				out.Var(id.Generation());
+			break;
+		}
 		case LaneKind::Token:
 			out.Var(v);
 			break;
@@ -1416,6 +1449,15 @@ void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, Fa
 void WriteVarBits(FastBitWriter &out, uint64_t value)
 {
 	FastOut{out}.Var(value);
+}
+
+void WriteNetworkId(FastBitWriter &out, uint64_t id)
+{
+	const NetworkId parts{id};
+	FastOut{out}.Var(parts.Index());
+	out.Bit(parts.Generation() != 0);
+	if (parts.Generation())
+		FastOut{out}.Var(parts.Generation());
 }
 
 void WriteOriginAge(FastBitWriter &out, int64_t age)
@@ -1553,6 +1595,9 @@ bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &o
 				return false;
 			break;
 		case LaneKind::Entity:
+			if (!ReadNetworkId(in, v))
+				return false;
+			break;
 		case LaneKind::Token:
 			if (!ReadVarBits(in, v) || v > 0xffffffffull)
 				return false;

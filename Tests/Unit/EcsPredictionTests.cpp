@@ -9,6 +9,7 @@
  */
 
 #include "EcsFixture.h"
+#include "../../Source/src/ecs_internal.h"
 
 #include <cmath>
 #include <cstdio>
@@ -162,6 +163,44 @@ TEST_F(EcsTime, InputsForAnEntityTheClientDoesNotOwnAreIgnored)
 	Frames(30);
 	EXPECT_EQ(tick, avatar.get<ecs::InputStatus>().tick);
 	EXPECT_EQ(1, avatar.get<Move>().dx);
+}
+
+// An input names its entity by index and generation: one for another generation of the index is
+// not the entity's.
+TEST_F(EcsTime, AnInputForAnotherGenerationOfTheIndexIsIgnored)
+{
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	flecs::world &client = AddClient(); // no driver: the only inputs are the ones written below
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, avatar); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Mirror(client, avatar).has<ecs::Controlled>(); }));
+	auto state = ecs::detail::FindState(server);
+	auto send = [&](ecs::NetworkId named, int32_t dx)
+	{
+		BitStream message, payload;
+		ecs::detail::BeginRecord(message, ecs::detail::Kind::Input);
+		ecs::detail::WriteVarUInt(message, 0);
+		ecs::detail::WriteNetworkId(message, named.value);
+		message.Write(static_cast<uint32_t>(state->server->tick + 3));
+		ecs::detail::WriteVarUInt(message, 1);
+		const Move move{dx, 0};
+		ecs::detail::WriteValue(state->inputs[0].value, &move, payload, ecs::WriteContext{server.c_ptr(), state->server->tick});
+		message.Write(false);
+		ecs::detail::WriteFramed(message, payload);
+		message.Write(false);
+		ecs::detail::WriteVarBits(message, 0);
+		clients[0].peer->Send(&message, Priority::High, Reliability::Reliable, 0, serverPeer->GetMyGUID(), false);
+	};
+	const ecs::NetworkId id = ecs::GetNetworkId(server, avatar);
+	send(ecs::NetworkId::Of(id.Index(), id.Generation() + 1), 99);
+	Frames(20);
+	EXPECT_FALSE(avatar.has<Move>());
+	// The same input, naming the entity itself.
+	send(id, 99);
+	EXPECT_TRUE(RunUntil([&]
+	                     { return avatar.has<Move>() && avatar.get<Move>().dx == 99; }, 1000));
 }
 
 TEST_F(EcsTime, RedundancyCoversLostInputs)

@@ -189,9 +189,14 @@ Quantization
        .add<ecs::Replicate>();
 
 Entity references
-   On the wire an entity is its *network id*: a small, dense number the server gives every
-   ``Replicated`` entity (the ``ecs::NetworkId`` component, read-only; a freed id is reused only
-   after a quarantine). Every received entity carries ``ecs::Remote{networkId}``, and
+   On the wire an entity is its *network id*, which the server gives every ``Replicated`` entity
+   (the ``ecs::NetworkId`` component, read-only). It is an index and a generation. Indices are
+   small and dense: a freed one is given to a new entity once its quarantine is over, with the
+   next generation, so no two entities ever have the same id. Among the entities a client has, an
+   entity is named by its index alone (a few bits); the generation travels once with its spawn,
+   and with the index wherever an id travels alone (a reference in a value or a message, an
+   owner's write, an input), and only when it is not zero. Every received entity carries
+   ``ecs::Remote{networkId}``, and
    ``ecs::FindRemote(world, id)`` finds it (or ``FindRemote(world, serverEntity)`` with a server
    world's entity, in-process). Reflected ``flecs::Entity`` members are mapped automatically; a
    reference to an entity the client has not received yet (or that is not replicated yet) maps to
@@ -201,7 +206,11 @@ Entity references
    ``ecs::GetNetworkId(world, entity)`` gives it on either peer (on the server from the moment the
    entity is ``Replicated``, before its ``NetworkId`` component is set at the next pass), and
    ``ecs::FindByNetworkId(world, id)`` gives back the server's entity on a server and the mirror
-   on a client. Do not keep an id across the entity's deletion: it is reused after the quarantine.
+   on a client. An id may be kept past its entity (a script's handle, a key in the game's tables,
+   a client's late request): it then finds nothing, whichever entity has its index now.
+   ``NetworkId::value`` is exact in a double (53 bits: a 32-bit index, a 21-bit generation), and
+   equal to the index for an index never used before. An index that used all its generations is
+   not given again.
 
 Hand-written codecs
    The ``ecs::Codec`` trait replaces reflection for one type: ``Codec::Of<T>(write, read, id,

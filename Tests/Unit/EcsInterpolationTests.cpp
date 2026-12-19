@@ -1224,7 +1224,7 @@ TEST_F(EcsPresentation, AnOwnerUpdateCutShortStillDatesWhatItSet)
 	update.Write(stampTick);
 	WriteBitsU(update, 5, OriginFractionBits);
 	WriteVarUInt(update, 1);
-	WriteVarUInt(update, entity.get<ecs::NetworkId>().value);
+	WriteNetworkId(update, entity.get<ecs::NetworkId>().value);
 	update.Write(record.epoch);
 	WriteVarUInt(update, 2);
 	const Pose pose{777};
@@ -1245,6 +1245,57 @@ TEST_F(EcsPresentation, AnOwnerUpdateCutShortStillDatesWhatItSet)
 	ASSERT_TRUE(record.hasOrigin);
 	EXPECT_EQ(stampTick, record.origin.tick);
 	EXPECT_EQ(5u, record.origin.fraction);
+}
+
+// An owner's write names its entity by index and generation: one for the entity that had the index
+// before, or will have it next, sets nothing.
+TEST_F(EcsPresentation, AnOwnerUpdateForAnotherGenerationOfTheIndexSetsNothing)
+{
+	using namespace ecs::detail;
+	AddClient();
+	flecs::entity entity = AddOwned();
+	for (int i = 0; i < 20; ++i)
+		OwnerFrame(entity);
+	auto state = FindState(server);
+	const auto &record = state->server->entities.at(entity.id());
+	uint64_t poseRule = 0;
+	for (uint32_t i = 0; i < state->rules.size(); ++i)
+		if (state->rules[i].value.id == server.id<Pose>())
+			poseRule = i;
+	const ecs::NetworkId id = entity.get<ecs::NetworkId>();
+	auto send = [&](ecs::NetworkId named, float x, uint32_t sequence)
+	{
+		BitStream update, payload;
+		BeginRecord(update, Kind::OwnerUpdate);
+		update.Write(sequence);
+		update.Write(false);
+		WriteVarUInt(update, 1);
+		WriteNetworkId(update, named.value);
+		update.Write(record.epoch);
+		WriteVarUInt(update, 1);
+		const Pose pose{x};
+		WriteValue(state->rules[poseRule].value, &pose, payload, ecs::WriteContext{server.c_ptr(), state->server->tick});
+		WriteVarUInt(update, poseRule);
+		WriteFramed(update, payload);
+		clients[0].peer->Send(&update, Priority::High, Reliability::Reliable, 0, serverPeer->GetMyGUID(), false);
+	};
+	const uint64_t refused = ServerStats(0).ownerWritesRefused;
+	send(ecs::NetworkId::Of(id.Index(), id.Generation() + 1), 555, record.lastOwnerSeq + 1000);
+	for (int i = 0; i < 20 && ServerStats(0).ownerWritesRefused == refused; ++i)
+	{
+		net.Step(frameMs);
+		server.progress();
+	}
+	EXPECT_EQ(refused + 1, ServerStats(0).ownerWritesRefused);
+	EXPECT_NE(555.0f, entity.get<Pose>().x);
+	// The same write, naming the entity itself.
+	send(id, 777, record.lastOwnerSeq + 2000);
+	for (int i = 0; i < 20 && entity.get<Pose>().x != 777.0f; ++i)
+	{
+		net.Step(frameMs);
+		server.progress();
+	}
+	EXPECT_EQ(777.0f, entity.get<Pose>().x);
 }
 
 // A long frame passes several values at once, a teleport among them.
