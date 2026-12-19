@@ -3,10 +3,18 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
-Unreleased
-----------
+Version 1.0.2
+-------------
+
+A performance release: no API, wire format or configuration change. 1.0.1 and 1.0.2 peers work together (the ECS wire
+version stays 4).
 
 **ECS replication**
+
+* A server pass allocates less when many clients see each other. Rebuilding an observer's visible set in the interest
+  grid no longer frees and allocates one node per visible object, and a mutation body is added per client only when
+  its encoding cannot be shared. With 250 players in one room, a pass made 136,301 heap allocations before and 10,051
+  now, and took 30.4 ms before and 21.1 ms now (``Ecs_CrowdedRoom``, Windows/MSVC Release, no executor).
 
 * Presenting remote entities costs less. Each value kept for interpolation is decoded once, when it is first presented,
   instead of every frame (numbers-only values, and values that name entities, are still decoded each time: the first
