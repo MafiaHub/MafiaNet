@@ -29,6 +29,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 // Forward declarations for Opus and RNNoise
@@ -120,6 +121,19 @@ constexpr MafiaNet::TimeMS RAKVOICE_CONCEAL_WINDOW_MS = 250;
 
 // Largest Opus packet one 20ms frame can produce (RFC 6716, 3.4). A held frame's storage.
 constexpr unsigned RAKVOICE_MAX_FRAME_PAYLOAD = 1275;
+
+// How long a voice frame may wait in a send queue -- the talker's to the relay host, the relay
+// host's to each listener -- before it is dropped unsent. A frame later than this reaches a
+// listener after the receive path has concealed its gap (RAKVOICE_REORDER_WAIT_MS) and would only
+// add delay if it waited longer: on a congested connection the newest speech is what matters.
+constexpr MafiaNet::TimeMS RAKVOICE_FRAME_LIFETIME_MS = 120;
+
+// What a relay host forwards for any one talker, per second and in one burst, in relay message
+// bytes. Twice what a 64 kbps voice stream needs, with its relay headers, so no encoder setting
+// a talker would choose is cut; a modified client sending more cannot amplify itself through
+// every listener's connection. SetRelayRateLimit() changes it.
+constexpr unsigned RAKVOICE_RELAY_BYTES_PER_SECOND = 20000;
+constexpr unsigned RAKVOICE_RELAY_BURST_BYTES = 10000;
 
 // The loss rate the encoder plans its in-band FEC for. Each frame then carries a
 // low-bitrate copy of the one before it, which the receiver decodes when that one is lost
@@ -339,8 +353,26 @@ public:
 	void SetRelayHost(std::function<void(Packet *packet)> relay);
 
 	/// \brief Forwards a received relay frame to a set of recipients without decoding it.
-	/// Costs one Send per recipient; no codec state is touched.
+	/// The frame is queued once for all of them (RakPeerInterface::SendDatagramToMany), at
+	/// Priority::Immediate so it does not wait behind what else is queued for a listener, and with
+	/// the frame lifetime (SetFrameLifetime). A frame over its talker's budget (SetRelayRateLimit)
+	/// is not forwarded. No codec state is touched.
 	void RelayFrame(Packet *packet, const RakNetGUID *recipients, int count);
+
+	/// \brief How long a voice frame may wait in a send queue before it is dropped unsent: the
+	/// frames this peer sends as a talker, and those it forwards as a relay host. 0 leaves them to
+	/// the connection's RakPeerInterface::SetUnreliableTimeout(). Defaults to RAKVOICE_FRAME_LIFETIME_MS.
+	void SetFrameLifetime(MafiaNet::TimeMS lifetimeMs);
+	MafiaNet::TimeMS GetFrameLifetime(void) const;
+
+	/// \brief Relay host: how much RelayFrame() forwards for any one talker, in relay message bytes
+	/// per second, and how far it may run ahead of that rate. Frames past it are dropped and counted
+	/// in GetRelayFramesOverBudget(). 0 for \a bytesPerSecond forwards everything. Defaults to
+	/// RAKVOICE_RELAY_BYTES_PER_SECOND and RAKVOICE_RELAY_BURST_BYTES.
+	void SetRelayRateLimit(unsigned bytesPerSecond, unsigned burstBytes);
+
+	/// \brief Relay host: frames RelayFrame() dropped because their talker was over its budget.
+	uint64_t GetRelayFramesOverBudget(void) const;
 
 	/// \brief Reads the origin GUID out of an ID_RAKVOICE_RELAY_DATA packet.
 	static RakNetGUID ReadRelayOrigin(Packet *packet);
@@ -435,6 +467,12 @@ protected:
 	/// RAKVOICE_RELAY_EVICT_IDLE_MS. Returns true if a slot was freed.
 	bool EvictIdlestRelaySpeaker(MafiaNet::TimeMS now);
 
+	/// Takes \a bytes from \a talker's relay budget; false, taking nothing, if it does not hold them.
+	bool TakeRelayBudget(RakNetGUID talker, unsigned bytes, MafiaNet::TimeMS now);
+
+	/// Talkers with a relay budget; each goes with its connection.
+	size_t CountRelayBudgets(void) const;
+
 	/// Get frame size in samples for the given sample rate (20ms frames)
 	static int GetFrameSizeSamples(int sampleRate);
 
@@ -481,6 +519,20 @@ protected:
 	RakNetGUID relayTarget;
 	char frameOrderingChannel;
 	char controlOrderingChannel;
+	std::atomic<MafiaNet::TimeMS> frameLifetimeMs;
+
+	// A talker's relay budget: a token bucket in bytes, refilled at relayBytesPerSecond.
+	struct RelayBudget
+	{
+		double tokens;
+		MafiaNet::TimeMS refilledAt;
+	};
+	// RelayFrame runs on the network thread and connections close on the user thread.
+	mutable std::mutex relayBudgetMutex;
+	std::unordered_map<uint64_t, RelayBudget> relayBudgets;
+	unsigned relayBytesPerSecond;
+	unsigned relayBurstBytes;
+	uint64_t relayFramesOverBudget;
 };
 
 } // namespace MafiaNet
