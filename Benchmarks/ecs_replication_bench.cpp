@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -292,6 +293,19 @@ T LerpTransform(const T &a, const T &b, float t)
 	return out;
 }
 
+// A string-heavy record (a character's appearance, say): 40 strings past the small-string
+// buffer and a version, presented in steps (nothing between two records).
+struct Record
+{
+	uint32_t version = 0;
+	std::string parts[40];
+};
+
+Record StepRecord(const Record &a, const Record &b, float t)
+{
+	return t < 0.5f ? a : b;
+}
+
 // Its own module, like OwnedProtocol.
 struct PresentedProtocol
 {
@@ -315,6 +329,7 @@ struct PresentedProtocol
 		transform(world.component<NTransform>());
 		transform(world.component<ITransform>()).set(ecs::Interpolate::With(&LerpTransform<ITransform>));
 		transform(world.component<STransform>()).set(ecs::Interpolate::With(&LerpTransform<STransform>).Smooth().ExtrapolateFor(4));
+		world.component<Record>().member<uint32_t>("version").member<std::string>("parts", 40).add<ecs::Replicate>().set(ecs::Interpolate::With(&StepRecord));
 	}
 };
 
@@ -1035,6 +1050,53 @@ void Ecs_ClientPresent(benchmark::State &state)
 	}
 }
 BENCHMARK(Ecs_ClientPresent)->ArgName("presentation")->Arg(0)->Arg(1)->Arg(2)->UseManualTime()->Unit(benchmark::kMicrosecond)->Iterations(300);
+
+// What presenting string-heavy values costs a client: 300 remote entities with an interpolated
+// ecs_bench::Record, at rest or with a new version every tick. The time is the client's frame.
+void Ecs_ClientPresentRecords(benchmark::State &state)
+{
+	const int count = 300;
+	const bool moving = state.range(0) != 0;
+	Rig rig({}, 512, &ecs_bench::Import<ecs_bench::PresentedProtocol>);
+	ecs_bench::Record record;
+	for (int i = 0; i < 40; ++i)
+		record.parts[i] = "appearance-part-" + std::to_string(i) + "-of-a-character";
+	std::vector<flecs::entity> entities;
+	for (int i = 0; i < count; ++i)
+		entities.push_back(rig.server.entity().add<ecs::Replicated>().set(record));
+	rig.AddClients(1);
+	if (!rig.Settle(count))
+	{
+		state.SkipWithError("client never mirrored the world");
+		return;
+	}
+	flecs::world &client = *rig.clients[0];
+	auto step = [&]()
+	{
+		if (moving)
+			for (flecs::entity entity : entities)
+			{
+				entity.ensure<ecs_bench::Record>().version += 1;
+				entity.modified<ecs_bench::Record>();
+			}
+		rig.server.progress();
+		rig.net.Step(10);
+	};
+	for (int i = 0; i < 60; ++i)
+	{
+		step();
+		client.progress();
+	}
+	for (auto _ : state)
+	{
+		step();
+		const Clock::time_point start = Clock::now();
+		client.progress();
+		state.SetIterationTime(Seconds(start));
+	}
+	state.counters["presented"] = static_cast<double>(client.count<ecs::Presentation>());
+}
+BENCHMARK(Ecs_ClientPresentRecords)->ArgName("moving")->Arg(0)->Arg(1)->UseManualTime()->Unit(benchmark::kMicrosecond)->Iterations(300);
 
 // Owner-written state, the way a multiplayer mod replicates: every player's game moves its own
 // avatar and writes its transform each tick, and the server relays it to the others with its

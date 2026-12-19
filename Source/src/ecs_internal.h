@@ -536,6 +536,7 @@ public:
 	Scratch(const Scratch &) = delete;
 	Scratch &operator=(const Scratch &) = delete;
 	void *Get() { return pointer; }
+	const void *Get() const { return pointer; }
 	// Copies \a source (a value of the type) into this one; false when the type cannot be copied.
 	bool Assign(const void *source);
 
@@ -911,6 +912,13 @@ struct PresentSample
 	double known = 0;
 	Lanes lanes;
 	bool ownerDated = false;
+	// Its value, decoded once, on first use; none for numbers only (ValueType::pure: cheaper to
+	// decode again) or for one that names entities (`mapped`: decoded again each time, what it
+	// names may be spawned or gone since). Shared by copies (MSVC copies a vector of deques when
+	// it grows): it is never written once decoded.
+	std::shared_ptr<const Scratch> decoded;
+	bool mapped = false;
+	uint64_t serial = 0; // ClientSide::presentSerial when its lanes were set
 };
 
 // What a rule of an entity presents, beyond its values.
@@ -931,6 +939,9 @@ struct PresentState
 	// presented.
 	uint32_t handoffTick = 0;
 	bool handedOff = false;
+	// The serial of the sample whose own value Interpolated<T> holds, unmixed and unblended (0:
+	// anything else): while it stays the one presented at rest, nothing is set again.
+	uint64_t restingOn = 0;
 };
 
 // How a stream of values arrives.
@@ -1076,6 +1087,8 @@ struct ClientSide
 	// The interpolation clock was set, not advanced: what entities presented was on another time.
 	bool presentationRebase = false;
 	flecs::entity_t presenting = 0; // the entity being presented (hand-written traits apply to it)
+	uint64_t presentSerial = 0;     // the last PresentSample::serial given
+	uint64_t presentLookups = 0;    // entities a presented value named (ReadContext::MapEntity)
 	SlewedClock interpolationClock, originClock;
 	double lastClockMs = 0, frameTicks = 0;
 	std::vector<DeferredDespawn> despawning;

@@ -3,6 +3,20 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Unreleased
+----------
+
+**ECS replication**
+
+* Presenting remote entities costs less. Each value kept for interpolation is decoded once, when it is first presented,
+  instead of every frame (numbers-only values, and values that name entities, are still decoded each time: the first
+  are cheap, the second must look up what they name again). An entity at rest on a value is no longer set
+  ``Interpolated<T>`` every frame: the value is set once, and again only when it changes, so OnSet observers of
+  ``Interpolated<T>`` run once per change; ``ecs::Presentation`` is still set every frame. 300 remote entities with a
+  40-string interpolated component cost a client 2.9 ms a frame at rest before, 0.03 ms now (``Ecs_ClientPresentRecords``).
+  ``Interpolated<T>`` is replication's to write: a value the game writes into it on an entity at rest stays until the
+  presented value changes (removing it has it set again on the next frame).
+
 Version 1.0.1
 -------------
 

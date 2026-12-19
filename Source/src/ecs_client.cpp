@@ -12,6 +12,7 @@
 #include <cstring>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace MafiaNet
 {
@@ -484,9 +485,12 @@ void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex,
 		std::prev(it)->lanes = lanes;
 		std::prev(it)->tick = tick;
 		std::prev(it)->ownerDated = ownerDated;
+		std::prev(it)->decoded.reset();
+		std::prev(it)->mapped = false;
+		std::prev(it)->serial = ++client.presentSerial;
 	}
 	else
-		list.insert(it, PresentSample{origin, tick, remote.wasPresented ? remote.presented : origin - 1e9, lanes, ownerDated});
+		list.insert(it, PresentSample{origin, tick, remote.wasPresented ? remote.presented : origin - 1e9, lanes, ownerDated, nullptr, false, ++client.presentSerial});
 	while (list.size() > std::max<std::size_t>(2, client.config.historyCapacity))
 		list.pop_front();
 	// Lateness beyond what a delay may cover is not a slow link: it is a value from before a rest
@@ -2022,19 +2026,47 @@ double UpdateInterval(const ClientSide &client, const PresentTiming &timing)
 	return interval > 0 ? interval : 1.0;
 }
 
+// The value of \a sample (null when it does not decode). Decoded once and kept on the sample,
+// unless it names entities (looked up again each time) or is numbers only (cheaper to decode
+// again, into \a spare, than to keep).
+const void *DecodedSample(flecs::world_t *w, ClientSide &client, const Rule &rule, PresentSample &sample, std::optional<Scratch> &spare)
+{
+	if (sample.decoded)
+		return sample.decoded->Get();
+	ReadContext context = State::MakePresentContext(w, &client, sample.tick);
+	if (sample.mapped || rule.value.pure)
+	{
+		spare.emplace(rule.value);
+		return DequantizeValue(rule.value, sample.lanes, spare->Get(), context) ? spare->Get() : nullptr;
+	}
+	const uint64_t lookups = client.presentLookups;
+	auto value = std::make_shared<Scratch>(rule.value);
+	if (!DequantizeValue(rule.value, sample.lanes, value->Get(), context))
+		return nullptr;
+	sample.mapped = client.presentLookups != lookups;
+	if (sample.mapped)
+	{
+		// Shown this once: the next use decodes it again.
+		spare.emplace(rule.value);
+		ReadContext again = State::MakePresentContext(w, &client, sample.tick);
+		return DequantizeValue(rule.value, sample.lanes, spare->Get(), again) ? spare->Get() : nullptr;
+	}
+	sample.decoded = std::move(value);
+	return sample.decoded->Get();
+}
+
 // Sets Interpolated<T> for the entity's interpolated components. \return the tick presented:
 // the interpolation tick, less the entity's own delay (how late its values are here, and
 // enough of its update intervals to have two values to interpolate between).
 // Whether \a rule says the step from \a older to \a newer is not a motion.
-bool JumpBetween(flecs::world_t *w, ClientSide &client, const Rule &rule, const PresentSample &older, const PresentSample &newer)
+bool JumpBetween(flecs::world_t *w, ClientSide &client, const Rule &rule, PresentSample &older, PresentSample &newer)
 {
 	if (!rule.interpolate.discontinuous)
 		return false;
-	Scratch from(rule.value), to(rule.value);
-	ReadContext contextFrom = State::MakePresentContext(w, &client, older.tick);
-	ReadContext contextTo = State::MakePresentContext(w, &client, newer.tick);
-	return DequantizeValue(rule.value, older.lanes, from.Get(), contextFrom) && DequantizeValue(rule.value, newer.lanes, to.Get(), contextTo) &&
-	       rule.interpolate.discontinuous(from.Get(), to.Get(), static_cast<float>(newer.origin - older.origin));
+	std::optional<Scratch> spareFrom, spareTo;
+	const void *from = DecodedSample(w, client, rule, older, spareFrom);
+	const void *to = from ? DecodedSample(w, client, rule, newer, spareTo) : nullptr;
+	return to && rule.interpolate.discontinuous(from, to, static_cast<float>(newer.origin - older.origin));
 }
 
 // What sampling a rule's values at a time found.
@@ -2044,49 +2076,49 @@ struct Sampled
 	bool jumped = false; // that value was not moved to: a discontinuity from the one before it
 	double stale = 0;    // ticks past the newest value (0: between two values)
 	double ahead = 0;    // of which extrapolated
+	// The serial of the sample whose own value is presented (it is held: no motion, no
+	// extrapolation), when that value cannot decode otherwise later (it names no entity); else 0.
+	uint64_t rest = 0;
+	bool kept = false; // that is the value \a keep said is shown: nothing was written to out
 };
 
-// The value of \a rule at \a time among \a samples (ordered by origin, not empty), into \a out;
-// a trait without a lerp into a value is applied to the entity instead. \a blended: a blend
-// covers the wait for values that arrived late, so each pair is moved along from the older
-// value's time. False when a value does not decode.
-bool SamplePresent(flecs::world_t *w, ClientSide &client, const Rule &rule, const std::deque<PresentSample> &samples, double time, bool blended, void *out, Sampled &info)
+// The value of \a rule at \a time among \a samples (ordered by origin, not empty), into \a out
+// (made when empty); a trait without a lerp into a value is applied to the entity instead.
+// \a blended: a blend covers the wait for values that arrived late, so each pair is moved along
+// from the older value's time. \a keep: the serial of the sample whose own value is shown already
+// (0: none); when that is the value, out is left as is. False when a value does not decode.
+bool SamplePresent(flecs::world_t *w, ClientSide &client, const Rule &rule, std::deque<PresentSample> &samples, double time, bool blended, std::optional<Scratch> &out,
+                   Sampled &info, uint64_t keep = 0)
 {
 	const Interpolate &trait = rule.interpolate;
 	std::size_t at = 0;
 	while (at + 1 < samples.size() && samples[at + 1].origin <= time)
 		++at;
-	const PresentSample *a = &samples[at];
-	const PresentSample *b = at + 1 < samples.size() && time > a->origin ? &samples[at + 1] : nullptr;
+	PresentSample *a = &samples[at];
+	PresentSample *b = at + 1 < samples.size() && time > a->origin ? &samples[at + 1] : nullptr;
 	// The value before: only for what looks at the direction a value was reached from.
 	const bool directed = trait.discontinuous || (trait.mix && (trait.smooth || trait.extrapolateTicks > 0));
-	const PresentSample *before = directed && at > 0 ? &samples[at - 1] : nullptr;
-	Scratch from(rule.value), to(rule.value), prior(rule.value);
-	ReadContext contextA = State::MakePresentContext(w, &client, a->tick);
-	if (!DequantizeValue(rule.value, a->lanes, from.Get(), contextA))
+	PresentSample *before = directed && at > 0 ? &samples[at - 1] : nullptr;
+	std::optional<Scratch> spareFrom, spareTo, sparePrior;
+	const void *from = DecodedSample(w, client, rule, *a, spareFrom);
+	if (!from)
 		return false;
-	if (b)
-	{
-		ReadContext contextB = State::MakePresentContext(w, &client, b->tick);
-		if (!DequantizeValue(rule.value, b->lanes, to.Get(), contextB))
-			return false;
-	}
-	if (before)
-	{
-		ReadContext contextBefore = State::MakePresentContext(w, &client, before->tick);
-		if (!DequantizeValue(rule.value, before->lanes, prior.Get(), contextBefore))
-			before = nullptr;
-	}
+	const void *to = nullptr;
+	if (b && !(to = DecodedSample(w, client, rule, *b, spareTo)))
+		return false;
+	const void *prior = before ? DecodedSample(w, client, rule, *before, sparePrior) : nullptr;
+	if (!prior)
+		before = nullptr;
 	if (before && a->origin - before->origin < MinDirectionTicks && !trait.discontinuous)
 		before = nullptr; // too close to tell a direction
 	const double span = b ? b->origin - a->origin : 0;
 	const double reach = before ? a->origin - before->origin : 0;
 	const bool farEnough = reach >= MinDirectionTicks;
 	// Not a motion: the older value stays until the newer one's time, which is then placed.
-	const bool jumpAhead = b && trait.discontinuous && trait.discontinuous(from.Get(), to.Get(), static_cast<float>(span));
+	const bool jumpAhead = b && trait.discontinuous && trait.discontinuous(from, to, static_cast<float>(span));
 	info = Sampled{};
 	info.from = a->origin;
-	info.jumped = before && trait.discontinuous && trait.discontinuous(prior.Get(), from.Get(), static_cast<float>(reach));
+	info.jumped = before && trait.discontinuous && trait.discontinuous(prior, from, static_cast<float>(reach));
 	info.stale = b ? 0.0 : std::max(0.0, time - a->origin);
 	// From the older value's time; or, without a blend, from when the newer one was first known
 	// if that was later (the older one was being held: a rest, or values lost).
@@ -2102,31 +2134,36 @@ bool SamplePresent(flecs::world_t *w, ClientSide &client, const Rule &rule, cons
 	}
 	if (!trait.mix || !trait.present)
 	{
-		trait.apply(flecs::entity(w, client.presenting), from.Get(), b ? to.Get() : from.Get(), static_cast<float>(fraction));
+		trait.apply(flecs::entity(w, client.presenting), from, b ? to : from, static_cast<float>(fraction));
 		return true;
 	}
-	if (b && jumpAhead)
-		trait.mix(from.Get(), from.Get(), 0.0f, out);
+	// Past the newest value: on, the way it was reached, then back to it.
+	if (!b && trait.extrapolateTicks > 0 && before && !info.jumped && farEnough && info.stale > 0)
+		info.ahead = info.stale <= trait.extrapolateTicks ? info.stale : std::max(0.0, 2.0 * trait.extrapolateTicks - info.stale);
+	const bool resting = b ? jumpAhead : !(info.ahead > 0);
+	info.rest = resting && (a->decoded || rule.value.pure) ? a->serial : 0;
+	if (info.rest && info.rest == keep)
+	{
+		info.kept = true;
+		return true;
+	}
+	if (!out)
+		out.emplace(rule.value);
+	if (resting)
+		trait.mix(from, from, 0.0f, out->Get());
 	else if (b && trait.smooth && before && !info.jumped && !held && farEnough && reach <= 3 * span)
 	{
 		// The parabola through the value before, the older and the newer one, by Neville's
 		// lerps: it leaves the older value in the direction it was reached from.
-		trait.mix(prior.Get(), from.Get(), static_cast<float>((time - before->origin) / reach), prior.Get());
-		trait.mix(from.Get(), to.Get(), static_cast<float>(fraction), to.Get());
-		trait.mix(prior.Get(), to.Get(), static_cast<float>((time - before->origin) / (b->origin - before->origin)), out);
+		Scratch reached(rule.value), between(rule.value);
+		trait.mix(prior, from, static_cast<float>((time - before->origin) / reach), reached.Get());
+		trait.mix(from, to, static_cast<float>(fraction), between.Get());
+		trait.mix(reached.Get(), between.Get(), static_cast<float>((time - before->origin) / (b->origin - before->origin)), out->Get());
 	}
 	else if (b)
-		trait.mix(from.Get(), to.Get(), static_cast<float>(fraction), out);
+		trait.mix(from, to, static_cast<float>(fraction), out->Get());
 	else
-	{
-		// Past the newest value: on, the way it was reached, then back to it.
-		if (trait.extrapolateTicks > 0 && before && !info.jumped && farEnough && info.stale > 0)
-			info.ahead = info.stale <= trait.extrapolateTicks ? info.stale : std::max(0.0, 2.0 * trait.extrapolateTicks - info.stale);
-		if (info.ahead > 0)
-			trait.mix(prior.Get(), from.Get(), static_cast<float>(1.0 + info.ahead / reach), out);
-		else
-			trait.mix(from.Get(), from.Get(), 0.0f, out);
-	}
+		trait.mix(prior, from, static_cast<float>(1.0 + info.ahead / reach), out->Get());
 	return true;
 }
 
@@ -2186,9 +2223,14 @@ double Present(flecs::world &world, State &state, RemoteEntity &remote, double i
 				crossed = samples[j].origin > shown.reached && JumpBetween(w, client, rule, samples[j - 1], samples[j]);
 		for (; at > 1; --at)
 			samples.pop_front();
-		Scratch out(rule.value);
+		// Interpolated<T> holds a sample's own value already: when that is still the value, setting
+		// it again would change nothing but run every OnSet observer of it (set always emits OnSet).
+		// A blend that starts samples again below.
+		const uint64_t keep = shown.restingOn && trait.presented && trait.presented(entity) ? shown.restingOn : 0;
+		shown.restingOn = 0;
+		std::optional<Scratch> out;
 		Sampled now;
-		if (!SamplePresent(w, client, rule, samples, tick, false, out.Get(), now))
+		if (!SamplePresent(w, client, rule, samples, tick, false, out, now, keep))
 			continue;
 		bool snapped = false;
 		if (!shown.hasReached || shown.reached != now.from)
@@ -2207,16 +2249,16 @@ double Present(flecs::world &world, State &state, RemoteEntity &remote, double i
 		if (shown.askedByHandoff || (shown.askedByArrival && trait.extrapolateTicks > 0))
 		{
 			const void *last = trait.presented ? trait.presented(entity) : nullptr;
-			Scratch then(rule.value);
+			std::optional<Scratch> then;
 			Sampled was;
-			if (last && remote.wasPresented && !snapped && SamplePresent(w, client, rule, samples, remote.presented, true, then.Get(), was))
+			if (last && remote.wasPresented && !snapped && SamplePresent(w, client, rule, samples, remote.presented, true, then, was))
 			{
 				if (!shown.from)
 				{
 					shown.from = std::make_shared<Scratch>(rule.value);
 					shown.target = std::make_shared<Scratch>(rule.value);
 				}
-				if (shown.from->Assign(last) && shown.target->Assign(then.Get()))
+				if (shown.from->Assign(last) && shown.target->Assign(then->Get()))
 				{
 					shown.start = remote.presented;
 					shown.end = shown.start + std::max({1.0, interval, client.config.interpolationBlendTicks});
@@ -2232,9 +2274,10 @@ double Present(flecs::world &world, State &state, RemoteEntity &remote, double i
 			shown.blending = false;
 			for (PresentSample &sample : samples)
 				sample.known = sample.origin - 1e9;
-			if (!SamplePresent(w, client, rule, samples, tick, false, out.Get(), now))
+			if (!SamplePresent(w, client, rule, samples, tick, false, out, now))
 				continue;
 		}
+		bool blended = false;
 		if (shown.blending)
 		{
 			// The values follow their path from their own times (no waiting for when they were
@@ -2243,20 +2286,24 @@ double Present(flecs::world &world, State &state, RemoteEntity &remote, double i
 			Scratch offset(rule.value), target(rule.value);
 			const void *shownThen = shown.from ? shown.from->Get() : nullptr;
 			const void *targetThen = shown.target ? shown.target->Get() : nullptr;
-			if (shownThen && targetThen && SamplePresent(w, client, rule, samples, tick, true, out.Get(), now))
+			if (shownThen && targetThen && SamplePresent(w, client, rule, samples, tick, true, out, now))
 			{
 				const float left = static_cast<float>(1.0 - std::clamp((tick - shown.start) / (shown.end - shown.start), 0.0, 1.0));
 				trait.mix(targetThen, shownThen, 2.0f, offset.Get());      // 2 * shown - target
-				trait.mix(targetThen, out.Get(), 2.0f, target.Get());      // 2 * value - target
+				trait.mix(targetThen, out->Get(), 2.0f, target.Get());     // 2 * value - target
 				trait.mix(target.Get(), offset.Get(), 0.5f, offset.Get()); // value + shown - target
-				trait.mix(out.Get(), offset.Get(), left, out.Get());
+				trait.mix(out->Get(), offset.Get(), left, out->Get());
 				summary.blending = true;
+				blended = true;
 			}
 			else
 				shown.blending = false; // the values do not decode again: no blend
 		}
 		summary.extrapolatedTicks = std::max(summary.extrapolatedTicks, static_cast<float>(now.ahead));
-		trait.present(entity, out.Get());
+		if (!blended)
+			shown.restingOn = now.rest;
+		if (!now.kept)
+			trait.present(entity, out->Get());
 	}
 	if (any)
 	{
@@ -2302,7 +2349,12 @@ void InterpolateRemote(flecs::world &world, State &state)
 			continue;
 		flecs::entity entity(w, remote.local);
 		if (entity.has<Controlled>() || entity.has<Predicted>())
+		{
+			// Presented otherwise meanwhile (corrections, frames): set again once interpolated.
+			for (PresentState &shown : remote.presentState)
+				shown.restingOn = 0;
 			continue;
+		}
 		Present(world, state, remote, timeline.interpolationTick);
 	}
 	// Despawned entities stay until what is presented reaches their despawn, or cannot: the

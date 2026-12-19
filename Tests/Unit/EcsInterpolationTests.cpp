@@ -1537,3 +1537,167 @@ TEST_F(EcsPresentation, AComponentRemovedAndBackStartsFromItsNewValue)
 		EXPECT_FLOAT_EQ(500, Mirror(client, entity).get<ecs::Interpolated<Track>>().value.x);
 	}
 }
+
+// Counts the OnSet events of a component on one entity of a client.
+template <class T>
+static void CountSets(flecs::world &client, flecs::entity_t mirror, int &count)
+{
+	client.observer<const T>().event(flecs::OnSet).each([mirror, &count](flecs::entity e, const T &)
+	                                                    {
+		if (e.id() == mirror)
+			++count; });
+}
+
+TEST_F(EcsPresentation, AnEntityAtRestIsNotSetAgain)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Track{0});
+	bool moving = false;
+	server.system("Move").kind<ecs::SimulatePhase>().run([entity, &moving](flecs::iter &)
+	                                                     {
+		if (moving)
+			entity.set(Track{entity.get<Track>().x + 1}); });
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity); }));
+	flecs::entity mirror = Mirror(client, entity);
+	int sets = 0, described = 0;
+	CountSets<ecs::Interpolated<Track>>(client, mirror.id(), sets);
+	CountSets<ecs::Presentation>(client, mirror.id(), described);
+	Frames(100);
+	// At rest: what is shown is set once, and only Presentation goes on being set.
+	sets = described = 0;
+	const float stale = mirror.get<ecs::Presentation>().staleTicks;
+	Frames(50);
+	EXPECT_EQ(0, sets);
+	EXPECT_EQ(50, described);
+	EXPECT_GT(mirror.get<ecs::Presentation>().staleTicks, stale + 40);
+	EXPECT_FLOAT_EQ(0, mirror.get<ecs::Interpolated<Track>>().value.x);
+	// Moving: set every frame.
+	moving = true;
+	Frames(40);
+	sets = 0;
+	Frames(50);
+	EXPECT_EQ(50, sets);
+	// At rest again, once it has reached its last value.
+	moving = false;
+	Frames(40);
+	sets = 0;
+	Frames(50);
+	EXPECT_EQ(0, sets);
+	EXPECT_FLOAT_EQ(entity.get<Track>().x, mirror.get<ecs::Interpolated<Track>>().value.x);
+}
+
+TEST_F(EcsPresentation, WhatIsShownIsSetAgainOnceTheGameRemovedIt)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Track{7});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity); }));
+	Frames(50);
+	flecs::entity mirror = Mirror(client, entity);
+	mirror.remove<ecs::Interpolated<Track>>();
+	Frame();
+	ASSERT_TRUE(mirror.has<ecs::Interpolated<Track>>());
+	EXPECT_FLOAT_EQ(7, mirror.get<ecs::Interpolated<Track>>().value.x);
+}
+
+// A value naming an entity is looked up each frame, at rest too: the entity named may be gone.
+TEST_F(EcsPresentation, AnEntityNamedByAValueAtRestIsLookedUpAgain)
+{
+	flecs::entity named = server.entity().add<ecs::Replicated>().set(Plain{1});
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Tether{3, named.id()});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity) && Spawned(client, named); }));
+	Frames(50);
+	flecs::entity mirror = Mirror(client, entity);
+	const flecs::entity_t namedMirror = Mirror(client, named).id();
+	ASSERT_EQ(namedMirror, mirror.get<ecs::Interpolated<Tether>>().value.to);
+	named.destruct();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !client.is_alive(namedMirror); }));
+	Frame();
+	EXPECT_EQ(0u, mirror.get<ecs::Interpolated<Tether>>().value.to);
+	EXPECT_FLOAT_EQ(3, mirror.get<ecs::Interpolated<Tether>>().value.x);
+}
+
+// A string-carrying value presented past its newest one: set while it goes on and comes back,
+// then held (no set) on exactly the last value, until values come again.
+TEST_F(EcsExtrapolation, AStalledEntityIsSetUntilItIsBackOnItsLastValue)
+{
+	ASSERT_NO_FATAL_FAILURE(Begin());
+	flecs::entity mirror = Mirror(*observer, entity);
+	int sets = 0;
+	CountSets<ecs::Interpolated<Coast>>(*observer, mirror.id(), sets);
+	Uplink(false);
+	float last = 0;
+	for (int i = 0; i < 30; ++i)
+	{
+		Step();
+		if (i == 5)
+			last = entity.get<Coast>().x; // the last value that got through
+	}
+	EXPECT_GT(sets, 8); // out and back
+	EXPECT_EQ(0.0f, How().extrapolatedTicks);
+	sets = 0;
+	for (int i = 0; i < 20; ++i)
+		Step();
+	EXPECT_EQ(0, sets);
+	EXPECT_EQ(0.0f, How().extrapolatedTicks);
+	EXPECT_FLOAT_EQ(last, Shown());
+	EXPECT_EQ("coasting", mirror.get<ecs::Interpolated<Coast>>().value.label);
+	Uplink(true);
+	for (int i = 0; i < 30; ++i)
+		Step();
+	sets = 0;
+	for (int i = 0; i < 20; ++i)
+		Step();
+	EXPECT_EQ(20, sets);
+	EXPECT_EQ("coasting", mirror.get<ecs::Interpolated<Coast>>().value.label);
+}
+
+// While Predicted, an entity is shown by its prediction (corrections, the game): its values are
+// shown again once it is not, even at rest.
+TEST_F(EcsPresentation, AnEntityNoLongerPredictedIsShownFromItsValuesAgain)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Track{5});
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(client, entity); }));
+	Frames(50);
+	flecs::entity mirror = Mirror(client, entity);
+	ASSERT_FLOAT_EQ(5, mirror.get<ecs::Interpolated<Track>>().value.x);
+	mirror.add<ecs::Predicted>();
+	Frame();
+	mirror.set(ecs::Interpolated<Track>{{40}});
+	Frame();
+	mirror.remove<ecs::Predicted>();
+	Frame();
+	EXPECT_FLOAT_EQ(5, mirror.get<ecs::Interpolated<Track>>().value.x);
+}
+
+// A value received again for the same time replaces the one kept, and what was decoded of it.
+TEST(EcsPresentationValues, AValueReplacedAtTheSameTimeIsDecodedAgain)
+{
+	using namespace ecs::detail;
+	using namespace ecs::detail::ecs_client_detail;
+	flecs::world world;
+	world.import <Protocol>();
+	ValueType type;
+	std::string error;
+	ASSERT_TRUE(ResolveValueType(world.c_ptr(), world.id<Track>(), type, error)) << error;
+	ClientSide client;
+	RemoteEntity remote;
+	Lanes first, second;
+	first.v = {1};
+	second.v = {2};
+	RecordPresent(client, remote, 0, 1, first, 100, 100.0, false, true);
+	PresentSample &kept = remote.present[0].back();
+	kept.decoded = std::make_shared<Scratch>(type);
+	const uint64_t serial = kept.serial;
+	RecordPresent(client, remote, 0, 1, second, 101, 100.0, false, true);
+	ASSERT_EQ(1u, remote.present[0].size());
+	EXPECT_EQ(second, remote.present[0].back().lanes);
+	EXPECT_EQ(nullptr, remote.present[0].back().decoded);
+	EXPECT_NE(serial, remote.present[0].back().serial);
+}

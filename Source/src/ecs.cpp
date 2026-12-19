@@ -652,7 +652,8 @@ flecs::entity_t ReadContext::MapEntity(uint64_t networkId)
 	if (lookup)
 	{
 		// A value kept to be presented: what it names is not waited for, and an entity kept
-		// until its despawn is presented still names itself.
+		// until its despawn is presented still names itself. Such a value is not kept decoded.
+		++client->presentLookups;
 		auto known = client->remote.find(networkId);
 		if (known != client->remote.end())
 			return known->second.local && ecs_is_alive(world, known->second.local) ? known->second.local : 0;

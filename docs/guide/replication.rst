@@ -638,7 +638,9 @@ Both are client-side, opt-in per component, as traits on the same replicated com
 * **Interpolation.** Every received value of an interpolated component is kept; each
   ``ReceivePhase`` sets ``ecs::Interpolated<T>`` sampled at the entity's presented tick.
   Render ``Interpolated<T>``; ``T`` holds the newest value. Controlled and Predicted entities are
-  not interpolated.
+  not interpolated. An entity at rest on a value is not set again until what it presents changes
+  (Flecs runs OnSet observers on every ``set``, even of an equal value), so OnSet observers of
+  ``Interpolated<T>`` see each change once; ``ecs::Presentation`` is set every frame.
 
   * **Origin time.** A value written by an owner (``Writer::Owner``: a game that simulates the
     entity, as in a multiplayer mod) is dated by its owner: each owner update says when the owner
