@@ -1372,17 +1372,31 @@ uint32_t RakPeer::Send(const char *data, const int length, MafiaNet::Priority pr
 RakPeer::ConnectedSystem RakPeer::FindDatagramTarget(const AddressOrGUID target) const
 {
 	const auto systems = std::atomic_load(&connectedSystems);
-	if (systems && !target.IsUndefined())
+	if (!systems)
+		return {UNASSIGNED_SYSTEM_ADDRESS, UNASSIGNED_RAKNET_GUID, 0};
+	return FindDatagramTarget(*systems, target);
+}
+
+RakPeer::ConnectedSystem RakPeer::FindDatagramTarget(const ConnectedSystems &systems, const AddressOrGUID target)
+{
+	if (!target.IsUndefined())
 	{
-		const auto matches = [&](const ConnectedSystem &entry)
-		{ return target.rakNetGuid != UNASSIGNED_RAKNET_GUID ? entry.guid == target.rakNetGuid : entry.address == target.systemAddress; };
-		// The dense list commonly retains slot order. Validate the hint after removals or reuse.
-		const auto hint = target.GetSystemIndex();
-		if (hint < systems->size() && matches((*systems)[hint]))
-			return (*systems)[hint];
-		const auto found = std::find_if(systems->begin(), systems->end(), matches);
-		if (found != systems->end())
-			return *found;
+		// A guid is what an application keeps for a player, often without the slot hint it arrived
+		// with: a server relaying to hundreds of them must not scan the list once per target.
+		if (target.rakNetGuid != UNASSIGNED_RAKNET_GUID)
+		{
+			const auto found = std::lower_bound(systems.begin(), systems.end(), target.rakNetGuid.g, [](const ConnectedSystem &entry, uint64_t guid)
+			                                    { return entry.guid.g < guid; });
+			if (found != systems.end() && found->guid == target.rakNetGuid)
+				return *found;
+		}
+		else
+		{
+			const auto found = std::find_if(systems.begin(), systems.end(), [&](const ConnectedSystem &entry)
+			                                { return entry.address == target.systemAddress; });
+			if (found != systems.end())
+				return *found;
+		}
 	}
 	return {UNASSIGNED_SYSTEM_ADDRESS, UNASSIGNED_RAKNET_GUID, 0};
 }
@@ -1396,17 +1410,101 @@ DatagramSendResult RakPeer::SendDatagram(const char *data, int length, Priority 
 {
 	if (!data || length <= 0)
 		return {DatagramSendStatus::InvalidArgument};
-	return QueueDatagram(data, BYTES_TO_BITS(static_cast<uint64_t>(length)), priority, reliability, orderingChannel, target);
+	return QueueDatagram(data, BYTES_TO_BITS(static_cast<uint64_t>(length)), DatagramSendOptions{priority, reliability, orderingChannel, 0}, target);
 }
 
 DatagramSendResult RakPeer::SendDatagram(const BitStream &data, Priority priority, Reliability reliability, char orderingChannel, const AddressOrGUID target)
 {
-	return QueueDatagram(reinterpret_cast<const char *>(data.GetData()), data.GetNumberOfBitsUsed(), priority, reliability, orderingChannel, target);
+	return QueueDatagram(reinterpret_cast<const char *>(data.GetData()), data.GetNumberOfBitsUsed(), DatagramSendOptions{priority, reliability, orderingChannel, 0}, target);
 }
 
-DatagramSendResult RakPeer::QueueDatagram(const char *data, uint64_t bits, Priority priority, Reliability reliability, char orderingChannel, const AddressOrGUID target)
+DatagramSendResult RakPeer::SendDatagram(const char *data, int length, const DatagramSendOptions &options, const AddressOrGUID target)
 {
-	if (!bits || static_cast<unsigned>(priority) >= NUMBER_OF_PRIORITIES || static_cast<unsigned char>(orderingChannel) >= NUMBER_OF_ORDERED_STREAMS ||
+	if (!data || length <= 0)
+		return {DatagramSendStatus::InvalidArgument};
+	return QueueDatagram(data, BYTES_TO_BITS(static_cast<uint64_t>(length)), options, target);
+}
+
+static MafiaNet::TimeUS ExpiryOf(TimeMS lifetimeMs)
+{
+	return lifetimeMs ? MafiaNet::GetTimeUS() + static_cast<MafiaNet::TimeUS>(lifetimeMs) * 1000 : 0;
+}
+
+DatagramFanOutResult RakPeer::SendDatagramToMany(const char *data, int length, const DatagramSendOptions &options, const RakNetGUID *targets, unsigned count)
+{
+	if (!data || length <= 0 || !targets || !count || static_cast<unsigned>(options.priority) >= NUMBER_OF_PRIORITIES ||
+	    static_cast<unsigned char>(options.orderingChannel) >= NUMBER_OF_ORDERED_STREAMS ||
+	    (options.reliability != Reliability::Unreliable && options.reliability != Reliability::UnreliableSequenced))
+		return {};
+
+	// Each target is checked against the same snapshot, and named to the network thread with its
+	// slot, so neither thread searches the connection list per target.
+	auto bcs = std::make_unique<BufferedCommandStruct>();
+	bool tooLarge = false;
+	if (const auto systems = std::atomic_load(&connectedSystems))
+	{
+		bcs->targets.reserve(count);
+		const unsigned limit = static_cast<unsigned>(length);
+		for (unsigned i = 0; i < count; ++i)
+		{
+			const auto remote = FindDatagramTarget(*systems, targets[i]);
+			if (!remote.mtu)
+				continue;
+			if (limit > ReliabilityLayer::MaxUnfragmentedPayload(remote.mtu, encryptionMode, options.reliability))
+			{
+				tooLarge = true;
+				continue;
+			}
+			bcs->targets.push_back(remote.guid);
+		}
+	}
+	if (bcs->targets.empty())
+		return {tooLarge ? DatagramSendStatus::TooLarge : DatagramSendStatus::NotConnected};
+
+	bcs->data = static_cast<char *>(std::malloc(static_cast<size_t>(length)));
+	if (!bcs->data)
+		return {DatagramSendStatus::OutOfMemory};
+	memcpy(bcs->data, data, static_cast<size_t>(length));
+	bcs->numberOfBitsToSend = BYTES_TO_BITS(static_cast<BitSize_t>(length));
+	bcs->priority = options.priority;
+	bcs->reliability = options.reliability;
+	bcs->orderingChannel = options.orderingChannel;
+	bcs->broadcast = false;
+	bcs->allowFragmentation = false;
+	bcs->connectionMode = RemoteSystemStruct::NO_ACTION;
+	bcs->receipt = 0;
+	bcs->expiresAt = ExpiryOf(options.lifetimeMs);
+	bcs->command = BufferedCommandStruct::BCS_SEND_TO_MANY;
+	const DatagramFanOutResult result{DatagramSendStatus::Queued, static_cast<unsigned>(bcs->targets.size())};
+	bufferedCommands.Push(std::move(bcs));
+	if (options.priority == MafiaNet::Priority::Immediate)
+		quitAndDataEvents.SetEvent();
+	return result;
+}
+
+void RakPeer::SendToManyImmediate(BufferedCommandStruct &command, MafiaNet::TimeUS currentTime)
+{
+	InternalPacketRefCountedData *shared = nullptr;
+	for (const RakNetGUID &target : command.targets)
+	{
+		const unsigned index = GetSystemIndexFromGuid(target);
+		if (index == (unsigned) -1)
+			continue;
+		RemoteSystemStruct &system = remoteSystemList[index];
+		if (!system.isActive || system.connectMode != RemoteSystemStruct::CONNECTED)
+			continue;
+		system.reliabilityLayer.SendShared(reinterpret_cast<unsigned char *>(command.data), command.numberOfBitsToSend, command.priority, command.reliability,
+		                                   static_cast<unsigned char>(command.orderingChannel), &shared, currentTime, command.expiresAt);
+	}
+	// The connections that took a copy own the payload now, through the count they share.
+	if (shared != nullptr)
+		command.data = nullptr;
+}
+
+DatagramSendResult RakPeer::QueueDatagram(const char *data, uint64_t bits, const DatagramSendOptions &options, const AddressOrGUID target)
+{
+	const auto reliability = options.reliability;
+	if (!bits || static_cast<unsigned>(options.priority) >= NUMBER_OF_PRIORITIES || static_cast<unsigned char>(options.orderingChannel) >= NUMBER_OF_ORDERED_STREAMS ||
 	    (reliability != Reliability::Unreliable && reliability != Reliability::UnreliableSequenced && reliability != Reliability::UnreliableWithAckReceipt))
 		return {DatagramSendStatus::InvalidArgument};
 	const auto remote = FindDatagramTarget(target);
@@ -1415,7 +1513,7 @@ DatagramSendResult RakPeer::QueueDatagram(const char *data, uint64_t bits, Prior
 	if (bits > BYTES_TO_BITS(ReliabilityLayer::MaxUnfragmentedPayload(remote.mtu, encryptionMode, reliability)))
 		return {DatagramSendStatus::TooLarge};
 	const auto receipt = IncrementNextSendReceipt();
-	if (!SendBuffered(data, static_cast<BitSize_t>(bits), priority, reliability, orderingChannel, remote.guid, false, RemoteSystemStruct::NO_ACTION, receipt, false))
+	if (!SendBuffered(data, static_cast<BitSize_t>(bits), options.priority, reliability, options.orderingChannel, remote.guid, false, RemoteSystemStruct::NO_ACTION, receipt, false, 0, ExpiryOf(options.lifetimeMs)))
 		return {DatagramSendStatus::OutOfMemory};
 	return {DatagramSendStatus::Queued, receipt};
 }
@@ -4824,6 +4922,8 @@ void RakPeer::PublishConnectedSystems()
 			snapshot->push_back({system.systemAddress, guid, system.MTUSize.load(std::memory_order_relaxed)});
 		}
 	}
+	std::sort(snapshot->begin(), snapshot->end(), [](const ConnectedSystem &a, const ConnectedSystem &b)
+	          { return a.guid.g < b.guid.g; });
 	std::atomic_store(&connectedSystems, std::shared_ptr<const ConnectedSystems>(std::move(snapshot)));
 }
 
@@ -5157,7 +5257,7 @@ void RakPeer::CloseConnectionInternal2(const AddressOrGUID &systemIdentifier, bo
 	}
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-bool RakPeer::SendBuffered(const char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, RemoteSystemStruct::ConnectMode connectionMode, uint32_t receipt, bool allowFragmentation, uint64_t generation)
+bool RakPeer::SendBuffered(const char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, RemoteSystemStruct::ConnectMode connectionMode, uint32_t receipt, bool allowFragmentation, uint64_t generation, MafiaNet::TimeUS expiresAt)
 {
 	auto bcs = std::make_unique<BufferedCommandStruct>();
 	bcs->generation = generation;
@@ -5177,6 +5277,7 @@ bool RakPeer::SendBuffered(const char *data, BitSize_t numberOfBitsToSend, Mafia
 	bcs->systemIdentifier = systemIdentifier;
 	bcs->broadcast = broadcast;
 	bcs->allowFragmentation = allowFragmentation;
+	bcs->expiresAt = expiresAt;
 	bcs->connectionMode = connectionMode;
 	bcs->receipt = receipt;
 	bcs->command = BufferedCommandStruct::BCS_SEND;
@@ -5249,7 +5350,7 @@ void RakPeer::SendBufferedList(const char **data, const int *lengths, const int 
 	}
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-bool RakPeer::SendImmediate(char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, bool useCallerDataAllocation, MafiaNet::TimeUS currentTime, uint32_t receipt, bool allowFragmentation)
+bool RakPeer::SendImmediate(char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, bool useCallerDataAllocation, MafiaNet::TimeUS currentTime, uint32_t receipt, bool allowFragmentation, MafiaNet::TimeUS expiresAt)
 {
 	unsigned unicastTarget = 0;          // unicast sends must not allocate
 	std::vector<unsigned> broadcastList; // only filled for broadcasts
@@ -5322,7 +5423,7 @@ bool RakPeer::SendImmediate(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 	{
 		// Send may split the packet and thus deallocate data.  Don't assume data is valid if we use the callerAllocationData
 		bool useData = useCallerDataAllocation && callerDataAllocationUsed == false && sendListIndex + 1 == sendListSize;
-		const bool accepted = remoteSystemList[sendList[sendListIndex]].reliabilityLayer.Send(data, numberOfBitsToSend, priority, reliability, orderingChannel, useData == false, remoteSystemList[sendList[sendListIndex]].MTUSize, currentTime, receipt, allowFragmentation);
+		const bool accepted = remoteSystemList[sendList[sendListIndex]].reliabilityLayer.Send(data, numberOfBitsToSend, priority, reliability, orderingChannel, useData == false, remoteSystemList[sendList[sendListIndex]].MTUSize, currentTime, receipt, allowFragmentation, expiresAt);
 		if (accepted && useData)
 			callerDataAllocationUsed = true;
 
@@ -6710,7 +6811,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 				timeMS = (MafiaNet::TimeMS)(timeNS / (MafiaNet::TimeUS) 1000);
 			}
 
-			callerDataAllocationUsed = SendImmediate((char *) bcs->data, bcs->numberOfBitsToSend, bcs->priority, bcs->reliability, bcs->orderingChannel, bcs->systemIdentifier, bcs->broadcast, true, timeNS, bcs->receipt, bcs->allowFragmentation);
+			callerDataAllocationUsed = SendImmediate((char *) bcs->data, bcs->numberOfBitsToSend, bcs->priority, bcs->reliability, bcs->orderingChannel, bcs->systemIdentifier, bcs->broadcast, true, timeNS, bcs->receipt, bcs->allowFragmentation, bcs->expiresAt);
 			if (callerDataAllocationUsed)
 				bcs->data = nullptr; // The reliability layer took the allocation over and frees it
 
@@ -6721,6 +6822,15 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 				if (remoteSystem)
 					SetConnectMode(*remoteSystem, bcs->connectionMode);
 			}
+		}
+		else if (bcs->command == BufferedCommandStruct::BCS_SEND_TO_MANY)
+		{
+			if (timeNS == 0)
+			{
+				timeNS = MafiaNet::GetTimeUS();
+				timeMS = (MafiaNet::TimeMS)(timeNS / (MafiaNet::TimeUS) 1000);
+			}
+			SendToManyImmediate(*bcs, timeNS);
 		}
 		else if (bcs->command == BufferedCommandStruct::BCS_SESSION_ACCEPT || bcs->command == BufferedCommandStruct::BCS_SESSION_REJECT)
 		{

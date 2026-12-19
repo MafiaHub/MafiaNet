@@ -122,6 +122,11 @@ struct RAK_DLL_EXPORT RakNetStatistics
 	/// How many times this connection crossed InboundRateLimit::flood_per_second.
 	uint64_t inboundFloods;
 
+	/// How many unreliable messages to this connection were dropped unsent because they outwaited
+	/// the lifetime they were queued with (DatagramSendOptions::lifetimeMs). A rising count means
+	/// the connection cannot carry what is sent to it in time.
+	uint64_t expiredUnreliableMessages;
+
 	RakNetStatistics &operator+=(const RakNetStatistics &other)
 	{
 		unsigned i;
@@ -141,6 +146,7 @@ struct RAK_DLL_EXPORT RakNetStatistics
 		mtuStepDowns += other.mtuStepDowns;
 		rateLimitedMessages += other.rateLimitedMessages;
 		inboundFloods += other.inboundFloods;
+		expiredUnreliableMessages += other.expiredUnreliableMessages;
 
 		return *this;
 	}

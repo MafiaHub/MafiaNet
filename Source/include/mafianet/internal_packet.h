@@ -147,6 +147,11 @@ struct InternalPacket : public InternalPacketFixedSizeTransmissionHeader
 	/// transmission that failed was made (MtuBlackHoleEvidence::OnResend).
 	MafiaNet::TimeUS lastTransmissionTime;
 
+	/// Sender-side bookkeeping, never transmitted: an unreliable message still
+	/// queued at this time is dropped instead of sent (DatagramSendOptions::lifetimeMs).
+	/// Zero for no deadline.
+	MafiaNet::TimeUS expiresAt;
+
 	// Used for the resend queue
 	// Linked list implementation so I can remove from the list via a pointer, without finding it in the list
 	InternalPacket *resendPrev, *resendNext, *unreliablePrev, *unreliableNext;

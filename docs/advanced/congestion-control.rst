@@ -85,6 +85,44 @@ Priority and Reliability
 * ``MafiaNet::Reliability::Unreliable`` - No guarantee, lowest overhead
 * ``MafiaNet::Reliability::UnreliableSequenced`` - No guarantee, newest only
 
+Priorities are weighted, not strict. Within one priority messages leave in the order they were
+queued, so a message joins the back of everything already waiting at its priority. A message of
+another priority is placed just behind the message at the front of the queue, how far behind set by
+its priority, and is not held back by the backlog of the other priorities.
+
+Messages that go stale
+----------------------
+
+When a connection is congested, what is sent to it waits in its send queue. Some data is worthless
+once late, such as a voice frame or the newest position. Give such a message a lifetime: if it is
+still queued when its lifetime runs out, it is dropped unsent, without using any bandwidth, and
+counted in ``RakNetStatistics::expiredUnreliableMessages``.
+
+.. code-block:: cpp
+
+   MafiaNet::DatagramSendOptions options;
+   options.priority = MafiaNet::Priority::Immediate;
+   options.lifetimeMs = 100; // counted from this call
+   peer->SendDatagram(frame, frameLength, options, guid);
+
+A lifetime applies only to unreliable messages sent whole, which is what ``SendDatagram`` sends.
+``SetUnreliableTimeout()`` (1000 ms by default) is the same limit for every unreliable message on
+every connection. A message is dropped when the first of the two runs out, and drops from either
+are counted in that statistic. With ``Reliability::UnreliableWithAckReceipt`` a dropped message
+is reported as ``ID_SND_RECEIPT_LOSS``.
+
+One message, many connections
+-----------------------------
+
+``SendDatagramToMany`` queues one unreliable message for a list of connections. The payload is
+copied once and all the connections share that copy, so each target costs a queue entry rather than
+an allocation and a copy. Use it when a server relays one message to many players, as a voice relay
+does. Targets are named by GUID, and are found by binary search whether or not the GUID still
+carries the index hint it arrived with. Targets that are not connected, or whose path cannot carry
+the message unfragmented, are skipped, and the result says how many were queued. Each connection
+applies the lifetime separately, so a congested listener drops its copy without delaying the
+others.
+
 Tuning Parameters
 -----------------
 
