@@ -242,9 +242,9 @@ TEST(DatagramFanOut, SkipsATargetWhosePathCannotCarryThePayload)
 {
 	SimulatedNetwork net;
 	auto *server = net.AddPeer(2, 2), *wide = net.AddPeer(1), *narrow = net.AddPeer(1);
-	SimulatedNetwork::LinkRule small;
-	small.maxDatagramBytes = 576;
-	net.SetLinkBothWays(server, narrow, small);
+	SimulatedNetwork::LinkRule narrowPath;
+	narrowPath.maxDatagramBytes = 576;
+	net.SetLinkBothWays(server, narrow, narrowPath);
 	ASSERT_TRUE(net.Connect(wide, server));
 	ASSERT_TRUE(net.Connect(narrow, server));
 	const auto wideLimit = server->GetMaxUnfragmentedPayload(wide->GetMyGUID(), Reliability::Unreliable);
