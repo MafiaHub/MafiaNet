@@ -151,11 +151,16 @@ void TrackEntity(flecs::world_t *w, State &s, ServerSide &side, flecs::entity_t 
 	auto reserved = side.reservedNetIds.find(entity);
 	if (reserved != side.reservedNetIds.end())
 	{
-		record.netId = reserved->second;
+		record.netId = reserved->second.Index();
+		record.netGeneration = reserved->second.Generation();
 		side.reservedNetIds.erase(reserved);
 	}
 	else
-		record.netId = AllocateNetId(side);
+	{
+		const NetworkId id = AllocateNetId(side);
+		record.netId = id.Index();
+		record.netGeneration = id.Generation();
+	}
 	side.entityByNetId[record.netId] = entity;
 	if (const auto *preSpawned = flecs::entity(w, entity).try_get<PreSpawned>())
 	{
@@ -263,7 +268,7 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			const uint32_t netId = record->second.netId;
 			side.despawned.emplace_back(entity, netId);
 			side.entityByNetId.erase(netId);
-			side.freedNetIds.emplace_back(side.tick + NetIdQuarantine(side), netId);
+			FreeNetId(side, record->second.Id());
 			side.entities.erase(record);
 		}
 		side.interestDirty.erase(entity);
@@ -552,13 +557,12 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 	{
 		uint64_t id, values;
 		uint32_t epoch = 0;
-		if (!ReadVarUInt(in, id) || !in.Read(epoch) || !ReadVarUInt(in, values) || values > state.rules.size())
+		if (!ReadNetworkId(in, id) || !in.Read(epoch) || !ReadVarUInt(in, values) || values > state.rules.size())
 		{
 			++client.stats.rejected;
 			return;
 		}
-		auto byId = server.entityByNetId.find(static_cast<uint32_t>(id));
-		const flecs::entity_t target = id <= 0xffffffffull && byId != server.entityByNetId.end() ? byId->second : 0;
+		const flecs::entity_t target = FindReplicated(server, id);
 		auto record = server.entities.find(target);
 		const bool authorized = target && record != server.entities.end() && record->second.owner == client.entity && record->second.epoch == epoch &&
 		                        ecs_is_alive(world.c_ptr(), target);
@@ -654,17 +658,16 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 	auto &server = *state.server;
 	uint64_t index, id, count;
 	uint32_t newest;
-	if (!ReadVarUInt(in, index) || index >= state.inputs.size() || !ReadVarUInt(in, id) || !in.Read(newest) || !ReadVarUInt(in, count) ||
+	if (!ReadVarUInt(in, index) || index >= state.inputs.size() || !ReadNetworkId(in, id) || !in.Read(newest) || !ReadVarUInt(in, count) ||
 	    count > MaxInputsPerMessage)
 	{
 		++client.stats.rejected;
 		return;
 	}
 	// Inputs for an entity the client does not own (any more) are ignored.
-	auto byId = server.entityByNetId.find(static_cast<uint32_t>(id));
-	if (id > 0xffffffffull || byId == server.entityByNetId.end())
+	const flecs::entity_t entity = FindReplicated(server, id);
+	if (!entity)
 		return;
-	const flecs::entity_t entity = byId->second;
 	auto record = server.entities.find(entity);
 	if (record == server.entities.end() || record->second.owner != client.entity)
 		return;
@@ -1836,6 +1839,10 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			{
 				// Its PreSpawned key: the salt, and the tick it was spawned in as an age.
 				const EntityRecord &record = RecordOf(server, change.entity);
+				// The generation of its id: none for an index never used before.
+				update.Write(record.netGeneration != 0);
+				if (record.netGeneration)
+					WriteVarBits(update, record.netGeneration);
 				update.Write(record.preSpawned);
 				if (record.preSpawned)
 				{
@@ -2256,15 +2263,34 @@ void ServerStop(flecs::world &world, State &state)
 			ecs_delete(world.c_ptr(), client.entity);
 }
 
-uint32_t AllocateNetId(ServerSide &side)
+NetworkId AllocateNetId(ServerSide &side)
 {
-	if (!side.freedNetIds.empty() && !TickNewer(side.freedNetIds.front().first, side.tick))
+	if (!side.freedNetIds.empty() && !TickNewer(side.freedNetIds.front().tick, side.tick))
 	{
-		const uint32_t id = side.freedNetIds.front().second;
+		const NetworkId id = NetworkId::Of(side.freedNetIds.front().index, side.freedNetIds.front().generation);
 		side.freedNetIds.pop_front();
 		return id;
 	}
-	return side.nextNetId++;
+	return NetworkId::Of(side.nextNetId++, 0);
+}
+
+void FreeNetId(ServerSide &side, NetworkId id)
+{
+	// An id is never given twice: an index out of generations is not given again.
+	if (id.Generation() < NetworkId::MaxGeneration)
+		side.freedNetIds.push_back({side.tick + NetIdQuarantine(side), id.Index(), id.Generation() + 1});
+}
+
+flecs::entity_t FindReplicated(const ServerSide &side, uint64_t id)
+{
+	if (!NetworkId::Valid(id))
+		return 0;
+	const NetworkId wanted{id};
+	auto byIndex = side.entityByNetId.find(wanted.Index());
+	if (byIndex == side.entityByNetId.end())
+		return 0;
+	auto record = side.entities.find(byIndex->second);
+	return record != side.entities.end() && record->second.netGeneration == wanted.Generation() ? byIndex->second : 0;
 }
 
 void ServerConnectionClosing(flecs::world &world, State &state, PeerGuid guid)
@@ -2500,7 +2526,7 @@ void ServerSend(flecs::world &world, State &state)
 			++it;
 		else
 		{
-			server.freedNetIds.emplace_back(server.tick + NetIdQuarantine(server), it->second);
+			FreeNetId(server, it->second);
 			it = server.reservedNetIds.erase(it);
 		}
 	}
@@ -2509,7 +2535,7 @@ void ServerSend(flecs::world &world, State &state)
 	{
 		auto found = server.entities.find(entity);
 		if (found != server.entities.end() && ecs_is_alive(w, entity))
-			flecs::entity(w, entity).set<NetworkId>({found->second.netId});
+			flecs::entity(w, entity).set<NetworkId>(found->second.Id());
 	}
 	server.unnamed.clear();
 	SyncParents(w, server);

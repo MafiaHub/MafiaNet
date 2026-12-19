@@ -80,7 +80,7 @@ inline bool TickNewer(uint32_t a, uint32_t b)
 }
 // Bumped when the records change shape without the registered components changing (part of the
 // protocol hash, so peers of different versions refuse each other).
-constexpr uint8_t WireVersion = 4;
+constexpr uint8_t WireVersion = 5;
 
 // Origin time: when an owner read the values of an update from its game, as server-tick time in
 // 1 / OriginFraction ticks. The server relays it with owner-written values as an age (units back
@@ -311,6 +311,8 @@ bool ReadOriginAge(BitStream &in, int64_t &age);
 unsigned OriginAgeBits(int64_t age);
 // Gaps between sorted ids (Gaffer's relative index encoding): 3, 6, 10 or 32 bits.
 void WriteGap(BitStream &out, uint64_t gap);
+// A network id travelling alone: see WriteNetworkId (ecs_codec.h).
+void WriteNetworkId(FastBitWriter &out, uint64_t id);
 bool ReadGap(BitStream &in, uint64_t &gap);
 unsigned BitsFor(uint64_t maxValue);
 inline uint64_t ZigZag(int64_t v)
@@ -668,7 +670,11 @@ struct EntityRecord
 	bool preSpawned = false;
 	uint64_t preSpawnSalt = 0;
 	uint32_t preSpawnTick = 0;
+	// Its network id: the index (what it is named by among the entities a client has) and the
+	// generation (sent with its spawn, and wherever the id travels alone).
 	uint32_t netId = 0;
+	uint32_t netGeneration = 0;
+	NetworkId Id() const { return NetworkId::Of(netId, netGeneration); }
 	// Rules added since the last pass (their histories start afresh).
 	uint64_t addedSincePass = 0;
 	// Mutation bodies encoded during the current pass, by component mask and baseline ticks:
@@ -859,13 +865,18 @@ struct ServerSide
 	std::vector<std::pair<flecs::entity_t, uint32_t>> despawned; // since the last pass, with their network ids
 	// Network ids: by id, the entity; freed ids wait out a quarantine (release tick, id).
 	std::unordered_map<uint32_t, flecs::entity_t> entityByNetId;
-	std::deque<std::pair<uint32_t, uint32_t>> freedNetIds;
+	// Freed indices, oldest first: given again from \c tick on, with \c generation.
+	struct FreedNetId
+	{
+		uint32_t tick = 0, index = 0, generation = 0;
+	};
+	std::deque<FreedNetId> freedNetIds;
 	uint32_t nextNetId = 1;
 	uint32_t nextShard = 0;               // clients are dealt to offering shards in turn
 	std::vector<flecs::entity_t> unnamed; // tracked since the last pass, NetworkId not set yet
 	// Ids handed out for entities referenced before they are replicated: the client's placeholder
 	// becomes the entity when it is (replicon's entity mapping). Freed when such an entity dies.
-	std::unordered_map<flecs::entity_t, uint32_t> reservedNetIds;
+	std::unordered_map<flecs::entity_t, NetworkId> reservedNetIds;
 	std::unordered_map<PeerGuid, ClientRecord> clients;
 	std::unordered_map<flecs::entity_t, PeerGuid> clientByEntity;
 	uint32_t tick = 0;
@@ -962,6 +973,9 @@ struct RemoteEntity
 	// Its parent on the server (a network id), attached as ChildOf once that entity is spawned here.
 	bool hasParent = false;
 	uint64_t parent = 0;
+	// The generation of its network id (the map's key is the index): from its spawn, or for a
+	// placeholder from the reference that made it.
+	uint32_t generation = 0;
 	bool controlled = false;
 	uint32_t epoch = 0;
 	// Owner writes: per rule, the owner clock of the last local write; and the newest clock the
@@ -1039,8 +1053,8 @@ struct ClientSide
 	ClientStatus::State state = ClientStatus::State::Disconnected;
 	PeerGuid server{};
 	SystemAddress serverAddress;
-	std::unordered_map<uint64_t, RemoteEntity> remote;
-	std::unordered_map<flecs::entity_t, uint64_t> serverOf; // local -> server id
+	std::unordered_map<uint64_t, RemoteEntity> remote;      // by the index of their network id
+	std::unordered_map<flecs::entity_t, uint64_t> serverOf; // local -> the index of its server id (remote's key)
 	uint32_t lastUpdateTick = 0;
 	bool receivedUpdate = false;
 	std::deque<BufferedMutation> buffered;
@@ -1333,7 +1347,13 @@ void DeleteDespawned(flecs::world &world);
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid);
 // The GUID's record is a closed connection waiting for its closure (shared peer).
 bool ServerClientClosed(const State &state, PeerGuid guid);
-uint32_t AllocateNetId(ServerSide &side);
+NetworkId AllocateNetId(ServerSide &side);
+// The index of an entity that is gone goes back, for the generation after \a id's.
+void FreeNetId(ServerSide &side, NetworkId id);
+// Client: the network id (index and generation) of the server entity \a local replicates, or none.
+NetworkId ServerIdOf(const ClientSide &client, flecs::entity_t local);
+// The live replicated entity \a id names (index and generation), or 0.
+flecs::entity_t FindReplicated(const ServerSide &side, uint64_t id);
 
 // Client (ecs_client.cpp).
 void ClientStart(flecs::world &world, const std::shared_ptr<State> &state);

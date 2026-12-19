@@ -250,7 +250,7 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   component entities (`Replicate`, `Predict`, `Interpolate`, `Validate`, `Input`, `Message`, `Codec`, `Quantize`,
   `SmallestThree`, `Extrapolate`); values travel through Flecs reflection (`.member<>()`, `.range()`, `std::string`
   built in, `ecs::ReflectVector<T>`) as bit-packed lanes, delta-encoded against the value the client acknowledged;
-  entities travel as dense network ids (`ecs::NetworkId`, `Remote{networkId}`); wire names are the
+  entities travel as dense network ids, an index and a generation (`ecs::NetworkId`, `Remote{networkId}`); wire names are the
   components' Flecs symbols; ownership and visibility are relationships (`OwnedBy`, `RelevantWith`, `VisibleTo`,
   `HiddenFrom`); the role is the `ecs::Server` / `ecs::Client` singleton; received messages are Flecs events; the
   simulation is `ecs::SimulatePhase`, which rollbacks replay with `ecs_run`. Never add free-function registration

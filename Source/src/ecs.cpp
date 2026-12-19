@@ -639,41 +639,53 @@ using namespace ecs_detail;
 
 flecs::entity_t ReadContext::MapEntity(uint64_t networkId)
 {
-	if (networkId == 0 || networkId > 0xffffffffull || !world)
+	if (networkId == 0 || !NetworkId::Valid(networkId) || !world)
 		return 0;
 	if (!client)
 	{
 		// Server side: the id must name one of our live replicated entities.
 		if (!server)
 			return 0;
-		auto found = server->entityByNetId.find(static_cast<uint32_t>(networkId));
-		return found != server->entityByNetId.end() && ecs_is_alive(world, found->second) ? found->second : 0;
+		const flecs::entity_t found = FindReplicated(*server, networkId);
+		return found && ecs_is_alive(world, found) ? found : 0;
 	}
+	const uint64_t index = NetworkId{networkId}.Index();
+	const uint32_t generation = NetworkId{networkId}.Generation();
 	if (lookup)
 	{
 		// A value kept to be presented: what it names is not waited for, and an entity kept
 		// until its despawn is presented still names itself. Such a value is not kept decoded.
 		++client->presentLookups;
-		auto known = client->remote.find(networkId);
-		if (known != client->remote.end())
+		auto known = client->remote.find(index);
+		if (known != client->remote.end() && known->second.generation == generation)
 			return known->second.local && ecs_is_alive(world, known->second.local) ? known->second.local : 0;
 		for (const auto &deferred : client->despawning)
-			if (deferred.networkId == networkId && ecs_is_alive(world, deferred.remote.local))
+			if (deferred.networkId == index && deferred.remote.generation == generation && ecs_is_alive(world, deferred.remote.local))
 				return deferred.remote.local;
 		return 0;
 	}
-	auto &remote = client->remote[networkId];
-	if (!remote.local || !ecs_is_alive(world, remote.local))
+	auto known = client->remote.find(index);
+	if (known != client->remote.end() && known->second.local && ecs_is_alive(world, known->second.local))
 	{
-		remote.local = ecs_new(world);
-		client->serverOf[remote.local] = networkId;
+		if (known->second.generation == generation)
+			return known->second.local;
+		// The index is another entity's here. Spawned, or named later than the one read now: that
+		// one is gone. A placeholder for an earlier one, which then never came, makes way.
+		if (ecs_has_id(world, known->second.local, flecs::world(world).id<Remote>()) || known->second.generation > generation)
+			return 0;
+		client->serverOf.erase(known->second.local);
+		ecs_delete(world, known->second.local);
 	}
+	auto &remote = client->remote[index];
+	remote.local = ecs_new(world);
+	remote.generation = generation;
+	client->serverOf[remote.local] = index;
 	return remote.local;
 }
 
 void WriteEntity(BitStream &out, flecs::entity_t entity, const WriteContext &context)
 {
-	detail::WriteVarUInt(out, detail::WireEntity(context.world, entity));
+	detail::WriteNetworkId(out, detail::WireEntity(context.world, entity));
 }
 
 namespace detail
@@ -690,22 +702,28 @@ uint64_t WireEntity(flecs::world_t *world, flecs::entity_t entity)
 			auto &side = *state->server;
 			auto found = side.entities.find(entity);
 			if (found != side.entities.end())
-				return found->second.netId;
+				return found->second.Id().value;
 			// Not replicated (yet): an id is reserved for it.
 			auto reserved = side.reservedNetIds.find(entity);
 			if (reserved != side.reservedNetIds.end())
-				return reserved->second;
-			const uint32_t id = AllocateNetId(side);
+				return reserved->second.value;
+			const NetworkId id = AllocateNetId(side);
 			side.reservedNetIds[entity] = id;
-			return id;
+			return id.value;
 		}
 		if (state->role == Role::Client)
-		{
-			auto found = state->client->serverOf.find(entity);
-			return found == state->client->serverOf.end() ? 0 : found->second;
-		}
+			return ServerIdOf(*state->client, entity).value;
 	}
 	return 0;
+}
+
+NetworkId ServerIdOf(const ClientSide &client, flecs::entity_t local)
+{
+	auto index = client.serverOf.find(local);
+	if (index == client.serverOf.end())
+		return {};
+	auto remote = client.remote.find(index->second);
+	return NetworkId::Of(static_cast<uint32_t>(index->second), remote == client.remote.end() ? 0 : remote->second.generation);
 }
 
 void WriteRuleSet(BitStream &out, uint64_t mask, uint32_t ruleCount)
@@ -1010,10 +1028,10 @@ uint64_t ProtocolHash(flecs::world &world)
 flecs::entity_t FindRemote(flecs::world &world, NetworkId id)
 {
 	auto state = detail::FindState(world);
-	if (!state || state->role != detail::Role::Client || id.value == 0)
+	if (!state || state->role != detail::Role::Client || id.value == 0 || !NetworkId::Valid(id.value))
 		return 0;
-	auto found = state->client->remote.find(id.value);
-	return found == state->client->remote.end() ? 0 : found->second.local;
+	auto found = state->client->remote.find(id.Index());
+	return found == state->client->remote.end() || found->second.generation != id.Generation() ? 0 : found->second.local;
 }
 
 flecs::entity_t FindRemote(flecs::world &world, flecs::entity serverEntity)
@@ -1032,13 +1050,10 @@ NetworkId GetNetworkId(flecs::world &world, flecs::entity_t entity)
 	if (state->role == detail::Role::Server)
 	{
 		auto found = state->server->entities.find(entity);
-		return found == state->server->entities.end() ? NetworkId{} : NetworkId{found->second.netId};
+		return found == state->server->entities.end() ? NetworkId{} : found->second.Id();
 	}
 	if (state->role == detail::Role::Client)
-	{
-		auto found = state->client->serverOf.find(entity);
-		return found == state->client->serverOf.end() ? NetworkId{} : NetworkId{static_cast<uint32_t>(found->second)};
-	}
+		return detail::ServerIdOf(*state->client, entity);
 	return {};
 }
 
@@ -1048,10 +1063,7 @@ flecs::entity_t FindByNetworkId(flecs::world &world, NetworkId id)
 	if (!state || id.value == 0)
 		return 0;
 	if (state->role == detail::Role::Server)
-	{
-		auto found = state->server->entityByNetId.find(id.value);
-		return found == state->server->entityByNetId.end() ? 0 : found->second;
-	}
+		return detail::FindReplicated(*state->server, id.value);
 	return FindRemote(world, id);
 }
 

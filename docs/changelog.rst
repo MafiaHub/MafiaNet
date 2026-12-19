@@ -3,6 +3,27 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Version 1.1.0 (unreleased)
+--------------------------
+
+Network ids have a generation. The ECS wire version is 5: 1.0 and 1.1 peers do not work together.
+
+**ECS replication**
+
+* ``ecs::NetworkId`` is an index and a generation (``Index()``, ``Generation()``, ``NetworkId::Of``). A freed index is
+  still given to a new entity after its quarantine, now with the next generation, so an id is never given twice and one
+  kept past its entity finds nothing: ``FindByNetworkId``, ``FindRemote`` and ``ReadContext::MapEntity`` answer 0 for
+  it. Before, such an id named whichever entity had the index by then (a script's handle to a player who left came to
+  name the next player). ``NetworkId::value`` and ``Remote::networkId`` are ``uint64_t`` (were ``uint32_t``): the value
+  is the index for an index never used before, and fits a double exactly. Code that stored either in 32 bits must
+  widen.
+* On the wire the generation is sent once with an entity's spawn, and with the index wherever an id travels alone
+  (``WriteEntity``, reflected ``flecs::Entity`` members, owner writes, inputs), in both cases only when it is not zero
+  (one bit otherwise). Updates and mutations still name entities by index gaps.
+* The server refuses an owner write, an input or a message reference that names another generation of an index.
+* A client's placeholder for an entity that died before it was replicated no longer becomes the next entity given its
+  index.
+
 Version 1.0.2
 -------------
 

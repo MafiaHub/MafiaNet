@@ -554,7 +554,7 @@ private:
 				ADD_FAILURE() << what;
 		};
 		const std::vector<flecs::entity> entities = Replicated();
-		std::unordered_set<uint32_t> liveIds;
+		std::unordered_set<uint64_t> liveIds;
 		for (flecs::entity e : entities)
 			liveIds.insert(e.get<ecs::NetworkId>().value);
 		for (Node &node : nodes)

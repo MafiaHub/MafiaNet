@@ -651,7 +651,7 @@ void RepointReferences(flecs::world &world, State &state, flecs::entity_t from, 
 // none, or the id names an entity the server already spawned). A placeholder made for the id
 // (values named it before its spawn) gives way: what named it names the prediction. Nothing of the
 // entry is kept across the calls that follow: they run game observers, which may spawn predictions.
-bool Adopt(flecs::world &world, State &state, uint64_t networkId, uint32_t tick, uint64_t salt, std::vector<LaneHistory> &predicted)
+bool Adopt(flecs::world &world, State &state, uint64_t networkId, uint32_t generation, uint32_t tick, uint64_t salt, std::vector<LaneHistory> &predicted)
 {
 	ClientSide &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
@@ -675,11 +675,14 @@ bool Adopt(flecs::world &world, State &state, uint64_t networkId, uint32_t tick,
 		std::vector<std::pair<flecs::entity_t, flecs::id_t>> changed;
 		if (placeholder)
 		{
-			RepointReferences(world, state, placeholder, adopted, changed);
+			// What named an entity that had the index before, and never came, does not name this one.
+			if (found->second.generation == generation)
+				RepointReferences(world, state, placeholder, adopted, changed);
 			client.serverOf.erase(placeholder);
 			ecs_delete(w, placeholder);
 		}
 		client.remote[networkId].local = adopted;
+		client.remote[networkId].generation = generation;
 		// The game hears of the references that moved, as of any value replication writes.
 		for (const auto &[entity, component] : changed)
 			if (ecs_is_alive(w, entity) && ecs_has_id(w, entity, component))
@@ -775,7 +778,7 @@ void DetachChildren(flecs::world_t *w, ClientSide &client, flecs::entity_t local
 	}
 }
 
-flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkId)
+flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkId, uint32_t generation)
 {
 	// The id is back while its last despawn still waits: that one ends now.
 	for (auto it = client.despawning.begin(); it != client.despawning.end();)
@@ -794,11 +797,19 @@ flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkI
 	}
 	auto &remote = client.remote[networkId];
 	ResetPresentation(remote, true);
+	// A placeholder made for an entity that had the index before, and never came: not this one.
+	if (remote.local && remote.generation != generation && ecs_is_alive(world.c_ptr(), remote.local))
+	{
+		client.serverOf.erase(remote.local);
+		ecs_delete(world.c_ptr(), remote.local);
+		remote.local = 0;
+	}
 	if (!remote.local || !ecs_is_alive(world.c_ptr(), remote.local))
 		remote.local = world.entity().id();
+	remote.generation = generation;
 	const flecs::entity_t local = remote.local;
 	client.serverOf[local] = networkId;
-	flecs::entity(world, local).set<Remote>({static_cast<uint32_t>(networkId)});
+	flecs::entity(world, local).set<Remote>({NetworkId::Of(static_cast<uint32_t>(networkId), generation).value});
 	// The children that waited for it.
 	auto waiting = client.orphans.equal_range(networkId);
 	if (waiting.first != waiting.second)
@@ -969,8 +980,10 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 		uint64_t removed = 0;
 		if (!spawn && !ReadRuleSet(in, removed, ruleCount))
 			return false;
-		bool preSpawned = false;
-		uint64_t salt = 0, age = 0;
+		bool preSpawned = false, recycled = false;
+		uint64_t salt = 0, age = 0, generation = 0;
+		if (spawn && (!in.Read(recycled) || (recycled && (!ReadVarBits(in, generation) || generation == 0 || generation > NetworkId::MaxGeneration))))
+			return false;
 		if (spawn && (!in.Read(preSpawned) || (preSpawned && (!ReadVarBits(in, salt) || !ReadVarBits(in, age) || age > 0xffffffffull))))
 			return false;
 		// Its parent (a network id): on a spawn, and when it changed.
@@ -981,8 +994,8 @@ bool ApplyUpdate(flecs::world &world, State &state, BitStream &in)
 		if (spawn)
 		{
 			std::vector<LaneHistory> predicted;
-			const bool adopted = preSpawned && Adopt(world, state, networkId, tick - static_cast<uint32_t>(age), salt, predicted);
-			Spawn(world, client, networkId);
+			const bool adopted = preSpawned && Adopt(world, state, networkId, static_cast<uint32_t>(generation), tick - static_cast<uint32_t>(age), salt, predicted);
+			Spawn(world, client, networkId, static_cast<uint32_t>(generation));
 			client.remote[networkId].mutationTick = tick;
 			if (adopted)
 			{
@@ -2408,7 +2421,7 @@ void SendOwnerWrites(flecs::world &world, State &state)
 				mask |= uint64_t(1) << i;
 		if (!mask)
 			continue;
-		WriteVarUInt(entries, serverEntity);
+		WriteNetworkId(entries, NetworkId::Of(static_cast<uint32_t>(serverEntity), remote.generation).value);
 		entries.Write(remote.epoch);
 		WriteVarUInt(entries, PopCount(mask));
 		for (uint32_t i = 0; i < state.rules.size(); ++i)
@@ -2481,7 +2494,7 @@ void SendInputs(flecs::world &world, State &state)
 			BitStream message;
 			BeginRecord(message, Kind::Input);
 			WriteVarUInt(message, i);
-			WriteVarUInt(message, serverEntity);
+			WriteNetworkId(message, NetworkId::Of(static_cast<uint32_t>(serverEntity), remote.generation).value);
 			message.Write(newest);
 			WriteVarUInt(message, count);
 			// Newest first; an input equal to the one after it (the newer tick) is a single bit

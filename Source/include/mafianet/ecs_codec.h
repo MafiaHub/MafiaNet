@@ -37,6 +37,10 @@ namespace detail
 const TokenTable *TokensOf(const ReadContext &context);
 RAK_DLL_EXPORT void WriteVarUInt(BitStream &out, uint64_t value);
 RAK_DLL_EXPORT bool ReadVarUInt(BitStream &in, uint64_t &value);
+// A network id travelling alone (ecs::NetworkId::value): its index, and its generation when it has
+// one. False for what is no id.
+RAK_DLL_EXPORT void WriteNetworkId(BitStream &out, uint64_t id);
+RAK_DLL_EXPORT bool ReadNetworkId(BitStream &in, uint64_t &id);
 }
 
 /// Handed to a codec's write function.
@@ -54,7 +58,8 @@ public:
 	/// The local entity for a network id written with WriteEntity() (0 for 0). A client creates
 	/// an empty placeholder for an entity it has not received yet, which becomes the replicated
 	/// entity when it is spawned. On a server (client messages and writes) the id must name a live
-	/// replicated entity, otherwise 0.
+	/// replicated entity, otherwise 0: an id whose entity is gone names nothing, whoever has its
+	/// index now.
 	flecs::entity_t MapEntity(uint64_t networkId);
 	flecs::world_t *world = nullptr;
 	uint32_t tick = 0;
@@ -75,7 +80,7 @@ RAK_DLL_EXPORT void WriteEntity(BitStream &out, flecs::entity_t entity, const Wr
 inline bool ReadEntity(BitStream &in, ReadContext &context, flecs::entity_t &entity)
 {
 	uint64_t id;
-	if (!detail::ReadVarUInt(in, id))
+	if (!detail::ReadNetworkId(in, id))
 		return false;
 	entity = id ? context.MapEntity(id) : 0;
 	return true;
