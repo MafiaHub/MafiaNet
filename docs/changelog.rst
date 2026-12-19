@@ -3,8 +3,8 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
-Version 1.1.0 (unreleased)
---------------------------
+Version 1.1.0
+-------------
 
 Network ids have a generation. The ECS wire version is 5: 1.0 and 1.1 peers do not work together.
 
