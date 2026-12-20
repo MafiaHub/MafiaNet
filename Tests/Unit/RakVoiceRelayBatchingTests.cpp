@@ -275,6 +275,46 @@ TEST(RakVoiceRelayBatching, ANarrowListenerGetsItsBatchesSplitAndWhole)
 	}
 }
 
+TEST(RakVoiceRelayBatching, ABatchFilledExactlyGoesAtOnce)
+{
+	Rig rig;
+	ASSERT_TRUE(rig.Start(1, 1, 1000));
+	// Two frames whose lengths and bytes take exactly RAKVOICE_RELAY_BATCH_MAX_BYTES.
+	const unsigned payload = RAKVOICE_RELAY_BATCH_MAX_BYTES / 2 - sizeof(uint16_t) - RAKVOICE_RELAY_HEADER_SIZE;
+	rig.Talk(rig.talkers[0], 1, payload);
+	rig.Talk(rig.talkers[0], 2, payload);
+	rig.net.Step(100);
+	const Heard heard = Read(rig.net.Inbox(rig.listeners[0]));
+	EXPECT_EQ(heard.batches, 1u);
+	EXPECT_EQ(heard.Frames(), 2u);
+}
+
+TEST(RakVoiceRelayBatching, TurningItOffKeepsEachTalkersOrder)
+{
+	Rig rig;
+	ASSERT_TRUE(rig.Start(1, 1, 1000));
+	rig.Talk(rig.talkers[0], 1);
+	rig.net.Step(20);
+	rig.voice.SetRelayBatching(0);
+	rig.Talk(rig.talkers[0], 2);
+	rig.net.Step(100);
+	const Heard heard = Read(rig.net.Inbox(rig.listeners[0]));
+	EXPECT_EQ(heard.byOrigin.at(rig.talkers[0]->GetMyGUID().g), (std::vector<unsigned short>{1, 2}));
+}
+
+TEST(RakVoiceRelayBatching, ADetachDropsWhatWaits)
+{
+	Rig rig;
+	ASSERT_TRUE(rig.Start(1, 1, 1000));
+	rig.Talk(rig.talkers[0], 1);
+	rig.net.Step(20);
+	rig.server->DetachPlugin(&rig.voice);
+	rig.server->AttachPlugin(&rig.voice);
+	rig.net.Step(1100);
+	EXPECT_EQ(Read(rig.net.Inbox(rig.listeners[0])).Frames(), 0u);
+	EXPECT_EQ(rig.voice.GetRelayBatchesSent(), 0u);
+}
+
 TEST(RakVoiceRelayBatching, AClientCannotSendABatchThroughTheRelay)
 {
 	Rig rig;

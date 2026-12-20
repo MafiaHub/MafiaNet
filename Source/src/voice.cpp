@@ -430,11 +430,29 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 				memcpy(batch.bytes.data() + at + sizeof(uint16_t), packet->data, frameLength);
 				batch.frames++;
 				batch.lastUsedAt = now;
+				// Full: no frame fits any more (a frame is at least its header and one byte), so it goes now.
+				if (batch.bytes.size() - RAKVOICE_RELAY_BATCH_HEADER_SIZE + sizeof(uint16_t) + RAKVOICE_RELAY_HEADER_SIZE + 1 > RAKVOICE_RELAY_BATCH_MAX_BYTES)
+					TakeRelayBatch(recipients[i].g, batch, ready);
 			}
 		}
 		SendRelayBatches(ready);
 		if (fits)
 			return;
+	}
+	else if (relayBatchingUsed)
+	{
+		// Batching was turned off: what still waits for these listeners goes before this frame.
+		std::vector<OutgoingBatch> ready;
+		{
+			std::lock_guard<std::mutex> lock(relayBatchMutex);
+			for (int i = 0; i < count && !relayBatches.empty(); i++)
+			{
+				auto waiting = relayBatches.find(recipients[i].g);
+				if (waiting != relayBatches.end())
+					TakeRelayBatch(recipients[i].g, waiting->second, ready);
+			}
+		}
+		SendRelayBatches(ready);
 	}
 
 	const MafiaNet::DatagramFanOutResult fanOut =
@@ -456,9 +474,11 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 
 void RakVoice::SetRelayBatching(MafiaNet::TimeMS maxDelayMs)
 {
+	// Turned off, what waits is not sent from this thread: the network thread sends it (UpdateNetworkThread, or the
+	// next RelayFrame for those listeners), so it still leaves before any frame relayed after this call.
+	if (maxDelayMs > 0)
+		relayBatchingUsed = true;
 	relayBatchDelayMs = maxDelayMs;
-	if (maxDelayMs == 0)
-		FlushRelayBatches(true);
 }
 
 MafiaNet::TimeMS RakVoice::GetRelayBatching(void) const
@@ -510,9 +530,13 @@ void RakVoice::SendRelayBatches(std::vector<OutgoingBatch> &batches)
 			rakPeerInterface->SendDatagram((const char *) frame, frameLength, options, guid);
 			continue;
 		}
-		rakPeerInterface->SendDatagram((const char *) batch.bytes.data(), (int) batch.bytes.size(), options, guid);
-		relayBatchesSent++;
-		relayBatchedFrames += batch.frames;
+		// A listener gone since its batch was taken is NotConnected: its frames were not sent.
+		if (rakPeerInterface->SendDatagram((const char *) batch.bytes.data(), (int) batch.bytes.size(), options, guid).status ==
+		    MafiaNet::DatagramSendStatus::Queued)
+		{
+			relayBatchesSent++;
+			relayBatchedFrames += batch.frames;
+		}
 	}
 	batches.clear();
 }
@@ -778,8 +802,23 @@ unsigned RakVoice::GetBufferedBytesToReturn(RakNetGUID guid) const
 
 void RakVoice::OnShutdown(void)
 {
-	std::lock_guard<std::recursive_mutex> lock(codecMutex);
-	CloseAllChannels();
+	{
+		std::lock_guard<std::recursive_mutex> lock(codecMutex);
+		CloseAllChannels();
+	}
+	DropRelayBatches();
+}
+
+void RakVoice::OnDetach(void)
+{
+	// A detached plugin gets no network-thread call: what waits would go, too late, after a reattach.
+	DropRelayBatches();
+}
+
+void RakVoice::DropRelayBatches(void)
+{
+	std::lock_guard<std::mutex> lock(relayBatchMutex);
+	relayBatches.clear();
 }
 
 void RakVoice::Update(void)

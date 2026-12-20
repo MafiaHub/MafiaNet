@@ -20,9 +20,8 @@ Wire-compatible with 1.1.1 while batching is off (the default).
   large to share one goes alone after what waits for its listeners, so a listener still gets each talker's frames in
   order. A batch of one frame goes as a plain version 1 frame. A batch keeps the frame lifetime and goes at
   ``Priority::Immediate``; a listener whose path cannot carry it whole gets it split (``splitIfTooLarge``).
-* A listener reads a batch only from its relay host's connection: ``RelayFrame`` still forwards version 1 frames only,
-  so a client cannot pass a batch through the relay. A batch is parsed with bounds on every length and on the number
-  of frames.
+* ``RelayFrame`` forwards version 1 frames only, so a client cannot pass a batch through the relay. A listener parses
+  a batch with bounds on every length and on the number of frames.
 * ``GetRelayBatchesSent()`` and ``GetRelayBatchedFrames()`` count what went in batches.
 
 Version 1.1.1

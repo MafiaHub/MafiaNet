@@ -453,6 +453,7 @@ public:
 	// Message handling functions
 	// --------------------------------------------------------------------------------------------
 	virtual void OnShutdown(void);
+	virtual void OnDetach(void);
 	virtual void Update(void);
 	virtual void UpdateNetworkThread(void);
 	virtual PluginReceiveResult OnReceive(Packet *packet);
@@ -582,9 +583,12 @@ protected:
 	static void TakeRelayBatch(uint64_t listener, RelayBatch &batch, std::vector<OutgoingBatch> &out);
 	void SendRelayBatches(std::vector<OutgoingBatch> &batches);
 	void FlushRelayBatches(bool all);
+	void DropRelayBatches(void);
 	void OnRelayFrameBytes(const unsigned char *data, unsigned length);
 	static RakNetGUID ReadRelayOriginBytes(const unsigned char *data, unsigned length);
 	std::atomic<MafiaNet::TimeMS> relayBatchDelayMs;
+	// Set once batching was ever on: only then can a frame relayed alone have batches waiting ahead of it.
+	std::atomic<bool> relayBatchingUsed{false};
 	std::mutex relayBatchMutex;
 	std::unordered_map<uint64_t, RelayBatch> relayBatches;
 	std::atomic<uint64_t> relayBatchesSent;
