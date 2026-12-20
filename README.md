@@ -85,7 +85,7 @@ As a subdirectory or with FetchContent:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(MafiaNet GIT_REPOSITORY https://github.com/MafiaHub/MafiaNet.git GIT_TAG v1.1.1)
+FetchContent_Declare(MafiaNet GIT_REPOSITORY https://github.com/MafiaHub/MafiaNet.git GIT_TAG v1.1.2)
 FetchContent_MakeAvailable(MafiaNet)
 
 target_link_libraries(game PRIVATE MafiaNet::MafiaNetStatic)   # or MafiaNet::MafiaNet (shared)

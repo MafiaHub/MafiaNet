@@ -3,8 +3,8 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
-Unreleased
-----------
+Version 1.1.2
+-------------
 
 Wire-compatible with 1.1.1 while batching is off (the default).
 
