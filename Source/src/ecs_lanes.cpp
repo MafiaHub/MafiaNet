@@ -791,6 +791,13 @@ Encoded JoinFramedVector(const std::vector<Encoded> &elements)
 	return Encoded::From(out);
 }
 
+bool DecodesWithCodec(const ValueType &type, const Encoded &blob, ReadContext &context)
+{
+	EncodedReader check(blob);
+	Scratch scratch(type);
+	return type.codecRead(scratch.Get(), check, context) && check.GetNumberOfUnreadBits() == 0;
+}
+
 // A blob lane read in full from \a in: decoded into a scratch value (which validates it), and its
 // bits kept. A hand-written codec's bits travel with their length and are decoded from a stream of
 // their own, so its aligned reads and writes line up wherever the blob sits in a message.
@@ -801,11 +808,7 @@ bool ReadBlob(const ValueType &type, const Lane &lane, BitStream &in, Encoded &o
 		uint64_t bits;
 		if (!ReadVarBits(in, bits) || bits > MaxRecordBits || bits > in.GetNumberOfUnreadBits())
 			return false;
-		if (!ReadEncoded(in, static_cast<BitSize_t>(bits), out))
-			return false;
-		EncodedReader check(out);
-		Scratch scratch(type);
-		return type.codecRead(scratch.Get(), check, context) && check.GetNumberOfUnreadBits() == 0;
+		return ReadEncoded(in, static_cast<BitSize_t>(bits), out) && DecodesWithCodec(type, out, context);
 	}
 	if (lane.source == LaneSource::BlobVector)
 	{
@@ -1357,6 +1360,35 @@ void VectorDelta(const Encoded &value, const Encoded &base, Out &out)
 	}
 }
 
+// A changed hand-written codec's value: in full (0), or (1) the bytes that differ from the
+// client's copy, whichever is smaller. The codec's bits have no structure known here, so the delta
+// is the bytes both begin with, the bytes both end with, and the bits between them.
+template <class Out>
+void CodecDelta(const Lane &lane, const Encoded &value, const Encoded &base, Out &out)
+{
+	const std::size_t size = value.bytes.size(), shorter = std::min(size, base.bytes.size());
+	std::size_t prefix = 0, suffix = 0;
+	while (prefix < shorter && prefix < value.bits / 8 && prefix < base.bits / 8 && value.bytes[prefix] == base.bytes[prefix])
+		++prefix;
+	if (value.bits % 8 == base.bits % 8) // else the last bytes do not line up
+		while (suffix < shorter - prefix && value.bytes[size - 1 - suffix] == base.bytes[base.bytes.size() - 1 - suffix])
+			++suffix;
+	Encoded middle;
+	middle.bits = static_cast<BitSize_t>(suffix ? (size - prefix - suffix) * 8 : value.bits - prefix * 8);
+	if (VarBitsCost(prefix) + VarBitsCost(suffix) + VarBitsCost(middle.bits) + middle.bits >= VarBitsCost(value.bits) + value.bits)
+	{
+		out.Bit(false);
+		out.Blob(lane, value);
+		return;
+	}
+	middle.bytes.assign(value.bytes.begin() + static_cast<std::ptrdiff_t>(prefix), value.bytes.end() - static_cast<std::ptrdiff_t>(suffix));
+	out.Bit(true);
+	out.Var(prefix);
+	out.Var(suffix);
+	out.Var(middle.bits);
+	out.Raw(middle);
+}
+
 template <class Out>
 void DeltaInto(const ValueType &type, const Lanes &lanes, const Lanes &base, Out &&out)
 {
@@ -1427,6 +1459,8 @@ void DeltaInto(const ValueType &type, const Lanes &lanes, const Lanes &base, Out
 		case LaneKind::Blob:
 			if (lane.source == LaneSource::BlobVector)
 				VectorDelta(lanes.blobs[v], base.blobs[b], out);
+			else if (lane.source == LaneSource::BlobCodec)
+				CodecDelta(lane, lanes.blobs[v], base.blobs[b], out);
 			else
 				out.Blob(lane, lanes.blobs[v]);
 			break;
@@ -1514,6 +1548,38 @@ bool ReadVectorDelta(const ValueType &type, const Lane &lane, BitStream &in, con
 	}
 	v = out.blobs.size();
 	out.blobs.push_back(JoinFramedVector(now));
+	return true;
+}
+
+// CodecDelta's edit against \a base (null: parsed only, the result is meaningless).
+bool ReadCodecDelta(const ValueType &type, BitStream &in, const Encoded *base, Lanes &out, uint64_t &v, ReadContext &context)
+{
+	uint64_t prefix, suffix, middleBits;
+	if (!ReadVarBits(in, prefix) || !ReadVarBits(in, suffix) || !ReadVarBits(in, middleBits))
+		return false;
+	if (middleBits > MaxRecordBits || middleBits > in.GetNumberOfUnreadBits() || (suffix && middleBits % 8))
+		return false;
+	Encoded middle, value;
+	if (!ReadEncoded(in, static_cast<BitSize_t>(middleBits), middle))
+		return false;
+	if (base)
+	{
+		const std::size_t size = base->bytes.size();
+		if (prefix > base->bits / 8 || suffix > size - prefix)
+			return false; // the client has no such bytes
+		const uint64_t bits = prefix * 8 + middleBits + (suffix ? suffix * 8 - (size * 8 - base->bits) : 0);
+		if (bits > MaxRecordBits)
+			return false;
+		value.bits = static_cast<BitSize_t>(bits);
+		value.bytes.reserve(static_cast<std::size_t>(prefix) + middle.bytes.size() + static_cast<std::size_t>(suffix));
+		value.bytes.insert(value.bytes.end(), base->bytes.begin(), base->bytes.begin() + static_cast<std::ptrdiff_t>(prefix));
+		value.bytes.insert(value.bytes.end(), middle.bytes.begin(), middle.bytes.end());
+		value.bytes.insert(value.bytes.end(), base->bytes.end() - static_cast<std::ptrdiff_t>(suffix), base->bytes.end());
+		if (!DecodesWithCodec(type, value, context))
+			return false;
+	}
+	v = out.blobs.size();
+	out.blobs.push_back(std::move(value));
 	return true;
 }
 }
@@ -1611,6 +1677,18 @@ bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &o
 				if (delta)
 				{
 					if (!ReadVectorDelta(type, lane, in, base ? &base->blobs[b] : nullptr, out, v, context))
+						return false;
+					break;
+				}
+			}
+			else if (lane.source == LaneSource::BlobCodec)
+			{
+				bool delta;
+				if (!in.Read(delta))
+					return false;
+				if (delta)
+				{
+					if (!ReadCodecDelta(type, in, base ? &base->blobs[b] : nullptr, out, v, context))
 						return false;
 					break;
 				}

@@ -217,9 +217,10 @@ Hand-written codecs
    version)`` for quantization or compression, ``Codec::Archive<T>()`` for a type with
    ``serialize(Ar&)`` (``mafianet/archive.h``), ``Codec::Bytes<T>()`` for the raw bytes of a
    trivially copyable type. Bump the version whenever an encoding changes. Hand-written codecs map
-   entity references with ``ecs::WriteEntity`` / ``ecs::ReadEntity``. A hand-written codec's value
-   travels whole (a changed bit, then its bits with their length): prefer the quantization traits,
-   which also get per-member deltas.
+   entity references with ``ecs::WriteEntity`` / ``ecs::ReadEntity``. A changed
+   value of a hand-written codec travels as one run of bytes, from the first that differs from the
+   client's copy to the last (or whole, when that is smaller): prefer the quantization traits,
+   which get per-member deltas.
 
 .. code-block:: cpp
 
@@ -268,7 +269,9 @@ The encoding (Gaffer on Games' snapshot compression, Quake 3, Unity Netcode, rep
   difference (or the value). Spawns and insertions are encoded against the type's
   default-constructed value. Mutations are encoded against the value the client acknowledged last,
   which both sides keep for ``ServerConfig::deltaHistoryTicks`` ticks (32 by default; older, or 0,
-  against defaults). A steadily moving position costs a few bits per axis.
+  against defaults). A value with strings, collections or a hand-written codec is encoded against
+  an older one too, when the client acknowledged the last mutation of the entity before the
+  change. A steadily moving position costs a few bits per axis.
 * ``ecs::Extrapolate`` on a component encodes it against a linear extrapolation of the client's
   last two acknowledged values (Unity Netcode's predictive delta compression): constant motion
   costs a bit per lane.

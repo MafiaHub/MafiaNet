@@ -3,6 +3,21 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Unreleased
+----------
+
+The ECS wire version is 6: 1.1 peers and newer ones do not work together.
+
+**ECS replication**
+
+* A value that changes less often than every ``ServerConfig::deltaHistoryTicks`` ticks (32, half a second at 60 Hz) is
+  sent as a delta too. Before, the acknowledged value was no baseline any more by then and the whole value went out, in
+  every pass until it was acknowledged. The server now uses it however old it is when the client is sure to hold it: it
+  acknowledged the last mutation of the entity before the change. Components of numbers only are sent as before.
+* A changed value of a hand-written codec (``ecs::Codec``) travels as the bytes that differ from the client's copy,
+  when that is smaller, instead of whole. A map of 20 keys of 100 bytes on each of 200 entities, one key changed every 2
+  seconds per entity, cost a client 9.5 Mbit/s before and 0.18 Mbit/s now.
+
 Version 1.1.3
 -------------
 
