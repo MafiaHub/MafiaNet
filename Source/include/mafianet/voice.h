@@ -589,6 +589,9 @@ protected:
 	std::atomic<MafiaNet::TimeMS> relayBatchDelayMs;
 	// Set once batching was ever on: only then can a frame relayed alone have batches waiting ahead of it.
 	std::atomic<bool> relayBatchingUsed{false};
+	// Taken around taking and sending batches, and around RelayFrame's own send, once batching was on.
+	// Never taken by OnClosedConnection, so RakPeer may call it while a send holds this.
+	std::mutex relayOrderMutex;
 	std::mutex relayBatchMutex;
 	std::unordered_map<uint64_t, RelayBatch> relayBatches;
 	std::atomic<uint64_t> relayBatchesSent;
