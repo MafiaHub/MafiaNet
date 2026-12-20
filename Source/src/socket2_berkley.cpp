@@ -107,15 +107,33 @@ static void RaiseSocketBuffer(MafiaNet::RNS2Socket sock, int optname, int target
 {
 	int current = 0;
 	socklen_t len = sizeof(current);
-	if (getsockopt__(sock, SOL_SOCKET, optname, (char *) &current, &len) == 0 && current >= targetBytes)
-		return;
-
-	for (int candidate = targetBytes; candidate >= fallbackBytes; candidate /= 2)
+	const bool haveCurrent = getsockopt__(sock, SOL_SOCKET, optname, (char *) &current, &len) == 0 && current > 0;
+#ifdef __linux__
+	// Linux doubles setsockopt(val) into sk_sndbuf/sk_rcvbuf and returns that doubled value from getsockopt.
+	const int currentRequested = haveCurrent ? (current / 2) : 0;
+#else
+	const int currentRequested = haveCurrent ? current : 0;
+#endif
+	if (currentRequested >= targetBytes)
 	{
-		if (setsockopt__(sock, SOL_SOCKET, optname, (char *) &candidate, sizeof(candidate)) == 0)
+		return;
+	}
+
+	const int floorBytes = currentRequested > fallbackBytes ? currentRequested : fallbackBytes;
+	for (int candidate = targetBytes; candidate >= floorBytes; candidate /= 2)
+	{
+		if (haveCurrent && candidate <= currentRequested)
+		{
 			return;
-		if (candidate == fallbackBytes)
+		}
+		if (setsockopt__(sock, SOL_SOCKET, optname, (char *) &candidate, sizeof(candidate)) == 0)
+		{
+			return;
+		}
+		if (candidate == floorBytes)
+		{
 			break;
+		}
 	}
 }
 

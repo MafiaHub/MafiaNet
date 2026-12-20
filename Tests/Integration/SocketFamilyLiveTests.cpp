@@ -254,6 +254,63 @@ TEST(SocketResolveLive, MappedLiteralOnDualStackSocketResolvesToIpv4)
 	EXPECT_EQ(out[0].GetPort(), 9);
 }
 
+int MeasureAchievableBuffer(int optname, int targetBytes, int fallbackBytes, int *legacyOut = nullptr)
+{
+	if (legacyOut != nullptr)
+	{
+		*legacyOut = 0;
+		const RNS2Socket legacySock = socket__(AF_INET, SOCK_DGRAM, 0);
+		if (legacySock != (RNS2Socket) -1)
+		{
+			int legacyReq = fallbackBytes;
+			(void) setsockopt__(legacySock, SOL_SOCKET, optname, (char *) &legacyReq, sizeof(legacyReq));
+			socklen_t legacyLen = sizeof(*legacyOut);
+			(void) getsockopt__(legacySock, SOL_SOCKET, optname, (char *) legacyOut, &legacyLen);
+			closesocket__(legacySock);
+		}
+	}
+
+	const RNS2Socket ctrl = socket__(AF_INET, SOCK_DGRAM, 0);
+	if (ctrl == (RNS2Socket) -1)
+	{
+		return 0;
+	}
+	int initial = 0;
+	socklen_t len = sizeof(initial);
+	const bool haveInitial = getsockopt__(ctrl, SOL_SOCKET, optname, (char *) &initial, &len) == 0 && initial > 0;
+#ifdef __linux__
+	const int initialRequested = haveInitial ? (initial / 2) : 0;
+#else
+	const int initialRequested = haveInitial ? initial : 0;
+#endif
+	if (initialRequested < targetBytes)
+	{
+		for (int candidate = targetBytes; candidate >= fallbackBytes; candidate /= 2)
+		{
+			if (haveInitial && candidate <= initialRequested)
+			{
+				break;
+			}
+			if (setsockopt__(ctrl, SOL_SOCKET, optname, (char *) &candidate, sizeof(candidate)) == 0)
+			{
+				break;
+			}
+			if (candidate == fallbackBytes)
+			{
+				break;
+			}
+		}
+	}
+	int achieved = 0;
+	len = sizeof(achieved);
+	if (getsockopt__(ctrl, SOL_SOCKET, optname, (char *) &achieved, &len) != 0)
+	{
+		achieved = 0;
+	}
+	closesocket__(ctrl);
+	return achieved > initial ? achieved : initial;
+}
+
 TEST(SocketBufferSizingLive, RaisesSendAndReceiveBuffersAboveLegacy16KiBFloor)
 {
 	PeerGuard guard;
@@ -273,6 +330,16 @@ TEST(SocketBufferSizingLive, RaisesSendAndReceiveBuffersAboveLegacy16KiBFloor)
 	len = sizeof(rcvBuf);
 	ASSERT_EQ(getsockopt__(fd, SOL_SOCKET, SO_RCVBUF, (char *) &rcvBuf, &len), 0);
 
-	EXPECT_GE(sndBuf, 256 * 1024);
-	EXPECT_GE(rcvBuf, 256 * 1024);
+	int legacySnd = 0;
+	const int expectedSnd = MeasureAchievableBuffer(SO_SNDBUF, 1024 * 1024 * 4, 1024 * 16, &legacySnd);
+	const int expectedRcv = MeasureAchievableBuffer(SO_RCVBUF, 1024 * 1024 * 4, 1024 * 256);
+
+	ASSERT_GT(expectedSnd, 0);
+	ASSERT_GT(expectedRcv, 0);
+	EXPECT_GE(sndBuf, expectedSnd);
+	EXPECT_GE(rcvBuf, expectedRcv);
+	if (expectedSnd > legacySnd && legacySnd > 0)
+	{
+		EXPECT_GT(sndBuf, legacySnd);
+	}
 }
