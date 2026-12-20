@@ -9,6 +9,8 @@ struct AllocationCount
 {
 	uint64_t blocks = 0, bytes = 0;
 };
+// False in a sanitizer build, where operator new is the sanitizer's and nothing is counted.
+bool CountsAllocations();
 void CountAllocations(bool on);
 // Since the program started.
 AllocationCount CountedAllocations();

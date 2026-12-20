@@ -1331,7 +1331,7 @@ void Ecs_CityServer(benchmark::State &state)
 // and adds landmarks with their own range; 3 leaves half the players standing still and a quarter
 // writing every third tick.
 // allocs_per_tick and alloc_bytes_per_tick count operator new in server.progress(), on every thread
-// (allocation_counter.h), over 20 more ticks after the timed ones.
+// (allocation_counter.h), over 20 more ticks after the timed ones; a sanitizer build leaves them out.
 void MeasureCrowd(benchmark::State &state, int scene)
 {
 	const int players = static_cast<int>(state.range(0));
@@ -1492,6 +1492,8 @@ void MeasureCrowd(benchmark::State &state, int scene)
 	state.counters["datagrams_per_tick"] = static_cast<double>(rig.wireDatagrams) / ticks;
 	state.counters["wire_bytes_per_tick"] = static_cast<double>(rig.wireBytes) / ticks;
 
+	if (!CountsAllocations())
+		return;
 	constexpr int CountedTicks = 20;
 	const AllocationCount before = CountedAllocations();
 	for (int i = 0; i < CountedTicks; ++i)
