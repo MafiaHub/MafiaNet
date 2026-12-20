@@ -3,6 +3,16 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Unreleased
+----------
+
+**ECS replication**
+
+* A mutation message waits at most two server passes in the send queue, then is dropped unsent: the next pass already
+  sends again every value the client has not acknowledged. Before, a congested connection held mutations for up to the
+  peer's unreliable timeout (1 s) and delivered values that old ahead of the newer ones, as replicon and lightyear never
+  do (they build mutations when they can leave). No setting: the lifetime follows the measured time between passes.
+
 Version 1.1.2
 -------------
 

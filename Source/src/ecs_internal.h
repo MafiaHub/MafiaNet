@@ -880,6 +880,8 @@ struct ServerSide
 	std::unordered_map<PeerGuid, ClientRecord> clients;
 	std::unordered_map<flecs::entity_t, PeerGuid> clientByEntity;
 	uint32_t tick = 0;
+	// When the last pass ran, and how long after the one before it (0: not known yet).
+	TimeMS lastPassMs = 0, passMs = 0;
 	// The entity an owner update is being applied to (its writes keep the origin time; any other
 	// write to an owner-written component drops it).
 	flecs::entity_t applyingOwnerEntity = 0;
