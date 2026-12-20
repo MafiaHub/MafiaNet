@@ -390,11 +390,10 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 	options.reliability = MafiaNet::Reliability::Unreliable;
 	options.lifetimeMs = frameLifetimeMs;
 
-	// Once batching was on, every relay send (this one, and the batches UpdateNetworkThread flushes) goes in one
-	// order, whatever thread RelayFrame runs on: a frame never leaves ahead of what was batched before it.
-	std::unique_lock<std::mutex> order;
-	if (relayBatchingUsed)
-		order = std::unique_lock<std::mutex>(relayOrderMutex);
+	// Every relay send (this one, and the batches UpdateNetworkThread flushes) goes in one order, whatever thread
+	// RelayFrame runs on and whenever batching is turned on or off: a frame never leaves ahead of what was batched
+	// before it. Uncontended on a host that relays from the network thread alone.
+	std::lock_guard<std::mutex> order(relayOrderMutex);
 	const MafiaNet::TimeMS batchDelay = relayBatchDelayMs;
 	if (batchDelay > 0)
 	{
