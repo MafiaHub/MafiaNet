@@ -355,13 +355,17 @@ public:
 	/// \brief Forwards a received relay frame to a set of recipients without decoding it.
 	/// The frame is queued once for all of them (RakPeerInterface::SendDatagramToMany), at
 	/// Priority::Immediate so it does not wait behind what else is queued for a listener, and with
-	/// the frame lifetime (SetFrameLifetime). A frame over its talker's budget (SetRelayRateLimit)
+	/// the frame lifetime (SetFrameLifetime); a recipient whose path cannot carry the frame whole gets
+	/// it split, with one Send of its own. A frame over its talker's budget (SetRelayRateLimit)
 	/// is not forwarded. No codec state is touched.
 	void RelayFrame(Packet *packet, const RakNetGUID *recipients, int count);
 
 	/// \brief How long a voice frame may wait in a send queue before it is dropped unsent: the
 	/// frames this peer sends as a talker, and those it forwards as a relay host. 0 leaves them to
 	/// the connection's RakPeerInterface::SetUnreliableTimeout(). Defaults to RAKVOICE_FRAME_LIFETIME_MS.
+	/// A frame too large for a path to carry whole (over about 500 bytes, on a path stepped down to
+	/// MTU 576) is split instead of dropped, and a split message has no lifetime: it is delivered late
+	/// rather than not at all.
 	void SetFrameLifetime(MafiaNet::TimeMS lifetimeMs);
 	MafiaNet::TimeMS GetFrameLifetime(void) const;
 

@@ -129,6 +129,10 @@ A frame still queued after its lifetime is dropped unsent. That applies to the t
 
 A frame later than that arrives after the receiver has concealed its gap, so it would only add delay.
 
+The one exception is a frame too large for a path to carry whole. That means a frame over about
+500 bytes, far past any voice bitrate, on a path whose MTU has stepped down to 576. Such a frame
+is split instead of dropped, for that listener only, and a split message has no lifetime.
+
 The relay host also caps what it forwards for each talker, in relay message bytes:
 
 .. code-block:: cpp

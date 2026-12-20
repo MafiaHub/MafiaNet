@@ -378,8 +378,19 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 	// already drives PLC, so ordering is handled a layer up.
 	options.reliability = MafiaNet::Reliability::Unreliable;
 	options.lifetimeMs = frameLifetimeMs;
-	rakPeerInterface->SendDatagramToMany((const char *) packet->data, (int) packet->length, options, recipients,
-	                                     (unsigned) count);
+	const MafiaNet::DatagramFanOutResult fanOut =
+	    rakPeerInterface->SendDatagramToMany((const char *) packet->data, (int) packet->length, options, recipients, (unsigned) count);
+	if (fanOut.queued == (unsigned) count)
+		return;
+
+	// A listener whose path has stepped down below the frame (MTU 576, and Opus well past any voice bitrate)
+	// was skipped: it gets the frame split, which carries no lifetime. One that is no longer connected reads 0.
+	for (int i = 0; i < count; i++)
+	{
+		const unsigned limit = rakPeerInterface->GetMaxUnfragmentedPayload(recipients[i], options.reliability);
+		if (limit != 0 && limit < packet->length)
+			rakPeerInterface->Send((const char *) packet->data, (int) packet->length, options.priority, options.reliability, 0, recipients[i], false);
+	}
 }
 
 bool RakVoice::TakeRelayBudget(RakNetGUID talker, unsigned bytes, MafiaNet::TimeMS now)
@@ -389,10 +400,12 @@ bool RakVoice::TakeRelayBudget(RakNetGUID talker, unsigned bytes, MafiaNet::Time
 		return true;
 	auto inserted = relayBudgets.emplace(talker.g, RelayBudget{(double) relayBurstBytes, now});
 	RelayBudget &budget = inserted.first->second;
-	if (!inserted.second && now > budget.refilledAt)
+	// TimeMS is 32 bits and wraps every 49.7 days: unsigned subtraction measures across the wrap, and a
+	// difference in the upper half is the clock seen going backwards, which refills nothing.
+	const MafiaNet::TimeMS elapsed = now - budget.refilledAt;
+	if (!inserted.second && elapsed != 0 && elapsed < 0x80000000u)
 	{
-		budget.tokens = (std::min)((double) relayBurstBytes,
-		                           budget.tokens + (double) (now - budget.refilledAt) * relayBytesPerSecond / 1000.0);
+		budget.tokens = (std::min)((double) relayBurstBytes, budget.tokens + (double) elapsed * relayBytesPerSecond / 1000.0);
 		budget.refilledAt = now;
 	}
 	if (budget.tokens < bytes)

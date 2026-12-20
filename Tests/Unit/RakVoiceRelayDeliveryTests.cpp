@@ -61,6 +61,7 @@ class BudgetProbe : public RakVoice
 {
 public:
 	using RakVoice::CountRelayBudgets;
+	using RakVoice::TakeRelayBudget;
 };
 
 // A relay host forwarding every frame to every listener. The talkers and listeners are bare peers.
@@ -71,6 +72,8 @@ struct Rig
 	RakPeer *server = nullptr;
 	std::vector<RakPeer *> talkers, listeners;
 	std::vector<RakNetGUID> to;
+	// The listener connected over a path that carries no datagram above 576 bytes, or none.
+	int narrowListener = -1;
 
 	bool Start(unsigned talkerCount, unsigned listenerCount)
 	{
@@ -88,6 +91,12 @@ struct Rig
 		for (unsigned i = 0; i < listenerCount; ++i)
 		{
 			listeners.push_back(net.AddPeer(1));
+			if (static_cast<int>(i) == narrowListener)
+			{
+				SimulatedNetwork::LinkRule narrowPath;
+				narrowPath.maxDatagramBytes = 576;
+				net.SetLinkBothWays(server, listeners.back(), narrowPath);
+			}
 			if (!net.Connect(listeners.back(), server))
 				return false;
 			to.push_back(listeners.back()->GetMyGUID());
@@ -213,6 +222,22 @@ TEST(RakVoiceRelayDelivery, AFrameHeldUpByADeadLinkIsDroppedNotDeliveredLate)
 	EXPECT_GT(stats.expiredUnreliableMessages, 0u);
 }
 
+TEST(RakVoiceRelayDelivery, AListenerWhosePathCannotCarryAFrameWholeStillGetsItSplit)
+{
+	Rig rig;
+	rig.narrowListener = 1;
+	ASSERT_TRUE(rig.Start(1, 2));
+	auto *wide = rig.listeners[0], *narrow = rig.listeners[1];
+	const unsigned payload = 700;
+	ASSERT_GE(rig.server->GetMaxUnfragmentedPayload(wide->GetMyGUID(), Reliability::Unreliable), RAKVOICE_RELAY_HEADER_SIZE + payload);
+	ASSERT_LT(rig.server->GetMaxUnfragmentedPayload(narrow->GetMyGUID(), Reliability::Unreliable), RAKVOICE_RELAY_HEADER_SIZE + payload);
+	rig.Talk(rig.talkers[0], 1, payload);
+	ASSERT_TRUE(rig.net.RunUntil([&]
+	                             { return !rig.Heard(narrow, rig.talkers[0]).empty(); }, 2000));
+	EXPECT_EQ(rig.Heard(wide, rig.talkers[0]), std::vector<unsigned short>{1});
+	EXPECT_EQ(rig.Heard(narrow, rig.talkers[0]), std::vector<unsigned short>{1});
+}
+
 TEST(RakVoiceRelayDelivery, ALifetimeOfZeroLeavesOnlyTheConnectionTimeout)
 {
 	RelayWire wire;
@@ -275,6 +300,20 @@ TEST(RakVoiceRelayBudget, TheDefaultBudgetCarriesLoudSpeech)
 	rig.net.Step(300);
 	EXPECT_EQ(rig.voice.GetRelayFramesOverBudget(), 0u);
 	EXPECT_EQ(rig.Heard(rig.listeners[0], rig.talkers[0]).size(), sequence);
+}
+
+TEST(RakVoiceRelayBudget, RefillsAcrossTheMillisecondClockWrap)
+{
+	BudgetProbe voice;
+	voice.SetRelayRateLimit(1000, 1000);
+	const RakNetGUID talker(7);
+	const TimeMS beforeWrap = 0xFFFFFFF0u;
+	ASSERT_TRUE(voice.TakeRelayBudget(talker, 1000, beforeWrap));
+	EXPECT_FALSE(voice.TakeRelayBudget(talker, 100, beforeWrap));
+	// 48 ms later, across the wrap: 48 bytes back, not 100.
+	EXPECT_FALSE(voice.TakeRelayBudget(talker, 100, 0x20u));
+	// 248 ms after the take: enough.
+	EXPECT_TRUE(voice.TakeRelayBudget(talker, 100, 0x20u + 200));
 }
 
 TEST(RakVoiceRelayBudget, ATalkersBudgetGoesWithItsConnection)
