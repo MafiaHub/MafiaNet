@@ -653,10 +653,8 @@ TEST(SimulatedPeer, BudgetQueueVisitorOmitsExpiredUnreliablePayloads)
 	EXPECT_EQ(queuedUserBytes(), 0u);
 }
 
-namespace
-{
 // Two seconds of state updates at 60 Hz from \a a to \a b, and from \a b to \a a when \a both.
-void StreamUpdates(SimulatedNetwork &net, RakPeer *a, RakPeer *b, bool both)
+static void StreamUpdates(SimulatedNetwork &net, RakPeer *a, RakPeer *b, bool both)
 {
 	const auto toA = net.AddressOf(a), toB = net.AddressOf(b);
 	char payload[200] = {(char) ID_USER_PACKET_ENUM};
@@ -668,7 +666,6 @@ void StreamUpdates(SimulatedNetwork &net, RakPeer *a, RakPeer *b, bool both)
 		net.Step(16);
 	}
 }
-} // namespace
 
 // Acknowledgements ride on the data datagrams going the other way (PiggybackAcks), as ENet's do, so a game
 // sending both ways sends almost no datagram of acknowledgements alone: about half its datagrams were.
