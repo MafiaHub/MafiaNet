@@ -96,6 +96,9 @@ RakVoice::RakVoice()
 	relayBytesPerSecond = RAKVOICE_RELAY_BYTES_PER_SECOND;
 	relayBurstBytes = RAKVOICE_RELAY_BURST_BYTES;
 	relayFramesOverBudget = 0;
+	relayBatchDelayMs = 0;
+	relayBatchesSent = 0;
+	relayBatchedFrames = 0;
 }
 
 void RakVoice::SetFrameLifetime(MafiaNet::TimeMS lifetimeMs)
@@ -327,18 +330,26 @@ bool RakVoice::EvictIdlestRelaySpeaker(MafiaNet::TimeMS now)
 
 RakNetGUID RakVoice::ReadRelayOrigin(Packet *packet)
 {
+	if (packet == nullptr)
+		return UNASSIGNED_RAKNET_GUID;
+	return ReadRelayOriginBytes(packet->data, packet->length);
+}
+
+RakNetGUID RakVoice::ReadRelayOriginBytes(const unsigned char *data, unsigned length)
+{
 	// Offsets are derived in voice.h, so this stays correct as the header grows.
-	if (packet == nullptr || packet->length < RAKVOICE_RELAY_OFFSET_ORIGIN + sizeof(uint64_t))
+	if (data == nullptr || length < RAKVOICE_RELAY_OFFSET_ORIGIN + sizeof(uint64_t))
 		return UNASSIGNED_RAKNET_GUID;
 
-	// Reject unknown wire formats before trusting any field position.
-	if (packet->data[RAKVOICE_RELAY_OFFSET_VERSION] != RAKVOICE_RELAY_FORMAT_VERSION)
+	// Reject unknown wire formats (a batch among them) before trusting any field position.
+	if (data[RAKVOICE_RELAY_OFFSET_VERSION] != RAKVOICE_RELAY_FORMAT_VERSION)
 		return UNASSIGNED_RAKNET_GUID;
 
 	RakNetGUID origin;
-	memcpy(&origin.g, packet->data + RAKVOICE_RELAY_OFFSET_ORIGIN, sizeof(uint64_t));
+	memcpy(&origin.g, data + RAKVOICE_RELAY_OFFSET_ORIGIN, sizeof(uint64_t));
 	return origin;
 }
+
 
 void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int count)
 {
@@ -378,6 +389,54 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 	// already drives PLC, so ordering is handled a layer up.
 	options.reliability = MafiaNet::Reliability::Unreliable;
 	options.lifetimeMs = frameLifetimeMs;
+
+	const MafiaNet::TimeMS batchDelay = relayBatchDelayMs;
+	if (batchDelay > 0)
+	{
+		// A frame too large to share a datagram goes alone, after what already waits for its listeners.
+		const bool fits = sizeof(uint16_t) + packet->length <= RAKVOICE_RELAY_BATCH_MAX_BYTES;
+		const uint16_t frameLength = (uint16_t) packet->length;
+		std::vector<OutgoingBatch> ready;
+		{
+			std::lock_guard<std::mutex> lock(relayBatchMutex);
+			const MafiaNet::TimeMS now = MafiaNet::GetTimeMS();
+			for (int i = 0; i < count; i++)
+			{
+				if (recipients[i] == UNASSIGNED_RAKNET_GUID)
+					continue;
+				if (!fits)
+				{
+					auto waiting = relayBatches.find(recipients[i].g);
+					if (waiting != relayBatches.end())
+						TakeRelayBatch(recipients[i].g, waiting->second, ready);
+					continue;
+				}
+				RelayBatch &batch = relayBatches[recipients[i].g];
+				// Full: what it holds goes now, and this frame starts the next one.
+				if (batch.frames > 0 &&
+				    batch.bytes.size() - RAKVOICE_RELAY_BATCH_HEADER_SIZE + sizeof(uint16_t) + frameLength > RAKVOICE_RELAY_BATCH_MAX_BYTES)
+					TakeRelayBatch(recipients[i].g, batch, ready);
+				if (batch.frames == 0)
+				{
+					batch.bytes.clear();
+					batch.bytes.reserve(RAKVOICE_RELAY_BATCH_HEADER_SIZE + RAKVOICE_RELAY_BATCH_MAX_BYTES);
+					batch.bytes.push_back((unsigned char) ID_RAKVOICE_RELAY_DATA);
+					batch.bytes.push_back(RAKVOICE_RELAY_BATCH_VERSION);
+					batch.firstFrameAt = now;
+				}
+				const size_t at = batch.bytes.size();
+				batch.bytes.resize(at + sizeof(uint16_t) + frameLength);
+				memcpy(batch.bytes.data() + at, &frameLength, sizeof(uint16_t));
+				memcpy(batch.bytes.data() + at + sizeof(uint16_t), packet->data, frameLength);
+				batch.frames++;
+				batch.lastUsedAt = now;
+			}
+		}
+		SendRelayBatches(ready);
+		if (fits)
+			return;
+	}
+
 	const MafiaNet::DatagramFanOutResult fanOut =
 	    rakPeerInterface->SendDatagramToMany((const char *) packet->data, (int) packet->length, options, recipients, (unsigned) count);
 	if (fanOut.queued == (unsigned) count)
@@ -393,6 +452,95 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 		if (limit != 0 && limit < packet->length)
 			rakPeerInterface->SendDatagram((const char *) packet->data, (int) packet->length, options, recipients[i]);
 	}
+}
+
+void RakVoice::SetRelayBatching(MafiaNet::TimeMS maxDelayMs)
+{
+	relayBatchDelayMs = maxDelayMs;
+	if (maxDelayMs == 0)
+		FlushRelayBatches(true);
+}
+
+MafiaNet::TimeMS RakVoice::GetRelayBatching(void) const
+{
+	return relayBatchDelayMs;
+}
+
+uint64_t RakVoice::GetRelayBatchesSent(void) const
+{
+	return relayBatchesSent;
+}
+
+uint64_t RakVoice::GetRelayBatchedFrames(void) const
+{
+	return relayBatchedFrames;
+}
+
+// Under relayBatchMutex: moves what \a batch holds into \a out and leaves it empty.
+void RakVoice::TakeRelayBatch(uint64_t listener, RelayBatch &batch, std::vector<OutgoingBatch> &out)
+{
+	if (batch.frames > 0)
+		out.push_back(OutgoingBatch{listener, std::move(batch.bytes), batch.frames});
+	batch.bytes = std::vector<unsigned char>();
+	batch.frames = 0;
+}
+
+// Without relayBatchMutex: RakPeer may take its own locks, and calls OnClosedConnection, which takes this one.
+void RakVoice::SendRelayBatches(std::vector<OutgoingBatch> &batches)
+{
+	if (batches.empty() || rakPeerInterface == nullptr)
+		return;
+	MafiaNet::DatagramSendOptions options;
+	// As a frame alone: ahead of the backlog, unreliable, dropped once too old to play.
+	options.priority = MafiaNet::Priority::Immediate;
+	options.reliability = MafiaNet::Reliability::Unreliable;
+	options.lifetimeMs = frameLifetimeMs;
+	// One listener per send: a path stepped down below the batch (MTU 576) gets it split, as RelayFrame() does
+	// for a lone frame, still with its lifetime until its first part is sent.
+	options.splitIfTooLarge = true;
+	for (OutgoingBatch &batch : batches)
+	{
+		RakNetGUID guid;
+		guid.g = batch.listener;
+		if (batch.frames == 1)
+		{
+			// One frame: as it would have gone without batching, readable by any listener.
+			const unsigned char *frame = batch.bytes.data() + RAKVOICE_RELAY_BATCH_HEADER_SIZE + sizeof(uint16_t);
+			const int frameLength = (int) (batch.bytes.size() - RAKVOICE_RELAY_BATCH_HEADER_SIZE - sizeof(uint16_t));
+			rakPeerInterface->SendDatagram((const char *) frame, frameLength, options, guid);
+			continue;
+		}
+		rakPeerInterface->SendDatagram((const char *) batch.bytes.data(), (int) batch.bytes.size(), options, guid);
+		relayBatchesSent++;
+		relayBatchedFrames += batch.frames;
+	}
+	batches.clear();
+}
+
+void RakVoice::FlushRelayBatches(bool all)
+{
+	std::vector<OutgoingBatch> ready;
+	{
+		std::lock_guard<std::mutex> lock(relayBatchMutex);
+		if (relayBatches.empty())
+			return;
+		const MafiaNet::TimeMS now = MafiaNet::GetTimeMS();
+		const MafiaNet::TimeMS delay = relayBatchDelayMs;
+		for (auto entry = relayBatches.begin(); entry != relayBatches.end();)
+		{
+			RelayBatch &batch = entry->second;
+			// TimeMS wraps: compared as differences.
+			if (batch.frames > 0 && (all || delay == 0 || (MafiaNet::TimeMS) (now - batch.firstFrameAt) >= delay))
+				TakeRelayBatch(entry->first, batch, ready);
+			// A listener sent nothing for a second leaves the table: it stays as small as who is hearing someone,
+			// also when its connection closed before a last frame was queued for it.
+			if (batch.frames == 0 && (MafiaNet::TimeMS) (now - batch.lastUsedAt) > 1000)
+				entry = relayBatches.erase(entry);
+			else
+				++entry;
+		}
+	}
+	SendRelayBatches(ready);
 }
 
 bool RakVoice::TakeRelayBudget(RakNetGUID talker, unsigned bytes, MafiaNet::TimeMS now)
@@ -644,6 +792,8 @@ void RakVoice::UpdateNetworkThread(void)
 {
 	if (networkThreadCodec)
 		RunCodec();
+	// Also once no longer a relay host: what was batched before still goes.
+	FlushRelayBatches(false);
 }
 
 void RakVoice::SetNetworkThreadCodec(bool enable)
@@ -969,6 +1119,10 @@ void RakVoice::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID
 	{
 		std::lock_guard<std::mutex> budgetLock(relayBudgetMutex);
 		relayBudgets.erase(rakNetGUID.g);
+	}
+	{
+		std::lock_guard<std::mutex> batchLock(relayBatchMutex);
+		relayBatches.erase(rakNetGUID.g);
 	}
 	std::lock_guard<std::recursive_mutex> lock(codecMutex);
 	(void) systemAddress;
@@ -1509,14 +1663,46 @@ VoiceChannel *RakVoice::GetOrCreateChannel(RakNetGUID origin)
 
 void RakVoice::OnRelayVoiceData(Packet *packet)
 {
-	if (packet->length <= RAKVOICE_RELAY_HEADER_SIZE)
+	if (packet->length <= RAKVOICE_RELAY_OFFSET_VERSION)
+		return;
+
+	if (packet->data[RAKVOICE_RELAY_OFFSET_VERSION] != RAKVOICE_RELAY_BATCH_VERSION)
+	{
+		OnRelayFrameBytes(packet->data, packet->length);
+		return;
+	}
+
+	// A batch (SetRelayBatching): each frame as it would have come alone. A length running past
+	// the end ends the batch; a frame that is not a plain version 1 frame (a batch inside a batch
+	// among them) is skipped.
+	// More frames than a full batch of the smallest frames can hold is not a batch a relay host built.
+	const unsigned maxFrames = RAKVOICE_RELAY_BATCH_MAX_BYTES / (sizeof(uint16_t) + RAKVOICE_RELAY_HEADER_SIZE + 1);
+	unsigned frames = 0;
+	unsigned offset = RAKVOICE_RELAY_BATCH_HEADER_SIZE;
+	while (offset + sizeof(uint16_t) <= packet->length && frames++ < maxFrames)
+	{
+		uint16_t frameLength;
+		memcpy(&frameLength, packet->data + offset, sizeof(uint16_t));
+		offset += sizeof(uint16_t);
+		if (frameLength > packet->length - offset)
+			return;
+		const unsigned char *frame = packet->data + offset;
+		if (frameLength > RAKVOICE_RELAY_HEADER_SIZE && frame[0] == ID_RAKVOICE_RELAY_DATA)
+			OnRelayFrameBytes(frame, frameLength);
+		offset += frameLength;
+	}
+}
+
+void RakVoice::OnRelayFrameBytes(const unsigned char *data, unsigned length)
+{
+	if (length <= RAKVOICE_RELAY_HEADER_SIZE)
 		return;
 
 	// Unknown wire format: drop silently and early, before reading any other field.
-	if (packet->data[RAKVOICE_RELAY_OFFSET_VERSION] != RAKVOICE_RELAY_FORMAT_VERSION)
+	if (data[RAKVOICE_RELAY_OFFSET_VERSION] != RAKVOICE_RELAY_FORMAT_VERSION)
 		return;
 
-	RakNetGUID origin = ReadRelayOrigin(packet);
+	RakNetGUID origin = ReadRelayOriginBytes(data, length);
 	if (origin == UNASSIGNED_RAKNET_GUID || origin == rakPeerInterface->GetMyGUID())
 		return;
 
@@ -1527,10 +1713,9 @@ void RakVoice::OnRelayVoiceData(Packet *packet)
 	// Reuse the existing decode path by handing it the payload in the same shape the
 	// non-relay decoder gets, keyed on the channel we just resolved.
 	unsigned short packetMessageNumber;
-	memcpy(&packetMessageNumber, packet->data + RAKVOICE_RELAY_OFFSET_SEQUENCE, sizeof(unsigned short));
+	memcpy(&packetMessageNumber, data + RAKVOICE_RELAY_OFFSET_SEQUENCE, sizeof(unsigned short));
 
-	DecodeIntoChannel(channel, packetMessageNumber,
-	                  packet->data + RAKVOICE_RELAY_HEADER_SIZE, packet->length - RAKVOICE_RELAY_HEADER_SIZE);
+	DecodeIntoChannel(channel, packetMessageNumber, data + RAKVOICE_RELAY_HEADER_SIZE, length - RAKVOICE_RELAY_HEADER_SIZE);
 }
 
 bool RakVoice::ReceiveFrameFrom(RakNetGUID origin, void *out)
