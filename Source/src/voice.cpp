@@ -384,12 +384,14 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 		return;
 
 	// A listener whose path has stepped down below the frame (MTU 576, and Opus well past any voice bitrate)
-	// was skipped: it gets the frame split, which carries no lifetime. One that is no longer connected reads 0.
+	// was skipped: it gets the frame split, with the same lifetime until its first part is sent. One that is
+	// no longer connected reads 0.
+	options.splitIfTooLarge = true;
 	for (int i = 0; i < count; i++)
 	{
 		const unsigned limit = rakPeerInterface->GetMaxUnfragmentedPayload(recipients[i], options.reliability);
 		if (limit != 0 && limit < packet->length)
-			rakPeerInterface->Send((const char *) packet->data, (int) packet->length, options.priority, options.reliability, 0, recipients[i], false);
+			rakPeerInterface->SendDatagram((const char *) packet->data, (int) packet->length, options, recipients[i]);
 	}
 }
 
@@ -804,10 +806,10 @@ void RakVoice::RunCodec(void)
 						options.reliability = MafiaNet::Reliability::UnreliableSequenced;
 						options.orderingChannel = frameOrderingChannel;
 						options.lifetimeMs = frameLifetimeMs;
-						const int relayBytes = encodedBytes + (int) RAKVOICE_RELAY_HEADER_SIZE;
-						// A path too small for the frame whole (an MTU stepped down to 576) still gets it split.
-						if (rakPeerInterface->SendDatagram(tempOutput, relayBytes, options, relayTarget).status == MafiaNet::DatagramSendStatus::TooLarge)
-							rakPeerInterface->Send(tempOutput, relayBytes, MafiaNet::Priority::High, MafiaNet::Reliability::UnreliableSequenced, frameOrderingChannel, relayTarget, false);
+						// A path too small for the frame whole (an MTU stepped down to 576) gets it split, still
+						// with its lifetime until its first part is sent.
+						options.splitIfTooLarge = true;
+						rakPeerInterface->SendDatagram(tempOutput, encodedBytes + (int) RAKVOICE_RELAY_HEADER_SIZE, options, relayTarget);
 					}
 					else
 					{

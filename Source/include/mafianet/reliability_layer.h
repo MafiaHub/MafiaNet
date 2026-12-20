@@ -627,6 +627,10 @@ private:
 	void QueueWholeMessage(InternalPacket *internalPacket);
 	// Frees a still-queued unreliable message that outwaited its lifetime, reporting a receipt's loss.
 	void DropExpiredMessage(InternalPacket *internalPacket);
+	// Whether a queued message with a lifetime is dropped as it is popped. A split message is dropped whole,
+	// and only while none of its parts has been sent; its id is kept in expiredSplitIds until its last part.
+	bool IsExpiredAtPop(InternalPacket *internalPacket, CCTimeType &expiryClock);
+	void ForgetExpiredSplit(SplitPacketIdType splitId);
 	//	unsigned int messageInSendBuffer[MafiaNet::NUMBER_OF_PRIORITIES];
 	//	double bytesInSendBuffer[MafiaNet::NUMBER_OF_PRIORITIES];
 
@@ -754,6 +758,8 @@ private:
 	// Unreliable messages dropped unsent past their expiresAt since Reset().
 	// RakNetStatistics::expiredUnreliableMessages. Counted on the network thread, read by GetStatistics on the caller's.
 	std::atomic<uint64_t> expiredUnreliableMessages{0};
+	// Split messages whose first part expired unsent: the rest of their parts are dropped as they are popped.
+	std::vector<SplitPacketIdType> expiredSplitIds;
 	// The reliable-message receive window: a message further than this past the
 	// lowest number not yet received is dropped as hostile. 1,000,000 outside tests.
 	uint32_t maxReceiveWindow;

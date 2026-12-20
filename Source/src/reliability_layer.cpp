@@ -494,6 +494,7 @@ void ReliabilityLayer::InitializeVariables()
 	mtuBlackHoleEvidence.Reset();
 	mtuStepDowns = 0;
 	expiredUnreliableMessages.store(0, std::memory_order_relaxed);
+	expiredSplitIds.clear();
 	splitPacketId = 0;
 	outgoingCreditBitMicros = 0;
 	throughputCapCountdown = 0;
@@ -1680,8 +1681,9 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 	internalPacket->priority = priority;
 	internalPacket->reliability = reliability;
 	internalPacket->sendReceiptSerial = receipt;
-	// A split message is promoted to reliable below, and a reliable message is owed delivery.
-	internalPacket->expiresAt = splitPacket || IsReliableForReSplit(reliability) ? 0 : expiresAt;
+	// A reliable message is owed delivery. An unreliable one split below is promoted to reliable, but keeps
+	// its lifetime until its first part is sent (see the expiry check in UpdateInternal).
+	internalPacket->expiresAt = IsReliableForReSplit(reliability) ? 0 : expiresAt;
 
 	// If a split packet, we might have to upgrade the reliability
 	if (splitPacket)
@@ -1779,14 +1781,49 @@ void ReliabilityLayer::QueueWholeMessage(InternalPacket *internalPacket)
 	statistics.bytesInSendBuffer[(int) internalPacket->priority] += (double) BITS_TO_BYTES(internalPacket->dataBitLength);
 }
 //-------------------------------------------------------------------------------------------------------
+bool ReliabilityLayer::IsExpiredAtPop(InternalPacket *internalPacket, CCTimeType &expiryClock)
+{
+	if (internalPacket->splitPacketCount == 0)
+		return ExpiryClock(expiryClock) >= internalPacket->expiresAt;
+
+	// A split message goes whole or not at all: its parts leave in order, so the first decides. Once it has
+	// left the receiver holds part of the message, and the rest is owed to it whatever the lifetime says.
+	if (internalPacket->splitPacketIndex == 0)
+	{
+		if (ExpiryClock(expiryClock) < internalPacket->expiresAt)
+			return false;
+		if (internalPacket->splitPacketCount > 1)
+			expiredSplitIds.push_back(internalPacket->splitPacketId);
+		return true;
+	}
+	const auto expired = std::find(expiredSplitIds.begin(), expiredSplitIds.end(), internalPacket->splitPacketId);
+	if (expired == expiredSplitIds.end())
+		return false;
+	if (internalPacket->splitPacketIndex + 1 == internalPacket->splitPacketCount)
+		expiredSplitIds.erase(expired);
+	return true;
+}
+//-------------------------------------------------------------------------------------------------------
+void ReliabilityLayer::ForgetExpiredSplit(SplitPacketIdType splitId)
+{
+	const auto expired = std::find(expiredSplitIds.begin(), expiredSplitIds.end(), splitId);
+	if (expired != expiredSplitIds.end())
+		expiredSplitIds.erase(expired);
+}
+//-------------------------------------------------------------------------------------------------------
 void ReliabilityLayer::DropExpiredMessage(InternalPacket *internalPacket)
 {
-	if (internalPacket->reliability == MafiaNet::Reliability::UnreliableWithAckReceipt)
+	// A split message is one message: lost and counted once, with its first part.
+	const bool first = internalPacket->splitPacketCount == 0 || internalPacket->splitPacketIndex == 0;
+	// A split part with a receipt was promoted from UnreliableWithAckReceipt.
+	if (first && (internalPacket->reliability == MafiaNet::Reliability::UnreliableWithAckReceipt ||
+	              internalPacket->reliability == MafiaNet::Reliability::ReliableWithAckReceipt))
 		ReportReceiptLoss(internalPacket->sendReceiptSerial);
 	RemoveFromUnreliableLinkedList(internalPacket);
 	FreeInternalPacketData(internalPacket);
 	ReleaseToInternalPacketPool(internalPacket);
-	expiredUnreliableMessages.fetch_add(1, std::memory_order_relaxed);
+	if (first)
+		expiredUnreliableMessages.fetch_add(1, std::memory_order_relaxed);
 }
 //-------------------------------------------------------------------------------------------------------
 // Run this once per game cycle.  Handles internal lists and actually does the send
@@ -2179,6 +2216,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 					// internalPacket = sendPacketSet[ i ].Peek();
 					if (internalPacket->data == 0)
 					{
+						// The last part of a message that expired unsent was tombstoned instead: its id is done.
+						if (internalPacket->splitPacketCount > 0 && internalPacket->splitPacketIndex + 1 == internalPacket->splitPacketCount)
+							ForgetExpiredSplit(internalPacket->splitPacketId);
 						//sendPacketSet[ i ].Pop();
 						HeapPop(outgoingPacketBuffer);
 						RakAssert(outgoingPacketBuffer.empty() || outgoingPacketBuffer.front().packet->dataBitLength < BYTES_TO_BITS(MAXIMUM_MTU_SIZE));
@@ -2192,7 +2232,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 					// any of the bandwidth that newer messages behind it need. Checked against a clock read
 					// for this connection: `time` was read once for the whole update cycle, before every
 					// connection updated ahead of this one.
-					if (internalPacket->expiresAt != 0 && ExpiryClock(expiryClock) >= internalPacket->expiresAt)
+					if (internalPacket->expiresAt != 0 && IsExpiredAtPop(internalPacket, expiryClock))
 					{
 						HeapPop(outgoingPacketBuffer);
 						statistics.messageInSendBuffer[(int) internalPacket->priority]--;
@@ -3242,6 +3282,8 @@ void ReliabilityLayer::ReSplitOversizedMessages(void)
 		rebuilt->timesSent = 0;
 		rebuilt->nextActionTime = 0;
 		rebuilt->retransmissionTime = 0;
+		// The receiver may hold part of the old copy: the new one is owed delivery.
+		rebuilt->expiresAt = 0;
 		return rebuilt;
 	};
 
@@ -3306,6 +3348,12 @@ void ReliabilityLayer::ReSplitOversizedMessages(void)
 		p = entry.packet;
 		if (p->data == 0)
 			continue;
+		// The rest of a message that expired before its first part left: dropped, not rebuilt.
+		if (p->splitPacketCount > 0 && std::find(expiredSplitIds.begin(), expiredSplitIds.end(), p->splitPacketId) != expiredSplitIds.end())
+		{
+			tombstoneOutgoing(p);
+			continue;
+		}
 		if (GetMessageHeaderLengthBits(p) + p->dataBitLength <= maxDatagramBits)
 			continue;
 		if (p->splitPacketCount > 0)

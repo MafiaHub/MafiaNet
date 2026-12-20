@@ -231,11 +231,17 @@ TEST(RakVoiceRelayDelivery, AListenerWhosePathCannotCarryAFrameWholeStillGetsItS
 	const unsigned payload = 700;
 	ASSERT_GE(rig.server->GetMaxUnfragmentedPayload(wide->GetMyGUID(), Reliability::Unreliable), RAKVOICE_RELAY_HEADER_SIZE + payload);
 	ASSERT_LT(rig.server->GetMaxUnfragmentedPayload(narrow->GetMyGUID(), Reliability::Unreliable), RAKVOICE_RELAY_HEADER_SIZE + payload);
+	RelayWire wire;
+	rig.server->AttachPlugin(&wire);
 	rig.Talk(rig.talkers[0], 1, payload);
 	ASSERT_TRUE(rig.net.RunUntil([&]
 	                             { return !rig.Heard(narrow, rig.talkers[0]).empty(); }, 2000));
 	EXPECT_EQ(rig.Heard(wide, rig.talkers[0]), std::vector<unsigned short>{1});
 	EXPECT_EQ(rig.Heard(narrow, rig.talkers[0]), std::vector<unsigned short>{1});
+	// The wide listener's whole frame and the first part of the narrow one's: both with the frame lifetime.
+	EXPECT_EQ(wire.copies, 2u);
+	EXPECT_EQ(wire.withLifetime, wire.copies);
+	rig.server->DetachPlugin(&wire);
 }
 
 TEST(RakVoiceRelayDelivery, ALifetimeOfZeroLeavesOnlyTheConnectionTimeout)

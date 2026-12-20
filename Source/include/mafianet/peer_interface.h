@@ -66,6 +66,11 @@ struct DatagramSendOptions
 	/// it takes. For data that is worthless once late (voice, the newest position), so a congested
 	/// connection drops it rather than delivering it seconds behind.
 	TimeMS lifetimeMs = 0;
+	/// SendDatagram only: a message the path cannot carry whole is split instead of refused as TooLarge.
+	/// Its parts are sent reliably, so it arrives whole or not at all. Its lifetime still holds until its
+	/// first part is sent; from then on it is delivered whole, however long that takes. SendDatagramToMany
+	/// refuses it (InvalidArgument).
+	bool splitIfTooLarge = false;
 };
 struct DatagramFanOutResult
 {

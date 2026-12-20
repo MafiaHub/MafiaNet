@@ -105,7 +105,11 @@ counted in ``RakNetStatistics::expiredUnreliableMessages``.
    options.lifetimeMs = 100; // counted from this call
    peer->SendDatagram(frame, frameLength, options, guid);
 
-A lifetime applies only to unreliable messages sent whole, which is what ``SendDatagram`` sends.
+A lifetime applies only to unreliable messages, which is what ``SendDatagram`` sends. Such a message
+is sent whole, and one the path cannot carry whole is refused as ``TooLarge`` unless
+``DatagramSendOptions::splitIfTooLarge`` is set. With it, the message is split and its parts are sent
+reliably, so it arrives whole or not at all. It keeps its lifetime until its first part is sent; once
+part of it may be at the receiver, the rest is sent however long that takes.
 ``SetUnreliableTimeout()`` (1000 ms by default) is a looser limit for every unreliable message on
 every connection. A lifetime is checked when the message would be sent. The timeout is not: it is
 enforced by a cull that runs every half timeout, so a message can still be sent up to half a

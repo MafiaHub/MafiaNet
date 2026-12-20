@@ -1437,7 +1437,7 @@ try
 	const MafiaNet::TimeUS expiresAt = ExpiryOf(options.lifetimeMs);
 	if (!data || length <= 0 || !targets || !count || static_cast<unsigned>(options.priority) >= NUMBER_OF_PRIORITIES ||
 	    static_cast<unsigned char>(options.orderingChannel) >= NUMBER_OF_ORDERED_STREAMS ||
-	    (options.reliability != Reliability::Unreliable && options.reliability != Reliability::UnreliableSequenced))
+	    (options.reliability != Reliability::Unreliable && options.reliability != Reliability::UnreliableSequenced) || options.splitIfTooLarge)
 		return {};
 
 	// Each target is checked against the same snapshot, and named to the network thread with its
@@ -1530,10 +1530,11 @@ try
 	const auto remote = FindDatagramTarget(target);
 	if (!remote.mtu)
 		return {DatagramSendStatus::NotConnected};
-	if (bits > BYTES_TO_BITS(ReliabilityLayer::MaxUnfragmentedPayload(remote.mtu, encryptionMode, reliability)))
+	const bool split = bits > BYTES_TO_BITS(ReliabilityLayer::MaxUnfragmentedPayload(remote.mtu, encryptionMode, reliability));
+	if (split && !options.splitIfTooLarge)
 		return {DatagramSendStatus::TooLarge};
 	const auto receipt = IncrementNextSendReceipt();
-	if (!SendBuffered(data, static_cast<BitSize_t>(bits), options.priority, reliability, options.orderingChannel, remote.guid, false, RemoteSystemStruct::NO_ACTION, receipt, false, 0, expiresAt))
+	if (!SendBuffered(data, static_cast<BitSize_t>(bits), options.priority, reliability, options.orderingChannel, remote.guid, false, RemoteSystemStruct::NO_ACTION, receipt, split, 0, expiresAt))
 		return {DatagramSendStatus::OutOfMemory};
 	return {DatagramSendStatus::Queued, receipt};
 }
