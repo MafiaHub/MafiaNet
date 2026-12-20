@@ -8,14 +8,12 @@
 // pass spent enqueueing into the transport rather than replicating.
 
 #include "mafianet/ecs.h"
+#include "mafianet/thread_pool_executor.h"
 #include "SimulatedNetwork.h"
 #include <benchmark/benchmark.h>
 
 #include <algorithm>
 #include <chrono>
-#include <thread>
-#include <mutex>
-#include <condition_variable>
 #include <atomic>
 #include <deque>
 #include <cmath>
@@ -674,89 +672,6 @@ BENCHMARK(Ecs_ClientApply)->ArgName("changed_of_50000")->Arg(500)->Arg(50000)->U
 
 namespace ecs_replication_bench_detail
 {
-// A small persistent pool for ServerConfig::executor (the interest grid's observer rebuilds).
-class Pool final : public ParallelExecutor
-{
-public:
-	explicit Pool(unsigned threads)
-	{
-		for (unsigned i = 0; i < threads; ++i)
-			workers.emplace_back([this]
-			                     { Work(); });
-	}
-	~Pool() override
-	{
-		{
-			std::lock_guard<std::mutex> lock(mutex);
-			stop = true;
-		}
-		wake.notify_all();
-		for (auto &t : workers)
-			t.join();
-	}
-	void ParallelFor(unsigned int count, void (*fn)(void *, unsigned int), void *ctx) override
-	{
-		{
-			std::lock_guard<std::mutex> lock(mutex);
-			job = fn;
-			context = ctx;
-			next = 0;
-			total = count;
-			done.store(0);
-			++generation;
-		}
-		wake.notify_all();
-		Run();
-		std::unique_lock<std::mutex> lock(mutex);
-		finished.wait(lock, [this]
-		              { return done.load() == total; });
-	}
-
-private:
-	void Run()
-	{
-		for (;;)
-		{
-			const unsigned i = next.fetch_add(1);
-			if (i >= total)
-				return;
-			job(context, i);
-			if (done.fetch_add(1) + 1 == total)
-			{
-				std::lock_guard<std::mutex> lock(mutex);
-				finished.notify_all();
-			}
-		}
-	}
-	void Work()
-	{
-		uint64_t seen = 0;
-		for (;;)
-		{
-			{
-				std::unique_lock<std::mutex> lock(mutex);
-				wake.wait(lock, [&]
-				          { return stop || generation != seen; });
-				if (stop)
-					return;
-				seen = generation;
-			}
-			Run();
-		}
-	}
-	std::vector<std::thread> workers;
-	std::mutex mutex;
-	std::condition_variable wake, finished;
-	void (*job)(void *, unsigned int) = nullptr;
-	void *context = nullptr;
-	std::atomic<unsigned> next{0};
-	unsigned total = 0;
-	std::atomic<unsigned> done{0};
-	uint64_t generation = 0;
-	bool stop = false;
-};
-
-
 // A game server as it is today: 300 players who all see each other, each with an avatar; 100
 // vehicles, 500 static map objects and 200 NPCs, all visible to everyone (no interest grid). Every
 // tick every avatar moves (transform and velocity), a third of the vehicles drive and every NPC
@@ -778,10 +693,10 @@ void MeasureGameServer(benchmark::State &state)
 	config.compressMessages = state.range(1) == 5;
 	config.componentStats = true; // the bytes of each component (counters below; ~5% of the pass)
 	// threads: every client's pass and the value recording on a pool (ServerConfig::executor).
-	std::unique_ptr<Pool> pool;
+	std::unique_ptr<ThreadPoolExecutor> pool;
 	if (state.range(3) > 1)
 	{
-		pool = std::make_unique<Pool>(static_cast<unsigned>(state.range(3)));
+		pool = std::make_unique<ThreadPoolExecutor>(static_cast<unsigned>(state.range(3)));
 		config.executor = pool.get();
 	}
 	Rig rig(config);
@@ -1225,10 +1140,10 @@ void Ecs_CityServer(benchmark::State &state)
 		config.rankTiers = {{32, 1}, {64, 2}, {0, 4}};
 	if (tuning >= 4)
 		config.rankFacing = 2;
-	std::unique_ptr<Pool> pool;
+	std::unique_ptr<ThreadPoolExecutor> pool;
 	if (tuning >= 2)
 	{
-		pool = std::make_unique<Pool>(8);
+		pool = std::make_unique<ThreadPoolExecutor>(8);
 		config.executor = pool.get();
 	}
 	Rig rig(config, static_cast<unsigned short>(players + 64));
@@ -1400,10 +1315,10 @@ void Ecs_CrowdedRoom(benchmark::State &state)
 	const bool latency = state.range(3) != 0;
 	ecs::ServerConfig config;
 	config.interest = {{-4096, -4096}, {4096, 4096}, 64};
-	std::unique_ptr<Pool> pool;
+	std::unique_ptr<ThreadPoolExecutor> pool;
 	if (threads)
 	{
-		pool = std::make_unique<Pool>(threads);
+		pool = std::make_unique<ThreadPoolExecutor>(threads);
 		config.executor = pool.get();
 	}
 	Rig rig(config, static_cast<unsigned short>(players + 64), &ecs_bench::Import<ecs_bench::OwnedProtocol>);
