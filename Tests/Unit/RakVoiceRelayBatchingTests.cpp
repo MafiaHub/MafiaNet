@@ -114,7 +114,8 @@ struct Rig
 		const auto connections = static_cast<unsigned short>(talkerCount + listenerCount);
 		server = net.AddPeer(connections, connections);
 		server->AttachPlugin(&voice);
-		voice.SetRelayHost([this](Packet *packet) { voice.RelayFrame(packet, to.data(), static_cast<int>(to.size())); });
+		voice.SetRelayHost([this](Packet *packet)
+		                   { voice.RelayFrame(packet, to.data(), static_cast<int>(to.size())); });
 		voice.SetRelayBatching(batchMs);
 		for (unsigned i = 0; i < talkerCount; ++i)
 		{
@@ -367,7 +368,8 @@ TEST(RakVoiceRelayBatching, AListenerDecodesEveryFrameOfItsBatches)
 	auto *listener = net.AddPeer(1);
 	server->AttachPlugin(&host);
 	std::vector<RakNetGUID> to;
-	host.SetRelayHost([&](Packet *packet) { host.RelayFrame(packet, to.data(), static_cast<int>(to.size())); });
+	host.SetRelayHost([&](Packet *packet)
+	                  { host.RelayFrame(packet, to.data(), static_cast<int>(to.size())); });
 	host.SetRelayBatching(10);
 	for (int i = 0; i < 2; ++i)
 	{
@@ -380,7 +382,8 @@ TEST(RakVoiceRelayBatching, AListenerDecodesEveryFrameOfItsBatches)
 	listenerVoice.SetRelayMode(true);
 	listenerVoice.SetPerSpeakerOutput(true);
 	std::map<uint64_t, unsigned> decoded;
-	listenerVoice.SetSpeakerFrameHandler([&](RakNetGUID origin, const short *, unsigned) { ++decoded[origin.g]; });
+	listenerVoice.SetSpeakerFrameHandler([&](RakNetGUID origin, const short *, unsigned)
+	                                     { ++decoded[origin.g]; });
 	listener->AttachPlugin(&listenerVoice);
 	listenerVoice.Init(48000, kFrameSamples * sizeof(short));
 	ASSERT_TRUE(net.Connect(listener, server));
@@ -415,7 +418,8 @@ TEST(RakVoiceRelayBatching, AHostileBatchDecodesNothingAndReadsNoFurther)
 	listenerVoice.SetRelayMode(true);
 	listenerVoice.SetPerSpeakerOutput(true);
 	unsigned decoded = 0;
-	listenerVoice.SetSpeakerFrameHandler([&](RakNetGUID, const short *, unsigned) { ++decoded; });
+	listenerVoice.SetSpeakerFrameHandler([&](RakNetGUID, const short *, unsigned)
+	                                     { ++decoded; });
 	listener->AttachPlugin(&listenerVoice);
 	listenerVoice.Init(48000, kFrameSamples * sizeof(short));
 	ASSERT_TRUE(net.Connect(listener, server));

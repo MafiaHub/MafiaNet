@@ -561,11 +561,11 @@ void RakVoice::FlushRelayBatches(bool all)
 		{
 			RelayBatch &batch = entry->second;
 			// TimeMS wraps: compared as differences.
-			if (batch.frames > 0 && (all || delay == 0 || (MafiaNet::TimeMS) (now - batch.firstFrameAt) >= delay))
+			if (batch.frames > 0 && (all || delay == 0 || (MafiaNet::TimeMS)(now - batch.firstFrameAt) >= delay))
 				TakeRelayBatch(entry->first, batch, ready);
 			// A listener sent nothing for a second leaves the table: it stays as small as who is hearing someone,
 			// also when its connection closed before a last frame was queued for it.
-			if (batch.frames == 0 && (MafiaNet::TimeMS) (now - batch.lastUsedAt) > 1000)
+			if (batch.frames == 0 && (MafiaNet::TimeMS)(now - batch.lastUsedAt) > 1000)
 				entry = relayBatches.erase(entry);
 			else
 				++entry;
