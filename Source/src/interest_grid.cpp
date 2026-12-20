@@ -11,7 +11,6 @@
 #include <set>
 #include <tuple>
 #include <stdexcept>
-#include <unordered_set>
 
 namespace MafiaNet
 {
@@ -30,6 +29,8 @@ public:
 		NetworkID id;
 		SpatialScope scope;
 		int cell;
+		// Dense over the tracked objects, and free again once the object goes: its bit in Scratch::considered.
+		unsigned slot = 0;
 		PeerGuid required = UNASSIGNED_PEER_GUID;
 		// The rebuild that last considered this record, so a record reached by several paths is inspected once.
 		uint64_t considered = 0;
@@ -47,6 +48,13 @@ public:
 		CellSpan spans[3];
 		int count = 0;
 		bool operator==(const CellSpans &other) const { return count == other.count && std::equal(spans, spans + count, other.spans); }
+	};
+	// The update interval of an object an observer sees.
+	struct Interval
+	{
+		NetworkID id;
+		unsigned ticks;
+		bool operator<(const Interval &other) const { return id < other.id; }
 	};
 	struct Observer
 	{
@@ -75,8 +83,8 @@ public:
 		// The foci of the last rebuild, which the move fraction is measured from.
 		SpatialPoint evaluated[3];
 		int evaluatedCount = 0;
-		// The distance-band intervals above 1 of the visible set, from the same rebuild.
-		std::unordered_map<NetworkID, unsigned> intervals;
+		// What the distance bands gave the visible set in the same rebuild, sorted by id; empty when no band applies.
+		std::vector<Interval> intervals;
 		// The last rebuild reached the visible limit or a category limit, so its selection depended on distance order.
 		bool capped = false;
 		// Filed as deferring every object move (see Defers()): its cells' subscriber lists do not count it, and a move
@@ -88,6 +96,7 @@ public:
 	int width = 0, height = 0;
 	PointGridSectorizer index;
 	std::map<NetworkID, Record> objects;
+	std::vector<unsigned> freeSlots;
 	std::map<PeerGuid, Observer> observers;
 	struct CategoryLimit
 	{
@@ -162,11 +171,14 @@ public:
 		// The membership a rebuild is building, published into the observer only once it is complete.
 		std::vector<NetworkID> stagedVisible;
 		std::vector<NetworkID> stagedOrdered;
-		std::unordered_map<NetworkID, unsigned> stagedIntervals;
+		std::vector<Interval> stagedIntervals;
+		// Where pulled children are merged into stagedVisible or stagedIntervals.
+		std::vector<NetworkID> mergedVisible;
+		std::vector<Interval> mergedIntervals;
 		// Objects of each limited category counted so far, by CategoryLimit::slot.
 		std::vector<unsigned> categoryUsed;
-		// The records a concurrent rebuild has considered: Record::considered is shared by every observer.
-		std::unordered_set<const Record *> considered;
+		// The records a concurrent rebuild has considered, by Record::slot: Record::considered is shared by every observer.
+		std::vector<bool> considered;
 		// What the chunk's rebuilds add to the grid's statistics, and the first exception one of them threw.
 		InterestStatistics stats;
 		std::exception_ptr error;
@@ -804,10 +816,11 @@ public:
 			{
 				if (concurrent)
 				{
-					if (!scratch.considered.insert(&record).second)
+					if (scratch.considered[record.slot])
 					{
 						return;
 					}
+					scratch.considered[record.slot] = true;
 				}
 				else
 				{
@@ -930,7 +943,8 @@ public:
 		}
 		else
 		{
-			scratch.considered.clear();
+			if (concurrent)
+				scratch.considered.assign(objects.size() + freeSlots.size(), false);
 			Collect<false>(guid, observer, foci, stamp, scratch, counters);
 		}
 		// Sorted when the caller wants the order, or a limit selects from it; otherwise the entries
@@ -948,6 +962,7 @@ public:
 		unsigned counted = 0;
 		for (const auto &item : ranked)
 		{
+			unsigned ticks = 1;
 			if (item.Counted())
 			{
 				if (observer.limit && counted >= observer.limit)
@@ -969,16 +984,31 @@ public:
 				++counted;
 				if (banded)
 				{
-					if (const unsigned ticks = IntervalAt(NearestDistSq(foci, item.record->scope.position), observer.enter); ticks > 1)
-					{
-						stagedIntervals.emplace(item.id, ticks);
-					}
+					ticks = IntervalAt(NearestDistSq(foci, item.record->scope.position), observer.enter);
 				}
 			}
 			stagedVisible.push_back(item.id);
 			stagedOrdered.push_back(item.id);
+			if (banded)
+			{
+				stagedIntervals.push_back({item.id, ticks});
+			}
 		}
-		std::sort(stagedVisible.begin(), stagedVisible.end());
+		// With intervals only those are sorted: the visible set is their ids.
+		auto visibleFromIntervals = [&]
+		{
+			std::transform(stagedIntervals.begin(), stagedIntervals.end(), stagedVisible.begin(), [](const Interval &interval)
+			               { return interval.id; });
+		};
+		if (banded)
+		{
+			std::sort(stagedIntervals.begin(), stagedIntervals.end());
+			visibleFromIntervals();
+		}
+		else
+		{
+			std::sort(stagedVisible.begin(), stagedVisible.end());
+		}
 		bool capped = observer.limit && counted >= observer.limit;
 		for (const auto &entry : categoryLimits)
 		{
@@ -989,6 +1019,10 @@ public:
 		{
 			// A child has one parent, so it is reached at most once here: only the picks above can already hold it.
 			const auto picked = static_cast<std::ptrdiff_t>(stagedVisible.size());
+			auto intervalOfPick = [&](NetworkID id) -> unsigned &
+			{
+				return std::lower_bound(stagedIntervals.begin(), stagedIntervals.begin() + picked, Interval{id, 1})->ticks;
+			};
 			for (size_t i = 0; i < stagedOrdered.size(); ++i)
 			{
 				auto found = children.find(stagedOrdered[i]);
@@ -997,8 +1031,11 @@ public:
 					continue;
 				}
 				// Children follow their parent's interval (a child is itself expanded later, from its own entry).
-				const auto parentInterval = stagedIntervals.find(stagedOrdered[i]);
-				const unsigned ticks = parentInterval == stagedIntervals.end() ? 1 : parentInterval->second;
+				unsigned ticks = 1;
+				if (banded)
+				{
+					ticks = i < static_cast<size_t>(picked) ? intervalOfPick(stagedOrdered[i]) : stagedIntervals[i].ticks;
+				}
 				for (auto child : found->second)
 				{
 					if (std::binary_search(stagedVisible.begin(), stagedVisible.begin() + picked, child))
@@ -1006,14 +1043,7 @@ public:
 						// Already visible on its own: a spatial pick still follows its parent's interval; a required or always-visible one keeps 1.
 						if (banded && !observer.required.count(child) && !alwaysVisible.count(child))
 						{
-							if (ticks > 1)
-							{
-								stagedIntervals.insert_or_assign(child, ticks);
-							}
-							else
-							{
-								stagedIntervals.erase(child);
-							}
+							intervalOfPick(child) = ticks;
 						}
 						continue;
 					}
@@ -1024,14 +1054,31 @@ public:
 					++counters.dependencyPulls;
 					stagedVisible.push_back(child);
 					stagedOrdered.push_back(child);
-					if (ticks > 1)
+					if (banded)
 					{
-						stagedIntervals.emplace(child, ticks);
+						stagedIntervals.push_back({child, ticks});
 					}
 				}
 			}
-			std::sort(stagedVisible.begin() + picked, stagedVisible.end());
-			std::inplace_merge(stagedVisible.begin(), stagedVisible.begin() + picked, stagedVisible.end());
+			// Not std::inplace_merge, which may allocate a buffer of its own.
+			auto mergePulled = [&](auto &staged, auto &merged)
+			{
+				const auto pulled = staged.begin() + picked;
+				std::sort(pulled, staged.end());
+				merged.resize(staged.size());
+				std::merge(staged.begin(), pulled, pulled, staged.end(), merged.begin());
+				staged.swap(merged);
+			};
+			const bool anyPulled = stagedVisible.size() > static_cast<size_t>(picked);
+			if (anyPulled && banded)
+			{
+				mergePulled(stagedIntervals, scratch.mergedIntervals);
+				visibleFromIntervals();
+			}
+			else if (anyPulled)
+			{
+				mergePulled(stagedVisible, scratch.mergedVisible);
+			}
 		}
 		// Publish only now: an audience predicate that threw above leaves the previous membership (and dirty) intact.
 		observer.visible.swap(stagedVisible);
@@ -1121,6 +1168,15 @@ bool InterestGrid::Track(NetworkID id, SpatialScope scope)
 	auto inserted = impl->objects.emplace(id, Impl::Record{id, scope, cell});
 	if (!inserted.second)
 		return false;
+	if (impl->freeSlots.empty())
+	{
+		inserted.first->second.slot = static_cast<unsigned>(impl->objects.size() - 1);
+	}
+	else
+	{
+		inserted.first->second.slot = impl->freeSlots.back();
+		impl->freeSlots.pop_back();
+	}
 	impl->index.AddEntry(&inserted.first->second, static_cast<float>(cell % impl->width), static_cast<float>(cell / impl->width));
 	++impl->eligibilityRevision;
 	impl->Dirty(cell);
@@ -1206,9 +1262,12 @@ void InterestGrid::Remove(NetworkID id)
 	{
 		if (auto held = std::lower_bound(observer.visible.begin(), observer.visible.end(), id); held != observer.visible.end() && *held == id)
 		{
+			if (!observer.intervals.empty())
+			{
+				observer.intervals.erase(observer.intervals.begin() + (held - observer.visible.begin()));
+			}
 			observer.visible.erase(held);
 			observer.dirty = true;
-			observer.intervals.erase(id);
 		}
 	}
 	Require(id, UNASSIGNED_PEER_GUID);
@@ -1229,6 +1288,7 @@ void InterestGrid::Remove(NetworkID id)
 	}
 	impl->UnfileRanged(it->second);
 	impl->index.RemoveEntry(&it->second);
+	impl->freeSlots.push_back(it->second.slot);
 	impl->objects.erase(it);
 	++impl->eligibilityRevision;
 	if (impl->tracking)
@@ -1420,18 +1480,14 @@ const std::vector<DistanceInterval> &InterestGrid::GetDistanceIntervals() const
 }
 unsigned InterestGrid::GetUpdateInterval(PeerGuid observer, NetworkID id) const
 {
-	const auto *intervals = UpdateIntervalsOf(observer);
-	if (!intervals)
+	const auto it = impl->observers.find(observer);
+	if (it == impl->observers.end())
 	{
 		return 1;
 	}
-	const auto found = intervals->find(id);
-	return found == intervals->end() ? 1 : found->second;
-}
-const std::unordered_map<NetworkID, unsigned> *InterestGrid::UpdateIntervalsOf(PeerGuid guid) const
-{
-	const auto it = impl->observers.find(guid);
-	return it == impl->observers.end() ? nullptr : &it->second.intervals;
+	const auto &intervals = it->second.intervals;
+	const auto found = std::lower_bound(intervals.begin(), intervals.end(), Impl::Interval{id, 1});
+	return found != intervals.end() && found->id == id ? found->ticks : 1;
 }
 bool InterestGrid::SetCategoryLimit(uint16_t category, unsigned maxCount)
 {
@@ -1541,6 +1597,7 @@ void InterestGrid::Clear()
 	impl->observersAt.clear();
 	impl->observers.clear();
 	impl->objects.clear();
+	impl->freeSlots.clear();
 	impl->alwaysVisible.clear();
 	impl->parents.clear();
 	impl->children.clear();
