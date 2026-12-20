@@ -20,6 +20,21 @@ Unreleased
   connection-wide ``SetUnreliableTimeout()``, whose default is documented correctly now (1000 ms, not 0).
 * ``RakPeerInterface::GetSystemList`` returns connections in GUID order. The order was never specified; it used to be
   the order the connections were made, until one closed.
+* ``DatagramSendOptions::splitIfTooLarge``: ``SendDatagram`` splits a message the path cannot carry whole instead of
+  refusing it. The split message keeps its lifetime until its first part is sent, and is dropped whole or delivered
+  whole, never in part.
+
+**RakVoice**
+
+* A relay host queues each frame once for all its recipients (``SendDatagramToMany``) instead of one ``Send`` per
+  recipient, at ``Priority::Immediate`` so a frame does not wait behind a listener's replication backlog.
+* Voice frames have a lifetime, 120 ms by default (``RakVoice::SetFrameLifetime``): a frame still queued after it, on
+  the talker's connection to the relay host or on the host's connection to a listener, is dropped unsent. Until now a
+  congested connection delivered frames up to a second late, after the receiver had concealed their gap. A frame a
+  listener's path cannot carry whole is split for that listener, with the same lifetime.
+* ``RakVoice::SetRelayRateLimit``: a relay host forwards at most 20,000 bytes a second, in bursts of up to 10,000, for any
+  one talker. That is twice what a 64 kbps stream needs, so a modified client can no longer push unbounded traffic
+  through every listener's connection. Frames over the budget are counted in ``GetRelayFramesOverBudget()``.
 
 Version 1.1.0
 -------------

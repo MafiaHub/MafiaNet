@@ -116,6 +116,32 @@ Voice frames travel unreliable, so they can arrive out of order or not at all. E
 
 A reader should keep its own playout buffer deeper than the reorder wait, and no deeper than about 200ms, which the concealment window is sized to.
 
+Relay Hosts and Crowds
+----------------------
+
+A relay host's ``RelayFrame()`` queues each frame once for all its recipients: the payload is copied once and shared by every listener's send queue (``SendDatagramToMany``). Frames go out at ``Priority::Immediate``, so on a listener's busy connection they are placed near the front of the queue instead of behind its replication backlog.
+
+A frame still queued after its lifetime is dropped unsent. That applies to the talker's send to the relay host and to the host's send to each listener:
+
+.. code-block:: cpp
+
+   rakVoice.SetFrameLifetime(120);  // Default: RAKVOICE_FRAME_LIFETIME_MS; 0 leaves only SetUnreliableTimeout()
+
+A frame later than that arrives after the receiver has concealed its gap, so it would only add delay.
+
+A frame too large for a path to carry whole is split for that listener only. That means a frame
+over about 500 bytes, far past any voice bitrate, on a path whose MTU has stepped down to 576. A
+split frame keeps its lifetime until its first part is sent, and from then on is delivered whole.
+
+The relay host also caps what it forwards for each talker, in relay message bytes:
+
+.. code-block:: cpp
+
+   rakVoice.SetRelayRateLimit(20000, 10000);  // per second, burst; Default: twice a 64 kbps stream
+   uint64_t dropped = rakVoice.GetRelayFramesOverBudget();
+
+Choosing who hears whom is the host's job: pass ``RelayFrame()`` only the listeners that should hear the talker. With hundreds of players in one place, that means a cap on talkers per listener (the nearest few), not only a range.
+
 Audio Backends
 --------------
 
@@ -131,7 +157,7 @@ Dependencies
 
 RakVoice bundles the following libraries:
 
-- **Opus 1.5.2** - Audio codec (BSD license)
+- **Opus 1.6.1** - Audio codec (BSD license)
 - **RNNoise** - Noise suppression (BSD license)
 
 These are fetched via CMake FetchContent and linked into the core MafiaNet

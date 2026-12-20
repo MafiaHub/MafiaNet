@@ -153,6 +153,96 @@ TEST(DatagramLifetime, ReceiptModeReportsAnExpiredMessageAsLost)
 	EXPECT_EQ(Count(net, receiver, probeId), 0u);
 }
 
+namespace datagram_fan_out_tests_detail
+{
+// A probe of `bytes` bytes, and the options that let it be split.
+std::vector<char> Probe(size_t bytes)
+{
+	std::vector<char> probe(bytes, 'v');
+	probe[0] = static_cast<char>(probeId);
+	return probe;
+}
+
+DatagramSendOptions Splittable(TimeMS lifetimeMs)
+{
+	DatagramSendOptions options = WithLifetime(lifetimeMs);
+	options.splitIfTooLarge = true;
+	return options;
+}
+} // namespace datagram_fan_out_tests_detail
+
+TEST(DatagramSplit, AMessageTooLargeForThePathIsSplitWhenAsked)
+{
+	SimulatedNetwork net;
+	auto *sender = net.AddPeer(1, 1), *receiver = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(receiver, sender));
+	const auto to = net.AddressOf(receiver);
+	const auto probe = Probe(sender->GetMaxUnfragmentedPayload(to, Reliability::Unreliable) + 200);
+	EXPECT_EQ(sender->SendDatagram(probe.data(), static_cast<int>(probe.size()), WithLifetime(1000), to).status, DatagramSendStatus::TooLarge);
+	ASSERT_EQ(sender->SendDatagram(probe.data(), static_cast<int>(probe.size()), Splittable(1000), to).status, DatagramSendStatus::Queued);
+	ASSERT_TRUE(net.RunUntilReceived(receiver, probeId, 1000));
+	EXPECT_EQ(net.Find(receiver, probeId)->data.size(), probe.size());
+	EXPECT_EQ(Expired(sender, to), 0u);
+}
+
+TEST(DatagramSplit, ASplitMessageThatOutwaitsItsLifetimeIsDroppedWhole)
+{
+	SimulatedBottleneck fifo(256 * 1024, {{0, 32 * 1024}});
+	SimulatedNetwork net;
+	auto *sender = net.AddPeer(1, 1), *receiver = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(receiver, sender));
+	net.SetLink(sender, receiver, SlowLink(fifo));
+	const auto to = net.AddressOf(receiver);
+	sender->SetUnreliableTimeout(0);
+	QueueBacklog(sender, to);
+	const auto probe = Probe(3 * sender->GetMaxUnfragmentedPayload(to, Reliability::Unreliable));
+	DatagramSendOptions options = Splittable(100);
+	options.reliability = Reliability::UnreliableWithAckReceipt;
+	const auto queued = sender->SendDatagram(probe.data(), static_cast<int>(probe.size()), options, to);
+	ASSERT_EQ(queued.status, DatagramSendStatus::Queued);
+	const char control[] = {static_cast<char>(controlId), 'c'};
+	ASSERT_EQ(sender->SendDatagram(control, sizeof(control), DatagramSendOptions{}, to).status, DatagramSendStatus::Queued);
+	ASSERT_TRUE(net.RunUntilReceived(receiver, controlId, 30000));
+	net.Step(500);
+	EXPECT_EQ(Count(net, receiver, probeId), 0u);
+	// One message, however many parts it was queued as.
+	EXPECT_EQ(Expired(sender, to), 1u);
+	const auto *loss = net.Find(sender, ID_SND_RECEIPT_LOSS);
+	ASSERT_NE(loss, nullptr);
+	uint32_t receipt;
+	std::memcpy(&receipt, loss->data.data() + 1, sizeof(receipt));
+	EXPECT_EQ(receipt, queued.receipt);
+}
+
+TEST(DatagramSplit, ASplitMessageWhoseFirstPartLeftIsDeliveredWhole)
+{
+	// 60 kB at 32 KiB/s: the first parts leave at once, the last ones nearly two seconds after the lifetime ran out.
+	SimulatedBottleneck fifo(256 * 1024, {{0, 32 * 1024}});
+	SimulatedNetwork net;
+	auto *sender = net.AddPeer(1, 1), *receiver = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(receiver, sender));
+	net.SetLink(sender, receiver, SlowLink(fifo));
+	const auto to = net.AddressOf(receiver);
+	sender->SetUnreliableTimeout(0);
+	const auto probe = Probe(60000);
+	ASSERT_EQ(sender->SendDatagram(probe.data(), static_cast<int>(probe.size()), Splittable(50), to).status, DatagramSendStatus::Queued);
+	ASSERT_TRUE(net.RunUntilReceived(receiver, probeId, 10000));
+	EXPECT_EQ(net.Find(receiver, probeId)->data.size(), probe.size());
+	EXPECT_EQ(Expired(sender, to), 0u);
+}
+
+TEST(DatagramSplit, FanOutRefusesToSplit)
+{
+	SimulatedNetwork net;
+	auto *server = net.AddPeer(1, 1), *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	const char probe[] = {static_cast<char>(probeId), 'v'};
+	const RakNetGUID targets[] = {client->GetMyGUID()};
+	const auto result = server->SendDatagramToMany(probe, sizeof(probe), Splittable(100), targets, 1);
+	EXPECT_EQ(result.status, DatagramSendStatus::InvalidArgument);
+	EXPECT_EQ(result.queued, 0u);
+}
+
 TEST(DatagramFanOut, DeliversOneCopyToEachTarget)
 {
 	SimulatedNetwork net;

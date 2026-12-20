@@ -92,6 +92,40 @@ RakVoice::RakVoice()
 	relayTarget = UNASSIGNED_RAKNET_GUID;
 	frameOrderingChannel = 0;
 	controlOrderingChannel = 0;
+	frameLifetimeMs = RAKVOICE_FRAME_LIFETIME_MS;
+	relayBytesPerSecond = RAKVOICE_RELAY_BYTES_PER_SECOND;
+	relayBurstBytes = RAKVOICE_RELAY_BURST_BYTES;
+	relayFramesOverBudget = 0;
+}
+
+void RakVoice::SetFrameLifetime(MafiaNet::TimeMS lifetimeMs)
+{
+	frameLifetimeMs = lifetimeMs;
+}
+
+MafiaNet::TimeMS RakVoice::GetFrameLifetime(void) const
+{
+	return frameLifetimeMs;
+}
+
+void RakVoice::SetRelayRateLimit(unsigned bytesPerSecond, unsigned burstBytes)
+{
+	std::lock_guard<std::mutex> lock(relayBudgetMutex);
+	relayBytesPerSecond = bytesPerSecond;
+	relayBurstBytes = burstBytes;
+	relayBudgets.clear();
+}
+
+uint64_t RakVoice::GetRelayFramesOverBudget(void) const
+{
+	std::lock_guard<std::mutex> lock(relayBudgetMutex);
+	return relayFramesOverBudget;
+}
+
+size_t RakVoice::CountRelayBudgets(void) const
+{
+	std::lock_guard<std::mutex> lock(relayBudgetMutex);
+	return relayBudgets.size();
 }
 
 RakVoice::~RakVoice()
@@ -330,16 +364,59 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 	if (ReadRelayOrigin(packet) != packet->guid)
 		return;
 
+	if (!TakeRelayBudget(packet->guid, packet->length, MafiaNet::GetTimeMS()))
+		return;
+
+	MafiaNet::DatagramSendOptions options;
+	// Immediate: a frame is placed near the front of each listener's queue instead of behind the
+	// replication backlog of a busy connection. It is small and bounded by the talker's budget.
+	options.priority = MafiaNet::Priority::Immediate;
+	// Unreliable, NOT UnreliableSequenced: every relayed frame reaches the recipient from
+	// a single sender (the server) on one ordering channel, so all speakers would share one
+	// sequence stream and whichever speaker lost the race would be discarded whenever two
+	// people talk at once. The relay header carries a per-speaker sequence number that
+	// already drives PLC, so ordering is handled a layer up.
+	options.reliability = MafiaNet::Reliability::Unreliable;
+	options.lifetimeMs = frameLifetimeMs;
+	const MafiaNet::DatagramFanOutResult fanOut =
+	    rakPeerInterface->SendDatagramToMany((const char *) packet->data, (int) packet->length, options, recipients, (unsigned) count);
+	if (fanOut.queued == (unsigned) count)
+		return;
+
+	// A listener whose path has stepped down below the frame (MTU 576, and Opus well past any voice bitrate)
+	// was skipped: it gets the frame split, with the same lifetime until its first part is sent. One that is
+	// no longer connected reads 0.
+	options.splitIfTooLarge = true;
 	for (int i = 0; i < count; i++)
 	{
-		// Unreliable, NOT UnreliableSequenced: every relayed frame reaches the recipient from
-		// a single sender (the server) on one ordering channel, so all speakers would share one
-		// sequence stream and whichever speaker lost the race would be discarded whenever two
-		// people talk at once. The relay header carries a per-speaker sequence number that
-		// already drives PLC, so ordering is handled a layer up.
-		rakPeerInterface->Send((const char *) packet->data, packet->length,
-		                       MafiaNet::Priority::High, MafiaNet::Reliability::Unreliable, 0, recipients[i], false);
+		const unsigned limit = rakPeerInterface->GetMaxUnfragmentedPayload(recipients[i], options.reliability);
+		if (limit != 0 && limit < packet->length)
+			rakPeerInterface->SendDatagram((const char *) packet->data, (int) packet->length, options, recipients[i]);
 	}
+}
+
+bool RakVoice::TakeRelayBudget(RakNetGUID talker, unsigned bytes, MafiaNet::TimeMS now)
+{
+	std::lock_guard<std::mutex> lock(relayBudgetMutex);
+	if (relayBytesPerSecond == 0)
+		return true;
+	auto inserted = relayBudgets.emplace(talker.g, RelayBudget{(double) relayBurstBytes, now});
+	RelayBudget &budget = inserted.first->second;
+	// TimeMS is 32 bits and wraps every 49.7 days: unsigned subtraction measures across the wrap, and a
+	// difference in the upper half is the clock seen going backwards, which refills nothing.
+	const MafiaNet::TimeMS elapsed = now - budget.refilledAt;
+	if (!inserted.second && elapsed != 0 && elapsed < 0x80000000u)
+	{
+		budget.tokens = (std::min)((double) relayBurstBytes, budget.tokens + (double) elapsed * relayBytesPerSecond / 1000.0);
+		budget.refilledAt = now;
+	}
+	if (budget.tokens < bytes)
+	{
+		relayFramesOverBudget++;
+		return false;
+	}
+	budget.tokens -= bytes;
+	return true;
 }
 
 void RakVoice::RequestVoiceChannel(RakNetGUID recipient)
@@ -724,8 +801,15 @@ void RakVoice::RunCodec(void)
 						memcpy(tempOutput + RAKVOICE_RELAY_HEADER_SIZE, encodedBuffer, encodedBytes);
 						channel->outgoingMessageNumber++;
 
-						rakPeerInterface->Send(tempOutput, encodedBytes + (int) RAKVOICE_RELAY_HEADER_SIZE,
-						                       MafiaNet::Priority::High, MafiaNet::Reliability::UnreliableSequenced, frameOrderingChannel, relayTarget, false);
+						MafiaNet::DatagramSendOptions options;
+						options.priority = MafiaNet::Priority::Immediate;
+						options.reliability = MafiaNet::Reliability::UnreliableSequenced;
+						options.orderingChannel = frameOrderingChannel;
+						options.lifetimeMs = frameLifetimeMs;
+						// A path too small for the frame whole (an MTU stepped down to 576) gets it split, still
+						// with its lifetime until its first part is sent.
+						options.splitIfTooLarge = true;
+						rakPeerInterface->SendDatagram(tempOutput, encodedBytes + (int) RAKVOICE_RELAY_HEADER_SIZE, options, relayTarget);
 					}
 					else
 					{
@@ -882,6 +966,10 @@ PluginReceiveResult RakVoice::OnReceiveNetworkThread(Packet *packet)
 
 void RakVoice::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
+	{
+		std::lock_guard<std::mutex> budgetLock(relayBudgetMutex);
+		relayBudgets.erase(rakNetGUID.g);
+	}
 	std::lock_guard<std::recursive_mutex> lock(codecMutex);
 	(void) systemAddress;
 
