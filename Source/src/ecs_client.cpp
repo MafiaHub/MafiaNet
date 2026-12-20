@@ -2150,9 +2150,14 @@ bool SamplePresent(flecs::world_t *w, ClientSide &client, const Rule &rule, std:
 		trait.apply(flecs::entity(w, client.presenting), from, b ? to : from, static_cast<float>(fraction));
 		return true;
 	}
-	// Past the newest value: on, the way it was reached, then back to it.
+	// Past the newest value: on, the way it was reached, then back to it. At most extrapolateTicks
+	// steps of the last one: a value dated a fraction of a tick after the one before it (an owner
+	// whose origin times were pushed together) does not set a speed held for whole ticks.
 	if (!b && trait.extrapolateTicks > 0 && before && !info.jumped && farEnough && info.stale > 0)
-		info.ahead = info.stale <= trait.extrapolateTicks ? info.stale : std::max(0.0, 2.0 * trait.extrapolateTicks - info.stale);
+	{
+		const double limit = trait.extrapolateTicks * std::min(1.0, reach);
+		info.ahead = info.stale <= limit ? info.stale : std::max(0.0, 2.0 * limit - info.stale);
+	}
 	const bool resting = b ? jumpAhead : !(info.ahead > 0);
 	info.rest = resting && (a->decoded || rule.value.pure) ? a->serial : 0;
 	if (info.rest && info.rest == keep)
@@ -2164,10 +2169,11 @@ bool SamplePresent(flecs::world_t *w, ClientSide &client, const Rule &rule, std:
 		out.emplace(rule.value);
 	if (resting)
 		trait.mix(from, from, 0.0f, out->Get());
-	else if (b && trait.smooth && before && !info.jumped && !held && farEnough && reach <= 3 * span)
+	else if (b && trait.smooth && before && !info.jumped && !held && farEnough && reach <= 3 * span && span <= 3 * reach)
 	{
 		// The parabola through the value before, the older and the newer one, by Neville's
-		// lerps: it leaves the older value in the direction it was reached from.
+		// lerps: it leaves the older value in the direction it was reached from. Only between
+		// steps of comparable lengths: past them, it overshoots by the ratio of their speeds.
 		Scratch reached(rule.value), between(rule.value);
 		trait.mix(prior, from, static_cast<float>((time - before->origin) / reach), reached.Get());
 		trait.mix(from, to, static_cast<float>(fraction), between.Get());
