@@ -24,6 +24,7 @@ FetchContent_MakeAvailable(googlebenchmark)
 file(GLOB MAFIANET_BENCHMARK_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*_bench.cpp")
 # Compile the simulated network and snapshot workload without a GoogleTest dependency.
 add_executable(MafiaNetBenchmarks ${MAFIANET_BENCHMARK_SOURCES}
+    allocation_counter.cpp
     ${MafiaNet_SOURCE_DIR}/Tests/Support/SimulatedNetwork.cpp
     ${MafiaNet_SOURCE_DIR}/Tests/Support/FragmentSnapshotStudy.cpp)
 target_include_directories(MafiaNetBenchmarks PRIVATE ${MafiaNet_SOURCE_DIR}/Tests/Support)

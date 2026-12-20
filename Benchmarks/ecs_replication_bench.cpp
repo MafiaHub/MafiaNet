@@ -11,6 +11,7 @@
 #include "mafianet/ecs.h"
 #include "mafianet/thread_pool_executor.h"
 #include "SimulatedNetwork.h"
+#include "allocation_counter.h"
 #include <benchmark/benchmark.h>
 
 #include <algorithm>
@@ -412,6 +413,9 @@ struct Rig
 		for (int i = 0; i < count; ++i)
 		{
 			RakPeer *peer = net.AddPeer(1);
+			// Not a random one: the server's maps then order the clients the same in every run, which decides
+			// who finds an entity's shared encodings taken.
+			SimulatedNetwork::SetGuid(peer, clients.size() + 1);
 			net.SetReceiveEnabled(peer, false);
 			auto world = std::make_unique<flecs::world>();
 			import(*world);
@@ -1322,8 +1326,13 @@ void Ecs_CityServer(benchmark::State &state)
 // map (layout 1). Each game moves and writes its own avatar every tick and the server relays it,
 // with the interest grid (300 m view) on. threads: the server's executor (0: none). latency: 1
 // gives each client its own one-way delay of 10 to 120 ms (5 ms jitter), so clients acknowledge
-// different ticks, as players on a public server do; 0 keeps every link at 1 ms.
-void Ecs_CrowdedRoom(benchmark::State &state)
+// different ticks, as players on a public server do; 0 keeps every link at 1 ms. scene: 1 sets
+// distance bands inside the room; 2 gives every avatar an object elsewhere that is relevant with it
+// and adds landmarks with their own range; 3 leaves half the players standing still and a quarter
+// writing every third tick.
+// allocs_per_tick and alloc_bytes_per_tick count operator new in server.progress(), on every thread
+// (allocation_counter.h), over 20 more ticks after the timed ones.
+void MeasureCrowd(benchmark::State &state, int scene)
 {
 	const int players = static_cast<int>(state.range(0));
 	const bool spread = state.range(1) != 0;
@@ -1400,6 +1409,15 @@ void Ecs_CrowdedRoom(benchmark::State &state)
 			if (ToPeerGuid(client->get<ecs::Client>().peer->GetMyGUID()) == guid)
 				worlds[i] = client.get();
 	}
+	if (scene == 1)
+		ecs::GetInterestGrid(rig.server)->SetDistanceIntervals({{0.02f, 2}, {0.04f, 3}});
+	if (scene == 2)
+	{
+		for (flecs::entity avatar : avatars)
+			rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{2}).set(ecs::Spatial{{3000, 3000}}).add<ecs::RelevantWith>(avatar);
+		for (int i = 0; i < 20; ++i)
+			rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{3}).set(ecs::Spatial{{random(-400, 400), random(-400, 400)}}).set(ecs::InterestScope{VIRTUAL_WORLD_DEFAULT, 0, 600});
+	}
 	std::vector<flecs::entity> mirrors(avatars.size());
 	uint32_t tick = 0;
 	// Every game walks its avatar on a 1 m circle and writes it; the server game moves the
@@ -1415,6 +1433,8 @@ void Ecs_CrowdedRoom(benchmark::State &state)
 			if (!mirrors[i].is_valid())
 				mirrors[i] = flecs::entity(*worlds[i], ecs::FindRemote(*worlds[i], avatars[i]));
 			if (!mirrors[i].is_valid() || !mirrors[i].has<ecs::Controlled>())
+				continue;
+			if (scene == 3 && (i % 2 || (i % 4 && tick % 3)))
 				continue;
 			const float a = t + static_cast<float>(i);
 			mirrors[i].set(transform(homes[i].first + std::cos(a), homes[i].second + std::sin(a), a));
@@ -1464,12 +1484,38 @@ void Ecs_CrowdedRoom(benchmark::State &state)
 	state.counters["p50_ms"] = percentile(0.50);
 	state.counters["p95_ms"] = percentile(0.95);
 	state.counters["p99_ms"] = percentile(0.99);
+	state.counters["max_ms"] = samples.back() * 1e3;
 	state.counters["visible_per_client"] = static_cast<double>(visible) / players;
 	state.counters["mutations_per_tick"] = static_cast<double>(rig.ServerMutations() - mutationsBefore) / ticks;
 	state.counters["messages_per_tick"] = static_cast<double>(rig.MessagesSent()) / ticks;
 	state.counters["bytes_per_tick"] = static_cast<double>(rig.BytesSent()) / ticks;
 	state.counters["datagrams_per_tick"] = static_cast<double>(rig.wireDatagrams) / ticks;
 	state.counters["wire_bytes_per_tick"] = static_cast<double>(rig.wireBytes) / ticks;
+
+	constexpr int CountedTicks = 20;
+	const AllocationCount before = CountedAllocations();
+	for (int i = 0; i < CountedTicks; ++i)
+	{
+		play();
+		rig.StepClients();
+		follow();
+		CountAllocations(true);
+		rig.server.progress();
+		CountAllocations(false);
+	}
+	const AllocationCount after = CountedAllocations();
+	state.counters["allocs_per_tick"] = static_cast<double>(after.blocks - before.blocks) / CountedTicks;
+	state.counters["alloc_bytes_per_tick"] = static_cast<double>(after.bytes - before.bytes) / CountedTicks;
+}
+
+void Ecs_CrowdedRoom(benchmark::State &state)
+{
+	MeasureCrowd(state, 0);
+}
+
+void Ecs_CrowdedRoomScenes(benchmark::State &state)
+{
+	MeasureCrowd(state, static_cast<int>(state.range(4)));
 }
 }
 using namespace ecs_replication_bench_detail;
@@ -1495,8 +1541,15 @@ BENCHMARK(Ecs_CityServer)
 using namespace ecs_replication_bench_detail;
 
 BENCHMARK(Ecs_CrowdedRoom)
-    ->ArgsProduct({{10, 25, 50, 100, 250, 500}, {0, 1}, {0, 8}, {0, 1}})
+    ->ArgsProduct({{10, 25, 50, 100, 150, 200, 250, 500}, {0, 1}, {0, 8}, {0, 1}})
     ->ArgNames({"players", "spread", "threads", "latency"})
+    ->UseManualTime()
+    ->Unit(benchmark::kMillisecond)
+    ->Iterations(200);
+
+BENCHMARK(Ecs_CrowdedRoomScenes)
+    ->ArgsProduct({{100, 200}, {0}, {0, 8}, {1}, {1, 2, 3}})
+    ->ArgNames({"players", "spread", "threads", "latency", "scene"})
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)
     ->Iterations(200);
