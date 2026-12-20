@@ -1251,21 +1251,32 @@ uint64_t RuleSetBits(uint64_t mask, uint32_t ruleCount)
 
 // Sends a record, entropy-coded when the server compresses messages and that is smaller.
 // \return the bytes sent.
-uint64_t SendRecord(State &state, const BitStream &record, Reliability reliability, char channel, const RakNetGUID &to)
+// \a lifetimeMs: how long it may wait in the peer's send queue before it is dropped unsent (0: as
+// long as it takes).
+uint64_t SendRecord(State &state, const BitStream &record, Reliability reliability, char channel, const RakNetGUID &to, TimeMS lifetimeMs = 0)
 {
+	const BitStream *sent = &record;
+	BitStream compressed;
 	if (state.server->config.compressMessages && record.GetNumberOfBitsUsed() > 16)
 	{
-		BitStream compressed;
 		BeginRecord(compressed, static_cast<Kind>(record.GetData()[1] | CompressedKind));
 		CompressBits(record.GetData() + 2, record.GetNumberOfBitsUsed() - 16, compressed);
 		if (compressed.GetNumberOfBytesUsed() < record.GetNumberOfBytesUsed())
-		{
-			SendBits(state, compressed, reliability, channel, to);
-			return compressed.GetNumberOfBytesUsed();
-		}
+			sent = &compressed;
 	}
-	SendBits(state, record, reliability, channel, to);
-	return record.GetNumberOfBytesUsed();
+	if (lifetimeMs == 0)
+		SendBits(state, *sent, reliability, channel, to);
+	else if (!state.stopRequested)
+	{
+		DatagramSendOptions options;
+		options.priority = Priority::High;
+		options.reliability = reliability;
+		options.orderingChannel = channel;
+		options.lifetimeMs = lifetimeMs;
+		options.splitIfTooLarge = true; // as Send() would
+		state.peer->SendDatagram(reinterpret_cast<const char *>(sent->GetData()), static_cast<int>(sent->GetNumberOfBytesUsed()), options, to);
+	}
+	return sent->GetNumberOfBytesUsed();
 }
 
 // The token ids of \a mask's current values the client has no definition of yet (marked known:
@@ -2173,7 +2184,10 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		for (uint64_t set : ruleSets)
 			WriteRuleSet(message, set, ruleCount);
 		body.Into(message);
-		client.stats.mutationBytes += SendRecord(state, message, Reliability::Unreliable, 0, client.rakGuid);
+		// Worthless once the next pass is queued: it sends again every value not acknowledged (as
+		// replicon and lightyear build mutations when they can leave, never from a queue). One pass
+		// late, it is dropped unsent instead of holding the newer values back behind it.
+		client.stats.mutationBytes += SendRecord(state, message, Reliability::Unreliable, 0, client.rakGuid, 2 * server.passMs);
 		PendingMutation pending;
 		pending.tick = tick;
 		pending.sentAt = GetTimeMS();
@@ -2509,6 +2523,9 @@ void ServerSend(flecs::world &world, State &state)
 	auto &server = *state.server;
 	++server.tick;
 	world.ensure<ReplicationTick>().value = server.tick;
+	const TimeMS passStart = GetTimeMS();
+	server.passMs = server.lastPassMs ? passStart - server.lastPassMs : 0;
+	server.lastPassMs = passStart;
 	flecs::world_t *w = world.c_ptr();
 
 	SyncInterest(world, server);
