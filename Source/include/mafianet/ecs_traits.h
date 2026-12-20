@@ -168,7 +168,7 @@ struct Interpolate
 	std::function<void(flecs::entity entity)> withdraw;
 	/// Past its newest value an entity keeps moving the way its last two values did, for at most
 	/// this many ticks, then comes back to the newest value over as many (0: it stays on the newest
-	/// value). The lerp is called with fractions above 1. Costs nothing on the wire.
+	/// value). Values less than a tick apart go on for as many of their steps, not ticks. The lerp is called with fractions above 1. Costs nothing on the wire.
 	float extrapolateTicks = 0;
 	/// Curved motion between values: the path bends through the previous value's direction
 	/// instead of turning at each value (a vehicle cornering at a low update rate). The lerp is
@@ -176,8 +176,8 @@ struct Interpolate
 	bool smooth = false;
 
 	/// A trait from \a lerp, the value at \a fraction of the way from one value to another. It
-	/// must go on along the same line outside [0, 1] (fractions from -1 to 2 are used: by blends,
-	/// for every trait made here, and by Smooth() and ExtrapolateFor()): a lerp that clamps its
+	/// must go on along the same line outside [0, 1] (fractions from -1 to 4 are used: by blends,
+	/// for every trait made here, and by Smooth(); ExtrapolateFor() goes up to 1 + its ticks): a lerp that clamps its
 	/// fraction shows steps when an entity changes owner. A rotation normalizes its result.
 	template <class T>
 	static Interpolate With(T (*lerp)(const T &from, const T &to, float fraction))

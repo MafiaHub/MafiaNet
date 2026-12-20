@@ -24,6 +24,19 @@ Wire-compatible with 1.1.1 while batching is off (the default).
   a batch with bounds on every length and on the number of frames.
 * ``GetRelayBatchesSent()`` and ``GetRelayBatchedFrames()`` count what went in batches.
 
+**Transport**
+
+* An unreliable message dropped by ``SetUnreliableTimeout`` now leaves the send queue and ``bytesInSendBuffer`` /
+  ``messageInSendBuffer`` as soon as it expires. Before, it stayed queued as an empty entry, with its bytes still
+  counted, until the send loop reached it, which never happens while congestion control admits nothing: on a
+  congested connection the queue and the statistic grew without bound.
+
+**ECS replication**
+
+* ``Interpolate::Smooth()`` curves only between steps within 3x of each other's length, and ``ExtrapolateFor(n)`` goes
+  on for at most ``n`` steps of the last one when values are less than a tick apart. Owner values whose origin times
+  the server pushed together (its tick running late) were shown far past where the game put them.
+
 Version 1.1.1
 -------------
 

@@ -446,3 +446,57 @@ TEST(DatagramFanOut, FindsTargetsByGuidAlone)
 	for (unsigned i = 0; i < clientCount; ++i)
 		EXPECT_EQ(server->SendDatagram(probe, sizeof(probe), DatagramSendOptions{}, targets[i]).status, DatagramSendStatus::Queued);
 }
+
+// A connection whose window admits nothing (the path went dark with a window's worth unacknowledged)
+// fed short-lived unreliable messages for seconds: each one that expires leaves the send queue and its
+// bytes leave bytesInSendBuffer then, not when a send loop that never runs would have reached it.
+TEST(DatagramLifetime, ExpiredMessagesLeaveTheQueueOfAConnectionThatCannotSend)
+{
+	SimulatedNetwork net;
+	auto *sender = net.AddPeer(1, 1), *receiver = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(receiver, sender));
+	const auto to = net.AddressOf(receiver);
+	sender->SetTimeoutTime(60000, to);
+	receiver->SetTimeoutTime(60000, net.AddressOf(sender));
+	sender->SetUnreliableTimeout(200);
+	SimulatedNetwork::LinkRule dark;
+	dark.dark = true;
+	net.SetLinkBothWays(sender, receiver, dark);
+	QueueBacklog(sender, to);
+	net.Step(500);
+	auto queued = [&](double &bytes)
+	{
+		RakNetStatistics stats;
+		EXPECT_NE(sender->GetStatistics(to, &stats), nullptr);
+		unsigned messages = 0;
+		bytes = 0;
+		for (unsigned i = 0; i < NUMBER_OF_PRIORITIES; ++i)
+		{
+			messages += stats.messageInSendBuffer[i];
+			bytes += stats.bytesInSendBuffer[i];
+		}
+		return messages;
+	};
+	double backlogBytes = 0;
+	const unsigned backlog = queued(backlogBytes);
+	ASSERT_GT(backlog, 0u); // nothing more is admitted: the backlog waits
+	std::vector<char> voice(500, 'v');
+	voice[0] = static_cast<char>(probeId);
+	for (int tick = 0; tick < 300; ++tick)
+	{
+		for (int i = 0; i < 20; ++i)
+			ASSERT_NE(sender->Send(voice.data(), static_cast<int>(voice.size()), Priority::Immediate, Reliability::Unreliable, 0, to, false), 0u);
+		net.Step(10);
+	}
+	net.Step(500);
+	double bytes = 0;
+	EXPECT_LE(queued(bytes), backlog);
+	EXPECT_LE(bytes, backlogBytes + 1.0);
+	EXPECT_EQ(Expired(sender, to), 6000u);
+
+	SimulatedNetwork::LinkRule up;
+	net.SetLinkBothWays(sender, receiver, up);
+	const char control[] = {static_cast<char>(controlId), 'c'};
+	ASSERT_NE(sender->Send(control, sizeof(control), Priority::High, Reliability::ReliableOrdered, 0, to, false), 0u);
+	ASSERT_TRUE(net.RunUntilReceived(receiver, controlId, 60000));
+}

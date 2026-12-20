@@ -66,6 +66,12 @@ struct Straight
 	float x = 0, y = 0;
 };
 
+// Written by its owner; presented along a curve.
+struct Swerve
+{
+	float x = 0;
+};
+
 // Names an entity (itself, in the tests).
 struct Tether
 {
@@ -87,6 +93,11 @@ Coast LerpCoast(const Coast &a, const Coast &b, float t)
 Curve LerpCurve(const Curve &a, const Curve &b, float t)
 {
 	return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
+}
+
+Swerve LerpSwerve(const Swerve &a, const Swerve &b, float t)
+{
+	return {a.x + (b.x - a.x) * t};
 }
 
 Straight LerpStraight(const Straight &a, const Straight &b, float t)
@@ -140,6 +151,7 @@ struct Protocol
 		world.component<Coast>().member<float>("x").range(0, 1000).member<std::string>("label").set(ecs::Quantize{0.01}).set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner}).set(ecs::Interpolate::With(&LerpCoast).ExtrapolateFor(4));
 		world.component<Curve>().member<float>("x").member<float>("y").add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpCurve).Smooth());
 		world.component<Straight>().member<float>("x").member<float>("y").add<ecs::Replicate>().set(ecs::Interpolate::With(&LerpStraight));
+		world.component<Swerve>().member<float>("x").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner}).set(ecs::Interpolate::With(&LerpSwerve).Smooth());
 	}
 };
 }
@@ -200,6 +212,16 @@ protected:
 		if (mirror.is_valid() && mirror.is_alive() && mirror.has<ecs::Controlled>())
 			mirror.set(Pose{now});
 		Frame();
+	}
+
+	// From now on, client \a owner dates what its game reads at \a dated (its clock is driven by hand).
+	void DriveOriginClock(size_t owner, double &dated)
+	{
+		dated = Internal(*clients[owner].world).originClock.value;
+		clients[owner].world->system("Driven").kind(flecs::OnUpdate).run([&dated](flecs::iter &it)
+		                                                                 {
+			flecs::world w = it.world();
+			ecs::detail::FindState(w)->client->originClock.value = dated; });
 	}
 
 	// The largest distance of a frame's step from one tick's worth, over \a frames.
@@ -893,6 +915,36 @@ TEST_F(EcsExtrapolation, ValuesTooCloseInTimeGiveNoDirection)
 	EXPECT_LE(furthest, newest + 4.5f);
 }
 
+// An owner whose clock runs fast for a frame: its last value is dated a quarter tick after the one
+// before it, though the game moved it a whole step. It goes on at most ExtrapolateFor's 4 steps,
+// not 4 ticks at four times its speed.
+TEST_F(EcsExtrapolation, AQuarterTickStepIsNotExtrapolatedAtFourTimesItsSpeed)
+{
+	ASSERT_NO_FATAL_FAILURE(Begin());
+	double dated = 0;
+	DriveOriginClock(0, dated);
+	dated -= 2;
+	for (int i = 0; i < 40; ++i)
+	{
+		dated += 1;
+		Step();
+	}
+	dated += 0.25;
+	Step();
+	const float last = now;
+	Frame(); // its value goes out
+	Uplink(false);
+	float furthest = Shown();
+	for (int i = 0; i < 30; ++i)
+	{
+		Step();
+		furthest = std::max(furthest, Shown());
+	}
+	EXPECT_GT(furthest, last + 1.0f); // it is extrapolated
+	EXPECT_LE(furthest, last + 4.01f);
+	EXPECT_NEAR(last, Shown(), 0.01f);
+}
+
 // What is shown past a component's range (extrapolated there) is where its blend starts from.
 TEST_F(EcsExtrapolation, ABlendStartsFromWhatWasShownEvenOutOfRange)
 {
@@ -1362,6 +1414,48 @@ TEST_F(EcsPresentation, ASmoothPathBendsThroughItsValues)
 	}
 	EXPECT_GT(chordError, 1.5f);
 	EXPECT_LT(curveError, chordError * 0.25f) << curveError << " vs " << chordError;
+}
+
+// An owner whose clock runs late, then catches up: a value dated a quarter tick after the one
+// before it, the next 8 ticks after it, each a step of the game further. The parabola through
+// them would leave the quarter-tick step at its speed and come back from far past the newer value.
+TEST_F(EcsPresentation, ASmoothPathDoesNotCurveOutOfAQuarterTickStep)
+{
+	AddClient();
+	flecs::world &observer = AddClient();
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Swerve{});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced() && Spawned(*clients[0].world, entity) && Spawned(observer, entity); }));
+	entity.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Mirror(*clients[0].world, entity).has<ecs::Controlled>(); }));
+	double dated = 0;
+	DriveOriginClock(0, dated);
+	dated -= 8.5;
+	auto step = [&](double ticks)
+	{
+		now += 1;
+		dated += ticks;
+		Mirror(*clients[0].world, entity).set(Swerve{now});
+		Frame();
+	};
+	for (int i = 0; i < 60; ++i)
+		step(1);
+	flecs::entity mirror = Mirror(observer, entity);
+	float previous = mirror.get<ecs::Interpolated<Swerve>>().value.x, highest = previous, lowest = 0;
+	step(0.25);
+	step(8);
+	for (int i = 0; i < 40; ++i)
+	{
+		step(1);
+		const float shown = mirror.get<ecs::Interpolated<Swerve>>().value.x;
+		lowest = std::min(lowest, shown - previous);
+		highest = std::max(highest, shown);
+		ASSERT_LE(shown, now + 0.01f) << "frame " << i; // never past what the game wrote
+		previous = shown;
+	}
+	EXPECT_GE(lowest, -0.01f);       // never back
+	EXPECT_GT(highest, now - 20.0f); // it moved on
 }
 
 TEST_F(EcsPresentation, ANewOwnerDatingItsValuesEarlierIsBlendedInto)

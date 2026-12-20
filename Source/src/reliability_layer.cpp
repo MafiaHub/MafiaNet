@@ -1811,6 +1811,30 @@ void ReliabilityLayer::ForgetExpiredSplit(SplitPacketIdType splitId)
 		expiredSplitIds.erase(expired);
 }
 //-------------------------------------------------------------------------------------------------------
+void ReliabilityLayer::RemoveOutgoingTombstones()
+{
+	auto kept = outgoingPacketBuffer.begin();
+	for (const HeapEntry &entry : outgoingPacketBuffer)
+	{
+		InternalPacket *packet = entry.packet;
+		if (packet->data != 0)
+		{
+			*kept++ = entry;
+			continue;
+		}
+		// As the send loop does when it pops one.
+		if (packet->splitPacketCount > 0 && packet->splitPacketIndex + 1 == packet->splitPacketCount)
+			ForgetExpiredSplit(packet->splitPacketId);
+		statistics.messageInSendBuffer[(int) packet->priority]--;
+		statistics.bytesInSendBuffer[(int) packet->priority] -= (double) BITS_TO_BYTES(packet->dataBitLength);
+		ReleaseToInternalPacketPool(packet);
+	}
+	if (kept == outgoingPacketBuffer.end())
+		return;
+	outgoingPacketBuffer.erase(kept, outgoingPacketBuffer.end());
+	std::make_heap(outgoingPacketBuffer.begin(), outgoingPacketBuffer.end(), HeapEntryPopsLater());
+}
+//-------------------------------------------------------------------------------------------------------
 void ReliabilityLayer::DropExpiredMessage(InternalPacket *internalPacket)
 {
 	// A split message is one message: lost and counted once, with its first part.
@@ -1920,6 +1944,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 			if (unreliableLinkedListHead)
 			{
 				// Cull out all unreliable messages that have exceeded the timeout
+				bool culled = false;
 				InternalPacket *cur = unreliableLinkedListHead;
 				InternalPacket *end = unreliableLinkedListHead->unreliablePrev;
 
@@ -1933,6 +1958,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 							ReportReceiptLoss(cur->sendReceiptSerial);
 						FreeInternalPacketData(cur);
 						cur->data = 0;
+						culled = true;
 						expiredUnreliableMessages.fetch_add(1, std::memory_order_relaxed);
 						InternalPacket *next = cur->unreliableNext;
 						RemoveFromUnreliableLinkedList(cur);
@@ -1953,6 +1979,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 						break;
 					}
 				}
+				// Out of the queue now: under congestion the send loop that would pop them does not run.
+				if (culled)
+					RemoveOutgoingTombstones();
 			}
 
 			timeToNextUnreliableCull = unreliableTimeout / (CCTimeType) 2;
