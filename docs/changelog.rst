@@ -3,8 +3,10 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
-Unreleased
-----------
+Version 1.1.3
+-------------
+
+Wire-compatible with 1.1.2.
 
 **ECS replication**
 
