@@ -3,6 +3,24 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Unreleased
+----------
+
+**Transport**
+
+* ``DatagramSendOptions::lifetimeMs``: an unreliable message still queued when its lifetime runs out is dropped unsent
+  rather than delivered late, so on a congested connection data that is worthless once late (voice, the newest
+  position) neither arrives seconds behind nor takes bandwidth from what is queued after it. Takes the
+  ``SendDatagram(data, length, options, target)`` overload.
+* ``RakPeerInterface::SendDatagramToMany``: one unreliable message to many connections, with the payload copied once and
+  shared by every connection's send queue instead of one allocation and one copy per target. Targets are found by
+  binary search in the connection snapshot, also when the GUID carries no index hint (one ``SendDatagram`` to such a
+  GUID used to scan every connection).
+* ``RakNetStatistics::expiredUnreliableMessages`` counts both kinds of drop: a message's own lifetime and the
+  connection-wide ``SetUnreliableTimeout()``, whose default is documented correctly now (1000 ms, not 0).
+* ``RakPeerInterface::GetSystemList`` returns connections in GUID order. The order was never specified; it used to be
+  the order the connections were made, until one closed.
+
 Version 1.1.0
 -------------
 

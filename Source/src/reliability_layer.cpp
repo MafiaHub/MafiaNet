@@ -61,6 +61,20 @@ bool IsOlderMessageNumber(MessageNumberType a, MessageNumberType b)
 	const uint32_t distance = (b.val - a.val) & 0x00FFFFFFu;
 	return distance != 0 && distance < 0x00800000u;
 }
+
+// The current time in CCTimeType units, read on the first call and kept in `clock` (0 until then).
+CCTimeType ExpiryClock(CCTimeType &clock)
+{
+	if (clock == 0)
+	{
+#if CC_TIME_TYPE_BYTES == 4
+		clock = static_cast<CCTimeType>(MafiaNet::GetTimeUS() / 1000);
+#else
+		clock = MafiaNet::GetTimeUS();
+#endif
+	}
+	return clock;
+}
 } // namespace reliability_layer_detail
 using namespace reliability_layer_detail;
 
@@ -479,6 +493,7 @@ void ReliabilityLayer::InitializeVariables()
 	currentMtuBytes = MAXIMUM_MTU_SIZE;
 	mtuBlackHoleEvidence.Reset();
 	mtuStepDowns = 0;
+	expiredUnreliableMessages.store(0, std::memory_order_relaxed);
 	splitPacketId = 0;
 	outgoingCreditBitMicros = 0;
 	throughputCapCountdown = 0;
@@ -1597,7 +1612,7 @@ BitSize_t ReliabilityLayer::Receive(unsigned char **data)
 // reliability is what reliability to use
 // ordering channel is from 0 to 255 and specifies what stream to use
 //-------------------------------------------------------------------------------------------------------
-bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, unsigned char orderingChannel, bool makeDataCopy, int MTUSize, CCTimeType currentTime, uint32_t receipt, bool allowFragmentation)
+bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, unsigned char orderingChannel, bool makeDataCopy, int MTUSize, CCTimeType currentTime, uint32_t receipt, bool allowFragmentation, CCTimeType expiresAt)
 {
 #ifdef _DEBUG
 	RakAssert(!((unsigned int) reliability >= MafiaNet::NUMBER_OF_RELIABILITIES || (int) reliability < 0));
@@ -1608,6 +1623,7 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 
 #if CC_TIME_TYPE_BYTES == 4
 	currentTime /= 1000;
+	expiresAt /= 1000;
 #endif
 
 	(void) MTUSize;
@@ -1664,6 +1680,8 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 	internalPacket->priority = priority;
 	internalPacket->reliability = reliability;
 	internalPacket->sendReceiptSerial = receipt;
+	// A split message is promoted to reliable below, and a reliable message is owed delivery.
+	internalPacket->expiresAt = splitPacket || IsReliableForReSplit(reliability) ? 0 : expiresAt;
 
 	// If a split packet, we might have to upgrade the reliability
 	if (splitPacket)
@@ -1680,33 +1698,64 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 		//			internalPacket->reliability=RELIABLE_SEQUENCED_WITH_ACK_RECEIPT;
 	}
 
-	//	++sendMessageNumberIndex;
+	AssignOrderingIndices(internalPacket, orderingChannel);
 
-	if (internalPacket->reliability == MafiaNet::Reliability::ReliableSequenced ||
-	    internalPacket->reliability == MafiaNet::Reliability::UnreliableSequenced
-	    //		||
-	    //		internalPacket->reliability == RELIABLE_SEQUENCED_WITH_ACK_RECEIPT ||
-	    //		internalPacket->reliability == UNRELIABLE_SEQUENCED_WITH_ACK_RECEIPT
-	)
+	if (splitPacket) // If it uses a secure header it will be generated here
 	{
-		// Assign the sequence stream and index
+		// Split the packet and add its fragments to the send list.
+		SplitPacket(internalPacket);
+		return true;
+	}
+
+	QueueWholeMessage(internalPacket);
+	return true;
+}
+//-------------------------------------------------------------------------------------------------------
+bool ReliabilityLayer::SendShared(unsigned char *block, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, unsigned char orderingChannel, InternalPacketRefCountedData **shared, CCTimeType currentTime, CCTimeType expiresAt)
+{
+#if CC_TIME_TYPE_BYTES == 4
+	currentTime /= 1000;
+	expiresAt /= 1000;
+#endif
+
+	// A receipt or a retransmission belongs to one connection, never to a copy others share.
+	if (reliability != MafiaNet::Reliability::Unreliable && reliability != MafiaNet::Reliability::UnreliableSequenced)
+		return false;
+	if ((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0 || orderingChannel >= NUMBER_OF_ORDERED_STREAMS)
+		return false;
+	const unsigned numberOfBytesToSend = BITS_TO_BYTES(numberOfBitsToSend);
+	if (block == 0 || numberOfBitsToSend == 0 || numberOfBytesToSend > MaxUnfragmentedPayload(currentMtuBytes, encryptionMode, reliability))
+		return false;
+
+	InternalPacket *internalPacket = AllocateFromInternalPacketPool();
+	if (internalPacket == 0)
+		return false;
+
+	bpsMetrics[(int) USER_MESSAGE_BYTES_PUSHED].Push1(currentTime, numberOfBytesToSend);
+	internalPacket->creationTime = currentTime;
+	AllocInternalPacketData(internalPacket, shared, block, block);
+	internalPacket->dataBitLength = numberOfBitsToSend;
+	internalPacket->messageInternalOrder = internalOrderIndex++;
+	internalPacket->priority = priority;
+	internalPacket->reliability = reliability;
+	internalPacket->sendReceiptSerial = 0;
+	internalPacket->expiresAt = expiresAt;
+	AssignOrderingIndices(internalPacket, orderingChannel);
+	QueueWholeMessage(internalPacket);
+	return true;
+}
+//-------------------------------------------------------------------------------------------------------
+void ReliabilityLayer::AssignOrderingIndices(InternalPacket *internalPacket, unsigned char orderingChannel)
+{
+	if (internalPacket->reliability == MafiaNet::Reliability::ReliableSequenced ||
+	    internalPacket->reliability == MafiaNet::Reliability::UnreliableSequenced)
+	{
+		// Assign the sequence stream and index. Older sequenced messages on the channel are not
+		// deleted from the send lists: newer data does not always supersede older (with sequenced
+		// unreliable sound the older ones are still wanted, and will likely arrive in order).
 		internalPacket->orderingChannel = orderingChannel;
 		internalPacket->orderingIndex = orderedWriteIndex[orderingChannel];
 		internalPacket->sequencingIndex = sequencedWriteIndex[orderingChannel]++;
-
-		// This packet supersedes all other sequenced packets on the same ordering channel
-		// Delete all packets in all send lists that are sequenced and on the same ordering channel
-		// UPDATE:
-		// Disabled.  We don't have enough info to consistently do this.  Sometimes newer data does supercede
-		// older data such as with constantly declining health, but not in all cases.
-		// For example, with sequenced unreliable sound packets just because you send a newer one doesn't mean you
-		// don't need the older ones because the odds are they will still arrive in order
-		/*
-		for (int i=0; i < MafiaNet::NUMBER_OF_PRIORITIES; i++)
-		{
-		DeleteSequencedPacketsInList(orderingChannel, sendQueue[i]);
-		}
-		*/
 	}
 	else if (internalPacket->reliability == MafiaNet::Reliability::ReliableOrdered || internalPacket->reliability == MafiaNet::Reliability::ReliableOrderedWithAckReceipt)
 	{
@@ -1715,32 +1764,29 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 		internalPacket->orderingIndex = orderedWriteIndex[orderingChannel]++;
 		sequencedWriteIndex[orderingChannel] = 0;
 	}
-
-	if (splitPacket) // If it uses a secure header it will be generated here
-	{
-		// Split the packet and add its fragments to the send list.
-		//InternalPacket packetCopy;
-		//memcpy(&packetCopy, internalPacket, sizeof(InternalPacket));
-		//sendPacketSet[priority].CancelWriteLock(internalPacket);
-		//SplitPacket( &packetCopy, MTUSize );
-		SplitPacket(internalPacket);
-		//delete[] packetCopy.data;
-		return true;
-	}
-
+}
+//-------------------------------------------------------------------------------------------------------
+void ReliabilityLayer::QueueWholeMessage(InternalPacket *internalPacket)
+{
 	RakAssert(internalPacket->dataBitLength < BYTES_TO_BITS(MAXIMUM_MTU_SIZE));
 	AddToUnreliableLinkedList(internalPacket);
 
-	RakAssert(internalPacket->dataBitLength < BYTES_TO_BITS(MAXIMUM_MTU_SIZE));
 	RakAssert(internalPacket->messageNumberAssigned == false);
 	const reliabilityHeapWeightType weight = GetNextWeight((int) internalPacket->priority);
 	HeapPush(outgoingPacketBuffer, outgoingPacketBufferNextSeq, weight, internalPacket);
 	RakAssert(outgoingPacketBuffer.empty() || outgoingPacketBuffer.front().packet->dataBitLength < BYTES_TO_BITS(MAXIMUM_MTU_SIZE));
 	statistics.messageInSendBuffer[(int) internalPacket->priority]++;
 	statistics.bytesInSendBuffer[(int) internalPacket->priority] += (double) BITS_TO_BYTES(internalPacket->dataBitLength);
-
-	//	sendPacketSet[priority].WriteUnlock();
-	return true;
+}
+//-------------------------------------------------------------------------------------------------------
+void ReliabilityLayer::DropExpiredMessage(InternalPacket *internalPacket)
+{
+	if (internalPacket->reliability == MafiaNet::Reliability::UnreliableWithAckReceipt)
+		ReportReceiptLoss(internalPacket->sendReceiptSerial);
+	RemoveFromUnreliableLinkedList(internalPacket);
+	FreeInternalPacketData(internalPacket);
+	ReleaseToInternalPacketPool(internalPacket);
+	expiredUnreliableMessages.fetch_add(1, std::memory_order_relaxed);
 }
 //-------------------------------------------------------------------------------------------------------
 // Run this once per game cycle.  Handles internal lists and actually does the send
@@ -1821,6 +1867,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 
 	CCTimeType timeSinceLastTick = time - lastUpdateTime;
 	lastUpdateTime = time;
+	CCTimeType expiryClock = 0; // see ExpiryClock
 #if CC_TIME_TYPE_BYTES == 4
 	if (timeSinceLastTick > 100)
 		timeSinceLastTick = 100;
@@ -1849,6 +1896,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 							ReportReceiptLoss(cur->sendReceiptSerial);
 						FreeInternalPacketData(cur);
 						cur->data = 0;
+						expiredUnreliableMessages.fetch_add(1, std::memory_order_relaxed);
 						InternalPacket *next = cur->unreliableNext;
 						RemoveFromUnreliableLinkedList(cur);
 
@@ -2137,6 +2185,19 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 						statistics.messageInSendBuffer[(int) internalPacket->priority]--;
 						statistics.bytesInSendBuffer[(int) internalPacket->priority] -= (double) BITS_TO_BYTES(internalPacket->dataBitLength);
 						ReleaseToInternalPacketPool(internalPacket);
+						continue;
+					}
+
+					// Past its lifetime it is worth nothing to the receiver: dropped here, before it takes
+					// any of the bandwidth that newer messages behind it need. Checked against a clock read
+					// for this connection: `time` was read once for the whole update cycle, before every
+					// connection updated ahead of this one.
+					if (internalPacket->expiresAt != 0 && ExpiryClock(expiryClock) >= internalPacket->expiresAt)
+					{
+						HeapPop(outgoingPacketBuffer);
+						statistics.messageInSendBuffer[(int) internalPacket->priority]--;
+						statistics.bytesInSendBuffer[(int) internalPacket->priority] -= (double) BITS_TO_BYTES(internalPacket->dataBitLength);
+						DropExpiredMessage(internalPacket);
 						continue;
 					}
 
@@ -3909,6 +3970,7 @@ RakNetStatistics *ReliabilityLayer::GetStatistics(RakNetStatistics *rns)
 
 	rns->droppedUnauthenticatedDatagrams = droppedUnauthenticatedDatagrams;
 	rns->mtuStepDowns = mtuStepDowns;
+	rns->expiredUnreliableMessages = expiredUnreliableMessages.load(std::memory_order_relaxed);
 	rns->isLimitedByCongestionControl = statistics.isLimitedByCongestionControl;
 	rns->BPSLimitByCongestionControl = statistics.BPSLimitByCongestionControl;
 	rns->isLimitedByOutgoingBandwidthLimit = statistics.isLimitedByOutgoingBandwidthLimit;
@@ -4173,6 +4235,7 @@ InternalPacket *ReliabilityLayer::AllocateFromInternalPacketPool(void)
 	ip->splitOriginalBitLength = 0;
 	ip->resplitCopy = false;
 	ip->lastTransmissionTime = 0;
+	ip->expiresAt = 0;
 	return ip;
 }
 //-------------------------------------------------------------------------------------------------------

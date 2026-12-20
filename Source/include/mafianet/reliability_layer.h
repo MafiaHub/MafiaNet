@@ -40,6 +40,7 @@
 #include "mafianet/rand.h"
 #include "mafianet/socket2.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -263,8 +264,17 @@ public:
 	/// \param[in] MTUSize maximum datagram size
 	/// \param[in] currentTime Current time, as per MafiaNet::GetTimeMS()
 	/// \param[in] receipt This number will be returned back with ID_SND_RECEIPT_ACKED or ID_SND_RECEIPT_LOSS and is only returned with the reliability types that contain RECEIPT in the name
+	/// \param[in] expiresAt An unreliable message still queued at this time is dropped unsent; 0 for none. Ignored for a reliable message, or one too large to send whole.
 	/// \return True or false for success or failure.
-	bool Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, unsigned char orderingChannel, bool makeDataCopy, int MTUSize, CCTimeType currentTime, uint32_t receipt, bool allowFragmentation = true);
+	bool Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, unsigned char orderingChannel, bool makeDataCopy, int MTUSize, CCTimeType currentTime, uint32_t receipt, bool allowFragmentation = true, CCTimeType expiresAt = 0);
+
+	/// Queues an Unreliable or UnreliableSequenced message whose payload other connections share.
+	/// \a block is std::malloc'd; the first connection to accept it creates *\a shared, which then
+	/// owns \a block and frees it once the last connection has sent or dropped its copy. Network
+	/// thread only, like every other call here: the count is not atomic.
+	/// \return false, leaving \a block and *\a shared untouched, for another reliability or a
+	/// message this connection cannot send unfragmented.
+	bool SendShared(unsigned char *block, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, unsigned char orderingChannel, InternalPacketRefCountedData **shared, CCTimeType currentTime, CCTimeType expiresAt);
 
 	/// Call once per game cycle.  Handles internal lists and actually does the send.
 	/// \param[in] s the communication  end point
@@ -612,6 +622,11 @@ private:
 	reliabilityHeapWeightType outgoingPacketBufferNextWeights[MafiaNet::NUMBER_OF_PRIORITIES];
 	void InitHeapWeights(void);
 	reliabilityHeapWeightType GetNextWeight(int priorityLevel);
+	// Send()'s tail for a message sent whole: ordering, then into the outgoing heap.
+	void AssignOrderingIndices(InternalPacket *internalPacket, unsigned char orderingChannel);
+	void QueueWholeMessage(InternalPacket *internalPacket);
+	// Frees a still-queued unreliable message that outwaited its lifetime, reporting a receipt's loss.
+	void DropExpiredMessage(InternalPacket *internalPacket);
 	//	unsigned int messageInSendBuffer[MafiaNet::NUMBER_OF_PRIORITIES];
 	//	double bytesInSendBuffer[MafiaNet::NUMBER_OF_PRIORITIES];
 
@@ -736,6 +751,9 @@ private:
 	MtuBlackHoleEvidence mtuBlackHoleEvidence;
 	// Step-downs since Reset(). RakNetStatistics::mtuStepDowns.
 	uint32_t mtuStepDowns;
+	// Unreliable messages dropped unsent past their expiresAt since Reset().
+	// RakNetStatistics::expiredUnreliableMessages. Counted on the network thread, read by GetStatistics on the caller's.
+	std::atomic<uint64_t> expiredUnreliableMessages{0};
 	// The reliable-message receive window: a message further than this past the
 	// lowest number not yet received is dropped as hostile. 1,000,000 outside tests.
 	uint32_t maxReceiveWindow;

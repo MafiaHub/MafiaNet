@@ -566,6 +566,8 @@ public:
 	unsigned GetMaxUnfragmentedPayload(const AddressOrGUID target, Reliability reliability) const;
 	DatagramSendResult SendDatagram(const char *data, int length, Priority priority, Reliability reliability, char orderingChannel, const AddressOrGUID target);
 	DatagramSendResult SendDatagram(const BitStream &data, Priority priority, Reliability reliability, char orderingChannel, const AddressOrGUID target);
+	DatagramSendResult SendDatagram(const char *data, int length, const DatagramSendOptions &options, const AddressOrGUID target);
+	DatagramFanOutResult SendDatagramToMany(const char *data, int length, const DatagramSendOptions &options, const RakNetGUID *targets, unsigned count);
 
 	/// \brief Returns the number of IP addresses this system has internally.
 	/// \details Get the actual addresses from GetLocalIP()
@@ -1025,9 +1027,11 @@ protected:
 		RakNetGUID guid;
 		int mtu;
 	};
+	// Sorted by guid, so a target named by its guid alone is found by binary search.
 	using ConnectedSystems = std::vector<ConnectedSystem>;
 	ConnectedSystem FindDatagramTarget(const AddressOrGUID target) const;
-	DatagramSendResult QueueDatagram(const char *data, uint64_t bits, Priority priority, Reliability reliability, char orderingChannel, const AddressOrGUID target);
+	static ConnectedSystem FindDatagramTarget(const ConnectedSystems &systems, const AddressOrGUID target);
+	DatagramSendResult QueueDatagram(const char *data, uint64_t bits, const DatagramSendOptions &options, const AddressOrGUID target);
 	std::shared_ptr<const ConnectedSystems> connectedSystems;
 	std::unique_ptr<PlayerRoster> playerRoster;
 	uint64_t lastConnectionGeneration = 0; // Network thread only, retained across Startup.
@@ -1219,6 +1223,10 @@ protected:
 		RakNetSocket2 *socket;
 		unsigned short port;
 		uint32_t receipt;
+		// When an unreliable BCS_SEND or BCS_SEND_TO_MANY message is dropped unsent; 0 never.
+		MafiaNet::TimeUS expiresAt = 0;
+		// BCS_SEND_TO_MANY: every connection that gets a copy of data, each carrying its slot as a hint.
+		std::vector<RakNetGUID> targets;
 		// BCS_SESSION_ACCEPT / BCS_SESSION_REJECT carry an application's answer to ID_SESSION_CONFIG_REQUEST
 		// from the user thread to the network thread: data holds the payload (accept) or reason (reject) and
 		// numberOfBitsToSend its length. The decision must not be applied inline because it sends on the
@@ -1234,9 +1242,14 @@ protected:
 			BCS_SESSION_STATUS,
 			// CloseConnectionForFlood(): data holds the reason and numberOfBitsToSend its length.
 			BCS_CLOSE_FOR_FLOOD,
+			// SendDatagramToMany(): data, shared by every connection in targets.
+			BCS_SEND_TO_MANY,
 			BCS_DO_NOTHING
 		} command;
 	};
+
+	// Network thread: hands a BCS_SEND_TO_MANY command's payload to each target's reliability layer.
+	void SendToManyImmediate(BufferedCommandStruct &command, MafiaNet::TimeUS currentTime);
 
 	// User threads push, the network thread pops (RunUpdateCycle drains what was queued when it started).
 	LockedQueue<std::unique_ptr<BufferedCommandStruct>> bufferedCommands;
@@ -1272,9 +1285,9 @@ protected:
 	void PingInternal(const SystemAddress target, bool performImmediate, MafiaNet::Reliability reliability);
 	// This stores the user send calls to be handled by the update thread.  This way we don't have thread contention over systemAddresss
 	void CloseConnectionInternal(const AddressOrGUID &systemIdentifier, bool sendDisconnectionNotification, bool performImmediate, unsigned char orderingChannel, MafiaNet::Priority disconnectionNotificationPriority);
-	bool SendBuffered(const char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, RemoteSystemStruct::ConnectMode connectionMode, uint32_t receipt, bool allowFragmentation = true, uint64_t generation = 0);
+	bool SendBuffered(const char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, RemoteSystemStruct::ConnectMode connectionMode, uint32_t receipt, bool allowFragmentation = true, uint64_t generation = 0, MafiaNet::TimeUS expiresAt = 0);
 	void SendBufferedList(const char **data, const int *lengths, const int numParameters, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, RemoteSystemStruct::ConnectMode connectionMode, uint32_t receipt);
-	bool SendImmediate(char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, bool useCallerDataAllocation, MafiaNet::TimeUS currentTime, uint32_t receipt, bool allowFragmentation = true);
+	bool SendImmediate(char *data, BitSize_t numberOfBitsToSend, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, bool useCallerDataAllocation, MafiaNet::TimeUS currentTime, uint32_t receipt, bool allowFragmentation = true, MafiaNet::TimeUS expiresAt = 0);
 	//bool HandleBufferedRPC(BufferedCommandStruct *bcs, MafiaNet::TimeMS time);
 	void ClearBufferedCommands(void);
 	void ClearBufferedPackets(void);

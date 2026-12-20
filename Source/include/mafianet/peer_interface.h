@@ -55,6 +55,26 @@ struct DatagramSendResult
 	DatagramSendStatus status = DatagramSendStatus::InvalidArgument;
 	uint32_t receipt = 0;
 };
+/// How SendDatagram() and SendDatagramToMany() queue a message.
+struct DatagramSendOptions
+{
+	Priority priority = Priority::High;
+	Reliability reliability = Reliability::Unreliable;
+	char orderingChannel = 0;
+	/// How long the message may wait in this peer's send queue, counted from the call, before it is
+	/// dropped unsent and counted in RakNetStatistics::expiredUnreliableMessages; 0 waits as long as
+	/// it takes. For data that is worthless once late (voice, the newest position), so a congested
+	/// connection drops it rather than delivering it seconds behind.
+	TimeMS lifetimeMs = 0;
+};
+struct DatagramFanOutResult
+{
+	/// Queued when at least one target was; otherwise why none was: NotConnected, TooLarge for every
+	/// connected target, or InvalidArgument.
+	DatagramSendStatus status = DatagramSendStatus::InvalidArgument;
+	/// How many targets the message was queued for.
+	unsigned queued = 0;
+};
 
 /// The primary interface for RakNet, RakPeer contains all major functions for the library.
 /// See the individual functions for what the class can do.
@@ -595,6 +615,15 @@ public:
 	/// A later path shrink may drop a queued datagram; receipt mode reports loss.
 	virtual DatagramSendResult SendDatagram(const char *data, int length, Priority priority, Reliability reliability, char orderingChannel, const AddressOrGUID target) = 0;
 	virtual DatagramSendResult SendDatagram(const BitStream &data, Priority priority, Reliability reliability, char orderingChannel, const AddressOrGUID target) = 0;
+	/// As above, with \a options, which can also give the message a lifetime.
+	virtual DatagramSendResult SendDatagram(const char *data, int length, const DatagramSendOptions &options, const AddressOrGUID target) = 0;
+	/// Queue one unreliable message for each of \a count \a targets. The payload is copied once and every
+	/// connection's queue shares that copy, so the cost per target is a queue entry rather than an
+	/// allocation and a copy: for relaying one message to many systems, as a voice server does. Targets
+	/// that are not connected, are this peer, or whose path cannot carry \a length bytes unfragmented are
+	/// skipped. Only Unreliable and UnreliableSequenced: a receipt or a retransmission belongs to one
+	/// connection, not to a shared copy. The lifetime in \a options applies to each copy separately.
+	virtual DatagramFanOutResult SendDatagramToMany(const char *data, int length, const DatagramSendOptions &options, const RakNetGUID *targets, unsigned count) = 0;
 
 	/// Returns the number of IP addresses this system has internally. Get the actual addresses from GetLocalIP()
 	virtual unsigned GetNumberOfAddresses(void) = 0;
@@ -637,8 +666,11 @@ public:
 	virtual int GetSplitMessageProgressInterval(void) const = 0;
 
 	/// Set how long to wait before giving up on sending an unreliable message
-	/// Useful if the network is clogged up.
-	/// Set to 0 or less to never timeout.  Defaults to 0.
+	/// Useful if the network is clogged up. Applies to every unreliable message on every connection;
+	/// DatagramSendOptions::lifetimeMs gives one message a shorter one. Enforced by a cull every half
+	/// timeout, so a message may still be sent up to half a timeout late; a lifetime is checked when the
+	/// message would be sent. Dropped messages are counted in RakNetStatistics::expiredUnreliableMessages.
+	/// Set to 0 or less to never timeout.  Defaults to 1000.
 	/// \param[in] timeoutMS How many ms to wait before simply not sending an unreliable message.
 	virtual void SetUnreliableTimeout(MafiaNet::TimeMS timeoutMS) = 0;
 
