@@ -3,8 +3,10 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
-Unreleased
-----------
+Version 1.1.1
+-------------
+
+Wire-compatible with 1.1.0.
 
 **Transport**
 
