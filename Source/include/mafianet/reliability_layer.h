@@ -631,6 +631,9 @@ private:
 	// and only while none of its parts has been sent; its id is kept in expiredSplitIds until its last part.
 	bool IsExpiredAtPop(InternalPacket *internalPacket, CCTimeType &expiryClock);
 	void ForgetExpiredSplit(SplitPacketIdType splitId);
+	/// Takes every tombstone (a packet whose data was freed unsent) out of outgoingPacketBuffer and
+	/// its statistics, without waiting for the send loop to reach it.
+	void RemoveOutgoingTombstones();
 	//	unsigned int messageInSendBuffer[MafiaNet::NUMBER_OF_PRIORITIES];
 	//	double bytesInSendBuffer[MafiaNet::NUMBER_OF_PRIORITIES];
 

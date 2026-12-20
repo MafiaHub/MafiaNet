@@ -102,6 +102,17 @@ reproducer to that corpus directory. Code that parses network input must not `Ra
 malformed data: a Debug build would then abort on whatever a peer sends — reject and drop instead.
 The `fuzz-debug` preset (run nightly) builds the harnesses with asserts enabled to find such cases.
 
+**Send queue tombstones:** a queued packet whose data is freed unsent (`data = 0`: an unreliable timeout,
+a path shrink) must leave `outgoingPacketBuffer` and `messageInSendBuffer` / `bytesInSendBuffer` in the same
+`Update`, through `RemoveOutgoingTombstones()`. Never leave that to the send loop: it does not run while
+congestion control admits nothing, which is exactly when expiry happens. Tests for anything that drops queued
+data run a connection that cannot send (a dark link with a full window) and check the queue and the statistics
+afterwards, not only what the receiver got.
+
+**Ratios of time steps:** presentation code that divides by the time between two values (speed, extrapolation,
+curve fractions) bounds the ratio in both directions. Origin times can be pushed a sixteenth of a tick apart
+(`ecs_server.cpp`, a server tick running late), so a step can be any size, however large the value change.
+
 When adding or removing a plugin guarded by a `_RAKNET_SUPPORT_<Name>` flag, update
 `MAFIANET_OPTIONAL_FEATURES` in `Source/CMakeLists.txt` as well, or the CMake
 plugin selection silently drifts from `native_feature_includes.h`.
