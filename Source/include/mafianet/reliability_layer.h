@@ -40,6 +40,7 @@
 #include "mafianet/rand.h"
 #include "mafianet/socket2.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -751,8 +752,8 @@ private:
 	// Step-downs since Reset(). RakNetStatistics::mtuStepDowns.
 	uint32_t mtuStepDowns;
 	// Unreliable messages dropped unsent past their expiresAt since Reset().
-	// RakNetStatistics::expiredUnreliableMessages.
-	uint64_t expiredUnreliableMessages;
+	// RakNetStatistics::expiredUnreliableMessages. Counted on the network thread, read by GetStatistics on the caller's.
+	std::atomic<uint64_t> expiredUnreliableMessages{0};
 	// The reliable-message receive window: a message further than this past the
 	// lowest number not yet received is dropped as hostile. 1,000,000 outside tests.
 	uint32_t maxReceiveWindow;

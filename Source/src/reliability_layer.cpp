@@ -493,7 +493,7 @@ void ReliabilityLayer::InitializeVariables()
 	currentMtuBytes = MAXIMUM_MTU_SIZE;
 	mtuBlackHoleEvidence.Reset();
 	mtuStepDowns = 0;
-	expiredUnreliableMessages = 0;
+	expiredUnreliableMessages.store(0, std::memory_order_relaxed);
 	splitPacketId = 0;
 	outgoingCreditBitMicros = 0;
 	throughputCapCountdown = 0;
@@ -1786,7 +1786,7 @@ void ReliabilityLayer::DropExpiredMessage(InternalPacket *internalPacket)
 	RemoveFromUnreliableLinkedList(internalPacket);
 	FreeInternalPacketData(internalPacket);
 	ReleaseToInternalPacketPool(internalPacket);
-	expiredUnreliableMessages++;
+	expiredUnreliableMessages.fetch_add(1, std::memory_order_relaxed);
 }
 //-------------------------------------------------------------------------------------------------------
 // Run this once per game cycle.  Handles internal lists and actually does the send
@@ -1896,7 +1896,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 							ReportReceiptLoss(cur->sendReceiptSerial);
 						FreeInternalPacketData(cur);
 						cur->data = 0;
-						expiredUnreliableMessages++;
+						expiredUnreliableMessages.fetch_add(1, std::memory_order_relaxed);
 						InternalPacket *next = cur->unreliableNext;
 						RemoveFromUnreliableLinkedList(cur);
 
@@ -3970,7 +3970,7 @@ RakNetStatistics *ReliabilityLayer::GetStatistics(RakNetStatistics *rns)
 
 	rns->droppedUnauthenticatedDatagrams = droppedUnauthenticatedDatagrams;
 	rns->mtuStepDowns = mtuStepDowns;
-	rns->expiredUnreliableMessages = expiredUnreliableMessages;
+	rns->expiredUnreliableMessages = expiredUnreliableMessages.load(std::memory_order_relaxed);
 	rns->isLimitedByCongestionControl = statistics.isLimitedByCongestionControl;
 	rns->BPSLimitByCongestionControl = statistics.BPSLimitByCongestionControl;
 	rns->isLimitedByOutgoingBandwidthLimit = statistics.isLimitedByOutgoingBandwidthLimit;

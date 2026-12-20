@@ -1492,16 +1492,27 @@ catch (const std::bad_alloc &)
 void RakPeer::SendToManyImmediate(BufferedCommandStruct &command, MafiaNet::TimeUS currentTime)
 {
 	InternalPacketRefCountedData *shared = nullptr;
-	for (const RakNetGUID &target : command.targets)
+	try
 	{
-		const unsigned index = GetSystemIndexFromGuid(target);
-		if (index == (unsigned) -1)
-			continue;
-		RemoteSystemStruct &system = remoteSystemList[index];
-		if (!system.isActive || system.connectMode != RemoteSystemStruct::CONNECTED)
-			continue;
-		system.reliabilityLayer.SendShared(reinterpret_cast<unsigned char *>(command.data), command.numberOfBitsToSend, command.priority, command.reliability,
-		                                   static_cast<unsigned char>(command.orderingChannel), &shared, currentTime, command.expiresAt);
+		for (const RakNetGUID &target : command.targets)
+		{
+			const unsigned index = GetSystemIndexFromGuid(target);
+			if (index == (unsigned) -1)
+				continue;
+			RemoteSystemStruct &system = remoteSystemList[index];
+			if (!system.isActive || system.connectMode != RemoteSystemStruct::CONNECTED)
+				continue;
+			system.reliabilityLayer.SendShared(reinterpret_cast<unsigned char *>(command.data), command.numberOfBitsToSend, command.priority, command.reliability,
+			                                   static_cast<unsigned char>(command.orderingChannel), &shared, currentTime, command.expiresAt);
+		}
+	}
+	catch (...)
+	{
+		// The shared owner may exist before the throw, even inside the throwing SendShared: from then on the
+		// copies already queued hold the payload, and the command freeing it too would leave them dangling.
+		if (shared != nullptr)
+			command.data = nullptr;
+		throw;
 	}
 	// The connections that took a copy own the payload now, through the count they share.
 	if (shared != nullptr)
