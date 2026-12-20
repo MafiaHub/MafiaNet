@@ -64,6 +64,17 @@ constexpr unsigned RAKVOICE_RELAY_OFFSET_CHANNEL_ID = RAKVOICE_RELAY_OFFSET_ORIG
 constexpr unsigned RAKVOICE_RELAY_OFFSET_SEQUENCE = RAKVOICE_RELAY_OFFSET_CHANNEL_ID + sizeof(uint16_t);
 constexpr unsigned RAKVOICE_RELAY_HEADER_SIZE = RAKVOICE_RELAY_OFFSET_SEQUENCE + sizeof(unsigned short);
 
+// A relay host may pack the frames it forwards to one listener into one datagram
+// (SetRelayBatching): the same ID_RAKVOICE_RELAY_DATA id, format version 2, then for each frame
+// a uint16_t length and the frame exactly as it is relayed alone (format version 1, header
+// included). A listener that only knows version 1 drops a batch whole, as any unknown format.
+constexpr unsigned char RAKVOICE_RELAY_BATCH_VERSION = 2;
+#define RAKVOICE_HAS_RELAY_BATCHING 1
+constexpr unsigned RAKVOICE_RELAY_BATCH_HEADER_SIZE = 2 * sizeof(unsigned char);
+// Frame bytes (lengths included) a batch carries at most: one datagram on any path RakNet uses.
+// A frame too large to share one goes alone, as without batching.
+constexpr unsigned RAKVOICE_RELAY_BATCH_MAX_BYTES = 1100;
+
 // Hard ceiling on concurrent relay speakers. Each costs a decoder plus two
 // bufferSizeBytes*100 rings, so without a bound a stream of fabricated origin GUIDs
 // drives unbounded allocation. Sized as a memory backstop rather than an application
@@ -378,6 +389,19 @@ public:
 	/// \brief Relay host: frames RelayFrame() dropped because their talker was over its budget.
 	uint64_t GetRelayFramesOverBudget(void) const;
 
+	/// \brief A relay host packs what it forwards to each listener into one datagram per
+	/// \a maxDelayMs (see RAKVOICE_RELAY_BATCH_VERSION) instead of one datagram per frame.
+	/// The network thread's cost follows the datagrams, so a crowd where each listener hears
+	/// several talkers costs several times less, for at most \a maxDelayMs more latency. A
+	/// batch also goes as soon as it is full. Every listener must read batches (this version or
+	/// later). 0, the default, relays each frame alone.
+	void SetRelayBatching(MafiaNet::TimeMS maxDelayMs);
+	MafiaNet::TimeMS GetRelayBatching(void) const;
+	/// Batches sent, and the frames they carried, since the relay host started. A batch of one
+	/// frame goes as that frame alone (format version 1) and counts as a frame, not a batch.
+	uint64_t GetRelayBatchesSent(void) const;
+	uint64_t GetRelayBatchedFrames(void) const;
+
 	/// \brief Reads the origin GUID out of an ID_RAKVOICE_RELAY_DATA packet.
 	static RakNetGUID ReadRelayOrigin(Packet *packet);
 
@@ -429,6 +453,7 @@ public:
 	// Message handling functions
 	// --------------------------------------------------------------------------------------------
 	virtual void OnShutdown(void);
+	virtual void OnDetach(void);
 	virtual void Update(void);
 	virtual void UpdateNetworkThread(void);
 	virtual PluginReceiveResult OnReceive(Packet *packet);
@@ -537,6 +562,40 @@ protected:
 	unsigned relayBytesPerSecond;
 	unsigned relayBurstBytes;
 	uint64_t relayFramesOverBudget;
+
+	// Relay batching (SetRelayBatching): one pending batch per listener, appended to by RelayFrame
+	// and sent by UpdateNetworkThread, both on the network thread; the mutex covers a RelayFrame
+	// made from another thread and OnClosedConnection.
+	struct RelayBatch
+	{
+		std::vector<unsigned char> bytes;
+		unsigned frames = 0;
+		MafiaNet::TimeMS firstFrameAt = 0;
+		MafiaNet::TimeMS lastUsedAt = 0;
+	};
+	// A batch taken out under relayBatchMutex, sent once it is released.
+	struct OutgoingBatch
+	{
+		uint64_t listener;
+		std::vector<unsigned char> bytes;
+		unsigned frames;
+	};
+	static void TakeRelayBatch(uint64_t listener, RelayBatch &batch, std::vector<OutgoingBatch> &out);
+	void SendRelayBatches(std::vector<OutgoingBatch> &batches);
+	void FlushRelayBatches(bool all);
+	void DropRelayBatches(void);
+	void OnRelayFrameBytes(const unsigned char *data, unsigned length);
+	static RakNetGUID ReadRelayOriginBytes(const unsigned char *data, unsigned length);
+	std::atomic<MafiaNet::TimeMS> relayBatchDelayMs;
+	// Set once batching was ever on: only then can a frame relayed alone have batches waiting ahead of it.
+	std::atomic<bool> relayBatchingUsed{false};
+	// Held by RelayFrame for its whole send, and by FlushRelayBatches around taking and sending batches.
+	// Never taken by OnClosedConnection, so RakPeer may call it while a send holds this.
+	std::mutex relayOrderMutex;
+	std::mutex relayBatchMutex;
+	std::unordered_map<uint64_t, RelayBatch> relayBatches;
+	std::atomic<uint64_t> relayBatchesSent;
+	std::atomic<uint64_t> relayBatchedFrames;
 };
 
 } // namespace MafiaNet

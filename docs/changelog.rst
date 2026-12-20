@@ -3,6 +3,27 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Unreleased
+----------
+
+Wire-compatible with 1.1.1 while batching is off (the default).
+
+**RakVoice**
+
+* ``RakVoice::SetRelayBatching(maxDelayMs)``: a relay host gathers what it forwards to one listener for up to
+  ``maxDelayMs`` and sends it as one datagram (relay format version 2: ``[id][2]`` then ``[u16 length][frame]`` per
+  frame), instead of one datagram per frame per listener. In a crowd the relay sent tens of thousands of small
+  datagrams a second, each with its own header, encryption and ACK; with 10 ms a listener hearing several talkers gets
+  one datagram per 10 ms. Off by default (0): nothing changes on the wire until the host turns it on, and listeners
+  must run this version to read a batch.
+* A batch holds at most ``RAKVOICE_RELAY_BATCH_MAX_BYTES`` (1,100) of frames: a full batch goes at once, a frame too
+  large to share one goes alone after what waits for its listeners, so a listener still gets each talker's frames in
+  order. A batch of one frame goes as a plain version 1 frame. A batch keeps the frame lifetime and goes at
+  ``Priority::Immediate``; a listener whose path cannot carry it whole gets it split (``splitIfTooLarge``).
+* ``RelayFrame`` forwards version 1 frames only, so a client cannot pass a batch through the relay. A listener parses
+  a batch with bounds on every length and on the number of frames.
+* ``GetRelayBatchesSent()`` and ``GetRelayBatchedFrames()`` count what went in batches.
+
 Version 1.1.1
 -------------
 
