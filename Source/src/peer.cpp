@@ -3684,6 +3684,17 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 	return 0;
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out)
+{
+	if (out == nullptr || remoteSystemList == 0 || endThreads == true)
+		return false;
+	RemoteSystemStruct *rss = GetRemoteSystemFromSystemAddress(systemAddress, false, false);
+	if (rss == nullptr)
+		return false;
+	rss->reliabilityLayer.GetDatagramStatistics(out);
+	return true;
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::GetStatisticsList(std::vector<SystemAddress> &addresses, std::vector<RakNetGUID> &guids, std::vector<RakNetStatistics> &statistics)
 {
 	addresses.clear();

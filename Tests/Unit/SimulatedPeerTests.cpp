@@ -676,12 +676,12 @@ TEST(SimulatedPeer, AcknowledgementsRideOnDataGoingTheOtherWay)
 	auto *b = net.AddPeer(1);
 	ASSERT_TRUE(net.Connect(b, a));
 	net.Step(200);
-	RakNetStatistics before, after;
-	ASSERT_TRUE(a->GetStatistics(net.AddressOf(b), &before));
+	DatagramStatistics before, after;
+	ASSERT_TRUE(a->GetDatagramStatistics(net.AddressOf(b), &before));
 	StreamUpdates(net, a, b, true);
-	ASSERT_TRUE(a->GetStatistics(net.AddressOf(b), &after));
-	const uint64_t datagrams = after.datagramsSent - before.datagramsSent;
-	const uint64_t acks = after.ackDatagramsSent - before.ackDatagramsSent;
+	ASSERT_TRUE(a->GetDatagramStatistics(net.AddressOf(b), &after));
+	const uint64_t datagrams = after.sent - before.sent;
+	const uint64_t acks = after.ackOnly - before.ackOnly;
 	EXPECT_GT(datagrams, 100u);
 	EXPECT_LT(acks * 20, datagrams) << acks << " of " << datagrams << " datagrams carried only acknowledgements";
 }
@@ -694,9 +694,27 @@ TEST(SimulatedPeer, AcknowledgementsGoAloneWhenNoDataGoesBack)
 	auto *b = net.AddPeer(1);
 	ASSERT_TRUE(net.Connect(b, a));
 	net.Step(200);
-	RakNetStatistics before, after;
-	ASSERT_TRUE(b->GetStatistics(net.AddressOf(a), &before));
+	DatagramStatistics before, after;
+	ASSERT_TRUE(b->GetDatagramStatistics(net.AddressOf(a), &before));
 	StreamUpdates(net, a, b, false);
-	ASSERT_TRUE(b->GetStatistics(net.AddressOf(a), &after));
-	EXPECT_GT(after.ackDatagramsSent - before.ackDatagramsSent, 40u);
+	ASSERT_TRUE(b->GetDatagramStatistics(net.AddressOf(a), &after));
+	EXPECT_GT(after.ackOnly - before.ackOnly, 40u);
+}
+
+// A datagram the network simulator holds back is counted when it leaves, not dropped from the count.
+TEST(SimulatedPeer, DatagramsHeldByTheSimulatorAreCountedWhenTheyLeave)
+{
+	SimulatedNetwork net(6);
+	auto *a = net.AddPeer(1, 1);
+	auto *b = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(b, a));
+	net.Step(200);
+	a->ApplyNetworkSimulator(0.0f, 30, 0);
+	DatagramStatistics before, after;
+	ASSERT_TRUE(a->GetDatagramStatistics(net.AddressOf(b), &before));
+	StreamUpdates(net, a, b, true);
+	net.Step(200);
+	ASSERT_TRUE(a->GetDatagramStatistics(net.AddressOf(b), &after));
+	EXPECT_GT(after.sent - before.sent, 100u);
+	EXPECT_FALSE(a->GetDatagramStatistics(SystemAddress("10.9.9.9", 1), &after));
 }

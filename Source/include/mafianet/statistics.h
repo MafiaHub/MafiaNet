@@ -59,8 +59,18 @@ enum RNSPerSecondMetrics
 /// \brief Network Statisics Usage
 ///
 /// Store Statistics information related to network usage
-/// RakNetStatistics has datagramsSent, ackDatagramsSent and nakDatagramsSent.
+/// GetDatagramStatistics() and DatagramStatistics exist.
 #define MAFIANET_HAS_DATAGRAM_COUNTS 1
+
+/// Datagrams sent to one connection since it opened: every kind together, and of them those that carried only
+/// acknowledgements or only NAKs. What an anti-DDoS edge counts as packets per second. Counted when a datagram
+/// leaves, after the network simulator's loss and delay (RakPeerInterface::ApplyNetworkSimulator).
+struct DatagramStatistics
+{
+	uint64_t sent = 0;
+	uint64_t ackOnly = 0;
+	uint64_t nakOnly = 0;
+};
 
 struct RAK_DLL_EXPORT RakNetStatistics
 {
@@ -130,13 +140,6 @@ struct RAK_DLL_EXPORT RakNetStatistics
 	/// the connection cannot carry what is sent to it in time.
 	uint64_t expiredUnreliableMessages;
 
-	/// Datagrams sent to this connection since it opened, every kind together, and of them those
-	/// that carried only acknowledgements, and only NAKs. A game counting packets per second
-	/// (what an anti-DDoS edge sees) reads them here.
-	uint64_t datagramsSent;
-	uint64_t ackDatagramsSent;
-	uint64_t nakDatagramsSent;
-
 	RakNetStatistics &operator+=(const RakNetStatistics &other)
 	{
 		unsigned i;
@@ -157,9 +160,6 @@ struct RAK_DLL_EXPORT RakNetStatistics
 		rateLimitedMessages += other.rateLimitedMessages;
 		inboundFloods += other.inboundFloods;
 		expiredUnreliableMessages += other.expiredUnreliableMessages;
-		datagramsSent += other.datagramsSent;
-		ackDatagramsSent += other.ackDatagramsSent;
-		nakDatagramsSent += other.nakDatagramsSent;
 
 		return *this;
 	}

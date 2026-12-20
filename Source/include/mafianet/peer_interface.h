@@ -39,6 +39,7 @@ namespace MafiaNet
 class BitStream;
 class PluginInterface2;
 struct RakNetStatistics;
+struct DatagramStatistics;
 struct RakNetBandwidth;
 class RouterInterface;
 
@@ -804,6 +805,10 @@ public:
 
 	/// \internal
 	virtual bool SendOutOfBand(const char *host, unsigned short remotePort, const char *data, BitSize_t dataLength, unsigned connectionSocketIndex = 0) = 0;
+
+	/// The datagrams sent to \a systemAddress (DatagramStatistics). False if it is not connected. Declared last, so
+	/// the virtual functions before it keep their places: a binary built against 1.1 calls the same functions.
+	virtual bool GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out) = 0;
 };
 
 } // namespace MafiaNet

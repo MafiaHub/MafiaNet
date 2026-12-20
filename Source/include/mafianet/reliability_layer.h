@@ -309,6 +309,8 @@ public:
 	/// Get Statistics
 	/// \return A pointer to a static struct, filled out with current statistical information.
 	RakNetStatistics *GetStatistics(RakNetStatistics *rns);
+	/// RakPeerInterface::GetDatagramStatistics. Any thread.
+	void GetDatagramStatistics(DatagramStatistics *out) const;
 
 	///Are we waiting for any data to be sent out or be processed by the player?
 	bool IsOutgoingDataWaiting(void);
@@ -385,7 +387,16 @@ private:
 	///            to this batch (coalesced into a sendmmsg) instead of being sent
 	///            immediately. All other processing (encryption, loss simulation,
 	///            metrics) still happens per datagram.
-	void SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddress, MafiaNet::BitStream *bitStream, RakNetRandom *rnr, CCTimeType currentTime, RNS2SendBatch *sendBatch = nullptr);
+	// What a datagram carries, for DatagramStatistics.
+	enum class DatagramKind : uint8_t
+	{
+		Data,
+		Ack,
+		Nak
+	};
+	void CountSentDatagram(DatagramKind kind);
+	void SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddress, MafiaNet::BitStream *bitStream, RakNetRandom *rnr, CCTimeType currentTime, RNS2SendBatch *sendBatch = nullptr,
+	                   DatagramKind kind = DatagramKind::Data);
 
 	///Parse an internalPacket and create a bitstream to represent this data
 	/// \return Returns number of bits used
@@ -732,6 +743,7 @@ private:
 		MafiaNet::TimeMS sendTime;
 		//	SystemAddress systemAddress;
 		unsigned int extraSocketOptions;
+		DatagramKind kind;
 	};
 	std::deque<DataAndTime *> delayList;
 
@@ -767,7 +779,7 @@ private:
 	// Unreliable messages dropped unsent past their expiresAt since Reset().
 	// RakNetStatistics::expiredUnreliableMessages. Counted on the network thread, read by GetStatistics on the caller's.
 	std::atomic<uint64_t> expiredUnreliableMessages{0};
-	// RakNetStatistics::datagramsSent, ackDatagramsSent and nakDatagramsSent, likewise.
+	// DatagramStatistics, counted when a datagram leaves: on the network thread, read from any.
 	std::atomic<uint64_t> datagramsSent{0};
 	std::atomic<uint64_t> ackDatagramsSent{0};
 	std::atomic<uint64_t> nakDatagramsSent{0};
@@ -796,7 +808,7 @@ private:
 	bool IsResendQueueEmpty(void) const;
 	BitSize_t DataDatagramCapacityBits(BitSize_t nextPacketBits);
 	bool ApplyIncomingAcks(BitStream &socketData, unsigned int length, SystemAddress &systemAddress, std::vector<PluginInterface2 *> &messageHandlerList, CCTimeType timeRead,
-	                       bool hasBAndAS, float AS, CCTimeType ackDelay);
+	                       bool hasBAndAS, float AS, CCTimeType ackDelay, CCTimeType timestampRtt);
 	void SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 
 	std::vector<InternalPacket *> packetsToSendThisUpdate;

@@ -540,7 +540,7 @@ bool CCRakNetUDT::OnGotPacket(DatagramSequenceNumberType datagramSequenceNumber,
 	return true;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
-void CCRakNetUDT::OnAck(CCTimeType curTime, CCTimeType rtt, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
+void CCRakNetUDT::OnAck(CCTimeType curTime, CCTimeType rtt, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
 #if CC_TIME_TYPE_BYTES == 4
 	RakAssert(rtt < 10000);

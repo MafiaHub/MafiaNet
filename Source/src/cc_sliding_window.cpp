@@ -230,14 +230,14 @@ void CCRakNetSlidingWindow::OnNAK(CCTimeType curTime, DatagramSequenceNumberType
 	}
 }
 // ----------------------------------------------------------------------------------------------------------------------------
-void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, CCTimeType rtt, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, uint32_t datagramBytes, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
+void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, CCTimeType rtt, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, uint32_t datagramBytes, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
 	(void) _B;
 	(void) _AS;
 	(void) hasBAndAS;
 	// Credit only datagrams sent since feedback went silent. A probe can
 	// cross the restored link before its sender declares the timeout.
-	if (recovering && rtt >= curTime - lastAckBeforeRestart)
+	if (recovering && sendAge >= curTime - lastAckBeforeRestart)
 		return;
 
 	lastRtt = static_cast<double>(rtt);

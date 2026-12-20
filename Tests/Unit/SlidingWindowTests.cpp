@@ -20,7 +20,7 @@ void Ack(MafiaNet::CCRakNetSlidingWindow &window, DatagramSequenceNumberType seq
 {
 	for (int i = 0; i < count; ++i)
 	{
-		window.OnAck(now, 100000, false, 0, 0, kMtu, true, seq);
+		window.OnAck(now, 100000, 100000, false, 0, 0, kMtu, true, seq);
 		seq = seq + (DatagramSequenceNumberType) 1;
 	}
 }
@@ -35,7 +35,7 @@ TEST(SlidingWindow, CongestionAvoidanceRestoresOneDatagramPerAcknowledgedFlight)
 	for (unsigned i = 0; i < 8; ++i)
 		window.GetAndIncrementNextDatagramSequenceNumber();
 	for (unsigned i = 0; i < 8; ++i)
-		window.OnAck(100000, 100000, false, 0, 0, 0, true, i);
+		window.OnAck(100000, 100000, 100000, false, 0, 0, 0, true, i);
 	window.OnNAK(100000, 7);
 	ASSERT_FALSE(window.GetIsInSlowStart());
 
@@ -46,7 +46,7 @@ TEST(SlidingWindow, CongestionAvoidanceRestoresOneDatagramPerAcknowledgedFlight)
 		for (uint32_t i = 0; i < before / mtu; ++i)
 			window.GetAndIncrementNextDatagramSequenceNumber();
 		for (auto ack = first; ack != window.GetNextDatagramSequenceNumber(); ++ack)
-			window.OnAck(200000 + flight * 100000, 100000, false, 0, 0, 0, true, ack);
+			window.OnAck(200000 + flight * 100000, 100000, 100000, false, 0, 0, 0, true, ack);
 		EXPECT_EQ(window.GetCWNDLimit(), before + mtu);
 	}
 }
