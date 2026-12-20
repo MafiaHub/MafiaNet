@@ -103,18 +103,32 @@ static int Resolve_Berkley(const char *host, unsigned short port, int addressFam
 	return count;
 }
 
+static void RaiseSocketBuffer(MafiaNet::RNS2Socket sock, int optname, int targetBytes, int fallbackBytes)
+{
+	int current = 0;
+	socklen_t len = sizeof(current);
+	if (getsockopt__(sock, SOL_SOCKET, optname, (char *) &current, &len) == 0 && current >= targetBytes)
+		return;
+
+	for (int candidate = targetBytes; candidate >= fallbackBytes; candidate /= 2)
+	{
+		if (setsockopt__(sock, SOL_SOCKET, optname, (char *) &candidate, sizeof(candidate)) == 0)
+			return;
+		if (candidate == fallbackBytes)
+			break;
+	}
+}
+
 void RNS2_Berkley::SetSocketOptions(void)
 {
 	[[maybe_unused]] int r; // only checked by RakAssert (debug builds)
-	// This doubles the max throughput rate
-	int sock_opt = 1024 * 256;
-	r = setsockopt__(rns2Socket, SOL_SOCKET, SO_RCVBUF, (char *) &sock_opt, sizeof(sock_opt));
-	RakAssert(r == 0);
+	// Raise receive buffer toward 4 MiB without shrinking larger OS defaults.
+	RaiseSocketBuffer(rns2Socket, SO_RCVBUF, 1024 * 1024 * 4, 1024 * 256);
 
 	// Immediate hard close. Don't linger the socket, or recreating the socket quickly on Vista fails.
 	// Fails on some platforms when the socket protocol is not plain UDP
 
-	sock_opt = 0;
+	int sock_opt = 0;
 	r = setsockopt__(rns2Socket, SOL_SOCKET, SO_LINGER, (char *) &sock_opt, sizeof(sock_opt));
 	// Do not assert, ignore failure
 
@@ -132,11 +146,9 @@ void RNS2_Berkley::SetSocketOptions(void)
 	// Ignore errors - this call may fail on older Windows versions
 #endif
 
-	// This doesn't make much difference: 10% maybe
-	// Not supported on console 2
-	sock_opt = 1024 * 16;
-	r = setsockopt__(rns2Socket, SOL_SOCKET, SO_SNDBUF, (char *) &sock_opt, sizeof(sock_opt));
-	RakAssert(r == 0);
+	// Raise send buffer toward 4 MiB without shrinking larger OS defaults.
+	// Overwriting a multi-MiB default down to 16 KiB stalls high-egress servers in the kernel.
+	RaiseSocketBuffer(rns2Socket, SO_SNDBUF, 1024 * 1024 * 4, 1024 * 16);
 }
 
 void RNS2_Berkley::SetNonBlockingSocket(unsigned long nonblocking)

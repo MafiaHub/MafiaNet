@@ -18,6 +18,7 @@
 
 #include "mafianet/peer_interface.h"
 #include "mafianet/socket2.h"
+#include "mafianet/socket_defines.h"
 
 #ifndef _WIN32
 #include <sys/socket.h>
@@ -251,4 +252,27 @@ TEST(SocketResolveLive, MappedLiteralOnDualStackSocketResolvesToIpv4)
 	EXPECT_EQ(out[0].GetIPVersion(), 4);
 	EXPECT_EQ(MafiaNet::to_string(out[0], false), "127.0.0.1");
 	EXPECT_EQ(out[0].GetPort(), 9);
+}
+
+TEST(SocketBufferSizingLive, RaisesSendAndReceiveBuffersAboveLegacy16KiBFloor)
+{
+	PeerGuard guard;
+	SocketDescriptor sd(0, "127.0.0.1");
+	sd.socketFamily = AF_INET;
+	ASSERT_EQ(guard.peer->Startup(1, &sd, 1), RAKNET_STARTED);
+	std::vector<RakNetSocket2 *> sockets;
+	guard.peer->GetSockets(sockets);
+	ASSERT_EQ(sockets.size(), 1u);
+	ASSERT_TRUE(sockets[0]->IsBerkleySocket());
+
+	const RNS2Socket fd = static_cast<RNS2_Berkley *>(sockets[0])->GetSocket();
+	int sndBuf = 0;
+	socklen_t len = sizeof(sndBuf);
+	ASSERT_EQ(getsockopt__(fd, SOL_SOCKET, SO_SNDBUF, (char *) &sndBuf, &len), 0);
+	int rcvBuf = 0;
+	len = sizeof(rcvBuf);
+	ASSERT_EQ(getsockopt__(fd, SOL_SOCKET, SO_RCVBUF, (char *) &rcvBuf, &len), 0);
+
+	EXPECT_GE(sndBuf, 256 * 1024);
+	EXPECT_GE(rcvBuf, 256 * 1024);
 }
