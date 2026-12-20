@@ -742,6 +742,12 @@ private:
 	int64_t outgoingCreditBitMicros; // One bit of new payload costs one million units.
 
 	CCTimeType nextAckTimeToSend;
+	// When the oldest and the newest datagram awaiting acknowledgement arrived: the first times when the pending
+	// acknowledgements go alone (kStandaloneAckDelay), the second is the delay they report.
+	CCTimeType oldestPendingAckAt = 0;
+	// The first data datagram of this update keeps room for acknowledgements (DataDatagramCapacityBits).
+	bool piggybackAckRoom = false;
+	CCTimeType newestPendingAckAt = 0;
 
 
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
@@ -761,6 +767,10 @@ private:
 	// Unreliable messages dropped unsent past their expiresAt since Reset().
 	// RakNetStatistics::expiredUnreliableMessages. Counted on the network thread, read by GetStatistics on the caller's.
 	std::atomic<uint64_t> expiredUnreliableMessages{0};
+	// RakNetStatistics::datagramsSent, ackDatagramsSent and nakDatagramsSent, likewise.
+	std::atomic<uint64_t> datagramsSent{0};
+	std::atomic<uint64_t> ackDatagramsSent{0};
+	std::atomic<uint64_t> nakDatagramsSent{0};
 	// Split messages whose first part expired unsent: the rest of their parts are dropped as they are popped.
 	std::vector<SplitPacketIdType> expiredSplitIds;
 	// The reliable-message receive window: a message further than this past the
@@ -784,6 +794,9 @@ private:
 	void AddToListTail(InternalPacket *internalPacket, bool modifyUnacknowledgedBytes);
 	void PopListHead(bool modifyUnacknowledgedBytes);
 	bool IsResendQueueEmpty(void) const;
+	BitSize_t DataDatagramCapacityBits(BitSize_t nextPacketBits);
+	bool ApplyIncomingAcks(BitStream &socketData, unsigned int length, SystemAddress &systemAddress, std::vector<PluginInterface2 *> &messageHandlerList, CCTimeType timeRead,
+	                       bool hasBAndAS, float AS, CCTimeType ackDelay);
 	void SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 
 	std::vector<InternalPacket *> packetsToSendThisUpdate;

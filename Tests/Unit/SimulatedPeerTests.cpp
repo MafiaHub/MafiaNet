@@ -284,7 +284,9 @@ TEST(SimulatedPeer, DroppingLoneReliableSendCountsAnRtoRetry)
 
 TEST(SimulatedPeer, SplitRetryCausesAccountForEveryRetransmittedPayloadByte)
 {
-	SimulatedNetwork net(17);
+	// A seed whose losses cut the window. With acknowledgements carried by data datagrams, seed 17 cuts none (27 of
+	// seeds 1-30 do, against 25 before).
+	SimulatedNetwork net(18);
 	auto *receiver = net.AddPeer(1, 1);
 	auto *sender = net.AddPeer(1);
 	ASSERT_TRUE(net.Connect(sender, receiver));
@@ -649,4 +651,55 @@ TEST(SimulatedPeer, BudgetQueueVisitorOmitsExpiredUnreliablePayloads)
 	ASSERT_TRUE(budget.queued);
 	net.Step(600); // includes the first periodic cull after changing the timeout
 	EXPECT_EQ(queuedUserBytes(), 0u);
+}
+
+namespace
+{
+// Two seconds of state updates at 60 Hz from \a a to \a b, and from \a b to \a a when \a both.
+void StreamUpdates(SimulatedNetwork &net, RakPeer *a, RakPeer *b, bool both)
+{
+	const auto toA = net.AddressOf(a), toB = net.AddressOf(b);
+	char payload[200] = {(char) ID_USER_PACKET_ENUM};
+	for (int t = 0; t < 2000; t += 16)
+	{
+		a->Send(payload, sizeof(payload), Priority::High, Reliability::Unreliable, 0, toB, false);
+		if (both)
+			b->Send(payload, sizeof(payload), Priority::High, Reliability::Unreliable, 0, toA, false);
+		net.Step(16);
+	}
+}
+} // namespace
+
+// Acknowledgements ride on the data datagrams going the other way (PiggybackAcks), as ENet's do, so a game
+// sending both ways sends almost no datagram of acknowledgements alone: about half its datagrams were.
+TEST(SimulatedPeer, AcknowledgementsRideOnDataGoingTheOtherWay)
+{
+	SimulatedNetwork net(3);
+	auto *a = net.AddPeer(1, 1);
+	auto *b = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(b, a));
+	net.Step(200);
+	RakNetStatistics before, after;
+	ASSERT_TRUE(a->GetStatistics(net.AddressOf(b), &before));
+	StreamUpdates(net, a, b, true);
+	ASSERT_TRUE(a->GetStatistics(net.AddressOf(b), &after));
+	const uint64_t datagrams = after.datagramsSent - before.datagramsSent;
+	const uint64_t acks = after.ackDatagramsSent - before.ackDatagramsSent;
+	EXPECT_GT(datagrams, 100u);
+	EXPECT_LT(acks * 20, datagrams) << acks << " of " << datagrams << " datagrams carried only acknowledgements";
+}
+
+// With nothing to carry them, acknowledgements still go alone, after kStandaloneAckDelay at most.
+TEST(SimulatedPeer, AcknowledgementsGoAloneWhenNoDataGoesBack)
+{
+	SimulatedNetwork net(4);
+	auto *a = net.AddPeer(1, 1);
+	auto *b = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(b, a));
+	net.Step(200);
+	RakNetStatistics before, after;
+	ASSERT_TRUE(b->GetStatistics(net.AddressOf(a), &before));
+	StreamUpdates(net, a, b, false);
+	ASSERT_TRUE(b->GetStatistics(net.AddressOf(a), &after));
+	EXPECT_GT(after.ackDatagramsSent - before.ackDatagramsSent, 40u);
 }

@@ -3,6 +3,44 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Unreleased
+----------
+
+**Protocol 13: not wire-compatible with 1.1.x.** Every peer updates together.
+
+**Transport**
+
+* Acknowledgements ride on data datagrams. A data datagram that goes out while acknowledgements are pending carries
+  them after its header (a new header bit, then the ack delay and up to 22 bytes of ranges), as ENet packs
+  acknowledgement commands with the data of a packet and GameNetworkingSockets piggybacks its acks. An ACK datagram
+  goes alone only once acknowledgements have waited 20 ms for one (GameNetworkingSockets waits up to 50 ms; 20 ms
+  stays inside the retransmission timeout's 30 ms margin). Before, every acknowledgement went in an ACK datagram of
+  its own within 10 ms: a game sending 60 updates a second each way sent about as many datagrams of acknowledgements
+  as of data. On ArcaneMP's crowd bench (150 players over real connections), packets a second per player fell from
+  113 to 66 upstream and from 127 to 73 downstream, ACK-only datagrams from about 50 to 1, with the same position
+  delay and voice loss; on a link with 2% loss and 40 ms more latency, from 113 to 68 upstream.
+* ACK datagrams and piggybacked acknowledgements carry how long the receiver held them (units of 32 microseconds,
+  as GameNetworkingSockets' ack delay), which the sender takes out of the round trip it measures.
+* The first data datagram of an update keeps room for pending acknowledgements only while there are some; a
+  message that would then not fit takes the room back.
+
+**Statistics**
+
+* ``RakNetStatistics::datagramsSent``, ``ackDatagramsSent`` and ``nakDatagramsSent``: datagrams sent to a
+  connection, and of them those that carried only acknowledgements or only NAKs (``MAFIANET_HAS_DATAGRAM_COUNTS``).
+  What an anti-DDoS edge counts as packets per second.
+
+**Tests**
+
+* Known answers in ServerIdentityTests recomputed independently for version 13 from the documented transcript
+  and key schedule (Python cryptography/hmac, which reproduces the version-8 vectors byte for byte); the
+  server_reply seeds' REPLY_2 signatures re-signed with the test identity key after verifying the old ones; the
+  peer_datagram handshake seed's REQUEST_1 version byte set to 13. 9 to 12 were development versions, so the
+  number skips them.
+* ``SplitRetryCausesAccountForEveryRetransmittedPayloadByte`` uses seed 18: with piggybacked acknowledgements seed
+  17 no longer cuts the window. Over seeds 1-30 the scenario cuts as often (27 seeds, 50 cuts, against 25 and 48)
+  and resends as much as 1.1.3 does (721 against 702 kB).
+
 Version 1.1.3
 -------------
 
