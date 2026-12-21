@@ -16,6 +16,9 @@
 #include "mafianet/peer_handle.h"
 #include "mafianet/statistics.h"
 
+#include <algorithm>
+#include <atomic>
+#include <thread>
 #include <vector>
 
 // One connection stays and has been sent much; another, sent little, comes and goes. The counts asked for by address
@@ -95,4 +98,45 @@ TEST(DatagramStatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 	EXPECT_EQ(rounds, 5u);
 	EXPECT_GT(found, 0u);
 	EXPECT_GT(refused, 0u);
+}
+
+// Threads that keep asking for a connection's counts while the peer shuts down get false, never memory Shutdown
+// freed: it waits for them to leave the slots. Under ASan, a read of the freed slots is reported.
+TEST(DatagramStatisticsThreadLive, ReadsWhileThePeerShutsDown)
+{
+	Peer server, client;
+	const unsigned threads = std::max(4u, std::thread::hardware_concurrency());
+	uint64_t found = 0;
+	for (int round = 0; round < 20; ++round)
+	{
+		SCOPED_TRACE(round);
+		const unsigned short port = TestHelpers::StartOnLoopback(server.get(), 256, 256);
+		ASSERT_NE(port, 0);
+		ASSERT_NE(TestHelpers::StartOnLoopback(client.get(), 1), 0);
+		ASSERT_TRUE(TestHelpers::WaitAndConnectTwoPeersLocally(client.get(), server.get(), 10000));
+		SystemAddress toClient = client->GetMyBoundAddress();
+		ASSERT_TRUE(server->GetDatagramStatistics(toClient, nullptr) == false);
+		DatagramStatistics probe;
+		ASSERT_TRUE(server->GetDatagramStatistics(toClient, &probe));
+		std::atomic<bool> stop{false};
+		std::atomic<uint64_t> reads{0};
+		std::vector<std::thread> pollers;
+		for (unsigned i = 0; i < threads; ++i)
+			pollers.emplace_back([&]
+			                     {
+				DatagramStatistics statistics;
+				while (!stop.load())
+					if (server->GetDatagramStatistics(toClient, &statistics))
+						reads.fetch_add(1); });
+		RakSleep(5);
+		server->Shutdown(0);
+		RakSleep(5);
+		stop.store(true);
+		for (auto &poller : pollers)
+			poller.join();
+		EXPECT_FALSE(server->GetDatagramStatistics(toClient, &probe));
+		found += reads.load();
+		client->Shutdown(0);
+	}
+	EXPECT_GT(found, 0u);
 }
