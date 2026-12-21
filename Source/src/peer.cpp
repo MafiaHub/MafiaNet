@@ -3677,8 +3677,9 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 		if (const auto systems = std::atomic_load(&connectedSystems); systems && endThreads == false)
 		{
 			const ConnectedSystem system = FindDatagramTarget(*systems, systemAddress);
-			if (system.mtu && ReadPublishedStatistics(system, systemStats))
-				return systemStats;
+			// It ended while being read: not found, rather than what the slot holds by now.
+			if (system.mtu)
+				return ReadPublishedStatistics(system, systemStats) ? systemStats : 0;
 		}
 		// Not connected: one still connecting, or the last connection of a slot.
 		RemoteSystemStruct *rss;

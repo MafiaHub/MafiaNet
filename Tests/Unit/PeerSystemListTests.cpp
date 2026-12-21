@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include "SimulatedNetwork.h"
@@ -110,6 +112,44 @@ TEST(PeerSystemList, GetStatisticsListIsIndexAlignedWithGuids)
 		ASSERT_NE(server->GetStatistics(addresses[i], &single), nullptr);
 		EXPECT_EQ(single.runningTotal[USER_MESSAGE_BYTES_PUSHED], pushed) << "index " << i;
 	}
+}
+
+namespace peer_system_list_tests_detail
+{
+struct StatisticsPeer : RakPeer
+{
+	using RakPeer::ReadPublishedStatistics;
+	ConnectedSystem Published(const RakNetGUID guid) const { return FindDatagramTarget(guid); }
+};
+}
+using namespace peer_system_list_tests_detail;
+
+// A thread that found a connection in the published list just before it ended reads a slot that may be another
+// connection's by then, even one of the same peer: refused.
+TEST(PeerSystemList, StatisticsOfAConnectionThatEndedWhileBeingReadAreRefused)
+{
+	SimulatedNetwork net;
+	auto owned = std::make_unique<StatisticsPeer>();
+	StatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto found = server->Published(client->GetMyGUID());
+	RakNetStatistics statistics;
+	EXPECT_TRUE(server->ReadPublishedStatistics(found, &statistics));
+
+	client->CloseConnection(net.AddressOf(server), true);
+	ASSERT_TRUE(net.RunUntilReceived(server, ID_DISCONNECTION_NOTIFICATION, 5000));
+	EXPECT_FALSE(server->ReadPublishedStatistics(found, &statistics));
+
+	net.Step(1000);
+	net.Inbox(client).clear();
+	net.Inbox(server).clear();
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto again = server->Published(client->GetMyGUID());
+	EXPECT_EQ(again.guid.systemIndex, found.guid.systemIndex);
+	EXPECT_FALSE(server->ReadPublishedStatistics(found, &statistics));
+	EXPECT_TRUE(server->ReadPublishedStatistics(again, &statistics));
 }
 
 TEST(PeerSystemList, GetSocketsReturnsBoundSockets)

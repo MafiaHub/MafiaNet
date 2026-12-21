@@ -98,11 +98,20 @@ TEST(StatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 	ASSERT_NE(port, 0);
 	const unsigned short staysPort = TestHelpers::StartOnLoopback(stays.get(), 1);
 	ASSERT_NE(staysPort, 0);
-	ASSERT_NE(TestHelpers::StartOnLoopback(churns.get(), 1), 0);
+	const unsigned short churnsPort = TestHelpers::StartOnLoopback(churns.get(), 1);
+	ASSERT_NE(churnsPort, 0);
 	ASSERT_TRUE(TestHelpers::WaitAndConnectTwoPeersLocally(stays.get(), server.get(), 10000));
-	SystemAddress toStays, toServer;
+	SystemAddress toStays, toChurns, toServer;
+	toChurns.FromStringExplicitPort("127.0.0.1", churnsPort);
 	toStays.FromStringExplicitPort("127.0.0.1", staysPort);
 	toServer.FromStringExplicitPort("127.0.0.1", port);
+
+	// What tells its statistics from the other's.
+	std::vector<char> payload(1000, 0);
+	payload[0] = (char) ID_USER_PACKET_ENUM;
+	constexpr uint64_t sentToStays = 200 * 1000;
+	for (int i = 0; i < 200; ++i)
+		server->Send(payload.data(), (int) payload.size(), Priority::Medium, Reliability::Reliable, 0, toStays, false);
 
 	std::vector<SystemAddress> addresses;
 	std::vector<RakNetGUID> guids;
@@ -128,6 +137,12 @@ TEST(StatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 			ASSERT_NE(server->GetStatistics(toStays, &statistics), nullptr);
 			ASSERT_GE(statistics.runningTotal[ACTUAL_BYTES_RECEIVED], received);
 			received = statistics.runningTotal[ACTUAL_BYTES_RECEIVED];
+			// The one that comes and goes, by address: found or not, never another connection's.
+			RakNetStatistics closing;
+			if (server->GetStatistics(toChurns, &closing) != nullptr)
+			{
+				ASSERT_LT(closing.runningTotal[USER_MESSAGE_BYTES_PUSHED], sentToStays);
+			}
 			server->GetStatisticsList(addresses, guids, list);
 			ASSERT_EQ(addresses.size(), guids.size());
 			ASSERT_EQ(addresses.size(), list.size());
