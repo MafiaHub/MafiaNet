@@ -1035,6 +1035,29 @@ protected:
 	static ConnectedSystem FindDatagramTarget(const ConnectedSystems &systems, const AddressOrGUID target);
 	DatagramSendResult QueueDatagram(const char *data, uint64_t bits, const DatagramSendOptions &options, const AddressOrGUID target);
 	std::shared_ptr<const ConnectedSystems> connectedSystems;
+	// A thread other than the network thread that reads remoteSystemList (a connection's statistics) holds a
+	// SlotReader while it does. Shutdown clears slotsReadable, then waits for the readers to leave before it frees
+	// the slots: a reader that overlaps it finds nothing instead of freed memory.
+	std::atomic<bool> slotsReadable{false};
+	std::atomic<unsigned int> slotReaders{0};
+	class SlotReader
+	{
+	public:
+		explicit SlotReader(RakPeer &peer)
+		    : peer(peer)
+		{
+			peer.slotReaders.fetch_add(1);
+			readable = peer.slotsReadable.load();
+		}
+		~SlotReader() { peer.slotReaders.fetch_sub(1); }
+		SlotReader(const SlotReader &) = delete;
+		SlotReader &operator=(const SlotReader &) = delete;
+		explicit operator bool() const { return readable; }
+
+	private:
+		RakPeer &peer;
+		bool readable;
+	};
 	std::unique_ptr<PlayerRoster> playerRoster;
 	uint64_t lastConnectionGeneration = 0; // Network thread only, retained across Startup.
 	void SetConnectMode(RemoteSystemStruct &system, RemoteSystemStruct::ConnectMode mode);

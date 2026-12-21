@@ -605,6 +605,7 @@ StartupResult RakPeer::Startup(unsigned int maxConnections, SocketDescriptor *so
 		remoteSystemLookup = new RemoteSystemIndex *[remoteSystemLookupSize];
 
 		activeSystemList = new RemoteSystemStruct *[maximumNumberOfPeers];
+		slotsReadable.store(true);
 
 		for (i = 0; i < maximumNumberOfPeers; i++)
 		//for ( i = 0; i < remoteSystemListSize; i++ )
@@ -1141,6 +1142,10 @@ void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel
 #endif // RAKPEER_USER_THREADED!=1
 
 	std::atomic_store(&connectedSystems, std::shared_ptr<const ConnectedSystems>{});
+	// Readers of the slots on other threads (SlotReader) finish before the slots are reset and freed.
+	slotsReadable.store(false);
+	while (slotReaders.load() != 0)
+		std::this_thread::yield();
 	playerRoster->Reset();
 
 	//	char c=0;
