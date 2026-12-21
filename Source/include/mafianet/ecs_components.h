@@ -518,6 +518,10 @@ struct ReplicationStats
 	/// Server: the factor on this client's tier intervals now (ClientBudget::tierScale times the
 	/// adaptive scale of ServerConfig::adaptiveTierScaleMax; 1 without tiers).
 	uint32_t tierScale = 1;
+	/// Server: the times this client's proximity tiers were ranked (ServerConfig::rankTiers): its
+	/// view changed, the observer turned or walked (rankMoveDistance), the interval came round
+	/// (rankIntervalTicks), or tierScale changed.
+	uint64_t tierRanks = 0;
 };
 
 // -------------------------------------------------------------------------------------------

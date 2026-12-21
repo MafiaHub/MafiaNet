@@ -1072,32 +1072,41 @@ uint32_t MutationMessageBudget(const State &state, ClientRecord &client)
 }
 
 // The factor ServerConfig::adaptiveTierScaleMax puts on a client's tier intervals: the transport's
-// backlog for the connection, sampled every 16 passes per client (staggered: RakPeer looks the
-// connection up by a search), doubles it at once and halves it after four calm samples in a row,
-// so it backs off fast and probes back slowly without flapping on a queue around the threshold.
+// backlog for the connection, sampled every 16 passes per client (the first sample staggered:
+// RakPeer looks the connection up by a search), doubles it at once and halves it after four calm
+// samples in a row, so it backs off fast and probes back slowly without flapping on a queue around
+// the threshold. A sample that is not calm, or that the transport cannot give, breaks the row.
 uint32_t AdaptiveTierScale(const State &state, ClientRecord &client)
 {
 	const ServerConfig &config = state.server->config;
 	if (config.adaptiveTierScaleMax <= 1)
 		return client.adaptiveScale = 1;
+	// A maximum lowered by a configuration change applies at once.
+	client.adaptiveScale = std::min(client.adaptiveScale, config.adaptiveTierScaleMax);
 	const uint32_t tick = state.server->tick;
 	if (client.adaptiveCheckTick && TickNewer(client.adaptiveCheckTick, tick))
 		return client.adaptiveScale;
-	client.adaptiveCheckTick = tick + 16 + static_cast<uint32_t>(client.entity & 0xf);
+	const uint32_t stagger = client.adaptiveCheckTick ? 0 : static_cast<uint32_t>(client.entity & 0xf);
+	client.adaptiveCheckTick = tick + 16 + stagger;
 	if (!client.adaptiveCheckTick)
 		client.adaptiveCheckTick = 1;
 	RakNetStatistics statistics;
 	if (!state.peer->GetStatistics(client.address, &statistics))
+	{
+		client.adaptiveCalm = 0;
 		return client.adaptiveScale;
+	}
 	double queued = 0;
 	for (double bytes : statistics.bytesInSendBuffer)
 		queued += bytes;
 	if (queued > config.adaptiveTierQueueBytes)
 	{
-		client.adaptiveScale = std::min(client.adaptiveScale * 2, config.adaptiveTierScaleMax);
+		client.adaptiveScale = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{client.adaptiveScale} * 2, config.adaptiveTierScaleMax));
 		client.adaptiveCalm = 0;
 	}
-	else if (queued * 4 <= config.adaptiveTierQueueBytes && ++client.adaptiveCalm >= 4)
+	else if (queued * 4 > config.adaptiveTierQueueBytes)
+		client.adaptiveCalm = 0;
+	else if (++client.adaptiveCalm >= 4)
 	{
 		client.adaptiveScale = std::max<uint32_t>(client.adaptiveScale / 2, 1);
 		client.adaptiveCalm = 0;
@@ -1494,6 +1503,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		// a ranking is one pass over the view plus an nth_element per tier (O(view)), cheap next to
 		// encoding. Its phase differs per client so that a crowd of clients spreads its rankings
 		// over the interval instead of ranking on the same pass.
+		client.stats.tierScale = 1; // without tiers or an observer
 		if (!server.config.rankTiers.empty() && observer)
 		{
 			SpatialPoint facing{};
@@ -1511,7 +1521,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			const bool walked = server.config.rankMoveDistance > 0 && (movedFrom(client.tierFocus, observer->position) || movedFrom(client.tierCamera, camera));
 			const uint32_t every = server.config.rankIntervalTicks;
 			const bool due = every && (tick + static_cast<uint32_t>(client.entity) * 2654435761u) % every == 0;
-			const uint32_t scale = std::min<uint32_t>(std::max<uint32_t>(budget ? budget->tierScale : 0, 1) * AdaptiveTierScale(state, client), 255);
+			const uint64_t budgetScale = std::max<uint32_t>(budget ? budget->tierScale : 0, 1);
+			const uint32_t scale = static_cast<uint32_t>(std::min<uint64_t>(budgetScale * AdaptiveTierScale(state, client), 255));
 			client.stats.tierScale = scale;
 			if (viewChanged || client.tiersStale || turned || walked || due || scale != client.tierScale)
 			{
@@ -1520,6 +1531,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 				client.tierFocus = observer->position;
 				client.tierCamera = camera;
 				client.tierScale = scale;
+				++client.stats.tierRanks;
 				thread_local std::vector<std::pair<float, flecs::entity_t>> ranked;
 				ranked.clear();
 				ranked.reserve(visibleIds->size());

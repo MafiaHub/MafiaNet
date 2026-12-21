@@ -970,7 +970,8 @@ Proximity tiers
    or metered link, and ``ServerConfig::adaptiveTierScaleMax`` does it by itself: while the
    transport holds more than ``adaptiveTierQueueBytes`` for the client, its scale doubles, up to the
    maximum, and halves back after four calm samples (every 16 passes).
-   ``ReplicationStats::tierScale`` shows the factor in use.
+   ``ReplicationStats::tierScale`` shows the factor in use and ``ReplicationStats::tierRanks`` how
+   many times the client's view was ranked.
 
 Budgets
    ``ClientBudget::mutationBytesPerPass`` (or ``ServerConfig::mutationBytesPerPass``) caps the

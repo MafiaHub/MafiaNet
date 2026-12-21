@@ -17,7 +17,8 @@ Wire-compatible with 1.1.3; every new setting defaults to the old behaviour.
   observer or its camera moved ``rankMoveDistance``.
 * ``ClientBudget::tierScale`` multiplies a client's tier intervals; ``ServerConfig::adaptiveTierScaleMax`` (with
   ``adaptiveTierQueueBytes``) sets it from the transport's send queue for that client, doubling on congestion and
-  halving back after it stays calm. ``ReplicationStats::tierScale`` reports the factor in use.
+  halving back after it stays calm. ``ReplicationStats::tierScale`` reports the factor in use and
+  ``ReplicationStats::tierRanks`` counts the client's rankings.
 
 Version 1.1.3
 -------------

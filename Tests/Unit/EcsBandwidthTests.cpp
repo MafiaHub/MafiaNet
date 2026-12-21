@@ -686,12 +686,15 @@ TEST_F(EcsRankRefresh, WithoutRefreshAnApproachingEntityKeepsItsTier)
 	flecs::entity closest = At(110, 100);
 	flecs::entity walker = At(140, 100);
 	flecs::world &client = Connect({closest, walker});
+	const uint64_t ranks = ServerStats(0).tierRanks;
+	EXPECT_GE(ranks, 1u);
 	Walk(walker, 101, 100);
 	Frames(30);
 	const std::vector<int> counts = Received(client, {closest, walker});
 	EXPECT_GE(counts[0], 55);
 	EXPECT_NEAR(10, counts[1], 2);
 	EXPECT_EQ(1u, ServerStats(0).tierScale);
+	EXPECT_EQ(ranks, ServerStats(0).tierRanks);
 }
 
 TEST_F(EcsRankRefresh, AnApproachingEntityTakesTheNearTierWithinTheInterval)
@@ -705,11 +708,13 @@ TEST_F(EcsRankRefresh, AnApproachingEntityTakesTheNearTierWithinTheInterval)
 	std::vector<int> counts = Received(client, {closest, walker});
 	EXPECT_GE(counts[0], 55);
 	EXPECT_NEAR(10, counts[1], 2);
+	const uint64_t ranks = ServerStats(0).tierRanks;
 	Walk(walker, 101, 100);
 	Frames(10); // one interval
 	counts = Received(client, {closest, walker});
 	EXPECT_GE(counts[1], 55);
 	EXPECT_NEAR(10, counts[0], 2);
+	EXPECT_NEAR(7.0, static_cast<double>(ServerStats(0).tierRanks - ranks), 1.0); // 70 ticks, every 10
 }
 
 TEST_F(EcsRankRefresh, AWalkingObserverRanksAgain)
@@ -724,21 +729,30 @@ TEST_F(EcsRankRefresh, AWalkingObserverRanksAgain)
 	EXPECT_GE(counts[0], 55);
 	EXPECT_NEAR(10, counts[1], 2);
 
-	// Under the distance: no new ranking (the 140 m entity is now the nearer, by 1 m).
+	// Over the distance, the nearer entity stays the 110 m one: ranked again, same tiers.
+	const uint64_t ranks = ServerStats(0).tierRanks;
 	ecs::InterestObserver observer{{124, 100}, 200, 220};
 	ClientEntity(0).set(observer);
 	Frames(3);
-	observer.position = {103, 100};
+	EXPECT_EQ(ranks + 1, ServerStats(0).tierRanks);
+	counts = Received(client, {closest, farther});
+	EXPECT_GE(counts[0], 55);
+
+	// Under the distance: no new ranking, though the 140 m entity is now the nearer, by 2 m.
+	observer.position = {126, 100};
 	ClientEntity(0).set(observer);
 	Frames(3);
 	counts = Received(client, {closest, farther});
 	EXPECT_GE(counts[0], 55);
+	EXPECT_NEAR(10, counts[1], 2);
+	EXPECT_EQ(ranks + 1, ServerStats(0).tierRanks);
 
 	observer.position = {139, 100};
 	ClientEntity(0).set(observer);
 	Frames(3);
 	counts = Received(client, {closest, farther});
 	EXPECT_GE(counts[1], 55);
+	EXPECT_EQ(ranks + 2, ServerStats(0).tierRanks);
 	EXPECT_NEAR(10, counts[0], 2);
 }
 
@@ -768,6 +782,14 @@ TEST_F(EcsRankRefresh, TierScaleStretchesTheIntervalsUntilReset)
 	counts = Received(client, {closest, farther});
 	EXPECT_GE(counts[0], 55);
 	EXPECT_NEAR(10, counts[1], 2);
+
+	// Without an observer there are no tiers, and the factor shown is 1 again.
+	ClientEntity(0).set(ecs::ClientBudget{0, 0, 2});
+	Frames(3);
+	EXPECT_EQ(2u, ServerStats(0).tierScale);
+	ClientEntity(0).remove<ecs::InterestObserver>();
+	Frames(3);
+	EXPECT_EQ(1u, ServerStats(0).tierScale);
 }
 
 TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffACongestedClientAndRecovers)
