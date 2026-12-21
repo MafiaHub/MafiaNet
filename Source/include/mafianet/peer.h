@@ -1046,17 +1046,27 @@ protected:
 		explicit SlotReader(RakPeer &peer)
 		    : peer(peer)
 		{
+			// Once Shutdown has begun, a reader does not count itself even for a moment: readers polling in a loop
+			// would otherwise keep the count above zero, and Shutdown waiting for it.
+			if (!peer.slotsReadable.load())
+				return;
 			peer.slotReaders.fetch_add(1);
 			readable = peer.slotsReadable.load();
+			if (!readable)
+				peer.slotReaders.fetch_sub(1);
 		}
-		~SlotReader() { peer.slotReaders.fetch_sub(1); }
+		~SlotReader()
+		{
+			if (readable)
+				peer.slotReaders.fetch_sub(1);
+		}
 		SlotReader(const SlotReader &) = delete;
 		SlotReader &operator=(const SlotReader &) = delete;
 		explicit operator bool() const { return readable; }
 
 	private:
 		RakPeer &peer;
-		bool readable;
+		bool readable = false;
 	};
 	std::unique_ptr<PlayerRoster> playerRoster;
 	uint64_t lastConnectionGeneration = 0; // Network thread only, retained across Startup.
