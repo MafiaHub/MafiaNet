@@ -170,6 +170,7 @@ set(MAFIANET_HEADERS
     include/mafianet/kbhit.h
     include/mafianet/linux_adapter.h
     include/mafianet/linux_strings.h
+    include/mafianet/live_statistics.h
     include/mafianet/locked_queue.h
     include/mafianet/log_command_parser.h
     include/mafianet/message_filter.h

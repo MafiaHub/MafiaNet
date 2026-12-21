@@ -1,0 +1,90 @@
+/*
+ *  Copyright (c) 2026, MafiaHub
+ *
+ *  This source code is licensed under the MIT-style license found in the
+ *  license.txt file in the root directory of this source tree.
+ *
+ *  RakPeer::GetStatistics on the application's thread while the peer's network
+ *  thread sends and receives: what ServerConfig::adaptiveTierScaleMax
+ *  does for every client. The data race it guards against shows under
+ *  ThreadSanitizer (the tsan CI job), which must need no suppression for it.
+ */
+
+#include "TestHelpers.h"
+#include <gtest/gtest.h>
+
+#include "mafianet/get_time.h"
+#include "mafianet/peer_handle.h"
+#include "mafianet/statistics.h"
+
+#include <algorithm>
+#include <vector>
+
+TEST(StatisticsThreadLive, ReadsWhileTheNetworkThreadUpdatesThem)
+{
+	Peer server, client;
+	// Less than what is sent below, so messages wait in the send queue. Set before the network thread runs.
+	client->SetPerConnectionOutgoingBandwidthLimit(4 * 1000 * 1000);
+	const unsigned short port = TestHelpers::StartOnLoopback(server.get(), 1, 1);
+	ASSERT_NE(port, 0);
+	ASSERT_NE(TestHelpers::StartOnLoopback(client.get(), 1), 0);
+	ASSERT_TRUE(TestHelpers::WaitAndConnectTwoPeersLocally(client.get(), server.get(), 10000));
+	SystemAddress toServer;
+	toServer.FromStringExplicitPort("127.0.0.1", port);
+
+	std::vector<char> payload(900, 0);
+	payload[0] = (char) ID_USER_PACKET_ENUM;
+	RakNetStatistics statistics;
+	uint64_t pushed = 0, expired = 0, received = 0, mostPushed = 0;
+	double mostQueued = 0;
+	const TimeMS start = GetTimeMS();
+	while (GetTimeMS() - start < 1500)
+	{
+		for (int i = 0; i < 4; ++i)
+		{
+			client->Send(payload.data(), (int) payload.size(), Priority::Medium, i % 2 ? Reliability::Reliable : Reliability::Unreliable, 0, toServer, false);
+			mostPushed += payload.size();
+		}
+		for (int i = 0; i < 50; ++i)
+		{
+			ASSERT_NE(client->GetStatistics(toServer, &statistics), nullptr);
+			double queued = 0;
+			for (const double bytes : statistics.bytesInSendBuffer)
+			{
+				ASSERT_GE(bytes, 0.0);
+				queued += bytes;
+			}
+			mostQueued = std::max(mostQueued, queued);
+			// Counters only grow.
+			ASSERT_GE(statistics.runningTotal[USER_MESSAGE_BYTES_PUSHED], pushed);
+			ASSERT_GE(statistics.expiredUnreliableMessages, expired);
+			pushed = statistics.runningTotal[USER_MESSAGE_BYTES_PUSHED];
+			expired = statistics.expiredUnreliableMessages;
+			ASSERT_TRUE(client->GetStatistics(0u, &statistics));
+			ASSERT_TRUE(server->GetStatistics(0u, &statistics));
+			ASSERT_GE(statistics.runningTotal[ACTUAL_BYTES_RECEIVED], received);
+			received = statistics.runningTotal[ACTUAL_BYTES_RECEIVED];
+		}
+		for (auto packet : server.incoming())
+			(void) packet;
+		for (auto packet : client.incoming())
+			(void) packet;
+		RakSleep(5);
+	}
+	EXPECT_GT(pushed, 0u);
+	EXPECT_GT(received, 0u);
+
+	// Everything was pushed, and once acknowledged nothing is left counted as queued.
+	const TimeMS drain = GetTimeMS();
+	bool empty = false;
+	while (!empty && GetTimeMS() - drain < 20000)
+	{
+		for (auto packet : server.incoming())
+			(void) packet;
+		ASSERT_NE(client->GetStatistics(toServer, &statistics), nullptr);
+		empty = statistics.runningTotal[USER_MESSAGE_BYTES_PUSHED] >= mostPushed && statistics.messagesInResendBuffer == 0 && statistics.bytesInSendBuffer[(int) Priority::Medium] == 0;
+		RakSleep(10);
+	}
+	EXPECT_TRUE(empty) << statistics.runningTotal[USER_MESSAGE_BYTES_PUSHED] << " of " << mostPushed << " pushed, " << statistics.messagesInResendBuffer << " awaiting acknowledgement";
+	EXPECT_GT(mostQueued, 0.0);
+}

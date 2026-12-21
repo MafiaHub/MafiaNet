@@ -30,6 +30,14 @@ shared library under it.
   ``ReplicationStats::tierScale`` reports the factor in use and ``ReplicationStats::tierRanks`` counts the client's
   rankings.
 
+**Statistics**
+
+* ``RakPeerInterface::GetStatistics()`` and ``GetStatisticsList()`` no longer race with the network thread, which the
+  adaptive tier scale made frequent: the counters are stored atomically by the one thread that writes them, at the
+  cost of the plain variables they were, and ``RakNetStatistics`` is unchanged. Each field is a value the network
+  thread stored; two of them may be from either side of one update. The ThreadSanitizer suppression that hid the race
+  is gone.
+
 Version 1.1.3
 -------------
 

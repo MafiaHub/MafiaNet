@@ -121,7 +121,8 @@ BPSTracker::BPSTracker()
 BPSTracker::~BPSTracker() {}
 void BPSTracker::Reset()
 {
-	total1 = lastSec1 = 0;
+	total1 = 0;
+	lastSec1 = 0;
 	dataQueue.clear();
 }
 //uint64_t BPSTracker::GetBPS2(RakNetTimeUS time) {ClearExpired2(time); return lastSec2;}
@@ -486,7 +487,7 @@ void ReliabilityLayer::InitializeVariables()
 		orderedReadIndex[stream] = 0;
 		highestSequencedReadIndex[stream] = 0;
 	}
-	memset(&statistics, 0, sizeof(statistics));
+	statistics.Reset();
 	memset(&heapIndexOffsets, 0, sizeof(heapIndexOffsets));
 
 	statistics.connectionStartTime = MafiaNet::GetTimeUS();
@@ -4014,20 +4015,20 @@ void ReliabilityLayer::KillConnection(void)
 //-------------------------------------------------------------------------------------------------------
 // Statistics
 //-------------------------------------------------------------------------------------------------------
-RakNetStatistics *ReliabilityLayer::GetStatistics(RakNetStatistics *rns)
+RakNetStatistics *ReliabilityLayer::GetStatistics(RakNetStatistics *rns) const
 {
 	unsigned i;
 	MafiaNet::TimeUS time = MafiaNet::GetTimeUS();
 	uint64_t uint64Denominator;
 	double doubleDenominator;
 
+	*rns = RakNetStatistics{};
 	for (i = 0; i < RNS_PER_SECOND_METRICS_COUNT; i++)
 	{
-		statistics.valueOverLastSecond[i] = bpsMetrics[i].GetBPS1Threadsafe(time);
-		statistics.runningTotal[i] = bpsMetrics[i].GetTotal1();
+		rns->valueOverLastSecond[i] = bpsMetrics[i].GetBPS1Threadsafe(time);
+		rns->runningTotal[i] = bpsMetrics[i].GetTotal1();
 	}
-
-	memcpy(rns, &statistics, sizeof(statistics));
+	statistics.Read(*rns);
 
 	if (rns->valueOverLastSecond[USER_MESSAGE_BYTES_SENT] + rns->valueOverLastSecond[USER_MESSAGE_BYTES_RESENT] > 0)
 		rns->packetlossLastSecond = (float) ((double) rns->valueOverLastSecond[USER_MESSAGE_BYTES_RESENT] / ((double) rns->valueOverLastSecond[USER_MESSAGE_BYTES_SENT] + (double) rns->valueOverLastSecond[USER_MESSAGE_BYTES_RESENT]));
@@ -4048,10 +4049,6 @@ RakNetStatistics *ReliabilityLayer::GetStatistics(RakNetStatistics *rns)
 	rns->droppedUnauthenticatedDatagrams = droppedUnauthenticatedDatagrams;
 	rns->mtuStepDowns = mtuStepDowns;
 	rns->expiredUnreliableMessages = expiredUnreliableMessages.load(std::memory_order_relaxed);
-	rns->isLimitedByCongestionControl = statistics.isLimitedByCongestionControl;
-	rns->BPSLimitByCongestionControl = statistics.BPSLimitByCongestionControl;
-	rns->isLimitedByOutgoingBandwidthLimit = statistics.isLimitedByOutgoingBandwidthLimit;
-	rns->BPSLimitByOutgoingBandwidthLimit = statistics.BPSLimitByOutgoingBandwidthLimit;
 
 	return rns;
 }
