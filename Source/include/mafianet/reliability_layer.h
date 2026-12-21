@@ -166,6 +166,10 @@ struct BPSTracker
 class ReliabilityLayer //<ReliabilityLayer>
 {
 public:
+	/// The longest, in milliseconds, a peer's network thread waits between two updates of its layers when no
+	/// datagram or send wakes it. An acknowledgement held for its bound goes out up to this much later.
+	static constexpr unsigned kMaxUpdateWaitMs = 10;
+
 	// Constructor
 	ReliabilityLayer();
 
@@ -761,6 +765,8 @@ private:
 	// acknowledgements go alone (kStandaloneAckDelay), the second is the delay they report, for the datagram
 	// newestPendingAckNumber, the one the sender takes its round-trip sample from (SerializeAcks).
 	CCTimeType oldestPendingAckAt = 0;
+	// The data datagrams the pending acknowledgements cover since they were last all sent (kAckEveryDatagrams).
+	unsigned pendingAckDatagrams = 0;
 	CCTimeType newestPendingAckAt = 0;
 	DatagramSequenceNumberType newestPendingAckNumber;
 	// The first data datagram of this update keeps room for acknowledgements (DataDatagramCapacityBits).

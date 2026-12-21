@@ -7801,7 +7801,7 @@ RAK_THREAD_DECLARATION(MafiaNet::UpdateNetworkLoop)
 		rakPeer->RunUpdateCycle(updateBitStream);
 
 		// Pending sends go out this often, unless quitAndDataEvents is set
-		rakPeer->quitAndDataEvents.WaitOnEvent(10);
+		rakPeer->quitAndDataEvents.WaitOnEvent(ReliabilityLayer::kMaxUpdateWaitMs);
 	}
 
 	rakPeer->isMainLoopThreadActive = false;

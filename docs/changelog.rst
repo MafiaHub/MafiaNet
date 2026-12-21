@@ -13,8 +13,10 @@ Unreleased
 * Acknowledgements ride on data datagrams. A data datagram that goes out while acknowledgements are pending carries
   them after its header (a new header bit, then the ack delay and up to 19 bytes of ranges), as ENet packs
   acknowledgement commands with the data of a packet and GameNetworkingSockets piggybacks its acks. An ACK datagram
-  goes alone at the last update before acknowledgements would have waited 20 ms for one (GameNetworkingSockets
-  waits up to 50 ms). Before, every acknowledgement went in an ACK datagram of
+  goes alone at the first update after acknowledgements have waited 20 ms for one (GameNetworkingSockets
+  waits up to 50 ms), so a game sending 60 updates a second each way sends hardly any, or at once when they cover
+  four data datagrams, as QUIC acknowledges every second packet, so one-way bulk traffic does not stall its
+  sender's window waiting for them. Before, every acknowledgement went in an ACK datagram of
   its own within 10 ms: a game sending 60 updates a second each way sent about as many datagrams of acknowledgements
   as of data. On ArcaneMP's crowd bench (150 players over real connections), packets a second per player fell from
   113 to 66 upstream and from 127 to 73 downstream, ACK-only datagrams from about 50 to 1, with the same position
@@ -25,8 +27,10 @@ Unreleased
   GameNetworkingSockets does: the other datagrams acknowledged with it still count for the window and recovery,
   but an older one's acknowledgement waited longer than the delay says. A delay of 0xFFFF carries no sample; a
   delay longer than the send age, or a sample over 2 s, is refused, so a peer cannot pull the RTT estimate down.
-* The 20 ms an acknowledgement may wait is a bound the sender counts on, as QUIC's max_ack_delay (RFC 9002): it is
-  added to the retransmission timeout, whose RTT no longer includes the wait. A reliable message on a quiet
+* The 20 ms hold, with the 10 ms the network thread may sleep between updates
+  (``ReliabilityLayer::kMaxUpdateWaitMs``, which it now waits by), is a bound the sender counts on, as QUIC's
+  max_ack_delay (RFC 9002), which includes the receiver's timer granularity: 30 ms are added to the retransmission
+  timeout, whose RTT no longer includes the wait. A reliable message on a quiet
   one-way link is not resent while its acknowledgement waits.
 * The first data datagram of an update keeps room for pending acknowledgements only while that costs no datagram:
   a message only the room would keep out takes the room back.

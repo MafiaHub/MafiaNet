@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <random>
 #include <vector>
 
 #include "ReliabilityLayerPair.h"
@@ -116,8 +117,9 @@ TEST(ReliabilityLayerAcks, RttSampleComesOnlyFromTheDatagramTheDelayWasMeasuredF
 	p.now += 1000;
 	p.DeliverToA(p.bSock.sent[0]);
 	EXPECT_EQ(MessagesAwaitingAck(p.a), 0u);
-	// One sample of 2 ms: 2 x 2 + 4 x 2 + 30 ms margin + 20 ms the peer may hold an ack.
-	EXPECT_LE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 2000u + 4 * 2000u + 30000u + 20000u + 1000u);
+	// One sample of 2 ms: 2 x 2 + 4 x 2 + 30 ms margin + 30 ms the peer may hold an ack (20 ms, then up to one
+	// update wait).
+	EXPECT_LE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 2000u + 4 * 2000u + 30000u + 30000u + 1000u);
 }
 
 // A peer cannot drive the RTT estimate with the delay it reports: a delay longer than the datagram has been
@@ -289,6 +291,111 @@ TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 			EXPECT_EQ(stats.runningTotal[USER_MESSAGE_BYTES_RESENT], 0u);
 			EXPECT_EQ(ReliabilityLayerPair::Drain(p.b).size(), sent);
 		}
+}
+
+// Acknowledgements for four data datagrams go alone at once, for three they wait: one-way bulk traffic does not
+// hold its sender's window for the whole hold.
+TEST(ReliabilityLayerAcks, FourDatagramsAreAcknowledgedAtOnce)
+{
+	for (const unsigned datagrams : {3u, 4u})
+	{
+		SCOPED_TRACE(datagrams);
+		ReliabilityLayerPair p;
+		p.UpdateA();
+		p.UpdateB();
+		// One a millisecond, each updating b, well within the hold.
+		size_t acks = 0;
+		for (unsigned i = 0; i < datagrams; ++i)
+		{
+			p.now += 1000;
+			SendReliable(p.a, p.now);
+			p.UpdateA();
+			ASSERT_EQ(p.aSock.sent.size(), 1u);
+			p.DeliverToB(p.aSock.sent[0]);
+			p.aSock.sent.clear();
+			p.UpdateB();
+			for (const auto &datagram : p.bSock.sent)
+				acks += IsAckDatagram(datagram) ? 1 : 0;
+		}
+		EXPECT_EQ(acks, datagrams >= 4 ? 1u : 0u);
+	}
+}
+
+// Both ends send 60 updates a second, at each phase between them, and update as a peer's network thread does:
+// for each datagram sent or received, and otherwise after waiting 1 to ReliabilityLayer::kMaxUpdateWaitMs. An
+// acknowledgement waits at most 16.7 ms for the next data datagram, less than its hold: hardly any goes alone.
+TEST(ReliabilityLayerAcks, BidirectionalGameTrafficCarriesItsAcknowledgements)
+{
+	unsigned acksAlone = 0, total = 0;
+	std::mt19937 random(218);
+	std::uniform_int_distribution<unsigned> wait(1, ReliabilityLayer::kMaxUpdateWaitMs);
+	for (unsigned phase = 0; phase < 17; ++phase)
+	{
+		SCOPED_TRACE(testing::Message() << "phase " << phase);
+		ReliabilityLayerPair p;
+		struct InFlight
+		{
+			CCTimeType due;
+			bool toB;
+			std::vector<char> bytes;
+		};
+		std::deque<InFlight> inFlight;
+		constexpr CCTimeType transit = 1000;
+		unsigned nextUpdateA = 0, nextUpdateB = 0;
+		auto collect = [&](MafiaNetTest::CapturingSocket &socket, bool toB)
+		{
+			for (auto &datagram : socket.sent)
+			{
+				acksAlone += IsAckDatagram(datagram) ? 1 : 0;
+				++total;
+				inFlight.push_back({p.now + transit, toB, std::move(datagram)});
+			}
+			socket.sent.clear();
+		};
+		for (unsigned ms = 0; ms < 3000; ++ms)
+		{
+			p.now += 1000;
+			bool wakeA = ms >= nextUpdateA, wakeB = ms >= nextUpdateB;
+			while (!inFlight.empty() && inFlight.front().due <= p.now)
+			{
+				InFlight datagram = std::move(inFlight.front());
+				inFlight.pop_front();
+				if (datagram.toB)
+					p.DeliverToB(datagram.bytes);
+				else
+					p.DeliverToA(datagram.bytes);
+				(datagram.toB ? wakeB : wakeA) = true;
+			}
+			// Every 16 or 17 ms, 60 a second.
+			if ((ms * 3) % 50 < 3)
+			{
+				SendReliable(p.a, p.now, 120);
+				wakeA = true;
+			}
+			if (((ms + phase) * 3) % 50 < 3)
+			{
+				SendReliable(p.b, p.now, 120);
+				wakeB = true;
+			}
+			if (wakeA)
+			{
+				p.UpdateA();
+				nextUpdateA = ms + wait(random);
+			}
+			if (wakeB)
+			{
+				p.UpdateB();
+				nextUpdateB = ms + wait(random);
+			}
+			collect(p.aSock, true);
+			collect(p.bSock, false);
+		}
+		RakNetStatistics stats;
+		p.a.GetStatistics(&stats);
+		EXPECT_EQ(stats.runningTotal[USER_MESSAGE_BYTES_RESENT], 0u);
+	}
+	ASSERT_GT(total, 5000u);
+	EXPECT_LT(acksAlone * 20, total) << acksAlone << " of " << total << " datagrams carried only acknowledgements";
 }
 
 #endif

@@ -153,15 +153,24 @@ void BPSTracker::ClearExpired1(MafiaNet::TimeUS time)
 // one, or go alone.
 static constexpr unsigned int kPiggybackAckBytes = 24;
 
-// The longest a receiver holds an acknowledgement for a data datagram to carry it before it goes in one of its
-// own (Valve's GameNetworkingSockets waits up to 50 ms, k_usecMaxDataAckDelay). It is a promise, QUIC's
-// max_ack_delay (RFC 9002): the receiver sends by then even between update ticks (UpdateInternal), and the sender
-// adds it to its retransmission timeout (CCRakNetSlidingWindow::SetPeerMaxAckDelay), whose RTT samples exclude it.
+// How long a receiver holds an acknowledgement for a data datagram to carry it before it goes in one of its own
+// (Valve's GameNetworkingSockets waits up to 50 ms, k_usecMaxDataAckDelay): at the first update after it has waited
+// this long (UpdateInternal), so up to ReliabilityLayer::kMaxUpdateWaitMs later.
+// kPeerMaxAckDelay is that bound, QUIC's max_ack_delay (RFC 9002), which includes the receiver's timer granularity:
+// the sender adds it to its retransmission timeout (CCRakNetSlidingWindow::SetPeerMaxAckDelay), whose RTT samples
+// exclude it.
 #if CC_TIME_TYPE_BYTES == 4
 static constexpr CCTimeType kStandaloneAckDelay = 20;
+static constexpr CCTimeType kPeerMaxAckDelay = kStandaloneAckDelay + ReliabilityLayer::kMaxUpdateWaitMs;
 #else
 static constexpr CCTimeType kStandaloneAckDelay = 20000;
+static constexpr CCTimeType kPeerMaxAckDelay = kStandaloneAckDelay + ReliabilityLayer::kMaxUpdateWaitMs * 1000;
 #endif
+// Pending acknowledgements go alone at once when they cover this many data datagrams, as QUIC acknowledges every
+// second ack-eliciting packet (RFC 9000 13.2.2) and not only after max_ack_delay: one-way bulk traffic, which no
+// data datagram goes back with, would otherwise wait the whole hold for every acknowledgement and stall its
+// sender's window. Four, not two, as a game client receives one or two datagrams per server tick between its own.
+static constexpr unsigned kAckEveryDatagrams = 4;
 
 // The wait of an acknowledgement, written in units of 32 microseconds (GameNetworkingSockets'
 // k_nAckDelayPrecisionShift), so the sender takes it out of the round trip it measures. kNoAckDelay: no sample,
@@ -441,7 +450,7 @@ void ReliabilityLayer::Reset(bool resetVariables, int mtuSize)
 		// the wire MTU, which sealed datagrams then fill exactly.
 		cipherOverheadBytes = encryptionMode == EncryptionMode::Required ? DatagramCipher::kMaxOverhead : 0;
 		congestionManager.Init(MafiaNet::GetTimeUS(), mtuSize - UDP_HEADER_SIZE - cipherOverheadBytes);
-		congestionManager.SetPeerMaxAckDelay(kStandaloneAckDelay);
+		congestionManager.SetPeerMaxAckDelay(kPeerMaxAckDelay);
 	}
 	currentMtuBytes = mtuSize;
 }
@@ -1101,7 +1110,11 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 		}
 
 		if (acknowlegements.Size() == 0)
+		{
 			oldestPendingAckAt = timeRead;
+			pendingAckDatagrams = 0;
+		}
+		++pendingAckDatagrams;
 		newestPendingAckAt = timeRead;
 		newestPendingAckNumber = dhf.datagramNumber;
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
@@ -2121,11 +2134,13 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 		return;
 	}
 
-	// Acknowledgements ride on the next data datagram when there is one (PiggybackAcks); alone at the last update
-	// before they would have waited kStandaloneAckDelay, the next one taken to come as long after this one as this
-	// one did after the last. The peer's retransmission timeout counts on that bound.
+	// Acknowledgements ride on the next data datagram when there is one (PiggybackAcks); alone at the first update
+	// after they have waited kStandaloneAckDelay, or once they cover kAckEveryDatagrams datagrams. Sending them at the last update before would send them alone at
+	// 10 to 15 ms, as the network thread wakes for every datagram and at least every kMaxUpdateWaitMs, before a
+	// game's next 60 Hz datagram could carry them. The peer's retransmission timeout allows for the later update
+	// (kPeerMaxAckDelay).
 	if (forceSendACKs || (congestionManager.ShouldSendACKs(time, timeSinceLastTick) && acknowlegements.Size() > 0 &&
-	                      time + timeSinceLastTick >= oldestPendingAckAt + kStandaloneAckDelay))
+	                      (time >= oldestPendingAckAt + kStandaloneAckDelay || pendingAckDatagrams >= kAckEveryDatagrams)))
 	{
 		SendACKs(s, systemAddress, time, rnr, updateBitStream, sendBatch);
 	}
