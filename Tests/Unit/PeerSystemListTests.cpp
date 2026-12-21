@@ -12,8 +12,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <map>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -119,6 +122,7 @@ namespace peer_system_list_tests_detail
 struct StatisticsPeer : RakPeer
 {
 	using RakPeer::ReadPublishedStatistics;
+	using RakPeer::SlotReader;
 	ConnectedSystem Published(const RakNetGUID guid) const { return FindDatagramTarget(guid); }
 };
 }
@@ -210,4 +214,47 @@ TEST(PeerSystemList, SilentCloseRemovesConnectedSlot)
 	server->GetSystemList(addresses, guids);
 	EXPECT_TRUE(addresses.empty());
 	EXPECT_TRUE(guids.empty());
+}
+
+// A thread that found the connection just before the peer shut down reads nothing: the slots are gone.
+TEST(PeerSystemList, StatisticsOfAPeerThatShutDownWhileBeingReadAreRefused)
+{
+	SimulatedNetwork net;
+	auto owned = std::make_unique<StatisticsPeer>();
+	StatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto found = server->Published(client->GetMyGUID());
+	ASSERT_NE(found.mtu, 0);
+	server->Shutdown(0);
+	RakNetStatistics statistics;
+	EXPECT_FALSE(server->ReadPublishedStatistics(found, &statistics));
+}
+
+// Shutdown does not free the slots while a thread reads them: it waits for the reader to leave.
+TEST(PeerSystemList, ShutdownWaitsForAReaderOfTheSlots)
+{
+	SimulatedNetwork net;
+	auto owned = std::make_unique<StatisticsPeer>();
+	StatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	std::atomic<bool> shutDown{false};
+	std::thread closing;
+	{
+		const StatisticsPeer::SlotReader reader(*server);
+		ASSERT_TRUE(static_cast<bool>(reader));
+		closing = std::thread([&]
+		                      {
+			server->Shutdown(0);
+			shutDown.store(true); });
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		EXPECT_FALSE(shutDown.load());
+	}
+	closing.join();
+	EXPECT_TRUE(shutDown.load());
+	const StatisticsPeer::SlotReader late(*server);
+	EXPECT_FALSE(static_cast<bool>(late));
 }
