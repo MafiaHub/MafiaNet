@@ -3691,7 +3691,8 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out)
 {
-	if (out == nullptr || remoteSystemList == 0 || endThreads == true)
+	// The slots are read only in ReadPublishedDatagramStatistics, under a SlotReader: not their pointer here either.
+	if (out == nullptr || endThreads == true)
 		return false;
 	// Found in the published list, not the slots: a closed connection's slot keeps its address and its counters until
 	// the network thread gives it to another.
