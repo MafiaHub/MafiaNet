@@ -1025,8 +1025,9 @@ protected:
 	struct ConnectedSystem
 	{
 		SystemAddress address;
-		RakNetGUID guid;
+		RakNetGUID guid; // its systemIndex is the connection's slot in remoteSystemList
 		int mtu;
+		uint64_t generation = 0; // RemoteSystemStruct::generation
 	};
 	// Sorted by guid, so a target named by its guid alone is found by binary search.
 	using ConnectedSystems = std::vector<ConnectedSystem>;
@@ -1049,6 +1050,8 @@ protected:
 	/// flush outstanding acks and free the slot. Network thread only.
 	void EndConnection(RemoteSystemStruct *remoteSystem, MafiaNet::TimeUS timeNS, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 	void PublishConnectedSystems();
+	/// The datagram counts of an entry of connectedSystems the caller loaded. False, \a out left alone, when the connection ended meanwhile, and the slot may be another's. Any thread.
+	bool ReadPublishedDatagramStatistics(const ConnectedSystem &system, DatagramStatistics &out);
 	PlayerId RetirePlayer(const RemoteSystemStruct &system);
 
 	// Use a hash, with binaryAddress plus port mod length as the index

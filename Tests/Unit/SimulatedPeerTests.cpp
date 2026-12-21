@@ -736,3 +736,44 @@ TEST(SimulatedPeer, DatagramStatisticsAreOnlyThoseOfAConnection)
 	EXPECT_FALSE(a->GetDatagramStatistics(toB, &statistics));
 	EXPECT_FALSE(b->GetDatagramStatistics(toA, &statistics));
 }
+
+namespace simulated_peer_tests_detail
+{
+struct DatagramStatisticsPeer : RakPeer
+{
+	using RakPeer::ReadPublishedDatagramStatistics;
+	ConnectedSystem Published(const RakNetGUID guid) const { return FindDatagramTarget(guid); }
+};
+}
+using namespace simulated_peer_tests_detail;
+
+// A thread that found a connection in the published list just before it ended reads a slot that may be another
+// connection's by then, even one of the same peer: refused.
+TEST(SimulatedPeer, DatagramStatisticsOfAConnectionThatEndedWhileBeingReadAreRefused)
+{
+	SimulatedNetwork net(8);
+	auto owned = std::make_unique<DatagramStatisticsPeer>();
+	DatagramStatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto found = server->Published(client->GetMyGUID());
+	DatagramStatistics statistics;
+	ASSERT_TRUE(server->ReadPublishedDatagramStatistics(found, statistics));
+	EXPECT_GT(statistics.sent, 0u);
+
+	client->CloseConnection(net.AddressOf(server), true);
+	ASSERT_TRUE(net.RunUntilReceived(server, ID_DISCONNECTION_NOTIFICATION, 5000));
+	statistics = {};
+	EXPECT_FALSE(server->ReadPublishedDatagramStatistics(found, statistics));
+
+	net.Step(1000);
+	net.Inbox(client).clear();
+	net.Inbox(server).clear();
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto again = server->Published(client->GetMyGUID());
+	ASSERT_EQ(again.guid.systemIndex, found.guid.systemIndex);
+	EXPECT_FALSE(server->ReadPublishedDatagramStatistics(found, statistics));
+	EXPECT_EQ(statistics.sent, 0u) << "left alone when refused";
+	EXPECT_TRUE(server->ReadPublishedDatagramStatistics(again, statistics));
+}

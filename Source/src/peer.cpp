@@ -3688,11 +3688,21 @@ bool RakPeer::GetDatagramStatistics(const SystemAddress systemAddress, DatagramS
 {
 	if (out == nullptr || remoteSystemList == 0 || endThreads == true)
 		return false;
-	// Active only: a closed connection's slot keeps its address and its counters until it is reused.
-	RemoteSystemStruct *rss = GetRemoteSystemFromSystemAddress(systemAddress, false, true);
-	if (rss == nullptr || rss->connectMode != RemoteSystemStruct::CONNECTED)
+	// Found in the published list, not the slots: a closed connection's slot keeps its address and its counters until
+	// the network thread gives it to another.
+	const ConnectedSystem system = FindDatagramTarget(systemAddress);
+	return system.mtu != 0 && ReadPublishedDatagramStatistics(system, *out);
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::ReadPublishedDatagramStatistics(const ConnectedSystem &system, DatagramStatistics &out)
+{
+	DatagramStatistics read;
+	remoteSystemList[system.guid.systemIndex].reliabilityLayer.GetDatagramStatistics(&read);
+	// A connection leaves the published list before its slot is given to another.
+	const auto current = std::atomic_load(&connectedSystems);
+	if (!current || FindDatagramTarget(*current, system.guid).generation != system.generation)
 		return false;
-	rss->reliabilityLayer.GetDatagramStatistics(out);
+	out = read;
 	return true;
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -4956,7 +4966,7 @@ void RakPeer::PublishConnectedSystems()
 			// Other getters lazily set guid.systemIndex. Take the hint from the slot itself.
 			RakNetGUID guid(system.guid.g);
 			guid.systemIndex = system.remoteSystemIndex;
-			snapshot->push_back({system.systemAddress, guid, system.MTUSize.load(std::memory_order_relaxed)});
+			snapshot->push_back({system.systemAddress, guid, system.MTUSize.load(std::memory_order_relaxed), system.generation});
 		}
 	}
 	std::sort(snapshot->begin(), snapshot->end(), [](const ConnectedSystem &a, const ConnectedSystem &b)
