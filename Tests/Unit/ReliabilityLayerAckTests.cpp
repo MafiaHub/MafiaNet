@@ -24,7 +24,7 @@
 #include "mafianet/statistics.h"
 
 using namespace MafiaNet;
-using MafiaNetTest::ReliabilityLayerPair;
+using MafiaNetTest::SimulatedClockPair;
 
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1 && INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 0 && CC_TIME_TYPE_BYTES == 8
 
@@ -92,7 +92,7 @@ static unsigned MessagesAwaitingAck(ReliabilityLayer &layer)
 // timeout, much larger than the 2 ms path.
 TEST(ReliabilityLayerAcks, RttSampleComesOnlyFromTheDatagramTheDelayWasMeasuredFor)
 {
-	ReliabilityLayerPair p;
+	SimulatedClockPair p;
 	p.UpdateA();
 	p.UpdateB();
 	p.now += 1000;
@@ -127,7 +127,7 @@ TEST(ReliabilityLayerAcks, RttSampleComesOnlyFromTheDatagramTheDelayWasMeasuredF
 // away, or none (0xFFFF), gives no sample, and the timeout stays where no sample left it.
 TEST(ReliabilityLayerAcks, AckDelayLongerThanTheSendAgeGivesNoSample)
 {
-	ReliabilityLayerPair p;
+	SimulatedClockPair p;
 	p.UpdateA();
 	p.now += 1000;
 	SendReliable(p.a, p.now);
@@ -154,7 +154,7 @@ TEST(ReliabilityLayerAcks, AckDelayLongerThanTheSendAgeGivesNoSample)
 // and the ranges after it still are.
 TEST(ReliabilityLayerAcks, RangeStartingBehindTheHistoryDoesNotSkipTheRest)
 {
-	ReliabilityLayerPair p;
+	SimulatedClockPair p;
 	p.UpdateA();
 	p.UpdateB();
 	// Over DATAGRAM_MESSAGE_ID_ARRAY_LENGTH datagrams, each acknowledged: the history pops its oldest.
@@ -190,7 +190,7 @@ TEST(ReliabilityLayerAcks, RangeStartingBehindTheHistoryDoesNotSkipTheRest)
 // \a secondBytes, with an acknowledgement pending or not. Sets \a carried when one carried acknowledgements.
 static size_t DataDatagramsForTwoMessages(unsigned secondBytes, bool ackPending, bool &carried)
 {
-	ReliabilityLayerPair p;
+	SimulatedClockPair p;
 	p.UpdateA();
 	p.UpdateB();
 	p.now += 1000;
@@ -243,7 +243,7 @@ TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 		for (unsigned phase = 0; phase < receiverTick; ++phase)
 		{
 			SCOPED_TRACE(testing::Message() << "receiver tick " << receiverTick << " phase " << phase);
-			ReliabilityLayerPair p;
+			SimulatedClockPair p;
 			struct InFlight
 			{
 				CCTimeType due;
@@ -290,7 +290,7 @@ TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 			p.a.GetStatistics(&stats);
 			EXPECT_GT(acksAlone, 50u);
 			EXPECT_EQ(stats.runningTotal[USER_MESSAGE_BYTES_RESENT], 0u);
-			EXPECT_EQ(ReliabilityLayerPair::Drain(p.b).size(), sent);
+			EXPECT_EQ(SimulatedClockPair::Drain(p.b).size(), sent);
 		}
 }
 
@@ -305,7 +305,7 @@ TEST(ReliabilityLayerAcks, TheTimeoutCoversTheHoldAtTheDocumentedManualCadence)
 	for (unsigned phase = 0; phase < interval; ++phase)
 	{
 		SCOPED_TRACE(testing::Message() << "phase " << phase);
-		ReliabilityLayerPair p;
+		SimulatedClockPair p;
 		// 1 ms each way.
 		std::vector<std::vector<char>> toA, toB;
 		CCTimeType oldestHeldSince = 0;
@@ -360,7 +360,7 @@ TEST(ReliabilityLayerAcks, FourFullDatagramsAreAcknowledgedAtOnce)
 	for (const Case &c : {Case{3, full, 0}, Case{4, full, 1}, Case{9, 400, 0}})
 	{
 		SCOPED_TRACE(testing::Message() << c.datagrams << " datagrams of " << c.bytes);
-		ReliabilityLayerPair p;
+		SimulatedClockPair p;
 		p.UpdateA();
 		p.UpdateB();
 		// Acknowledged bursts first, to open a's window over the datagrams below, and traffic from b, whose
@@ -410,7 +410,7 @@ TEST(ReliabilityLayerAcks, DatagramsTheSocketRefusesAreNotCounted)
 	for (const TimeMS extraPing : {0u, 5u})
 	{
 		SCOPED_TRACE(testing::Message() << "simulated delay " << extraPing);
-		ReliabilityLayerPair p;
+		SimulatedClockPair p;
 		p.b.ApplyNetworkSimulator(0, extraPing, 0);
 		p.UpdateA();
 		p.UpdateB();
@@ -457,7 +457,7 @@ TEST(ReliabilityLayerAcks, DatagramsTheSocketRefusesAreNotCounted)
 // Overdue acknowledgements ride on the data the same update sends, not in a datagram of their own just ahead of it.
 TEST(ReliabilityLayerAcks, OverdueAcknowledgementsRideOnTheSameUpdatesData)
 {
-	ReliabilityLayerPair p;
+	SimulatedClockPair p;
 	p.UpdateA();
 	p.UpdateB();
 	p.now += 1000;
@@ -483,7 +483,7 @@ TEST(ReliabilityLayerAcks, BidirectionalGameTrafficCarriesItsAcknowledgements)
 	for (unsigned phase = 0; phase < 17; ++phase)
 	{
 		SCOPED_TRACE(testing::Message() << "phase " << phase);
-		ReliabilityLayerPair p;
+		SimulatedClockPair p;
 		struct InFlight
 		{
 			CCTimeType due;

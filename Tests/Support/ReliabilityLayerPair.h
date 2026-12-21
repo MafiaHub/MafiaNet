@@ -9,17 +9,19 @@
  *  clock. Each layer writes its datagrams into a CapturingSocket, and the test
  *  decides which of them reach the other layer, in which order, and how often.
  *
- *  Two flavours share the socket:
+ *  Three flavours share the socket:
  *  - MafiaNetTest::ReliabilityLayerPair, a plain struct a test (or a helper
  *    struct) holds or derives from and drives step by step. Used by the
  *    characterization and split-packet tests.
+ *  - MafiaNetTest::SimulatedClockPair, the same with the library's own clock
+ *    driven by the test's `now` as well. Prefer it in new tests.
  *  - RelPairTest::ReliabilityLayerPair, a gtest fixture whose channel applies
  *    a per-test drop rule (to model a tunnel or plain loss), logs every a->b
  *    datagram, and lets a test inject extra datagrams towards b. Shared by
  *    ReliabilityLayerBlackHoleTests.cpp, ReliabilityLayerCryptoTests.cpp and
  *    ReliabilityLayerReSplitHeaderTests.cpp.
  *
- *  `now` starts at the real clock: ReliabilityLayer stamps
+ *  Without SimulatedClockPair, `now` starts at the real clock: ReliabilityLayer stamps
  *  timeLastDatagramArrived with the real GetTimeMS() on every receive, and
  *  AckTimeout compares that against the time passed in. A fixed fake epoch
  *  fails on any machine whose process uptime exceeds it (this killed every
@@ -147,6 +149,46 @@ struct ReliabilityLayerPair
 		}
 		return messages;
 	}
+};
+
+// Routes every MafiaNet time query to a test's own clock for its lifetime, then back to the real one.
+class ScopedTimeSource
+{
+public:
+	ScopedTimeSource()
+	{
+		EXPECT_FALSE(alive) << "one simulated clock at a time";
+		alive = true;
+		clock = nullptr;
+		MafiaNet::SetTimeSourceOverride(&ScopedTimeSource::Read);
+	}
+	~ScopedTimeSource()
+	{
+		MafiaNet::SetTimeSourceOverride(nullptr);
+		clock = nullptr;
+		alive = false;
+	}
+	ScopedTimeSource(const ScopedTimeSource &) = delete;
+	ScopedTimeSource &operator=(const ScopedTimeSource &) = delete;
+
+	// The clock read from here on; before, and for nullptr, the time stands at kEpochUs.
+	void Follow(const CCTimeType *source) { clock = source; }
+
+private:
+	static constexpr MafiaNet::TimeUS kEpochUs = 1000000000;
+	static MafiaNet::TimeUS Read() { return clock ? MafiaNet::TimeUS{*clock} : kEpochUs; }
+
+	inline static const CCTimeType *clock = nullptr;
+	inline static bool alive = false;
+};
+
+// ReliabilityLayerPair with `now` as the clock of the layers' own time queries too: what they stamp themselves
+// (the network simulator's release times, the last arrival) does not depend on how long the test takes to run.
+struct SimulatedClockPair : private ScopedTimeSource, ReliabilityLayerPair
+{
+	static_assert(CC_TIME_TYPE_BYTES == 8, "now is in microseconds");
+	SimulatedClockPair() { Follow(&now); }
+	~SimulatedClockPair() { Follow(nullptr); }
 };
 
 } // namespace MafiaNetTest
