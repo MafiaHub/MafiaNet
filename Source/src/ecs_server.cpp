@@ -1072,8 +1072,10 @@ uint32_t MutationMessageBudget(const State &state, ClientRecord &client)
 }
 
 // The factor ServerConfig::adaptiveTierScaleMax puts on a client's tier intervals: the transport's
-// backlog for the connection, sampled every 16 passes per client (the first sample staggered:
-// RakPeer looks the connection up by a search), doubles it at once and halves it after four calm
+// backlog for the connection, or messages it dropped unsent since the last sample (mutations live
+// two passes in the queue, so on a link that cannot carry them they expire long before the backlog
+// grows), sampled every 16 passes per client (the first sample staggered: RakPeer looks the
+// connection up by a search), doubles it at once and halves it after four calm
 // samples in a row, so it backs off fast and probes back slowly without flapping on a queue around
 // the threshold. A sample that is not calm, or that the transport cannot give, breaks the row.
 uint32_t AdaptiveTierScale(const State &state, ClientRecord &client)
@@ -1099,7 +1101,9 @@ uint32_t AdaptiveTierScale(const State &state, ClientRecord &client)
 	double queued = 0;
 	for (double bytes : statistics.bytesInSendBuffer)
 		queued += bytes;
-	if (queued > config.adaptiveTierQueueBytes)
+	const bool expired = statistics.expiredUnreliableMessages > client.adaptiveExpired;
+	client.adaptiveExpired = statistics.expiredUnreliableMessages;
+	if (queued > config.adaptiveTierQueueBytes || expired)
 	{
 		client.adaptiveScale = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{client.adaptiveScale} * 2, config.adaptiveTierScaleMax));
 		client.adaptiveCalm = 0;

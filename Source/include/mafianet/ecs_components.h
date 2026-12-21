@@ -154,9 +154,11 @@ struct ServerConfig
 	/// changing, spawns, ownership, turning, rankMoveDistance, the client's tier scale).
 	uint32_t rankIntervalTicks = 0;
 	/// Adaptive tier scale (the client's view of ClientBudget::tierScale driven by the transport):
-	/// while a client's reliable send queue holds more than adaptiveTierQueueBytes, its tier
+	/// while a client's reliable send queue holds more than adaptiveTierQueueBytes, or the transport
+	/// dropped messages for it unsent (mutations expire after two passes in the queue), its tier
 	/// intervals double, up to this factor; they halve back after the queue stayed under a quarter of
-	/// that for four samples in a row (one sample every 16 passes). Multiplies ClientBudget::tierScale.
+	/// that, with nothing dropped, for four samples in a row (one sample every 16 passes). Multiplies
+	/// ClientBudget::tierScale.
 	/// 0 or 1: off.
 	uint32_t adaptiveTierScaleMax = 0;
 	/// The queued bytes (all priorities, waiting for the congestion window or a bandwidth limit)

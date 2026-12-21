@@ -19,7 +19,8 @@ Wire-compatible with 1.1.3; every new setting defaults to the old behaviour.
   a visible limit the list is by distance, so anything moving in view ranked the tiers again (and diffed the view)
   on nearly every pass. ArcaneMP's crowd bench ranked each client about 55 times a second, with the knobs or without.
 * ``ClientBudget::tierScale`` multiplies a client's tier intervals; ``ServerConfig::adaptiveTierScaleMax`` (with
-  ``adaptiveTierQueueBytes``) sets it from the transport's send queue for that client, doubling on congestion and
+  ``adaptiveTierQueueBytes``) sets it from the transport's send queue and expired messages for that client (mutations
+  expire after two passes queued, so a saturated link drops them before the queue grows), doubling on congestion and
   halving back after it stays calm. ``ReplicationStats::tierScale`` reports the factor in use and
   ``ReplicationStats::tierRanks`` counts the client's rankings.
 

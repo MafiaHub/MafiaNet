@@ -824,6 +824,7 @@ struct ClientRecord
 	uint32_t adaptiveScale = 1;
 	uint32_t adaptiveCalm = 0;
 	uint32_t adaptiveCheckTick = 0;
+	uint64_t adaptiveExpired = 0; // the transport's expired messages for the client at the last sample
 	// Spatial entities the client's observer saw at the last pass (diffed against the grid).
 	std::vector<flecs::entity_t> inView; // sorted
 	// Visible entities waiting for the spawn budget.

@@ -968,7 +968,8 @@ Proximity tiers
    ranking is one pass over the client's view (O(view)); every 10 to 30 passes is plenty.
    ``ClientBudget::tierScale`` multiplies a client's tier intervals (at most 255 ticks) for a slow
    or metered link, and ``ServerConfig::adaptiveTierScaleMax`` does it by itself: while the
-   transport holds more than ``adaptiveTierQueueBytes`` for the client, its scale doubles, up to the
+   transport holds more than ``adaptiveTierQueueBytes`` for the client or dropped messages for it unsent
+   (mutations expire after two passes queued, before a saturated link's queue grows), its scale doubles, up to the
    maximum, and halves back after four calm samples (every 16 passes).
    ``ReplicationStats::tierScale`` shows the factor in use and ``ReplicationStats::tierRanks`` how
    many times the client's view was ranked.

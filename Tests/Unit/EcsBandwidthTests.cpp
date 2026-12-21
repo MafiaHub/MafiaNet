@@ -837,6 +837,39 @@ TEST_F(EcsRankRefresh, ClearingTheTiersSendsEveryTickAgain)
 	EXPECT_GE(counts[1], 55);
 }
 
+// Mutations live two passes in the send queue, so on a link that cannot carry them the queue
+// stays far under adaptiveTierQueueBytes and they expire instead: that is congestion too.
+TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffWhenMutationsExpire)
+{
+	ecs::ServerConfig config;
+	config.adaptiveTierScaleMax = 8; // adaptiveTierQueueBytes as by default, 16 KiB
+	Start(config);
+	serverPeer->SetPerConnectionOutgoingBandwidthLimit(16000); // 2 KB/s
+	std::vector<flecs::entity> crowd;
+	for (int i = 0; i < 40; ++i)
+		crowd.push_back(At(100.0f + static_cast<float>(i), 120));
+	Connect(crowd);
+	uint32_t highest = 0;
+	for (uint32_t frame = 1; frame <= 300; ++frame)
+	{
+		for (size_t i = 0; i < crowd.size(); ++i)
+			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+		Frame();
+		highest = std::max(highest, ServerStats(0).tierScale);
+	}
+	RakNetStatistics stats;
+	ASSERT_TRUE(serverPeer->GetStatistics(net.AddressOf(clients[0].peer), &stats));
+	double queued = 0;
+	for (double bytes : stats.bytesInSendBuffer)
+		queued += bytes;
+	EXPECT_LT(queued, 16384.0);
+	EXPECT_GT(stats.expiredUnreliableMessages, 0u);
+	EXPECT_GE(highest, 4u);
+	// Changes stop: nothing expires, and the scale halves back.
+	EXPECT_TRUE(RunUntil([&]
+	                     { return ServerStats(0).tierScale == 1; }, 20000));
+}
+
 TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffACongestedClientAndRecovers)
 {
 	ecs::ServerConfig config;
