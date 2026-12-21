@@ -254,65 +254,20 @@ TEST(SocketResolveLive, MappedLiteralOnDualStackSocketResolvesToIpv4)
 	EXPECT_EQ(out[0].GetPort(), 9);
 }
 
-int MeasureAchievableBuffer(int optname, int targetBytes, int fallbackBytes, int *legacyOut = nullptr)
+// The peer's socket buffers are at least what a fresh socket gets from the OS: the library raises them, never
+// shrinks them (the old code forced SO_SNDBUF to 16 KiB, a 1000th of a tuned Linux server's default). The sizing
+// policy itself is unit tested in SocketBufferTests.cpp; this checks it is applied to the sockets RakPeer binds.
+TEST(SocketBufferSizingLive, PeerSocketBuffersAreNeverBelowTheOsDefault)
 {
-	if (legacyOut != nullptr)
-	{
-		*legacyOut = 0;
-		const RNS2Socket legacySock = socket__(AF_INET, SOCK_DGRAM, 0);
-		if (legacySock != (RNS2Socket) -1)
-		{
-			int legacyReq = fallbackBytes;
-			(void) setsockopt__(legacySock, SOL_SOCKET, optname, (char *) &legacyReq, sizeof(legacyReq));
-			socklen_t legacyLen = sizeof(*legacyOut);
-			(void) getsockopt__(legacySock, SOL_SOCKET, optname, (char *) legacyOut, &legacyLen);
-			closesocket__(legacySock);
-		}
-	}
+	const RNS2Socket fresh = socket__(AF_INET, SOCK_DGRAM, 0);
+	ASSERT_NE(fresh, (RNS2Socket) -1);
+	int defaultSnd = 0, defaultRcv = 0;
+	socklen_t len = sizeof(int);
+	ASSERT_EQ(getsockopt__(fresh, SOL_SOCKET, SO_SNDBUF, (char *) &defaultSnd, &len), 0);
+	len = sizeof(int);
+	ASSERT_EQ(getsockopt__(fresh, SOL_SOCKET, SO_RCVBUF, (char *) &defaultRcv, &len), 0);
+	closesocket__(fresh);
 
-	const RNS2Socket ctrl = socket__(AF_INET, SOCK_DGRAM, 0);
-	if (ctrl == (RNS2Socket) -1)
-	{
-		return 0;
-	}
-	int initial = 0;
-	socklen_t len = sizeof(initial);
-	const bool haveInitial = getsockopt__(ctrl, SOL_SOCKET, optname, (char *) &initial, &len) == 0 && initial > 0;
-#ifdef __linux__
-	const int initialRequested = haveInitial ? (initial / 2) : 0;
-#else
-	const int initialRequested = haveInitial ? initial : 0;
-#endif
-	if (initialRequested < targetBytes)
-	{
-		for (int candidate = targetBytes; candidate >= fallbackBytes; candidate /= 2)
-		{
-			if (haveInitial && candidate <= initialRequested)
-			{
-				break;
-			}
-			if (setsockopt__(ctrl, SOL_SOCKET, optname, (char *) &candidate, sizeof(candidate)) == 0)
-			{
-				break;
-			}
-			if (candidate == fallbackBytes)
-			{
-				break;
-			}
-		}
-	}
-	int achieved = 0;
-	len = sizeof(achieved);
-	if (getsockopt__(ctrl, SOL_SOCKET, optname, (char *) &achieved, &len) != 0)
-	{
-		achieved = 0;
-	}
-	closesocket__(ctrl);
-	return achieved > initial ? achieved : initial;
-}
-
-TEST(SocketBufferSizingLive, RaisesSendAndReceiveBuffersAboveLegacy16KiBFloor)
-{
 	PeerGuard guard;
 	SocketDescriptor sd(0, "127.0.0.1");
 	sd.socketFamily = AF_INET;
@@ -323,23 +278,15 @@ TEST(SocketBufferSizingLive, RaisesSendAndReceiveBuffersAboveLegacy16KiBFloor)
 	ASSERT_TRUE(sockets[0]->IsBerkleySocket());
 
 	const RNS2Socket fd = static_cast<RNS2_Berkley *>(sockets[0])->GetSocket();
-	int sndBuf = 0;
-	socklen_t len = sizeof(sndBuf);
+	int sndBuf = 0, rcvBuf = 0;
+	len = sizeof(int);
 	ASSERT_EQ(getsockopt__(fd, SOL_SOCKET, SO_SNDBUF, (char *) &sndBuf, &len), 0);
-	int rcvBuf = 0;
-	len = sizeof(rcvBuf);
+	len = sizeof(int);
 	ASSERT_EQ(getsockopt__(fd, SOL_SOCKET, SO_RCVBUF, (char *) &rcvBuf, &len), 0);
 
-	int legacySnd = 0;
-	const int expectedSnd = MeasureAchievableBuffer(SO_SNDBUF, 1024 * 1024 * 4, 1024 * 16, &legacySnd);
-	const int expectedRcv = MeasureAchievableBuffer(SO_RCVBUF, 1024 * 1024 * 4, 1024 * 256);
-
-	ASSERT_GT(expectedSnd, 0);
-	ASSERT_GT(expectedRcv, 0);
-	EXPECT_GE(sndBuf, expectedSnd);
-	EXPECT_GE(rcvBuf, expectedRcv);
-	if (expectedSnd > legacySnd && legacySnd > 0)
-	{
-		EXPECT_GT(sndBuf, legacySnd);
-	}
+	EXPECT_GE(sndBuf, defaultSnd);
+	EXPECT_GE(rcvBuf, defaultRcv);
+	// Every supported OS grants a UDP socket more than 64 KiB without tuning.
+	EXPECT_GT(sndBuf, 64 * 1024);
+	EXPECT_GT(rcvBuf, 64 * 1024);
 }
