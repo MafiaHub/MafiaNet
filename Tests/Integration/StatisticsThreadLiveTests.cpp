@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <thread>
 #include <vector>
 
@@ -182,6 +183,7 @@ TEST(StatisticsThreadLive, ReadsWhileThePeerShutsDown)
 		ASSERT_NE(server->GetStatistics(toClient, &probe), nullptr);
 		std::atomic<bool> stop{false};
 		std::atomic<uint64_t> reads{0};
+		std::atomic<uint64_t> calls{0};
 		std::vector<std::thread> pollers;
 		for (unsigned i = 0; i < threads; ++i)
 			pollers.emplace_back([&, i]
@@ -192,6 +194,7 @@ TEST(StatisticsThreadLive, ReadsWhileThePeerShutsDown)
 				std::vector<RakNetStatistics> list;
 				while (!stop.load())
 				{
+					calls.fetch_add(1);
 					if (i % 2 == 0)
 					{
 						if (server->GetStatistics(toClient, &statistics) != nullptr)
@@ -203,12 +206,22 @@ TEST(StatisticsThreadLive, ReadsWhileThePeerShutsDown)
 						reads.fetch_add(list.size());
 					}
 				} });
-		RakSleep(5);
+		// Each round reads before the shutdown and asks again after it, waited for rather than slept on, so no round
+		// passes without having overlapped it.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (reads.load() == 0 && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+		const uint64_t readBefore = reads.load();
 		server->Shutdown(0);
-		RakSleep(5);
+		const uint64_t callsAtShutdown = calls.load();
+		while (calls.load() < callsAtShutdown + threads && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+		const uint64_t callsAfter = calls.load() - callsAtShutdown;
 		stop.store(true);
 		for (auto &poller : pollers)
 			poller.join();
+		EXPECT_GT(readBefore, 0u);
+		EXPECT_GE(callsAfter, threads);
 		found += reads.load();
 		client->Shutdown(0);
 	}

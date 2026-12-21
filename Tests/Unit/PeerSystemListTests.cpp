@@ -123,6 +123,7 @@ struct StatisticsPeer : RakPeer
 {
 	using RakPeer::ReadPublishedStatistics;
 	using RakPeer::SlotReader;
+	bool SlotsReadable() const { return slotsReadable.load(); }
 	ConnectedSystem Published(const RakNetGUID guid) const { return FindDatagramTarget(guid); }
 };
 }
@@ -250,7 +251,17 @@ TEST(PeerSystemList, ShutdownWaitsForAReaderOfTheSlots)
 		                      {
 			server->Shutdown(0);
 			shutDown.store(true); });
-		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		// Shutdown closes the slots to new readers just before it waits for the ones inside, so once they are closed it
+		// is at that wait. Waited for, not slept on: a closing thread the scheduler holds back proves nothing.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (server->SlotsReadable() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+		EXPECT_FALSE(server->SlotsReadable());
+		// From there only this reader keeps it from freeing them. Without the wait it would be done at once; a
+		// correct Shutdown stays put however long this looks.
+		const auto watched = std::chrono::steady_clock::now() + std::chrono::milliseconds(20);
+		while (!shutDown.load() && std::chrono::steady_clock::now() < watched)
+			std::this_thread::yield();
 		EXPECT_FALSE(shutDown.load());
 	}
 	closing.join();
