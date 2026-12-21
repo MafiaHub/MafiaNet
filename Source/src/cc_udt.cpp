@@ -81,7 +81,7 @@ void CCRakNetUDT::Init(CCTimeType curTime, uint32_t maxDatagramPayload)
 	DecCount = 0;
 	nextDatagramSequenceNumber = 0;
 	lastPacketPairPacketArrivalTime = 0;
-	lastPacketPairSequenceNumber = (DatagramSequenceNumberType) (const uint32_t) -1;
+	lastPacketPairSequenceNumber = (DatagramSequenceNumberType) (uint32_t) -1;
 	lastPacketArrivalTime = 0;
 	CWND = CWND_MIN_THRESHOLD;
 	lastUpdateWindowSizeAndAck = 0;
@@ -352,14 +352,14 @@ BytesPerMicrosecond CCRakNetUDT::CalculateListMedianRecursive(const BytesPerMicr
 bool CCRakNetUDT::GreaterThan(DatagramSequenceNumberType a, DatagramSequenceNumberType b)
 {
 	// a > b?
-	const DatagramSequenceNumberType halfSpan = (DatagramSequenceNumberType) (((DatagramSequenceNumberType) (const uint32_t) -1) / (DatagramSequenceNumberType) 2);
+	const DatagramSequenceNumberType halfSpan = (DatagramSequenceNumberType) (((DatagramSequenceNumberType) (uint32_t) -1) / (DatagramSequenceNumberType) 2);
 	return b != a && b - a > halfSpan;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
 bool CCRakNetUDT::LessThan(DatagramSequenceNumberType a, DatagramSequenceNumberType b)
 {
 	// a < b?
-	const DatagramSequenceNumberType halfSpan = ((DatagramSequenceNumberType) (const uint32_t) -1) / (DatagramSequenceNumberType) 2;
+	const DatagramSequenceNumberType halfSpan = ((DatagramSequenceNumberType) (uint32_t) -1) / (DatagramSequenceNumberType) 2;
 	return b != a && b - a < halfSpan;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
