@@ -158,8 +158,8 @@ static constexpr unsigned int kPiggybackAckBytes = 24;
 // this long (UpdateInternal), so up to one update interval later: ReliabilityLayer::kMaxUpdateWaitMs with a peer's own
 // thread, kMaxManualUpdateIntervalMs when the application updates it. The sender cannot tell which, so
 // kPeerMaxAckDelay is the longer bound, QUIC's max_ack_delay (RFC 9002), which includes the receiver's timer granularity:
-// the sender adds it to its retransmission timeout (CCRakNetSlidingWindow::SetPeerMaxAckDelay), whose RTT samples
-// exclude it.
+// the sender adds it to its retransmission timeout (CCRakNetSlidingWindow::SetPeerMaxAckDelay), and takes at most this
+// much of a reported delay out of a round-trip sample.
 #if CC_TIME_TYPE_BYTES == 4
 static constexpr CCTimeType kStandaloneAckDelay = 20;
 static constexpr CCTimeType kPeerMaxAckDelay = kStandaloneAckDelay + ReliabilityLayer::kMaxManualUpdateIntervalMs;
@@ -183,8 +183,8 @@ static constexpr uint16_t kNoAckDelay = 0xFFFF;
 // What SerializeAcks writes ahead of the ranges: the packed delay, and the 24-bit number of its datagram.
 static constexpr unsigned int kAckSampleBytes = sizeof(uint16_t) + 3;
 
-// A round-trip sample above this is refused, as GameNetworkingSockets refuses one outside -1..2000 ms: a peer
-// reporting a wrong ack delay cannot drive the RTT estimate, and with it the retransmission timeout, far off.
+// A datagram acknowledged later than this after it was sent gives no round-trip sample, as GameNetworkingSockets
+// refuses one above 2000 ms.
 #if CC_TIME_TYPE_BYTES == 4
 static constexpr CCTimeType kMaxRttSample = 2000;
 #else
@@ -853,23 +853,18 @@ bool ReliabilityLayer::ApplyIncomingAcks(BitStream &socketData, unsigned int len
 			datagram.acknowledged = true;
 			mtuBlackHoleEvidence.OnDatagramAcked(datagram.wireBytes);
 			// Recovery judges every datagram by when it was sent. Only the datagram the ack delay was measured
-			// for gives a round-trip sample, its send age less that delay: an older one's acknowledgement waited
-			// longer than the delay says. A delay longer than the send age, or a sample past kMaxRttSample, is
-			// refused.
+			// for gives a round-trip sample: an older one's acknowledgement waited longer than the delay says.
+			// The congestion control judges how much of the delay to believe (RttMinimum).
 			const CCTimeType sendAge = timeRead > datagram.timeSent ? timeRead - datagram.timeSent : 0;
-			std::optional<CCTimeType> ping;
-			if (packedDelay != kNoAckDelay && datagramNumber == sampleDatagram)
-			{
-				const CCTimeType ackDelay = UnpackAckDelay(packedDelay);
-				if (ackDelay <= sendAge && sendAge - ackDelay <= kMaxRttSample)
-					ping = sendAge - ackDelay;
-			}
+			std::optional<CCTimeType> ackDelay;
+			if (packedDelay != kNoAckDelay && datagramNumber == sampleDatagram && sendAge <= kMaxRttSample)
+				ackDelay = UnpackAckDelay(packedDelay);
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
 			const auto ackedBytes = datagram.wireBytes;
 #else
 			const auto ackedBytes = totalUserDataBytesAcked;
 #endif
-			congestionManager.OnAck(timeRead, ping, sendAge, hasBAndAS, 0, AS, ackedBytes, bandwidthExceededStatistic, datagramNumber);
+			congestionManager.OnAck(timeRead, ackDelay, sendAge, hasBAndAS, 0, AS, ackedBytes, bandwidthExceededStatistic, datagramNumber);
 
 			if (datagram.head)
 			{

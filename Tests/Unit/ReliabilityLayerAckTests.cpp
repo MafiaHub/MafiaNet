@@ -118,36 +118,61 @@ TEST(ReliabilityLayerAcks, RttSampleComesOnlyFromTheDatagramTheDelayWasMeasuredF
 	p.now += 1000;
 	p.DeliverToA(p.bSock.sent[0]);
 	EXPECT_EQ(MessagesAwaitingAck(p.a), 0u);
-	// One sample of 2 ms: 2 x 2 + 4 x 2 + 30 ms margin + 50 ms the peer may hold an ack (20 ms, then up to one
-	// manual update interval).
-	EXPECT_LE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 2000u + 4 * 2000u + 30000u + 50000u + 1000u);
+	// One sample of the 7 ms the newer one took, hold included, being the first (RFC 9002 5.3): 2 x 7 + 4 x 7 + 30 ms
+	// margin + 50 ms the peer may hold an ack (20 ms, then up to one manual update interval). The older took 22 ms.
+	EXPECT_LE(p.a.GetRetransmissionTimeoutForTesting(), 6 * 8000u + 30000u + 50000u);
 }
 
-// A peer cannot drive the RTT estimate with the delay it reports: a delay longer than the datagram has been
-// away, or none (0xFFFF), gives no sample, and the timeout stays where no sample left it.
-TEST(ReliabilityLayerAcks, AckDelayLongerThanTheSendAgeGivesNoSample)
+// One reliable datagram a time from a, acknowledged \a rtt later by a peer that reports a delay of \a reported.
+static void Exchange(SimulatedClockPair &p, CCTimeType rtt, CCTimeType reported)
+{
+	p.now += 1000;
+	SendReliable(p.a, p.now);
+	p.UpdateA();
+	ASSERT_EQ(p.aSock.sent.size(), 1u);
+	const DatagramSequenceNumberType number = DatagramNumberOf(p.aSock.sent[0]);
+	p.aSock.sent.clear();
+	p.now += rtt;
+	auto ack = AckDatagram(static_cast<uint16_t>(reported >> 5), number, {{number.val, number.val}});
+	p.DeliverToA(ack);
+	ASSERT_EQ(MessagesAwaitingAck(p.a), 0u);
+}
+
+// A peer that always overstates its delay, by less than the datagram has been away, does not pull the estimate below
+// the path's round trip: the timeout stays at least twice that, its margin and the peer's hold.
+TEST(ReliabilityLayerAcks, AnOverstatedAckDelayCannotPullTheEstimateBelowThePath)
+{
+	for (const CCTimeType reported : {39000u, 41000u, 2000000u})
+	{
+		SCOPED_TRACE(testing::Message() << "reported delay " << reported);
+		SimulatedClockPair p;
+		p.UpdateA();
+		for (unsigned i = 0; i < 300; ++i)
+			Exchange(p, 40000, reported);
+		EXPECT_GE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 40000u + 30000u + 50000u);
+	}
+}
+
+// An honest hold is taken out of the estimate: 15 ms held on a 40 ms path, once an acknowledgement that was not held
+// has shown the path's round trip.
+TEST(ReliabilityLayerAcks, AnHonestAckDelayIsTakenOutOfTheEstimate)
 {
 	SimulatedClockPair p;
 	p.UpdateA();
-	p.now += 1000;
-	SendReliable(p.a, p.now);
-	SendReliable(p.a, p.now, 1400);
+	Exchange(p, 40000, 0);
+	for (unsigned i = 0; i < 200; ++i)
+		Exchange(p, 55000, 15000);
+	EXPECT_LE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 41000u + 30000u + 50000u);
+}
+
+// An acknowledgement that reports no delay (0xFFFF) gives no sample.
+TEST(ReliabilityLayerAcks, AnAckWithoutADelayGivesNoSample)
+{
+	SimulatedClockPair p;
 	p.UpdateA();
-	std::vector<DatagramSequenceNumberType> numbers;
-	for (const auto &datagram : p.aSock.sent)
-		if (IsDataDatagram(datagram))
-			numbers.push_back(DatagramNumberOf(datagram));
-	ASSERT_EQ(numbers.size(), 2u);
 	const CCTimeType unsampled = p.a.GetRetransmissionTimeoutForTesting();
-	p.now += 5000;
-	// 0x200 units of 32 us is 16 ms, more than the 5 ms the datagram has been away.
-	auto lying = AckDatagram(0x200, numbers[0], {{numbers[0].val, numbers[0].val}});
-	p.DeliverToA(lying);
+	Exchange(p, 5000, CCTimeType{0xFFFF} << 5);
 	EXPECT_EQ(p.a.GetRetransmissionTimeoutForTesting(), unsampled);
-	auto noDelay = AckDatagram(0xFFFF, 0, {{numbers[1].val, numbers[1].val}});
-	p.DeliverToA(noDelay);
-	EXPECT_EQ(p.a.GetRetransmissionTimeoutForTesting(), unsampled);
-	EXPECT_EQ(MessagesAwaitingAck(p.a), 0u);
 }
 
 // A range reaching back past the datagram history's start (numbers popped from it) is applied from the start,
@@ -341,7 +366,7 @@ TEST(ReliabilityLayerAcks, TheTimeoutCoversTheHoldAtTheDocumentedManualCadence)
 		p.a.GetStatistics(&stats);
 		EXPECT_EQ(stats.runningTotal[USER_MESSAGE_BYTES_RESENT], 0u);
 		EXPECT_EQ(stats.messagesInResendBuffer, 0u);
-		// Every sample is the 2 ms path: the timeout is 2 x 2 ms, the 30 ms margin and what it allows the hold.
+		// No sample is under the 2 ms path: the timeout is at least 2 x 2 ms, the 30 ms margin and what it allows the hold.
 		EXPECT_GE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 2000u + 30000u + longestHold);
 	}
 	EXPECT_GT(longestHold, 40000u);

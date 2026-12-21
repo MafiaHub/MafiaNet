@@ -36,7 +36,9 @@ using namespace MafiaNet;
 
 // ****************************************************** PUBLIC METHODS ******************************************************
 
+// Remember the minima of two ten-second intervals, to age out a changed path.
 CCRakNetSlidingWindow::CCRakNetSlidingWindow()
+    : minRtt(1000 * SYN)
 {
 }
 // ----------------------------------------------------------------------------------------------------------------------------
@@ -48,12 +50,12 @@ void CCRakNetSlidingWindow::Init(CCTimeType curTime, uint32_t maxDatagramPayload
 {
 	(void) curTime;
 
-	pacingClock = baselineEpoch = recentEpoch = lastDelayBackoff = lastAckAt = curTime;
+	pacingClock = recentEpoch = lastDelayBackoff = lastAckAt = curTime;
 	intervalAcks = intervalGaps = 0;
 	excessiveGaps = false;
 	recovering = false;
 	recentMinimum = completedMinimum = UNSET_TIME_US;
-	previousMinRtt = currentMinRtt = UNSET_TIME_US;
+	minRtt.Reset(curTime);
 	pacingCredit = maxDatagramPayload;
 	lastRtt = estimatedRTT = deviationRtt = UNSET_TIME_US;
 	RakAssert(maxDatagramPayload <= MAXIMUM_MTU_SIZE);
@@ -230,7 +232,7 @@ void CCRakNetSlidingWindow::OnNAK(CCTimeType curTime, DatagramSequenceNumberType
 	}
 }
 // ----------------------------------------------------------------------------------------------------------------------------
-void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> rtt, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, uint32_t datagramBytes, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
+void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> ackDelay, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, uint32_t datagramBytes, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
 	(void) _B;
 	(void) _AS;
@@ -240,18 +242,13 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> 
 	if (recovering && sendAge >= curTime - lastAckBeforeRestart)
 		return;
 
-	// Remember the minima of two ten-second intervals, to age out a changed path.
-	if (curTime - baselineEpoch >= 1000 * SYN)
+	// The sample without the hold, never below the minimum: what the path, and a queue on it, took for sure.
+	double pathDelay = UNSET_TIME_US;
+	if (ackDelay)
 	{
-		previousMinRtt = curTime - baselineEpoch < 2000 * SYN ? currentMinRtt : UNSET_TIME_US;
-		currentMinRtt = UNSET_TIME_US;
-		baselineEpoch = curTime;
-	}
-	if (rtt)
-	{
-		lastRtt = static_cast<double>(*rtt);
-		if (currentMinRtt < 0 || lastRtt < currentMinRtt)
-			currentMinRtt = lastRtt;
+		const CCTimeType held = std::min(*ackDelay, peerMaxAckDelay);
+		lastRtt = static_cast<double>(minRtt.Adjust(curTime, sendAge, held));
+		pathDelay = static_cast<double>(std::max(sendAge > held ? sendAge - held : 0, *minRtt.Get()));
 	}
 	const CCTimeType observation = 12 * SYN;
 	lastAckAt = curTime;
@@ -264,10 +261,11 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> 
 		recentMinimum = UNSET_TIME_US;
 		recentEpoch = curTime;
 	}
-	if (rtt)
+	if (ackDelay)
 	{
-		if (recentMinimum < 0 || lastRtt < recentMinimum)
-			recentMinimum = lastRtt;
+		// Not lastRtt: a hold left in it, as when the path just beat the minimum, is no standing queue.
+		if (recentMinimum < 0 || pathDelay < recentMinimum)
+			recentMinimum = pathDelay;
 		if (estimatedRTT == UNSET_TIME_US)
 		{
 			estimatedRTT = lastRtt;
@@ -301,7 +299,7 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> 
 		nextCongestionControlBlock = nextDatagramSequenceNumber;
 	}
 
-	const double baseRtt = previousMinRtt < 0 ? currentMinRtt : std::min(previousMinRtt, currentMinRtt);
+	const double baseRtt = minRtt.Get() ? static_cast<double>(*minRtt.Get()) : UNSET_TIME_US;
 	const double delayTarget = std::clamp(baseRtt * 0.25, static_cast<double>(SYN), 3.0 * SYN);
 	if (IsInSlowStart() && cwnd >= 8.0 * MAXIMUM_MTU_INCLUDING_UDP_HEADER && estimatedRTT - baseRtt > delayTarget)
 		ssThresh = cwnd;
@@ -309,9 +307,7 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> 
 	    cwnd <= 2.0 * MAXIMUM_MTU_INCLUDING_UDP_HEADER && curTime - lastDelayBackoff >= 2 * observation)
 	{
 		// A window drained down to two packets still sees this delay: a slower route or another flow.
-		previousMinRtt = UNSET_TIME_US;
-		currentMinRtt = std::min(completedMinimum, recentMinimum);
-		baselineEpoch = curTime;
+		minRtt.Restart(curTime);
 	}
 	else if (completedMinimum - baseRtt > delayTarget && recentMinimum - baseRtt > delayTarget)
 	{

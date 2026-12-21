@@ -14,6 +14,8 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
+
 namespace udt_congestion_control_tests_detail
 {
 struct Udt : MafiaNet::CCRakNetUDT
@@ -34,10 +36,42 @@ TEST(UdtCongestionControl, AcknowledgementWithoutASampleKeepsTheRoundTrip)
 	udt.OnAck(100000, std::nullopt, 40000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
 	EXPECT_EQ(udt.lastRttOnIncreaseSendRate, initial);
 	EXPECT_FALSE(udt.lastRtt.has_value());
-	udt.OnAck(110000, 30000, 40000, false, 0, 0, 2000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+	udt.OnAck(110000, 0, 30000, false, 0, 0, 2000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
 	udt.OnAck(110000, std::nullopt, 60000, false, 0, 0, 3000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
 	EXPECT_EQ(udt.lastRttOnIncreaseSendRate, 30000u);
 	EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(30000));
+}
+
+// As the sliding window (ReportedAckDelayIsTakenOutDownToTheLowestRoundTrip): RFC 9002 5.3.
+TEST(UdtCongestionControl, ReportedAckDelayIsTakenOutDownToTheLowestRoundTrip)
+{
+	struct Case
+	{
+		CCTimeType roundTrip, reported, expected;
+	};
+	for (const Case &c : {Case{40000, 39000, 40000}, Case{40000, 500000, 40000}, Case{55000, 15000, 40000}, Case{340000, 300000, 290000}})
+	{
+		SCOPED_TRACE(testing::Message() << c.roundTrip << " less " << c.reported);
+		Udt udt;
+		udt.Init(0, 1000);
+		udt.SetPeerMaxAckDelay(50000);
+		udt.OnAck(100000, 0, 40000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+		udt.OnAck(200000, c.reported, c.roundTrip, false, 0, 0, 2000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+		EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(c.expected));
+		EXPECT_EQ(udt.lastRttOnIncreaseSendRate, c.expected);
+	}
+}
+
+TEST(UdtCongestionControl, TheLowestRoundTripExpiresWhenThePathGetsLonger)
+{
+	Udt udt;
+	udt.Init(0, 1000);
+	udt.SetPeerMaxAckDelay(50000);
+	udt.OnAck(100000, 0, 20000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+	udt.OnAck(200000, 50000, 100000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+	EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(50000));
+	udt.OnAck(21000000, 50000, 100000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+	EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(100000));
 }
 
 #endif

@@ -19,6 +19,7 @@
 
 #include "mafianet/rand.h"
 #include "mafianet/mtu_size.h"
+#include <algorithm>
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
@@ -55,6 +56,7 @@ double RTTVarMultiple = 4.0;
 // ****************************************************** PUBLIC METHODS ******************************************************
 
 CCRakNetUDT::CCRakNetUDT()
+    : minRtt(1000 * SYN)
 {
 }
 
@@ -104,6 +106,7 @@ void CCRakNetUDT::Init(CCTimeType curTime, uint32_t maxDatagramPayload)
 #endif
 	nextCongestionControlBlock = 0;
 	lastRtt.reset();
+	minRtt.Reset(curTime);
 
 	//	B=DEFAULT_TRANSFER_RATE;
 	AS = UNDEFINED_TRANSFER_RATE;
@@ -542,16 +545,16 @@ bool CCRakNetUDT::OnGotPacket(DatagramSequenceNumberType datagramSequenceNumber,
 	return true;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
-void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> rttSample, CCTimeType, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
+void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> ackDelay, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
-	if (rttSample)
+	if (ackDelay)
 	{
 #if CC_TIME_TYPE_BYTES == 4
-		RakAssert(*rttSample < 10000);
+		RakAssert(sendAge < 10000);
 #else
-		RakAssert(*rttSample < 10000000);
+		RakAssert(sendAge < 10000000);
 #endif
-		lastRtt = rttSample;
+		lastRtt = minRtt.Adjust(curTime, sendAge, std::min(*ackDelay, peerMaxAckDelay));
 	}
 	(void) _B;
 
@@ -571,8 +574,8 @@ void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> rttSample,
 	if (isInSlowStart == true)
 	{
 		nextCongestionControlBlock = nextDatagramSequenceNumber;
-		if (rttSample)
-			lastRttOnIncreaseSendRate = *rttSample;
+		if (ackDelay)
+			lastRttOnIncreaseSendRate = *lastRtt;
 		UpdateWindowSizeAndAckOnAckPreSlowStart(totalUserDataBytesAcked);
 	}
 	else

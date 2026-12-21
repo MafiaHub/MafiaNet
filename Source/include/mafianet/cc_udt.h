@@ -21,6 +21,7 @@
 #define __CONGESTION_CONTROL_UDT_H
 
 #include "mafianet/native_types.h"
+#include "mafianet/rtt_minimum.h"
 #include "mafianet/time.h"
 #include "mafianet/types.h"
 #include <optional>
@@ -139,8 +140,10 @@ public:
 	/// hasBAndAS are possibly written with the ack, see OnSendAck()
 	/// B and AS are used in the calculations in UpdateWindowSizeAndAckOnAckPerSyn
 	/// B and AS are updated at most once per SYN
-	/// \a rttSample is empty when the acknowledgement carries no round-trip sample: the last one stands in.
-	void OnAck(CCTimeType curTime, std::optional<CCTimeType> rttSample, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
+	/// \a sendAge, the time since the datagram was sent, is a round-trip sample when \a ackDelay, how long the peer
+	/// says it held the acknowledgement, is given; that delay is taken out as QUIC does (RFC 9002 5.3,
+	/// RttMinimum::Adjust), no more of it than SetPeerMaxAckDelay(). Empty: the last sample stands in.
+	void OnAck(CCTimeType curTime, std::optional<CCTimeType> ackDelay, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
 	void OnDuplicateAck(CCTimeType, DatagramSequenceNumberType) {}
 
 	/// Call when you send an ack, to see if the ack should have the B and AS parameters transmitted
@@ -165,7 +168,8 @@ public:
 	/// Minimum value is 100 milliseconds
 	CCTimeType GetRTOForRetransmission(unsigned char timesSent) const;
 
-	/// The longest the peer holds an acknowledgement (QUIC's max_ack_delay), added to the retransmission timeout.
+	/// The longest the peer holds an acknowledgement (QUIC's max_ack_delay): added to the retransmission timeout, and
+	/// the most of a reported delay taken out of a round-trip sample.
 	void SetPeerMaxAckDelay(CCTimeType delay) { peerMaxAckDelay = delay; }
 
 	/// Set the maximum amount of data that can be sent in one datagram
@@ -400,6 +404,7 @@ protected:
 
 	CCTimeType lastRttOnIncreaseSendRate;
 	std::optional<CCTimeType> lastRtt; // empty until the first sample
+	RttMinimum<CCTimeType> minRtt;
 	CCTimeType peerMaxAckDelay = 0;
 
 	DatagramSequenceNumberType nextCongestionControlBlock;

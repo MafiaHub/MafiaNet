@@ -284,9 +284,7 @@ TEST(SimulatedPeer, DroppingLoneReliableSendCountsAnRtoRetry)
 
 TEST(SimulatedPeer, SplitRetryCausesAccountForEveryRetransmittedPayloadByte)
 {
-	// A seed whose losses cut the window. With acknowledgements carried by data datagrams, seed 17 cuts none (27 of
-	// seeds 1-30 do, against 25 before).
-	SimulatedNetwork net(18);
+	SimulatedNetwork net(17);
 	auto *receiver = net.AddPeer(1, 1);
 	auto *sender = net.AddPeer(1);
 	ASSERT_TRUE(net.Connect(sender, receiver));

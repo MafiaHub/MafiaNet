@@ -137,6 +137,7 @@ set(MAFIANET_HEADERS
     include/mafianet/huffman_encoding_tree.h
     include/mafianet/huffman_encoding_tree_node.h
     include/mafianet/range_list.h
+    include/mafianet/rtt_minimum.h
     include/mafianet/dyn_dns.h
     include/mafianet/ecs.h
     include/mafianet/ecs_codec.h
