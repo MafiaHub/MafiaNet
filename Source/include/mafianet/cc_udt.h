@@ -28,19 +28,20 @@
 
 #define CC_TIME_TYPE_BYTES 8
 
-namespace MafiaNet
-{
-
+// Global, as cc_sliding_window.h declares them: the tests use them with either congestion control.
 #if CC_TIME_TYPE_BYTES == 8
-typedef uint64_t CCTimeType;
+typedef MafiaNet::TimeUS CCTimeType;
 #else
-typedef uint32_t CCTimeType;
+typedef MafiaNet::TimeMS CCTimeType;
 #endif
 
-typedef uint24_t DatagramSequenceNumberType;
+typedef MafiaNet::uint24_t DatagramSequenceNumberType;
 typedef double BytesPerMicrosecond;
 typedef double BytesPerSecond;
 typedef double MicrosecondsPerByte;
+
+namespace MafiaNet
+{
 
 /// CC_RAKNET_UDT_PACKET_HISTORY_LENGTH should be a power of 2 for the writeIndex variables to wrap properly
 #define CC_RAKNET_UDT_PACKET_HISTORY_LENGTH 64
@@ -140,7 +141,7 @@ public:
 	/// B and AS are updated at most once per SYN
 	/// \a rtt is empty when the acknowledgement carries no round-trip sample: the last one stands in.
 	void OnAck(CCTimeType curTime, std::optional<CCTimeType> rttSample, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
-	void OnDuplicateAck(CCTimeType curTime, DatagramSequenceNumberType sequenceNumber) {}
+	void OnDuplicateAck(CCTimeType, DatagramSequenceNumberType) {}
 
 	/// Call when you send an ack, to see if the ack should have the B and AS parameters transmitted
 	/// Call before calling OnSendAck()

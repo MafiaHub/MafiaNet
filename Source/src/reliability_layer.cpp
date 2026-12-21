@@ -241,7 +241,7 @@ struct DatagramHeaderFormat
 		//return 2 + 3 + sizeof(MafiaNet::TimeMS) + sizeof(float)*2;
 		return 2 + 3 +
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
-		       sizeof(RakNetTimeMS) +
+		       sizeof(MafiaNet::TimeMS) +
 #endif
 		       sizeof(float) * 1;
 	}

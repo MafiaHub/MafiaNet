@@ -373,6 +373,7 @@ CCTimeType CCRakNetUDT::GetSenderRTOForACK(void) const
 // ----------------------------------------------------------------------------------------------------------------------------
 CCTimeType CCRakNetUDT::GetRTOForRetransmission(unsigned char timesSent) const
 {
+	(void) timesSent;
 #if CC_TIME_TYPE_BYTES == 4
 	const CCTimeType maxThreshold = 10000;
 	const CCTimeType minThreshold = 100;
@@ -398,6 +399,7 @@ CCTimeType CCRakNetUDT::GetRTOForRetransmission(unsigned char timesSent) const
 void CCRakNetUDT::OnResend(CCTimeType curTime, MafiaNet::TimeUS nextActionTime)
 {
 	(void) curTime;
+	(void) nextActionTime;
 
 	if (isInSlowStart)
 	{
@@ -435,7 +437,7 @@ void CCRakNetUDT::OnNAK(CCTimeType curTime, DatagramSequenceNumberType nakSequen
 		if (pingsLastInterval.size() > 10)
 		{
 			for (int i = 0; i < 10; i++)
-				printf("%i, ", pingsLastInterval[pingsLastInterval.size() - 1 - i] / 1000);
+				printf("%llu, ", (unsigned long long) (pingsLastInterval[pingsLastInterval.size() - 1 - i] / 1000));
 		}
 		printf("\n");
 		IncreaseTimeBetweenSends();
@@ -652,7 +654,7 @@ void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeTy
 	if (pingsLastInterval.size() > static_cast<std::size_t>(intervalSize))
 		pingsLastInterval.pop_front();
 	if (GreaterThan(sequenceNumber, nextCongestionControlBlock) &&
-	    sequenceNumber - nextCongestionControlBlock >= intervalSize &&
+	    (uint32_t) (sequenceNumber - nextCongestionControlBlock) >= static_cast<uint32_t>(intervalSize) &&
 	    pingsLastInterval.size() == static_cast<std::size_t>(intervalSize))
 	{
 		double slopeSum = 0.0;
