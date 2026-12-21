@@ -220,6 +220,9 @@ public:
 	/// ResolveReSplitCopy has done, which a header's size bounds.
 	uint64_t GetReSplitNumbersMarkedForTesting() const;
 
+	/// Test-only: the retransmission timeout of a message sent once, from the round-trip samples so far.
+	CCTimeType GetRetransmissionTimeoutForTesting() const;
+
 	/// Set the time, in MS, to use before considering ourselves disconnected after not being able to deliver a reliable packet
 	/// Default time is 10,000 or 10 seconds in release and 30,000 or 30 seconds in debug.
 	/// \param[in] time Time, in MS
@@ -755,11 +758,13 @@ private:
 
 	CCTimeType nextAckTimeToSend;
 	// When the oldest and the newest datagram awaiting acknowledgement arrived: the first times when the pending
-	// acknowledgements go alone (kStandaloneAckDelay), the second is the delay they report.
+	// acknowledgements go alone (kStandaloneAckDelay), the second is the delay they report, for the datagram
+	// newestPendingAckNumber, the one the sender takes its round-trip sample from (SerializeAcks).
 	CCTimeType oldestPendingAckAt = 0;
+	CCTimeType newestPendingAckAt = 0;
+	DatagramSequenceNumberType newestPendingAckNumber;
 	// The first data datagram of this update keeps room for acknowledgements (DataDatagramCapacityBits).
 	bool piggybackAckRoom = false;
-	CCTimeType newestPendingAckAt = 0;
 
 
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
@@ -807,8 +812,9 @@ private:
 	void PopListHead(bool modifyUnacknowledgedBytes);
 	bool IsResendQueueEmpty(void) const;
 	BitSize_t DataDatagramCapacityBits(BitSize_t nextPacketBits);
+	void SerializeAcks(BitStream &out, CCTimeType time, BitSize_t maxRangeBits);
 	bool ApplyIncomingAcks(BitStream &socketData, unsigned int length, SystemAddress &systemAddress, std::vector<PluginInterface2 *> &messageHandlerList, CCTimeType timeRead,
-	                       bool hasBAndAS, float AS, CCTimeType ackDelay, CCTimeType timestampRtt);
+	                       bool hasBAndAS, float AS, CCTimeType timestampRtt);
 	void SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 
 	std::vector<InternalPacket *> packetsToSendThisUpdate;

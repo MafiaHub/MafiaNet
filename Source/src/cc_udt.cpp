@@ -386,7 +386,7 @@ CCTimeType CCRakNetUDT::GetRTOForRetransmission(unsigned char timesSent) const
 		return (CCTimeType) maxThreshold;
 	}
 
-	CCTimeType ret = lastRttOnIncreaseSendRate * 2;
+	CCTimeType ret = lastRttOnIncreaseSendRate * 2 + peerMaxAckDelay;
 
 	if (ret < minThreshold)
 		return minThreshold;
@@ -540,8 +540,9 @@ bool CCRakNetUDT::OnGotPacket(DatagramSequenceNumberType datagramSequenceNumber,
 	return true;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
-void CCRakNetUDT::OnAck(CCTimeType curTime, CCTimeType rtt, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
+void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> rttSample, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
+	const CCTimeType rtt = rttSample.value_or(lastRtt);
 #if CC_TIME_TYPE_BYTES == 4
 	RakAssert(rtt < 10000);
 #else

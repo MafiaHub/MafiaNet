@@ -1,0 +1,294 @@
+/*
+ *  Copyright (c) 2026, MafiaHub
+ *
+ *  This source code is licensed under the MIT-style license found in the
+ *  license.txt file in the root directory of this source tree.
+ *
+ *  Acknowledgements between two ReliabilityLayers on simulated time: the round-trip
+ *  sample an ack carries, ack ranges reaching behind the datagram history, the room a
+ *  data datagram keeps to carry acks, and the ack hold against the retransmission timeout.
+ */
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <deque>
+#include <vector>
+
+#include "ReliabilityLayerPair.h"
+
+#include "mafianet/message_identifiers.h"
+#include "mafianet/range_list.h"
+#include "mafianet/statistics.h"
+
+using namespace MafiaNet;
+using MafiaNetTest::ReliabilityLayerPair;
+
+#if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1 && INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 0 && CC_TIME_TYPE_BYTES == 8
+
+static bool IsAckDatagram(const std::vector<char> &datagram)
+{
+	return !datagram.empty() && (datagram[0] & 0xC0) == 0xC0;
+}
+
+static bool IsDataDatagram(const std::vector<char> &datagram)
+{
+	return !datagram.empty() && (datagram[0] & 0x80) != 0 && (datagram[0] & 0x60) == 0;
+}
+
+// A data datagram carrying acknowledgements (its header's hasAcks bit).
+static bool CarriesAcks(const std::vector<char> &datagram)
+{
+	return IsDataDatagram(datagram) && (datagram[0] & 0x02) != 0;
+}
+
+static DatagramSequenceNumberType DatagramNumberOf(const std::vector<char> &datagram)
+{
+	BitStream bs((unsigned char *) datagram.data(), (unsigned int) datagram.size(), false);
+	bs.IgnoreBytes(1);
+	DatagramSequenceNumberType number;
+	EXPECT_TRUE(bs.Read(number));
+	return number;
+}
+
+// An ACK datagram as a peer writes it: the ack delay in 32 microsecond units and, unless it is 0xFFFF (no
+// sample), the datagram it was measured for, then the ranges.
+static std::vector<char> AckDatagram(uint16_t packedDelay, DatagramSequenceNumberType sampleDatagram,
+                                     const std::vector<std::pair<uint32_t, uint32_t>> &ranges)
+{
+	BitStream bs;
+	bs.Write(true);  // isValid
+	bs.Write(true);  // isACK
+	bs.Write(false); // hasBAndAS
+	bs.AlignWriteToByteBoundary();
+	bs.Write(packedDelay);
+	if (packedDelay != 0xFFFF)
+		bs.Write(sampleDatagram);
+	RangeList<DatagramSequenceNumberType> list;
+	for (const auto &range : ranges)
+		for (uint32_t number = range.first; number <= range.second; ++number)
+			list.Insert(DatagramSequenceNumberType(number));
+	list.Serialize(&bs, BYTES_TO_BITS(MAXIMUM_MTU_SIZE), false);
+	return std::vector<char>(bs.GetData(), bs.GetData() + bs.GetNumberOfBytesUsed());
+}
+
+static void SendReliable(ReliabilityLayer &layer, CCTimeType now, unsigned bytes = 100)
+{
+	std::vector<char> payload(bytes, 0);
+	payload[0] = (char) ID_USER_PACKET_ENUM;
+	ASSERT_TRUE(layer.Send(payload.data(), BYTES_TO_BITS(bytes), Priority::High, Reliability::Reliable, 0, true, MAXIMUM_MTU_SIZE, now, 0));
+}
+
+static unsigned MessagesAwaitingAck(ReliabilityLayer &layer)
+{
+	RakNetStatistics stats;
+	return layer.GetStatistics(&stats)->messagesInResendBuffer;
+}
+
+// Only the datagram the ack delay was measured for gives a round-trip sample: the older one acknowledged with it
+// waited 15 ms longer at the receiver than the delay says, which would have made the RTT, and the retransmission
+// timeout, much larger than the 2 ms path.
+TEST(ReliabilityLayerAcks, RttSampleComesOnlyFromTheDatagramTheDelayWasMeasuredFor)
+{
+	ReliabilityLayerPair p;
+	p.UpdateA();
+	p.UpdateB();
+	p.now += 1000;
+	SendReliable(p.a, p.now);
+	p.UpdateA();
+	ASSERT_EQ(p.aSock.sent.size(), 1u);
+	p.now += 1000;
+	p.DeliverToB(p.aSock.sent[0]);
+	p.now += 14000;
+	SendReliable(p.a, p.now);
+	p.UpdateA();
+	ASSERT_EQ(p.aSock.sent.size(), 2u);
+	p.now += 1000;
+	p.DeliverToB(p.aSock.sent[1]);
+	// b holds both acknowledgements until the first has waited about 20 ms, then sends them alone.
+	while (p.bSock.sent.empty())
+	{
+		p.now += 1000;
+		p.UpdateB();
+	}
+	ASSERT_EQ(p.bSock.sent.size(), 1u);
+	ASSERT_TRUE(IsAckDatagram(p.bSock.sent[0]));
+	p.now += 1000;
+	p.DeliverToA(p.bSock.sent[0]);
+	EXPECT_EQ(MessagesAwaitingAck(p.a), 0u);
+	// One sample of 2 ms: 2 x 2 + 4 x 2 + 30 ms margin + 20 ms the peer may hold an ack.
+	EXPECT_LE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 2000u + 4 * 2000u + 30000u + 20000u + 1000u);
+}
+
+// A peer cannot drive the RTT estimate with the delay it reports: a delay longer than the datagram has been
+// away, or none (0xFFFF), gives no sample, and the timeout stays where no sample left it.
+TEST(ReliabilityLayerAcks, AckDelayLongerThanTheSendAgeGivesNoSample)
+{
+	ReliabilityLayerPair p;
+	p.UpdateA();
+	p.now += 1000;
+	SendReliable(p.a, p.now);
+	SendReliable(p.a, p.now, 1400);
+	p.UpdateA();
+	std::vector<DatagramSequenceNumberType> numbers;
+	for (const auto &datagram : p.aSock.sent)
+		if (IsDataDatagram(datagram))
+			numbers.push_back(DatagramNumberOf(datagram));
+	ASSERT_EQ(numbers.size(), 2u);
+	const CCTimeType unsampled = p.a.GetRetransmissionTimeoutForTesting();
+	p.now += 5000;
+	// 0x200 units of 32 us is 16 ms, more than the 5 ms the datagram has been away.
+	auto lying = AckDatagram(0x200, numbers[0], {{numbers[0].val, numbers[0].val}});
+	p.DeliverToA(lying);
+	EXPECT_EQ(p.a.GetRetransmissionTimeoutForTesting(), unsampled);
+	auto noDelay = AckDatagram(0xFFFF, 0, {{numbers[1].val, numbers[1].val}});
+	p.DeliverToA(noDelay);
+	EXPECT_EQ(p.a.GetRetransmissionTimeoutForTesting(), unsampled);
+	EXPECT_EQ(MessagesAwaitingAck(p.a), 0u);
+}
+
+// A range reaching back past the datagram history's start (numbers popped from it) is applied from the start,
+// and the ranges after it still are.
+TEST(ReliabilityLayerAcks, RangeStartingBehindTheHistoryDoesNotSkipTheRest)
+{
+	ReliabilityLayerPair p;
+	p.UpdateA();
+	p.UpdateB();
+	// Over DATAGRAM_MESSAGE_ID_ARRAY_LENGTH datagrams, each acknowledged: the history pops its oldest.
+	for (unsigned i = 0; i < DATAGRAM_MESSAGE_ID_ARRAY_LENGTH + 100; ++i)
+	{
+		p.now += 1000;
+		SendReliable(p.a, p.now);
+		p.UpdateA();
+		for (auto &datagram : p.aSock.sent)
+			p.DeliverToB(datagram);
+		p.aSock.sent.clear();
+		p.now += 25000;
+		p.UpdateB();
+		for (auto &datagram : p.bSock.sent)
+			p.DeliverToA(datagram);
+		p.bSock.sent.clear();
+		ASSERT_EQ(MessagesAwaitingAck(p.a), 0u) << "datagram " << i;
+	}
+	p.now += 1000;
+	SendReliable(p.a, p.now);
+	p.UpdateA();
+	ASSERT_EQ(p.aSock.sent.size(), 1u);
+	const DatagramSequenceNumberType lost = DatagramNumberOf(p.aSock.sent[0]);
+	ASSERT_GT(lost.val, (uint32_t) DATAGRAM_MESSAGE_ID_ARRAY_LENGTH + 10);
+	ASSERT_EQ(MessagesAwaitingAck(p.a), 1u);
+	p.now += 2000;
+	auto ack = AckDatagram(0xFFFF, 0, {{0, 5}, {lost.val, lost.val}});
+	p.DeliverToA(ack);
+	EXPECT_EQ(MessagesAwaitingAck(p.a), 0u);
+}
+
+// The datagrams a ReliabilityLayer sends in one update for two messages that together fill a datagram with
+// \a secondBytes, with an acknowledgement pending or not. Sets \a carried when one carried acknowledgements.
+static size_t DataDatagramsForTwoMessages(unsigned secondBytes, bool ackPending, bool &carried)
+{
+	ReliabilityLayerPair p;
+	p.UpdateA();
+	p.UpdateB();
+	p.now += 1000;
+	if (ackPending)
+	{
+		SendReliable(p.b, p.now);
+		p.UpdateB();
+		for (auto &datagram : p.bSock.sent)
+			p.DeliverToA(datagram);
+	}
+	p.now += 1000;
+	std::vector<char> first(50, (char) ID_USER_PACKET_ENUM), second(secondBytes, (char) ID_USER_PACKET_ENUM);
+	EXPECT_TRUE(p.a.Send(first.data(), BYTES_TO_BITS((BitSize_t) first.size()), Priority::High, Reliability::Unreliable, 0, true, MAXIMUM_MTU_SIZE, p.now, 0));
+	EXPECT_TRUE(p.a.Send(second.data(), BYTES_TO_BITS((BitSize_t) second.size()), Priority::High, Reliability::Unreliable, 0, true, MAXIMUM_MTU_SIZE, p.now, 0));
+	p.UpdateA();
+	size_t data = 0;
+	for (const auto &datagram : p.aSock.sent)
+	{
+		data += IsDataDatagram(datagram) ? 1 : 0;
+		carried = carried || CarriesAcks(datagram);
+	}
+	return data;
+}
+
+// The room the first datagram of an update keeps for acknowledgements never costs a datagram: the message only
+// the room would keep out takes it.
+TEST(ReliabilityLayerAcks, CarryingAcknowledgementsAddsNoDatagram)
+{
+	const unsigned largest = ReliabilityLayer::MaxUnfragmentedPayload(MAXIMUM_MTU_SIZE, EncryptionMode::Plaintext, Reliability::Unreliable);
+	bool carriedAny = false;
+	for (unsigned secondBytes = largest - 50 - 60; secondBytes <= largest - 50; ++secondBytes)
+	{
+		SCOPED_TRACE(secondBytes);
+		bool unused = false, carried = false;
+		const size_t without = DataDatagramsForTwoMessages(secondBytes, false, unused);
+		const size_t with = DataDatagramsForTwoMessages(secondBytes, true, carried);
+		EXPECT_EQ(with, without);
+		carriedAny = carriedAny || carried;
+	}
+	// The smaller second messages left the room, and the acknowledgement rode along.
+	EXPECT_TRUE(carriedAny);
+}
+
+// One-way reliable traffic on a LAN, the receiver updating every 10 or 16 ms, at each phase, and the sender every
+// millisecond, as a peer's network thread wakes for every datagram: the receiver holds each acknowledgement up to
+// its 20 ms bound, which the sender's retransmission timeout allows for. Nothing is resent.
+TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
+{
+	for (const unsigned receiverTick : {10u, 16u})
+		for (unsigned phase = 0; phase < receiverTick; ++phase)
+		{
+			SCOPED_TRACE(testing::Message() << "receiver tick " << receiverTick << " phase " << phase);
+			ReliabilityLayerPair p;
+			struct InFlight
+			{
+				CCTimeType due;
+				bool toB;
+				std::vector<char> bytes;
+			};
+			std::deque<InFlight> inFlight;
+			constexpr CCTimeType transit = 1000;
+			auto collect = [&](MafiaNetTest::CapturingSocket &socket, bool toB)
+			{
+				for (auto &datagram : socket.sent)
+					inFlight.push_back({p.now + transit, toB, std::move(datagram)});
+				socket.sent.clear();
+			};
+			unsigned acksAlone = 0, sent = 0;
+			for (unsigned ms = 0; ms < 5000; ++ms)
+			{
+				p.now += 1000;
+				while (!inFlight.empty() && inFlight.front().due <= p.now)
+				{
+					InFlight datagram = std::move(inFlight.front());
+					inFlight.pop_front();
+					if (datagram.toB)
+						p.DeliverToB(datagram.bytes);
+					else
+						p.DeliverToA(datagram.bytes);
+				}
+				if (ms % 16 == 0 && ms < 4900)
+				{
+					SendReliable(p.a, p.now, 200);
+					++sent;
+				}
+				p.UpdateA();
+				if (ms % receiverTick == phase)
+				{
+					p.UpdateB();
+					for (const auto &datagram : p.bSock.sent)
+						acksAlone += IsAckDatagram(datagram) ? 1 : 0;
+				}
+				collect(p.aSock, true);
+				collect(p.bSock, false);
+			}
+			RakNetStatistics stats;
+			p.a.GetStatistics(&stats);
+			EXPECT_GT(acksAlone, 50u);
+			EXPECT_EQ(stats.runningTotal[USER_MESSAGE_BYTES_RESENT], 0u);
+			EXPECT_EQ(ReliabilityLayerPair::Drain(p.b).size(), sent);
+		}
+}
+
+#endif

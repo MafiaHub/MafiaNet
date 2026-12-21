@@ -230,7 +230,7 @@ void CCRakNetSlidingWindow::OnNAK(CCTimeType curTime, DatagramSequenceNumberType
 	}
 }
 // ----------------------------------------------------------------------------------------------------------------------------
-void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, CCTimeType rtt, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, uint32_t datagramBytes, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
+void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> rtt, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, uint32_t datagramBytes, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
 	(void) _B;
 	(void) _AS;
@@ -240,8 +240,6 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, CCTimeType rtt, CCTimeType
 	if (recovering && sendAge >= curTime - lastAckBeforeRestart)
 		return;
 
-	lastRtt = static_cast<double>(rtt);
-
 	// Remember the minima of two ten-second intervals, to age out a changed path.
 	if (curTime - baselineEpoch >= 1000 * SYN)
 	{
@@ -249,8 +247,12 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, CCTimeType rtt, CCTimeType
 		currentMinRtt = UNSET_TIME_US;
 		baselineEpoch = curTime;
 	}
-	if (currentMinRtt < 0 || lastRtt < currentMinRtt)
-		currentMinRtt = lastRtt;
+	if (rtt)
+	{
+		lastRtt = static_cast<double>(*rtt);
+		if (currentMinRtt < 0 || lastRtt < currentMinRtt)
+			currentMinRtt = lastRtt;
+	}
 	const CCTimeType observation = 12 * SYN;
 	lastAckAt = curTime;
 	++intervalAcks;
@@ -262,19 +264,22 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, CCTimeType rtt, CCTimeType
 		recentMinimum = UNSET_TIME_US;
 		recentEpoch = curTime;
 	}
-	if (recentMinimum < 0 || lastRtt < recentMinimum)
-		recentMinimum = lastRtt;
-	if (estimatedRTT == UNSET_TIME_US)
+	if (rtt)
 	{
-		estimatedRTT = lastRtt;
-		deviationRtt = lastRtt;
-	}
-	else
-	{
-		double d = .05;
-		double difference = lastRtt - estimatedRTT;
-		estimatedRTT = estimatedRTT + d * difference;
-		deviationRtt = deviationRtt + d * (std::abs(difference) - deviationRtt);
+		if (recentMinimum < 0 || lastRtt < recentMinimum)
+			recentMinimum = lastRtt;
+		if (estimatedRTT == UNSET_TIME_US)
+		{
+			estimatedRTT = lastRtt;
+			deviationRtt = lastRtt;
+		}
+		else
+		{
+			double d = .05;
+			double difference = lastRtt - estimatedRTT;
+			estimatedRTT = estimatedRTT + d * difference;
+			deviationRtt = deviationRtt + d * (std::abs(difference) - deviationRtt);
+		}
 	}
 
 	_isContinuousSend = isContinuousSend;
@@ -397,7 +402,9 @@ CCTimeType CCRakNetSlidingWindow::GetRTOForRetransmission(unsigned char timesSen
 	double u = 2.0f;
 	double q = 4.0f;
 
-	CCTimeType threshhold = (CCTimeType) (u * estimatedRTT + q * deviationRtt) + additionalVariance;
+	// The estimate excludes how long the peer held its acknowledgement, which may be as long as its
+	// maximum ack delay: added here, as QUIC adds max_ack_delay to its probe timeout (RFC 9002 6.2.1).
+	CCTimeType threshhold = (CCTimeType) (u * estimatedRTT + q * deviationRtt) + additionalVariance + peerMaxAckDelay;
 	if (threshhold > maxThreshold)
 		return maxThreshold;
 	return threshhold;

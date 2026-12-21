@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <optional>
 
 namespace sliding_window_tests_detail
 {
@@ -116,5 +117,32 @@ TEST(SlidingWindow, RepeatedTimeoutResendsRatchetTheWindowDown)
 		EXPECT_EQ(window.GetCWNDLimit(), kMtu);
 		EXPECT_TRUE(window.GetIsInSlowStart());
 	}
+}
+
+// An acknowledgement without a round-trip sample still credits the window, and leaves the RTT estimate, and the
+// retransmission timeout it gives, as they were.
+TEST(SlidingWindow, AckWithoutRttSampleCreditsTheWindowAndKeepsTheEstimate)
+{
+	MafiaNet::CCRakNetSlidingWindow window;
+	window.Init(0, kMtu);
+	window.OnAck(100000, 10000, 10000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	const double rtt = window.GetRTT();
+	const CCTimeType rto = window.GetRTOForRetransmission(1);
+	const uint32_t cwnd = window.GetCWNDLimit();
+	window.OnAck(150000, std::nullopt, 60000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	EXPECT_EQ(window.GetRTT(), rtt);
+	EXPECT_EQ(window.GetRTOForRetransmission(1), rto);
+	EXPECT_GT(window.GetCWNDLimit(), cwnd);
+}
+
+// The longest the peer holds an acknowledgement is added to the retransmission timeout (QUIC's max_ack_delay).
+TEST(SlidingWindow, RetransmissionTimeoutAllowsForThePeersAckHold)
+{
+	MafiaNet::CCRakNetSlidingWindow window;
+	window.Init(0, kMtu);
+	window.OnAck(100000, 2000, 2000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	const CCTimeType rto = window.GetRTOForRetransmission(1);
+	window.SetPeerMaxAckDelay(20000);
+	EXPECT_EQ(window.GetRTOForRetransmission(1), rto + 20000);
 }
 #endif
