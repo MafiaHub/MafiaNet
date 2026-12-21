@@ -799,25 +799,39 @@ TEST(SocketSendBatch, SendParametersKeepTheirReleasedLayout)
 }
 
 // An override that only returns the count: that many datagrams are counted, the first ones, which is exact when all
-// or none were accepted.
-TEST(RNS2SendBatch, AnOverrideThatReportsOnlyItsCountHasThatManyCounted)
+// or none were accepted. Data, ACK, NAK and data each time, through a fresh batch.
+TEST(RNS2SendBatch, AnOverrideThatReturnsAllOfItsCountHasThemAllCounted)
 {
 	ReleasedOverrideSocket socket;
 	socket.returns = 4;
-	DatagramStatistics counted = CountsOfABatchOfFour(socket);
+	const DatagramStatistics counted = CountsOfABatchOfFour(socket);
 	EXPECT_EQ(counted.sent, 4u);
 	EXPECT_EQ(counted.ackOnly, 1u);
 	EXPECT_EQ(counted.nakOnly, 1u);
+}
+
+TEST(RNS2SendBatch, AnOverrideThatReturnsPartOfItsCountHasTheFirstOnesCounted)
+{
+	ReleasedOverrideSocket socket;
 	socket.returns = 2;
-	counted = CountsOfABatchOfFour(socket);
+	const DatagramStatistics counted = CountsOfABatchOfFour(socket);
 	EXPECT_EQ(counted.sent, 2u);
 	EXPECT_EQ(counted.ackOnly, 1u);
 	EXPECT_EQ(counted.nakOnly, 0u);
-	for (const RNS2SendResult nothing : {0, -1})
-	{
-		socket.returns = nothing;
-		EXPECT_EQ(CountsOfABatchOfFour(socket).sent, 0u);
-	}
+}
+
+TEST(RNS2SendBatch, AnOverrideThatReturnsNoneHasNoneCounted)
+{
+	ReleasedOverrideSocket socket;
+	socket.returns = 0;
+	EXPECT_EQ(CountsOfABatchOfFour(socket).sent, 0u);
+}
+
+TEST(RNS2SendBatch, AnOverrideThatReturnsAnErrorHasNoneCounted)
+{
+	ReleasedOverrideSocket socket;
+	socket.returns = -1;
+	EXPECT_EQ(CountsOfABatchOfFour(socket).sent, 0u);
 }
 
 // One that hands the batch on to the library's SendBatch has it counted exactly.
@@ -851,7 +865,11 @@ TEST(RNS2SendBatchResults, OnlyTheWaitingBatchsOwnEntriesAreTaken)
 	EXPECT_EQ(results.Accepted(1), 0b100u);
 	// Reports that disagree with the count returned are not believed.
 	EXPECT_EQ(results.Accepted(2), 0b011u);
+}
 
+TEST(RNS2SendBatchResults, AFullBatchUsesEveryBit)
+{
+	RNS2_SendParameters sends[MMSG_BATCH_MAX];
 	const RNS2SendBatchResults full(sends, MMSG_BATCH_MAX);
 	RNS2SendBatchResults::Report(sends, MMSG_BATCH_MAX, true);
 	EXPECT_EQ(full.Accepted(MMSG_BATCH_MAX), ~uint64_t{0});
