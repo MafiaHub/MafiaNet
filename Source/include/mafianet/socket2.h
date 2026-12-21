@@ -114,6 +114,7 @@ enum RNS2Type
 	RNS2T_USER
 };
 
+/// Its layout is part of the ABI: applications pass arrays of it to RakNetSocket2::SendBatch and override that.
 struct RNS2_SendParameters
 {
 	RNS2_SendParameters() { ttl = 0; }
@@ -121,8 +122,6 @@ struct RNS2_SendParameters
 	int length;
 	SystemAddress systemAddress;
 	int ttl;
-	/// Set by RakNetSocket2::SendBatch(): whether the socket accepted this datagram.
-	bool accepted = false;
 };
 
 struct RNS2RecvStruct
@@ -193,8 +192,9 @@ public:
 	//              "an error is returned only if no datagrams could be sent".
 	// A datagram that fails on its own (bad destination, oversized) is dropped and
 	// the rest of the batch is still sent, so the count may be short without an
-	// error being reported: RNS2_SendParameters::accepted says which ones went out,
-	// and an override must set it for each (DriveBatchedSend does).
+	// error being reported. Which ones went out is reported beside the return value,
+	// to RNS2SendBatchResults (mmsg_batch.h). An override that reports nothing keeps
+	// working: RNS2SendBatchResults::Accepted documents what is then assumed.
 	// Both implementations agree on the sign convention above, but NOT on how they
 	// detect the transient case: the sendmmsg override classifies errno
 	// (ClassifySendmmsgErrno) and so can return 0, whereas the base loop cannot

@@ -27,6 +27,7 @@
 #include "mafianet/sockaddr_convert.h" // SockaddrToSystemAddress, used by DispatchRecvBatch
 #include "mafianet/assert.h"
 
+#include <cstdint>
 #include <string.h> // memcpy
 #include <stdio.h>  // RAKNET_DEBUG_PRINTF defaults to printf
 #include <errno.h>  // error numbers classified by ClassifySendmmsgErrno
@@ -109,20 +110,62 @@ int DriveBatchedSend(unsigned total, TransmitFn transmit)
 	return (int) sent;
 }
 
-/// DriveBatchedSend over \a sends, marking each datagram accepted or not
-/// (RNS2_SendParameters::accepted): the total alone does not say which of them
-/// were dropped.
-template <typename TransmitFn>
-int DriveBatchedSend(RNS2_SendParameters *sends, unsigned total, TransmitFn transmit)
+/// Which datagrams of a batch the socket accepted, which the count
+/// RakNetSocket2::SendBatch returns does not say when it is short: a datagram
+/// that failed is skipped, so the accepted ones need not be the first.
+///
+/// The caller of SendBatch keeps one alive across the call; SendBatch reports to
+/// it with Report(), on the thread it was called on. The results are not part of
+/// SendBatch's signature nor of RNS2_SendParameters, whose layout an application
+/// may have been built with: a SendBatch override from before this class still
+/// works, and reports nothing (see Accepted()).
+class RNS2SendBatchResults
 {
-	for (unsigned i = 0; i < total; ++i)
-		sends[i].accepted = false;
+public:
+	/// Results for \a sends[0..count), \a count at most MMSG_BATCH_MAX.
+	RNS2SendBatchResults(const RNS2_SendParameters *sends, unsigned count);
+	~RNS2SendBatchResults();
+	RNS2SendBatchResults(const RNS2SendBatchResults &) = delete;
+	RNS2SendBatchResults &operator=(const RNS2SendBatchResults &) = delete;
+
+	/// Called by an implementation of SendBatch for \a sends[0..count), entries of
+	/// the array it was given: whether the socket accepted them. The last report
+	/// for a datagram stands. DriveBatchedSend(sends, ...) calls it. Ignored when
+	/// nobody waits for results, and for entries that are not the waiting batch's
+	/// (a copy an override made).
+	static void Report(const RNS2_SendParameters *sends, unsigned count, bool accepted);
+
+	/// The accepted datagrams, bit i for sends[i], given what SendBatch \a returned.
+	///
+	/// Exact when SendBatch reported every datagram and as many accepted as it
+	/// returned. Otherwise, as with an override that only returns the count, the
+	/// first \a returned datagrams are taken as the accepted ones (none for 0 or
+	/// an error). That is exact too when all or none went out; for a batch partly
+	/// accepted the number is right, but which datagrams they were is a guess.
+	uint64_t Accepted(RNS2SendResult returned) const;
+
+private:
+	static_assert(MMSG_BATCH_MAX <= 64, "one bit a datagram");
+	// The lowest \a n bits.
+	static uint64_t First(unsigned n) { return n < 64 ? (uint64_t{1} << n) - 1 : ~uint64_t{0}; }
+	const RNS2_SendParameters *sends;
+	unsigned count;
+	uint64_t reported = 0, accepted = 0;
+	RNS2SendBatchResults *outer; // the results waited for around this SendBatch, if any
+};
+
+/// DriveBatchedSend over \a sends, reporting which of them were accepted to
+/// RNS2SendBatchResults.
+template <typename TransmitFn>
+int DriveBatchedSend(const RNS2_SendParameters *sends, unsigned total, TransmitFn transmit)
+{
+	RNS2SendBatchResults::Report(sends, total, false);
 	return DriveBatchedSend(total,
 	                        [&](unsigned offset, unsigned remaining) -> int
 	                        {
 		                        const int r = transmit(offset, remaining);
-		                        for (int i = 0; i < r; ++i)
-			                        sends[offset + (unsigned) i].accepted = true;
+		                        if (r > 0)
+			                        RNS2SendBatchResults::Report(sends + offset, (unsigned) r, true);
 		                        return r;
 	                        });
 }
@@ -331,6 +374,7 @@ public:
 		// SendBatch returns a datagram count, or a negative error when nothing at
 		// all went out. Either shortfall means datagrams were dropped; the scalar
 		// path reports its sendto failures the same way, so don't lose the signal.
+		const RNS2SendBatchResults results(sends, count);
 		const RNS2SendResult sent = socket->SendBatch(sends, count);
 		// A return above `count` means an override handed back a byte total
 		// instead of a datagram count -- the one contract the RNS2_Linux sendmmsg
@@ -338,9 +382,10 @@ public:
 		RakAssert(sent <= (RNS2SendResult) count && "SendBatch must return a datagram count, not a byte total");
 		if (sent < 0 || (unsigned) sent < count)
 			MMSG_BATCH_DEBUG_PRINTF("SendBatch sent %d of %u datagrams.\n", (int) sent, count);
+		const uint64_t accepted = results.Accepted(sent);
 		for (unsigned i = 0; i < count; ++i)
 		{
-			if (sends[i].accepted && counters[i] != nullptr)
+			if (counters[i] != nullptr && (accepted >> i & 1) != 0)
 				counters[i]->Count(kinds[i]);
 		}
 		// Cleared unconditionally: a datagram the socket refused is dropped here,
