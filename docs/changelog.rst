@@ -6,9 +6,17 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
-Wire-compatible with 1.1.3; every new setting defaults to the old behaviour. ``ServerConfig``, ``ClientBudget`` and
-``ReplicationStats`` grew: rebuild an application that uses the ECS replication with this library, do not swap the
-shared library under it.
+Wire-compatible with 1.1.3; every new setting defaults to the old behaviour. **Not ABI-compatible with 1.x**, so it ships
+in a new major version: rebuild every application against these headers, and do not swap the shared library under one
+built with older ones.
+
+* ``ServerConfig`` (and so the ``ecs::Server`` component), ``ClientBudget`` and ``ReplicationStats``, which applications
+  create and read, have new members; those of ``ServerConfig`` are in the middle, so an initializer that lists its
+  members by position must be checked too.
+* ``ReliabilityLayer::GetStatistics`` is now ``const``, and that class and ``BPSTracker`` store their counters
+  differently. ``reliability_layer.h`` is an internal header: no public function takes or returns a
+  ``ReliabilityLayer``, and it is not exported from the Windows DLL. A program that links to it on Linux or macOS all
+  the same, with or without the ECS replication, no longer finds the old ``GetStatistics`` and must be rebuilt as well.
 
 **ECS replication**
 
