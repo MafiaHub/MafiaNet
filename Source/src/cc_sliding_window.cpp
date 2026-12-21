@@ -242,6 +242,7 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> 
 	if (recovering && sendAge >= curTime - lastAckBeforeRestart)
 		return;
 
+	minRtt.Expire(curTime);
 	// The sample without the hold, never below the minimum: what the path, and a queue on it, took for sure.
 	double pathDelay = UNSET_TIME_US;
 	if (ackDelay)

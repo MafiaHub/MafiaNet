@@ -43,15 +43,23 @@ public:
 	/// minimum. \a ackDelay is no more than the peer's maximum acknowledgement delay; the caller caps it.
 	TimeType Adjust(TimeType now, TimeType latest, TimeType ackDelay)
 	{
-		if (now - epoch >= interval)
-		{
-			previous = now - epoch < 2 * interval ? current : std::nullopt;
-			current.reset();
-			epoch = now;
-		}
+		Expire(now);
 		newest = latest;
 		current = current ? std::min(*current, latest) : latest;
 		return latest >= ackDelay && latest - ackDelay >= *Get() ? latest - ackDelay : latest;
+	}
+
+	/// Forgets what is older than the interval before the one under way. The intervals keep their boundaries, every
+	/// \a interval from Reset() or Restart(), so a round trip is forgotten one to two intervals after it was taken,
+	/// never later.
+	void Expire(TimeType now)
+	{
+		if (now - epoch < interval)
+			return;
+		const TimeType elapsed = (now - epoch) / interval;
+		previous = elapsed == 1 ? current : std::nullopt;
+		current.reset();
+		epoch += elapsed * interval;
 	}
 
 	/// The minimum; empty before the first round trip.

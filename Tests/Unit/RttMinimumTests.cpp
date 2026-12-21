@@ -44,11 +44,32 @@ TEST(RttMinimum, IsForgottenAfterOneToTwoIntervals)
 	Minimum minimum(1000);
 	minimum.Adjust(0, 40, 0);
 	EXPECT_EQ(minimum.Adjust(1500, 100, 60), 40u);
-	EXPECT_EQ(minimum.Adjust(2499, 100, 60), 40u);
-	EXPECT_EQ(minimum.Adjust(2500, 100, 60), 100u);
+	EXPECT_EQ(minimum.Adjust(1999, 100, 60), 40u);
+	// Taken in the interval [0, 1000): gone at 2000, however late the samples between came.
+	EXPECT_EQ(minimum.Adjust(2000, 100, 60), 100u);
 	EXPECT_EQ(minimum.Get(), std::optional<uint64_t>(100));
 	// A silence of two intervals forgets it at once.
 	EXPECT_EQ(minimum.Adjust(4500, 200, 100), 200u);
+}
+
+// A sample late in an interval does not move the intervals' boundaries: 20 ms at 0, then 100 ms with 50 ms of delay
+// at 19.9 s and 29.8 s, with 10 s intervals. The 20 ms is gone by 20 s.
+TEST(RttMinimum, NeverOutlivesTwoIntervals)
+{
+	Minimum minimum(10000000);
+	minimum.Adjust(0, 20000, 0);
+	EXPECT_EQ(minimum.Adjust(19900000, 100000, 50000), 50000u);
+	EXPECT_EQ(minimum.Adjust(29800000, 100000, 50000), 100000u);
+}
+
+TEST(RttMinimum, ExpiresWithoutASample)
+{
+	Minimum minimum(1000);
+	minimum.Adjust(0, 40, 0);
+	minimum.Expire(1999);
+	EXPECT_EQ(minimum.Get(), std::optional<uint64_t>(40));
+	minimum.Expire(2000);
+	EXPECT_FALSE(minimum.Get().has_value());
 }
 
 TEST(RttMinimum, RestartsFromTheNewestRoundTrip)
