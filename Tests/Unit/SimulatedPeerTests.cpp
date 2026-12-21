@@ -718,3 +718,23 @@ TEST(SimulatedPeer, DatagramsHeldByTheSimulatorAreCountedWhenTheyLeave)
 	EXPECT_GT(after.sent - before.sent, 100u);
 	EXPECT_FALSE(a->GetDatagramStatistics(SystemAddress("10.9.9.9", 1), &after));
 }
+
+// A closed connection's slot keeps its counters until it is reused: they are not reported as a connection's.
+TEST(SimulatedPeer, DatagramStatisticsAreOnlyThoseOfAConnection)
+{
+	SimulatedNetwork net(7);
+	auto *a = net.AddPeer(1, 1);
+	auto *b = net.AddPeer(1);
+	const SystemAddress toA = net.AddressOf(a), toB = net.AddressOf(b);
+	DatagramStatistics statistics;
+	EXPECT_FALSE(b->GetDatagramStatistics(toA, &statistics));
+	ASSERT_TRUE(net.Connect(b, a));
+	EXPECT_TRUE(a->GetDatagramStatistics(toB, &statistics));
+	EXPECT_TRUE(b->GetDatagramStatistics(toA, &statistics));
+	EXPECT_GT(statistics.sent, 0u);
+	b->CloseConnection(toA, true);
+	ASSERT_TRUE(net.RunUntilReceived(a, ID_DISCONNECTION_NOTIFICATION, 5000));
+	net.Step(1000);
+	EXPECT_FALSE(a->GetDatagramStatistics(toB, &statistics));
+	EXPECT_FALSE(b->GetDatagramStatistics(toA, &statistics));
+}

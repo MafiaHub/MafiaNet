@@ -3688,8 +3688,9 @@ bool RakPeer::GetDatagramStatistics(const SystemAddress systemAddress, DatagramS
 {
 	if (out == nullptr || remoteSystemList == 0 || endThreads == true)
 		return false;
-	RemoteSystemStruct *rss = GetRemoteSystemFromSystemAddress(systemAddress, false, false);
-	if (rss == nullptr)
+	// Active only: a closed connection's slot keeps its address and its counters until it is reused.
+	RemoteSystemStruct *rss = GetRemoteSystemFromSystemAddress(systemAddress, false, true);
+	if (rss == nullptr || rss->connectMode != RemoteSystemStruct::CONNECTED)
 		return false;
 	rss->reliabilityLayer.GetDatagramStatistics(out);
 	return true;
