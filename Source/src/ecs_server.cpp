@@ -1093,6 +1093,8 @@ float AdaptiveTierRate(const State &state, ClientRecord &client)
 	if (config.adaptiveTierScaleMax <= 1)
 	{
 		client.adaptiveCalm = UINT32_MAX;
+		client.adaptiveCheckTick = 0;
+		client.adaptiveSampled = false;
 		return client.adaptiveRate = 1;
 	}
 	const float least = 1.0f / static_cast<float>(config.adaptiveTierScaleMax);
@@ -1120,6 +1122,13 @@ float AdaptiveTierRate(const State &state, ClientRecord &client)
 	double queued = 0;
 	for (double bytes : statistics.bytesInSendBuffer)
 		queued += bytes;
+	// The first sample only sets what the next counts from: what expired before the scale was turned
+	// on says nothing of the link now. The queue does.
+	if (!std::exchange(client.adaptiveSampled, true))
+	{
+		client.adaptiveExpired = statistics.expiredUnreliableMessages;
+		client.adaptiveSent = client.stats.mutationMessages;
+	}
 	const uint64_t expired = statistics.expiredUnreliableMessages - std::min(client.adaptiveExpired, statistics.expiredUnreliableMessages);
 	const uint64_t sent = client.stats.mutationMessages - client.adaptiveSent;
 	client.adaptiveExpired = statistics.expiredUnreliableMessages;
@@ -2197,7 +2206,8 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 			Queue(client, entity, known->second, NextDue(tick, record->second.netId, interval));
 			continue;
 		}
-		if (held && interval > 1)
+		// One due more often than messages go is not held: it would go only as often as they do.
+		if (held && interval >= stride)
 		{
 			known->second.held = true;
 			Queue(client, entity, known->second, tick + 1);

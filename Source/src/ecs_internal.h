@@ -824,11 +824,12 @@ struct ClientRecord
 	bool tiered = false;       // the known entities hold tier intervals (reset when tiers stop)
 	// The adaptive tier scale (ServerConfig::adaptiveTierScaleMax): the share of the tiers' full
 	// update rate the client gets, the calm samples since its connection was last congested (never:
-	// UINT32_MAX), the tick of the next sample, and the messages expired and the mutation messages
-	// sent at the last one.
+	// UINT32_MAX), the tick of the next sample, whether one was taken since the scale was turned on,
+	// and the messages expired and the mutation messages sent at the last one.
 	float adaptiveRate = 1;
 	uint32_t adaptiveCalm = UINT32_MAX;
 	uint32_t adaptiveCheckTick = 0;
+	bool adaptiveSampled = false;
 	uint64_t adaptiveExpired = 0;
 	uint64_t adaptiveSent = 0;
 	// Passes per mutation message: more than 1 for a congested client (MutationStride).

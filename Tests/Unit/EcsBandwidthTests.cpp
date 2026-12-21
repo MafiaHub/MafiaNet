@@ -1061,6 +1061,52 @@ TEST_F(EcsAdaptiveTiers, AnUnrankedEntityStillGoesEveryPass)
 	EXPECT_GE(Received(*client, {unranked})[0], 58);
 }
 
+// Nor does one due more often than the messages of a congested client go: it keeps its own interval.
+TEST_F(EcsAdaptiveTiers, AnEntityDueMoreOftenThanMessagesGoKeepsItsInterval)
+{
+	StartCrowd(3, 12, 60000);
+	SetAdaptive(4);
+	flecs::entity unranked = server.entity().add<ecs::Replicated>().set(Sample{}).set(ecs::SendInterval{2});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(*client, unranked); }));
+	for (int i = 0; i < 300; ++i)
+		Churn();
+	EXPECT_GT(ServerStats(0).tierScale, 1.0f);
+	// The link opens, and messages still go only every third pass for a while.
+	serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
+	Frames(5);
+	EXPECT_GE(Received(*client, {unranked})[0], 29);
+}
+
+// What expired before the adaptive scale was turned on, or while it was off, is not held against the
+// link: a client whose link carries everything by then stays at its tiers' full rate.
+TEST_F(EcsAdaptiveTiers, TurningItOnForgetsWhatExpiredBefore)
+{
+	StartCrowd(1, 3, 100000);
+	for (int round = 0; round < 2; ++round)
+	{
+		SCOPED_TRACE(round);
+		serverPeer->SetPerConnectionOutgoingBandwidthLimit(100000);
+		const uint64_t before = Expired();
+		for (int i = 0; i < 200; ++i)
+			Churn();
+		EXPECT_GT(Expired(), before);
+		serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
+		for (int i = 0; i < 100; ++i)
+			Churn();
+		const uint64_t settled = Expired();
+		SetAdaptive(4);
+		for (int i = 0; i < 100; ++i)
+		{
+			Churn();
+			ASSERT_FLOAT_EQ(1.0f, ServerStats(0).tierScale) << "frame " << i;
+		}
+		EXPECT_EQ(settled, Expired());
+		SetAdaptive(1);
+		Churn();
+	}
+}
+
 // An entity whose due tick came between two messages goes with the next even if messages go every
 // pass again by then, instead of waiting out another interval.
 TEST_F(EcsAdaptiveTiers, AHeldEntityGoesWhenTheMessagesStopBeingHeld)
@@ -1079,10 +1125,15 @@ TEST_F(EcsAdaptiveTiers, AHeldEntityGoesWhenTheMessagesStopBeingHeld)
 			Churn();
 		EXPECT_FLOAT_EQ(1.0f, ServerStats(0).tierScale);
 		std::map<flecs::entity_t, uint32_t> last;
+		for (const flecs::entity &entity : crowd)
+			last[Mirror(*client, entity).id()] = frame;
+		ASSERT_EQ(crowd.size(), last.size());
 		uint32_t longest = 0;
 		auto observer = client->observer<Sample>().event(flecs::OnSet).each([&](flecs::entity e, Sample &)
 		                                                                    {
-			auto [it, first] = last.try_emplace(e.id(), frame);
+			auto it = last.find(e.id());
+			if (it == last.end())
+				return;
 			longest = std::max(longest, frame - it->second);
 			it->second = frame; });
 		for (int i = 0; i < 24; ++i)
@@ -1091,6 +1142,9 @@ TEST_F(EcsAdaptiveTiers, AHeldEntityGoesWhenTheMessagesStopBeingHeld)
 		for (int i = 0; i < 48; ++i)
 			Churn();
 		observer.destruct();
+		// The time since the last update too: one that stopped going would not lengthen a gap above.
+		for (const auto &entry : last)
+			longest = std::max(longest, frame - entry.second);
 		EXPECT_LE(longest, 14u);
 	}
 }
