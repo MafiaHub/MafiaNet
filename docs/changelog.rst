@@ -20,9 +20,13 @@ Wire-compatible with 1.1.3; every new setting defaults to the old behaviour.
   on nearly every pass. ArcaneMP's crowd bench ranked each client about 55 times a second, with the knobs or without.
 * ``ClientBudget::tierScale`` multiplies a client's tier intervals; ``ServerConfig::adaptiveTierScaleMax`` (with
   ``adaptiveTierQueueBytes``) sets it from the transport's send queue and expired messages for that client (mutations
-  expire after two passes queued, so a saturated link drops them before the queue grows), doubling on congestion and
-  halving back after it stays calm. ``ReplicationStats::tierScale`` reports the factor in use and
-  ``ReplicationStats::tierRanks`` counts the client's rankings.
+  expire after two passes queued, so a saturated link drops them before the queue grows): additive increase and
+  multiplicative decrease on the client's update rate, by the share of its messages that expired, the nearest tier
+  last. A congested client gets its updates in fewer, fuller messages. On ArcaneMP's crowd bench (150 players, links
+  of 150 and 120 kbit/s each) it delivers within 1% of the updates that
+  sending everything does, with 80% fewer messages expired and players within 5 m at 27 and 23 Hz instead of 25 and 19.
+  ``ReplicationStats::tierScale`` reports the factor in use and ``ReplicationStats::tierRanks`` counts the client's
+  rankings.
 
 Version 1.1.3
 -------------

@@ -967,10 +967,14 @@ Proximity tiers
    ``ServerConfig::rankMoveDistance`` as soon as the observer or its camera moved that far. A
    ranking is one pass over the client's view (O(view)); every 10 to 30 passes is plenty.
    ``ClientBudget::tierScale`` multiplies a client's tier intervals (at most 255 ticks) for a slow
-   or metered link, and ``ServerConfig::adaptiveTierScaleMax`` does it by itself: while the
-   transport holds more than ``adaptiveTierQueueBytes`` for the client or dropped messages for it unsent
-   (mutations expire after two passes queued, before a saturated link's queue grows), its scale doubles, up to the
-   maximum, and halves back after four calm samples (every 16 passes).
+   or metered link, and ``ServerConfig::adaptiveTierScaleMax`` fits it to the link by itself: every
+   16 passes the client's update rate drops by a quarter of the share of its mutation messages the
+   transport dropped unsent (they expire after two passes queued, before a saturated link's queue
+   grows), or by 30% while more than ``adaptiveTierQueueBytes`` are queued, and climbs by 1/16 of the
+   full rate when nothing was dropped. The farther tiers pay first: the nearest keeps its interval
+   until the others are stretched by the maximum. Until it stayed calm for 64 samples, a congested
+   client also gets one mutation message per interval of the nearest tier (3 passes at most) instead
+   of one a pass, at the same update rates, so less of its link goes to datagram headers.
    ``ReplicationStats::tierScale`` shows the factor in use and ``ReplicationStats::tierRanks`` how
    many times the client's view was ranked.
 

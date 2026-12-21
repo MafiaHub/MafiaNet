@@ -693,7 +693,7 @@ TEST_F(EcsRankRefresh, WithoutRefreshAnApproachingEntityKeepsItsTier)
 	const std::vector<int> counts = Received(client, {closest, walker});
 	EXPECT_GE(counts[0], 55);
 	EXPECT_NEAR(10, counts[1], 2);
-	EXPECT_EQ(1u, ServerStats(0).tierScale);
+	EXPECT_FLOAT_EQ(1.0f, ServerStats(0).tierScale);
 	EXPECT_EQ(ranks, ServerStats(0).tierRanks);
 }
 
@@ -793,29 +793,33 @@ TEST_F(EcsRankRefresh, TierScaleStretchesTheIntervalsUntilReset)
 	std::vector<int> counts = Received(client, {closest, farther});
 	EXPECT_NEAR(30, counts[0], 2);
 	EXPECT_NEAR(5, counts[1], 2);
-	EXPECT_EQ(2u, ServerStats(0).tierScale);
+	EXPECT_FLOAT_EQ(2.0f, ServerStats(0).tierScale);
 
 	ClientEntity(0).set(ecs::ClientBudget{0, 0, 100}); // 6 x 100 is capped at 255 ticks
 	Frames(3);
-	EXPECT_EQ(100u, ServerStats(0).tierScale);
+	EXPECT_FLOAT_EQ(100.0f, ServerStats(0).tierScale);
 	counts = Received(client, {closest, farther});
 	EXPECT_LE(counts[1], 1);
 
 	ClientEntity(0).remove<ecs::ClientBudget>();
 	Frames(3);
-	EXPECT_EQ(1u, ServerStats(0).tierScale);
+	EXPECT_FLOAT_EQ(1.0f, ServerStats(0).tierScale);
 	Frames(260); // the 255-tick slot comes round
 	counts = Received(client, {closest, farther});
 	EXPECT_GE(counts[0], 55);
 	EXPECT_NEAR(10, counts[1], 2);
 
-	// Without an observer there are no tiers, and the factor shown is 1 again.
+	// Without an observer there are no tiers: the factor shown is 1 again, and an entity kept
+	// visible by VisibleTo goes every tick, not at the interval its tier left.
 	ClientEntity(0).set(ecs::ClientBudget{0, 0, 2});
+	farther.add<ecs::VisibleTo>(ClientEntity(0));
 	Frames(3);
-	EXPECT_EQ(2u, ServerStats(0).tierScale);
+	EXPECT_FLOAT_EQ(2.0f, ServerStats(0).tierScale);
 	ClientEntity(0).remove<ecs::InterestObserver>();
 	Frames(3);
-	EXPECT_EQ(1u, ServerStats(0).tierScale);
+	EXPECT_FLOAT_EQ(1.0f, ServerStats(0).tierScale);
+	ASSERT_TRUE(Spawned(client, farther));
+	EXPECT_GE(Received(client, {farther})[0], 55);
 }
 
 TEST_F(EcsRankRefresh, ClearingTheTiersSendsEveryTickAgain)
@@ -849,7 +853,7 @@ TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffWhenMutationsExpire)
 	for (int i = 0; i < 40; ++i)
 		crowd.push_back(At(100.0f + static_cast<float>(i), 120));
 	Connect(crowd);
-	uint32_t highest = 0;
+	float highest = 0;
 	for (uint32_t frame = 1; frame <= 300; ++frame)
 	{
 		for (size_t i = 0; i < crowd.size(); ++i)
@@ -864,8 +868,8 @@ TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffWhenMutationsExpire)
 		queued += bytes;
 	EXPECT_LT(queued, 16384.0);
 	EXPECT_GT(stats.expiredUnreliableMessages, 0u);
-	EXPECT_GE(highest, 4u);
-	// Changes stop: nothing expires, and the scale halves back.
+	EXPECT_GE(highest, 4.0f);
+	// Changes stop: nothing expires, and the scale steps back.
 	EXPECT_TRUE(RunUntil([&]
 	                     { return ServerStats(0).tierScale == 1; }, 20000));
 }
@@ -888,16 +892,16 @@ TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffACongestedClientAndRecovers)
 		for (size_t i = 0; i < crowd.size(); ++i)
 			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
 	};
-	// The scale doubles while the queue stays over the threshold, never past the maximum.
-	uint32_t highest = 0;
+	// The scale grows while the queue stays over the threshold, never past the maximum.
+	float highest = 0;
 	for (int i = 0; i < 300; ++i)
 	{
 		churn();
 		Frame();
 		highest = std::max(highest, ServerStats(0).tierScale);
 	}
-	EXPECT_GE(highest, 4u);
-	EXPECT_LE(highest, 8u);
+	EXPECT_GE(highest, 4.0f);
+	EXPECT_LE(highest, 8.0f);
 	// A maximum lowered live applies on the next pass, not at the next sample.
 	if (ServerStats(0).tierScale > 2)
 	{
@@ -906,13 +910,159 @@ TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffACongestedClientAndRecovers)
 		server.set(ecs::Server{serverPeer, lowered});
 		churn();
 		Frame();
-		EXPECT_LE(ServerStats(0).tierScale, 2u);
+		EXPECT_LE(ServerStats(0).tierScale, 2.0f);
 		lowered.adaptiveTierScaleMax = 8;
 		server.set(ecs::Server{serverPeer, lowered});
 	}
 	else
 		ADD_FAILURE() << "the scale was " << ServerStats(0).tierScale << " when the maximum was lowered";
-	// Changes stop: the queue drains and the scale halves back, a step per four calm samples.
+	// Changes stop: the queue drains and the scale steps back.
 	EXPECT_TRUE(RunUntil([&]
 	                     { return ServerStats(0).tierScale == 1; }, 20000));
+}
+
+namespace ecs_bandwidth_tests_detail
+{
+// 40 entities changing every tick (4 in the near tier, 36 in the far one) for a client whose link
+// carries a part of them.
+class EcsAdaptiveTiers : public EcsRankRefresh
+{
+protected:
+	struct Outcome
+	{
+		double nearby = 0, distant = 0; // updates received a frame, per entity
+		double expiredShare = 0;        // of the mutation messages sent
+		double messages = 0;            // mutation messages sent a frame
+		float lowest = 0, highest = 0;  // the tier scale
+		double Total() const { return nearby * 4 + distant * 36; }
+	};
+
+	void StartCrowd(uint32_t nearTicks, uint32_t farTicks, int linkBitsPerSecond)
+	{
+		config.interest = {{0, 0}, {1000, 1000}, 50};
+		config.rankTiers = {{4, nearTicks}, {0, farTicks}};
+		StartServer(config);
+		for (int i = 0; i < 40; ++i)
+			crowd.push_back(At(101.0f + static_cast<float>(i), 100));
+		client = &Connect(crowd);
+		serverPeer->SetPerConnectionOutgoingBandwidthLimit(linkBitsPerSecond);
+	}
+
+	void SetAdaptive(uint32_t most)
+	{
+		config.adaptiveTierScaleMax = most;
+		server.set(ecs::Server{serverPeer, config});
+	}
+
+	void Churn()
+	{
+		++frame;
+		for (size_t i = 0; i < crowd.size(); ++i)
+			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+		Frame();
+	}
+
+	uint64_t Expired()
+	{
+		RakNetStatistics stats;
+		EXPECT_TRUE(serverPeer->GetStatistics(net.AddressOf(clients[0].peer), &stats));
+		return stats.expiredUnreliableMessages;
+	}
+
+	// What the client gets over 600 frames of changes, after as many to settle.
+	Outcome Measure()
+	{
+		constexpr int frames = 600;
+		for (int i = 0; i < frames; ++i)
+			Churn();
+		auto counts = std::make_shared<std::map<flecs::entity_t, int>>();
+		auto observer = client->observer<Sample>().event(flecs::OnSet).each([counts](flecs::entity e, Sample &)
+		                                                                    { ++(*counts)[e.id()]; });
+		Outcome outcome;
+		const uint64_t expired = Expired(), sent = ServerStats(0).mutationMessages;
+		outcome.lowest = outcome.highest = ServerStats(0).tierScale;
+		for (int i = 0; i < frames; ++i)
+		{
+			Churn();
+			outcome.lowest = std::min(outcome.lowest, ServerStats(0).tierScale);
+			outcome.highest = std::max(outcome.highest, ServerStats(0).tierScale);
+		}
+		observer.destruct();
+		const double messages = static_cast<double>(ServerStats(0).mutationMessages - sent);
+		outcome.expiredShare = static_cast<double>(Expired() - expired) / messages;
+		outcome.messages = messages / frames;
+		for (size_t i = 0; i < crowd.size(); ++i)
+			(i < 4 ? outcome.nearby : outcome.distant) += (*counts)[Mirror(*client, crowd[i]).id()] / (i < 4 ? 4.0 : 36.0) / frames;
+		return outcome;
+	}
+
+	ecs::ServerConfig config;
+	std::vector<flecs::entity> crowd;
+	flecs::world *client = nullptr;
+	uint32_t frame = 0;
+};
+}
+
+// On links that carry about three quarters and half of the updates, the adaptive scale loses few
+// messages, delivers about as many updates as sending everything and losing the rest does, keeps
+// the near tier's rate, and holds steady instead of swinging between too much and too little.
+TEST_F(EcsAdaptiveTiers, SettlesAtWhatTheLinkCarriesFarTierFirst)
+{
+	StartCrowd(1, 3, 400000);
+	for (const int link : {400000, 250000})
+	{
+		SCOPED_TRACE(link);
+		serverPeer->SetPerConnectionOutgoingBandwidthLimit(link);
+		SetAdaptive(1);
+		const Outcome fixed = Measure();
+		EXPECT_GT(fixed.expiredShare, 0.2);
+		EXPECT_FLOAT_EQ(1.0f, fixed.highest);
+		SetAdaptive(4);
+		const Outcome adaptive = Measure();
+		EXPECT_LT(adaptive.expiredShare, 0.1);
+		EXPECT_GT(adaptive.Total(), 0.93 * fixed.Total());
+		EXPECT_GT(adaptive.nearby, 0.9);
+		EXPECT_GT(adaptive.nearby, 1.2 * fixed.nearby);
+		EXPECT_LT(adaptive.distant, 0.3);
+		EXPECT_GT(adaptive.lowest, 1.0f);
+		EXPECT_LT(adaptive.highest, 1.5f * adaptive.lowest);
+	}
+	// The link opens: every tier is back at its interval within a few seconds.
+	serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
+	const Outcome open = Measure();
+	EXPECT_FLOAT_EQ(1.0f, open.highest);
+	EXPECT_EQ(0.0, open.expiredShare);
+	EXPECT_GT(open.nearby, 0.98);
+	EXPECT_NEAR(1.0 / 3, open.distant, 0.01);
+}
+
+// Once the far tier is stretched all the way, the near one gives way too.
+TEST_F(EcsAdaptiveTiers, TheNearTierGivesWayLast)
+{
+	StartCrowd(1, 3, 60000);
+	SetAdaptive(4);
+	const Outcome outcome = Measure();
+	EXPECT_GT(outcome.highest, 3.0f);
+	EXPECT_LE(outcome.highest, 4.0f);
+	EXPECT_LT(outcome.nearby, 0.6);
+	EXPECT_LT(outcome.distant, 0.1);
+}
+
+// A congested client whose nearest tier goes every 2nd tick gets one mutation message in two
+// passes, not two half as full, at the same rates; and one a pass again once it stayed calm.
+TEST_F(EcsAdaptiveTiers, ACongestedClientGetsItsUpdatesInFewerMessages)
+{
+	StartCrowd(2, 4, 220000);
+	SetAdaptive(4);
+	const Outcome congested = Measure();
+	EXPECT_LT(congested.messages, 0.55);
+	EXPECT_GT(congested.nearby, 0.42); // some expire
+	serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
+	Outcome open = Measure();
+	EXPECT_NEAR(0.5, open.nearby, 0.01);
+	EXPECT_NEAR(0.25, open.distant, 0.01);
+	open = Measure();
+	EXPECT_GT(open.messages, 0.95);
+	EXPECT_NEAR(0.5, open.nearby, 0.01);
+	EXPECT_NEAR(0.25, open.distant, 0.01);
 }

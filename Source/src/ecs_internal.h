@@ -817,14 +817,20 @@ struct ClientRecord
 	SpatialPoint tierFacing{}; // the observer's direction when the tiers were last assigned
 	SpatialPoint tierFocus{};  // the observer's position when the tiers were last assigned
 	SpatialPoint tierCamera{}; // and its camera's (its position without one)
-	uint32_t tierScale = 1;    // the scale the tiers were last assigned with
+	uint32_t tierScale = 1;    // ClientBudget::tierScale and the adaptive rate the tiers were
+	float tierRate = 1;        // last assigned with
 	bool tiered = false;       // the known entities hold tier intervals (reset when tiers stop)
-	// The adaptive tier scale (ServerConfig::adaptiveTierScaleMax): the factor, the samples in a
-	// row the send queue was calm, and the tick of the next sample.
-	uint32_t adaptiveScale = 1;
-	uint32_t adaptiveCalm = 0;
+	// The adaptive tier scale (ServerConfig::adaptiveTierScaleMax): the share of the tiers' full
+	// update rate the client gets, the calm samples since its connection was last congested (never:
+	// UINT32_MAX), the tick of the next sample, and the messages expired and the mutation messages
+	// sent at the last one.
+	float adaptiveRate = 1;
+	uint32_t adaptiveCalm = UINT32_MAX;
 	uint32_t adaptiveCheckTick = 0;
-	uint64_t adaptiveExpired = 0; // the transport's expired messages for the client at the last sample
+	uint64_t adaptiveExpired = 0;
+	uint64_t adaptiveSent = 0;
+	// Passes per mutation message: more than 1 for a congested client (MutationStride).
+	uint32_t mutationStride = 1;
 	// Spatial entities the client's observer saw at the last pass (diffed against the grid).
 	std::vector<flecs::entity_t> inView; // sorted
 	// Visible entities waiting for the spawn budget.
