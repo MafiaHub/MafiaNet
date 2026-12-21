@@ -15,6 +15,9 @@ Wire-compatible with 1.1.3; every new setting defaults to the old behaviour.
   still observer kept its far tier (a 150-player bench measured 22 to 25 Hz at 0 to 5 m instead of the near tier's
   28 to 30 Hz). The view is now ranked again every ``rankIntervalTicks`` passes (staggered across clients) and once the
   observer or its camera moved ``rankMoveDistance``.
+* A client's view counts as changed only when what it holds changes, not when the grid lists it in a new order: under
+  a visible limit the list is by distance, so anything moving in view ranked the tiers again (and diffed the view)
+  on nearly every pass. ArcaneMP's crowd bench ranked each client about 55 times a second, with the knobs or without.
 * ``ClientBudget::tierScale`` multiplies a client's tier intervals; ``ServerConfig::adaptiveTierScaleMax`` (with
   ``adaptiveTierQueueBytes``) sets it from the transport's send queue for that client, doubling on congestion and
   halving back after it stays calm. ``ReplicationStats::tierScale`` reports the factor in use and

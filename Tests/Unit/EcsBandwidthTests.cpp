@@ -697,6 +697,32 @@ TEST_F(EcsRankRefresh, WithoutRefreshAnApproachingEntityKeepsItsTier)
 	EXPECT_EQ(ranks, ServerStats(0).tierRanks);
 }
 
+TEST_F(EcsRankRefresh, AViewInANewOrderIsNotAChangedView)
+{
+	// The observer walks past the nearer entity in small steps: the grid lists the same two
+	// entities in a new order (by distance, under a visible limit), which is not a change of view,
+	// so without rankIntervalTicks or rankMoveDistance nothing ranks them again.
+	Start({});
+	flecs::entity closest = At(110, 100);
+	flecs::entity farther = At(140, 100);
+	flecs::world &client = Connect({closest, farther});
+	ecs::InterestObserver observer{{100, 100}, 200, 220};
+	observer.visibleLimit = 10;
+	ClientEntity(0).set(observer);
+	Frames(3);
+	const uint64_t ranks = ServerStats(0).tierRanks;
+	for (float x = 101; x <= 135; x += 1)
+	{
+		observer.position = {x, 100};
+		ClientEntity(0).set(observer);
+		Frame();
+	}
+	EXPECT_EQ(ranks, ServerStats(0).tierRanks);
+	const std::vector<int> counts = Received(client, {closest, farther});
+	EXPECT_GE(counts[0], 55);
+	EXPECT_NEAR(10, counts[1], 2);
+}
+
 TEST_F(EcsRankRefresh, AnApproachingEntityTakesTheNearTierWithinTheInterval)
 {
 	ecs::ServerConfig config;

@@ -1477,10 +1477,18 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 				server.grid->GetVisible(client.guid, fetched);
 		}
 		// A visible set that did not change since the last pass (observers rebuild only every few
-		// passes) needs no diff and no new tiers: a fingerprint of its ids in order tells.
-		uint64_t fingerprint = 1469598103934665603ull ^ visibleIds->size();
+		// passes) needs no diff and no new tiers: a fingerprint of its ids tells. A sum of mixed ids,
+		// not a hash in order: the grid lists the set by distance under a visible limit, an order
+		// that changes whenever anything in view moves, and ranking again on every such pass left
+		// rankIntervalTicks and rankMoveDistance nothing to decide.
+		uint64_t fingerprint = visibleIds->size();
 		for (NetworkID id : *visibleIds)
-			fingerprint = (fingerprint ^ id) * 1099511628211ull;
+		{
+			uint64_t mixed = id + 0x9e3779b97f4a7c15ull; // splitmix64's finalizer
+			mixed = (mixed ^ (mixed >> 30)) * 0xbf58476d1ce4e5b9ull;
+			mixed = (mixed ^ (mixed >> 27)) * 0x94d049bb133111ebull;
+			fingerprint += mixed ^ (mixed >> 31);
+		}
 		const bool viewChanged = fingerprint != client.viewFingerprint || client.fullScan;
 		if (viewChanged)
 		{
