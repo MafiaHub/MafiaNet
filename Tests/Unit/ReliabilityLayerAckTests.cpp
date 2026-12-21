@@ -403,6 +403,57 @@ TEST(ReliabilityLayerAcks, FourFullDatagramsAreAcknowledgedAtOnce)
 	}
 }
 
+// GetDatagramStatistics counts what the socket accepted, of each kind, sent at once or held by the network simulator:
+// the acknowledgements the socket refused below are not in it, nor is the data it refused.
+TEST(ReliabilityLayerAcks, DatagramsTheSocketRefusesAreNotCounted)
+{
+	for (const TimeMS extraPing : {0u, 5u})
+	{
+		SCOPED_TRACE(testing::Message() << "simulated delay " << extraPing);
+		ReliabilityLayerPair p;
+		p.b.ApplyNetworkSimulator(0, extraPing, 0);
+		p.UpdateA();
+		p.UpdateB();
+		unsigned refused = 0;
+		uint64_t acks = 0, data = 0;
+		for (unsigned ms = 0; ms < 2000; ++ms)
+		{
+			p.now += 1000;
+			// One second of data from a alone, which b acknowledges alone, then data both ways.
+			if (ms % 50 == 0)
+				SendReliable(p.a, p.now);
+			if (ms % 50 == 25 && ms >= 1000)
+				SendReliable(p.b, p.now);
+			// Every other half second, the socket refuses all of it.
+			const bool refusing = (ms / 500) % 2 == 1;
+			p.bSock.refuse = [&](const std::vector<char> &)
+			{
+				refused += refusing ? 1 : 0;
+				return refusing;
+			};
+			p.UpdateA();
+			for (auto &datagram : p.aSock.sent)
+				p.DeliverToB(datagram);
+			p.aSock.sent.clear();
+			p.UpdateB();
+			for (auto &datagram : p.bSock.sent)
+			{
+				++(IsAckDatagram(datagram) ? acks : data);
+				p.DeliverToA(datagram);
+			}
+			p.bSock.sent.clear();
+		}
+		DatagramStatistics statistics;
+		p.b.GetDatagramStatistics(&statistics);
+		EXPECT_GT(refused, 10u);
+		EXPECT_GT(acks, 5u);
+		EXPECT_GT(data, 5u);
+		EXPECT_EQ(statistics.sent, acks + data);
+		EXPECT_EQ(statistics.ackOnly, acks);
+		EXPECT_EQ(statistics.nakOnly, 0u);
+	}
+}
+
 // Overdue acknowledgements ride on the data the same update sends, not in a datagram of their own just ahead of it.
 TEST(ReliabilityLayerAcks, OverdueAcknowledgementsRideOnTheSameUpdatesData)
 {

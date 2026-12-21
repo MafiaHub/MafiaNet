@@ -724,6 +724,49 @@ TEST(SocketSendBatch, DropsOnlyTheDatagramThatFailed)
 	EXPECT_EQ(socket.sent[2].port, 1003);
 }
 
+TEST(DriveBatchedSend, MarksWhichDatagramsWereAccepted)
+{
+	// Two accepted, one dropped, one accepted, then no progress: the total is 3, and it is known which.
+	RNS2_SendParameters sends[6];
+	for (auto &send : sends)
+		send.accepted = true; // left from an earlier batch
+	const int sent = DriveBatchedSend(sends, 6, [&](unsigned offset, unsigned) -> int
+	                                  {
+		if (offset == 0)
+			return 2;
+		if (offset == 2)
+			return -1;
+		return offset == 3 ? 1 : 0; });
+	EXPECT_EQ(sent, 3);
+	const bool expected[6] = {true, true, false, true, false, false};
+	for (unsigned i = 0; i < 6; ++i)
+		EXPECT_EQ(sends[i].accepted, expected[i]) << i;
+}
+
+TEST(RNS2SendBatch, CountsEachAcceptedDatagramByItsKindInItsOwnCounters)
+{
+	RecordingSocket socket;
+	socket.failOnly = 1; // the first connection's ACK
+	DatagramCounters first, second;
+	{
+		RNS2SendBatch batch;
+		batch.Add(&socket, MakeDest(1), "a", 1, &first, DatagramKind::Data);
+		batch.Add(&socket, MakeDest(1), "b", 1, &first, DatagramKind::Ack);
+		batch.Add(&socket, MakeDest(1), "c", 1, &first, DatagramKind::Nak);
+		batch.Add(&socket, MakeDest(2), "d", 1, &second, DatagramKind::Ack);
+		batch.Add(&socket, MakeDest(3), "e", 1);
+	}
+	DatagramStatistics statistics;
+	first.Read(statistics);
+	EXPECT_EQ(statistics.sent, 2u);
+	EXPECT_EQ(statistics.ackOnly, 0u);
+	EXPECT_EQ(statistics.nakOnly, 1u);
+	second.Read(statistics);
+	EXPECT_EQ(statistics.sent, 1u);
+	EXPECT_EQ(statistics.ackOnly, 1u);
+	EXPECT_EQ(statistics.nakOnly, 0u);
+}
+
 TEST(SocketSendBatch, ForwardsPerDatagramTtl)
 {
 	// sendmmsg has no per-message TTL, so RNS2_Linux::SendBatch defers a batch

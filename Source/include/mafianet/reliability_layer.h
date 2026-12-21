@@ -35,6 +35,7 @@
 #include "mafianet/bit_stream.h"
 #include "mafianet/native_feature_includes.h"
 #include "mafianet/session_crypto.h"
+#include "mafianet/datagram_counters.h"
 #include "mafianet/mtu_black_hole.h"
 #include "mafianet/plugin_interface2.h"
 #include "mafianet/rand.h"
@@ -398,14 +399,6 @@ private:
 	///            to this batch (coalesced into a sendmmsg) instead of being sent
 	///            immediately. All other processing (encryption, loss simulation,
 	///            metrics) still happens per datagram.
-	// What a datagram carries, for DatagramStatistics.
-	enum class DatagramKind : uint8_t
-	{
-		Data,
-		Ack,
-		Nak
-	};
-	void CountSentDatagram(DatagramKind kind);
 	void SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddress, MafiaNet::BitStream *bitStream, RakNetRandom *rnr, CCTimeType currentTime, RNS2SendBatch *sendBatch = nullptr,
 	                   DatagramKind kind = DatagramKind::Data);
 
@@ -795,10 +788,9 @@ private:
 	// Unreliable messages dropped unsent past their expiresAt since Reset().
 	// RakNetStatistics::expiredUnreliableMessages. Counted on the network thread, read by GetStatistics on the caller's.
 	std::atomic<uint64_t> expiredUnreliableMessages{0};
-	// DatagramStatistics, counted when a datagram leaves: on the network thread, read from any.
-	std::atomic<uint64_t> datagramsSent{0};
-	std::atomic<uint64_t> ackDatagramsSent{0};
-	std::atomic<uint64_t> nakDatagramsSent{0};
+	// DatagramStatistics: counted when the socket accepts a datagram, which for one in a send batch is at its
+	// flush. The batch of a peer's update cycle is flushed before the next, so before this layer is reset.
+	DatagramCounters datagramCounters;
 	// Split messages whose first part expired unsent: the rest of their parts are dropped as they are popped.
 	std::vector<SplitPacketIdType> expiredSplitIds;
 	// The reliable-message receive window: a message further than this past the

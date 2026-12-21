@@ -22,6 +22,7 @@
 #ifndef __MAFIANET_MMSG_BATCH_H
 #define __MAFIANET_MMSG_BATCH_H
 
+#include "mafianet/datagram_counters.h"
 #include "mafianet/socket2.h"
 #include "mafianet/sockaddr_convert.h" // SockaddrToSystemAddress, used by DispatchRecvBatch
 #include "mafianet/assert.h"
@@ -106,6 +107,24 @@ int DriveBatchedSend(unsigned total, TransmitFn transmit)
 	if (sent == 0 && firstError != 0)
 		return firstError;
 	return (int) sent;
+}
+
+/// DriveBatchedSend over \a sends, marking each datagram accepted or not
+/// (RNS2_SendParameters::accepted): the total alone does not say which of them
+/// were dropped.
+template <typename TransmitFn>
+int DriveBatchedSend(RNS2_SendParameters *sends, unsigned total, TransmitFn transmit)
+{
+	for (unsigned i = 0; i < total; ++i)
+		sends[i].accepted = false;
+	return DriveBatchedSend(total,
+	                        [&](unsigned offset, unsigned remaining) -> int
+	                        {
+		                        const int r = transmit(offset, remaining);
+		                        for (int i = 0; i < r; ++i)
+			                        sends[offset + (unsigned) i].accepted = true;
+		                        return r;
+	                        });
 }
 
 /// Map the errno of a failed sendmmsg(2) onto DriveBatchedSend's transmit()
@@ -267,8 +286,11 @@ public:
 
 	/// Append one datagram for \a to through \a through. Datagrams already queued
 	/// for another socket are flushed first, so the batch keeps the order in
-	/// which datagrams were added.
-	void Add(RakNetSocket2 *through, const SystemAddress &to, const char *data, int length)
+	/// which datagrams were added. When the flush has the socket accept the
+	/// datagram, it is counted as a \a kind in \a countIn, if any, which must
+	/// live until then.
+	void Add(RakNetSocket2 *through, const SystemAddress &to, const char *data, int length,
+	         DatagramCounters *countIn = nullptr, DatagramKind kind = DatagramKind::Data)
 	{
 		RakAssert(through != nullptr && "a datagram needs a socket");
 		if (through == nullptr)
@@ -289,6 +311,8 @@ public:
 		memcpy(Slot(count), data, (size_t) length);
 		lengths[count] = length;
 		dests[count] = to;
+		counters[count] = countIn;
+		kinds[count] = kind;
 		++count;
 	}
 
@@ -314,6 +338,11 @@ public:
 		RakAssert(sent <= (RNS2SendResult) count && "SendBatch must return a datagram count, not a byte total");
 		if (sent < 0 || (unsigned) sent < count)
 			MMSG_BATCH_DEBUG_PRINTF("SendBatch sent %d of %u datagrams.\n", (int) sent, count);
+		for (unsigned i = 0; i < count; ++i)
+		{
+			if (sends[i].accepted && counters[i] != nullptr)
+				counters[i]->Count(kinds[i]);
+		}
 		// Cleared unconditionally: a datagram the socket refused is dropped here,
 		// not carried into the next flush. Reliable traffic is resent by the
 		// reliability layer; retrying in place would reorder it against the
@@ -348,6 +377,8 @@ private:
 	unsigned count;
 	int lengths[MMSG_BATCH_MAX];
 	SystemAddress dests[MMSG_BATCH_MAX];
+	DatagramCounters *counters[MMSG_BATCH_MAX];
+	DatagramKind kinds[MMSG_BATCH_MAX];
 };
 
 } // namespace MafiaNet

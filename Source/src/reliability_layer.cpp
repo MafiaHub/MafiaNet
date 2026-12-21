@@ -571,9 +571,7 @@ void ReliabilityLayer::InitializeVariables()
 	mtuBlackHoleEvidence.Reset();
 	mtuStepDowns = 0;
 	expiredUnreliableMessages.store(0, std::memory_order_relaxed);
-	datagramsSent.store(0, std::memory_order_relaxed);
-	ackDatagramsSent.store(0, std::memory_order_relaxed);
-	nakDatagramsSent.store(0, std::memory_order_relaxed);
+	datagramCounters.Reset();
 	expiredSplitIds.clear();
 	splitPacketId = 0;
 	outgoingCreditBitMicros = 0;
@@ -2026,8 +2024,8 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 			bsp.data = (char *) dat->data;
 			bsp.length = dat->length;
 			bsp.systemAddress = systemAddress;
-			dat->s->Send(&bsp);
-			CountSentDatagram(dat->kind);
+			if (dat->s->Send(&bsp) >= 0)
+				datagramCounters.Count(dat->kind);
 
 			delete dat;
 		}
@@ -2737,7 +2735,6 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 #endif
 	}
 
-	CountSentDatagram(kind);
 	bpsMetrics[(int) ACTUAL_BYTES_SENT].Push1(currentTime, length);
 
 #ifdef USE_THREADED_SEND
@@ -2748,6 +2745,8 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 	block->s = s;
 	block->systemAddress = systemAddress;
 	SendToThread::ProcessBlock(block);
+	// The send thread may outlive this layer, so its result cannot come back to it: counted when handed over.
+	datagramCounters.Count(kind);
 #else
 	// SocketLayer::SendTo( s, ( char* ) bitStream->GetData(), length, systemAddress);
 
@@ -2756,7 +2755,7 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 		// Defer only the transmit: the datagram above is fully prepared
 		// (encrypted, metered). The batch flushes (one sendmmsg on Linux) at the
 		// owner's loop boundary.
-		sendBatch->Add(s, systemAddress, (const char *) bitStream->GetData(), (int) length);
+		sendBatch->Add(s, systemAddress, (const char *) bitStream->GetData(), (int) length, &datagramCounters, kind);
 	}
 	else
 	{
@@ -2764,7 +2763,8 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 		bsp.data = (char *) bitStream->GetData();
 		bsp.length = length;
 		bsp.systemAddress = systemAddress;
-		s->Send(&bsp);
+		if (s->Send(&bsp) >= 0)
+			datagramCounters.Count(kind);
 	}
 #endif
 }
@@ -4161,22 +4161,9 @@ void ReliabilityLayer::KillConnection(void)
 //-------------------------------------------------------------------------------------------------------
 // Statistics
 //-------------------------------------------------------------------------------------------------------
-// The kinds are read before the total, with acquire: an ACK or NAK datagram counted (release) was counted in the
-// total first, so a reader never sees more of a kind than in all.
 void ReliabilityLayer::GetDatagramStatistics(DatagramStatistics *out) const
 {
-	out->ackOnly = ackDatagramsSent.load(std::memory_order_acquire);
-	out->nakOnly = nakDatagramsSent.load(std::memory_order_acquire);
-	out->sent = datagramsSent.load(std::memory_order_relaxed);
-}
-//-------------------------------------------------------------------------------------------------------
-void ReliabilityLayer::CountSentDatagram(DatagramKind kind)
-{
-	datagramsSent.fetch_add(1, std::memory_order_relaxed);
-	if (kind == DatagramKind::Ack)
-		ackDatagramsSent.fetch_add(1, std::memory_order_release);
-	else if (kind == DatagramKind::Nak)
-		nakDatagramsSent.fetch_add(1, std::memory_order_release);
+	datagramCounters.Read(*out);
 }
 //-------------------------------------------------------------------------------------------------------
 RakNetStatistics *ReliabilityLayer::GetStatistics(RakNetStatistics *rns)

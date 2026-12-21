@@ -174,6 +174,7 @@ set(MAFIANET_HEADERS
     include/mafianet/log_command_parser.h
     include/mafianet/message_filter.h
     include/mafianet/message_identifiers.h
+    include/mafianet/datagram_counters.h
     include/mafianet/mmsg_batch.h
     include/mafianet/mtu_black_hole.h
     include/mafianet/mtu_size.h

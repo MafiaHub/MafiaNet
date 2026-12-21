@@ -63,8 +63,9 @@ enum RNSPerSecondMetrics
 #define MAFIANET_HAS_DATAGRAM_COUNTS 1
 
 /// Datagrams sent to one connection since it opened: every kind together, and of them those that carried only
-/// acknowledgements or only NAKs. What an anti-DDoS edge counts as packets per second. Counted when a datagram
-/// leaves, after the network simulator's loss and delay (RakPeerInterface::ApplyNetworkSimulator).
+/// acknowledgements or only NAKs. What an anti-DDoS edge counts as packets per second. Counted when the
+/// socket accepts a datagram, after the network simulator's loss and delay (RakPeerInterface::ApplyNetworkSimulator):
+/// one it refuses (a full send buffer, an unreachable destination) is not.
 struct DatagramStatistics
 {
 	uint64_t sent = 0;

@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include "mafianet/bit_stream.h"
@@ -55,10 +56,15 @@ namespace MafiaNetTest
 struct CapturingSocket : public MafiaNet::RakNetSocket2
 {
 	std::vector<std::vector<char>> sent;
+	// When set, the socket refuses, as a full or closed one does, every datagram this returns true for.
+	std::function<bool(const std::vector<char> &)> refuse;
 
 	MafiaNet::RNS2SendResult Send(MafiaNet::RNS2_SendParameters *sendParameters) override
 	{
-		sent.push_back(std::vector<char>(sendParameters->data, sendParameters->data + sendParameters->length));
+		std::vector<char> datagram(sendParameters->data, sendParameters->data + sendParameters->length);
+		if (refuse && refuse(datagram))
+			return -1;
+		sent.push_back(std::move(datagram));
 		return sendParameters->length;
 	}
 };
