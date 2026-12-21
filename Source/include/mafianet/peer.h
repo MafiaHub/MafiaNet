@@ -765,7 +765,7 @@ public:
 
 	/// \internal
 	bool SendOutOfBand(const char *host, unsigned short remotePort, const char *data, BitSize_t dataLength, unsigned connectionSocketIndex = 0);
-	bool GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out) override;
+	bool GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out);
 
 	// static Packet *AllocPacket(unsigned dataSize);
 
