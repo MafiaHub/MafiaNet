@@ -1024,8 +1024,9 @@ protected:
 	struct ConnectedSystem
 	{
 		SystemAddress address;
-		RakNetGUID guid;
+		RakNetGUID guid; // its systemIndex is the connection's slot in remoteSystemList
 		int mtu;
+		uint64_t generation = 0; // RemoteSystemStruct::generation
 	};
 	// Sorted by guid, so a target named by its guid alone is found by binary search.
 	using ConnectedSystems = std::vector<ConnectedSystem>;
@@ -1470,6 +1471,8 @@ private:
 	void CloseForInboundFlood(RemoteSystemStruct *remoteSystem, const char *reason, std::size_t reasonLength);
 	/// The connection's statistics: the reliability layer's and this peer's own counters.
 	void FillStatistics(RemoteSystemStruct &remoteSystem, RakNetStatistics *rns);
+	/// The statistics of an entry of connectedSystems the caller loaded, from its slot's atomic counters alone. False when the connection ended meanwhile, and the slot may be another's. Any thread.
+	bool ReadPublishedStatistics(const ConnectedSystem &system, RakNetStatistics *rns);
 };
 
 } // namespace MafiaNet

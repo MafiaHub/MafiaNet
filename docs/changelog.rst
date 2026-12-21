@@ -32,11 +32,14 @@ shared library under it.
 
 **Statistics**
 
-* ``RakPeerInterface::GetStatistics()`` and ``GetStatisticsList()`` no longer race with the network thread, which the
-  adaptive tier scale made frequent: the counters are stored atomically by the one thread that writes them, at the
-  cost of the plain variables they were, and ``RakNetStatistics`` is unchanged. Each field is a value the network
-  thread stored; two of them may be from either side of one update. The ThreadSanitizer suppression that hid the race
-  is gone.
+* For a connected system, ``RakPeerInterface::GetStatistics(address)`` and ``GetStatisticsList()`` no longer race with
+  the network thread, which the adaptive tier scale made frequent: the connection is found in the published list of
+  connected systems, and its counters are stored atomically by the one thread that writes them, at the cost of the
+  plain variables they were. ``RakNetStatistics`` is unchanged. Each field is a value the network thread stored; two of
+  them may be from either side of one update. The ThreadSanitizer suppression that hid the counters' race is gone.
+  ``GetStatistics(address)`` for a system that is not connected, the sum over ``UNASSIGNED_SYSTEM_ADDRESS`` and
+  ``GetStatistics(index)`` still look at the slots without synchronization, as other getters do, while connections come
+  and go.
 
 Version 1.1.3
 -------------

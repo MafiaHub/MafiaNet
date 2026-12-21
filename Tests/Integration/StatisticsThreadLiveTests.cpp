@@ -88,3 +88,60 @@ TEST(StatisticsThreadLive, ReadsWhileTheNetworkThreadUpdatesThem)
 	EXPECT_TRUE(empty) << statistics.runningTotal[USER_MESSAGE_BYTES_PUSHED] << " of " << mostPushed << " pushed, " << statistics.messagesInResendBuffer << " awaiting acknowledgement";
 	EXPECT_GT(mostQueued, 0.0);
 }
+
+// The list and a connected system's statistics are read from the published list of connections, so another
+// connection coming and going does not disturb them.
+TEST(StatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
+{
+	Peer server, stays, churns;
+	const unsigned short port = TestHelpers::StartOnLoopback(server.get(), 4, 4);
+	ASSERT_NE(port, 0);
+	const unsigned short staysPort = TestHelpers::StartOnLoopback(stays.get(), 1);
+	ASSERT_NE(staysPort, 0);
+	ASSERT_NE(TestHelpers::StartOnLoopback(churns.get(), 1), 0);
+	ASSERT_TRUE(TestHelpers::WaitAndConnectTwoPeersLocally(stays.get(), server.get(), 10000));
+	SystemAddress toStays, toServer;
+	toStays.FromStringExplicitPort("127.0.0.1", staysPort);
+	toServer.FromStringExplicitPort("127.0.0.1", port);
+
+	std::vector<SystemAddress> addresses;
+	std::vector<RakNetGUID> guids;
+	std::vector<RakNetStatistics> list;
+	RakNetStatistics statistics;
+	uint64_t received = 0;
+	unsigned rounds = 0, sawBoth = 0;
+	bool connecting = false;
+	const TimeMS start = GetTimeMS();
+	while (rounds < 5 && GetTimeMS() - start < 30000)
+	{
+		const ConnectionState state = churns->GetConnectionState(toServer);
+		if (state == IS_CONNECTED && guids.size() == 2)
+		{
+			churns->CloseConnection(toServer, true);
+			++rounds;
+			connecting = false;
+		}
+		else if ((state == IS_NOT_CONNECTED || state == IS_DISCONNECTED) && !connecting)
+			connecting = churns->Connect("127.0.0.1", port, nullptr, 0) == CONNECTION_ATTEMPT_STARTED;
+		for (int i = 0; i < 100; ++i)
+		{
+			ASSERT_NE(server->GetStatistics(toStays, &statistics), nullptr);
+			ASSERT_GE(statistics.runningTotal[ACTUAL_BYTES_RECEIVED], received);
+			received = statistics.runningTotal[ACTUAL_BYTES_RECEIVED];
+			server->GetStatisticsList(addresses, guids, list);
+			ASSERT_EQ(addresses.size(), guids.size());
+			ASSERT_EQ(addresses.size(), list.size());
+			ASSERT_EQ(std::count(guids.begin(), guids.end(), stays->GetMyGUID()), 1);
+			sawBoth += guids.size() == 2 ? 1 : 0;
+		}
+		for (Peer *peer : {&server, &stays, &churns})
+			for (auto packet : peer->incoming())
+				if (packet->data[0] == ID_SESSION_CONFIG_REQUEST)
+					(*peer)->AcceptSession(packet->guid, nullptr, 0);
+				else if (packet->data[0] == ID_CONNECTION_ATTEMPT_FAILED)
+					connecting = false;
+		RakSleep(5);
+	}
+	EXPECT_EQ(rounds, 5u);
+	EXPECT_GT(sawBoth, 0u);
+}

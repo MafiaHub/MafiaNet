@@ -3672,6 +3672,15 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 	}
 	else
 	{
+		// A connected system is found in the published list, so nothing the network thread writes to the slots
+		// is read but the counters.
+		if (const auto systems = std::atomic_load(&connectedSystems); systems && endThreads == false)
+		{
+			const ConnectedSystem system = FindDatagramTarget(*systems, systemAddress);
+			if (system.mtu && ReadPublishedStatistics(system, systemStats))
+				return systemStats;
+		}
+		// Not connected: one still connecting, or the last connection of a slot.
 		RemoteSystemStruct *rss;
 		rss = GetRemoteSystemFromSystemAddress(systemAddress, false, false);
 		if (rss && endThreads == false)
@@ -3693,19 +3702,26 @@ void RakPeer::GetStatisticsList(std::vector<SystemAddress> &addresses, std::vect
 	if (remoteSystemList == 0 || endThreads == true)
 		return;
 
-	unsigned int i;
-	for (i = 0; i < activeSystemListSize; i++)
+	const auto systems = std::atomic_load(&connectedSystems);
+	if (!systems)
+		return;
+	for (const ConnectedSystem &system : *systems)
 	{
-		if ((activeSystemList[i])->isActive &&
-		    (activeSystemList[i])->connectMode == RakPeer::RemoteSystemStruct::CONNECTED)
-		{
-			addresses.push_back((activeSystemList[i])->systemAddress);
-			guids.push_back((activeSystemList[i])->guid);
-			RakNetStatistics rns;
-			FillStatistics(*activeSystemList[i], &rns);
-			statistics.push_back(rns);
-		}
+		RakNetStatistics rns;
+		if (!ReadPublishedStatistics(system, &rns))
+			continue;
+		addresses.push_back(system.address);
+		guids.push_back(system.guid);
+		statistics.push_back(rns);
 	}
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::ReadPublishedStatistics(const ConnectedSystem &system, RakNetStatistics *rns)
+{
+	FillStatistics(remoteSystemList[system.guid.systemIndex], rns);
+	// A connection leaves the published list before its slot is given to another.
+	const auto current = std::atomic_load(&connectedSystems);
+	return current && FindDatagramTarget(*current, system.guid).generation == system.generation;
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::FillStatistics(RemoteSystemStruct &remoteSystem, RakNetStatistics *rns)
@@ -4944,7 +4960,7 @@ void RakPeer::PublishConnectedSystems()
 			// Other getters lazily set guid.systemIndex. Take the hint from the slot itself.
 			RakNetGUID guid(system.guid.g);
 			guid.systemIndex = system.remoteSystemIndex;
-			snapshot->push_back({system.systemAddress, guid, system.MTUSize.load(std::memory_order_relaxed)});
+			snapshot->push_back({system.systemAddress, guid, system.MTUSize.load(std::memory_order_relaxed), system.generation});
 		}
 	}
 	std::sort(snapshot->begin(), snapshot->end(), [](const ConnectedSystem &a, const ConnectedSystem &b)
