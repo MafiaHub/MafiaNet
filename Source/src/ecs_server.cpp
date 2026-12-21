@@ -1080,6 +1080,16 @@ constexpr float AdaptiveBacklogDecrease = 0.3f; // on a backlog over adaptiveTie
 constexpr uint32_t AdaptiveCalmSamples = 64;    // calm samples after which a client is not congested
 constexpr uint32_t MostMutationStride = 3;
 
+// Back to an uncongested client no sample was taken of: what the transport drops while the scale is
+// off, or there are no tiers to scale, is not held against the link when it starts again.
+void ResetAdaptiveTierRate(ClientRecord &client)
+{
+	client.adaptiveRate = 1;
+	client.adaptiveCalm = UINT32_MAX;
+	client.adaptiveCheckTick = 0;
+	client.adaptiveSampled = false;
+}
+
 // The share of its tiers' full update rate a client gets, sampled every 16 passes (staggered:
 // RakPeer looks the connection up by a search). Mutations live about two passes in the send queue,
 // so on a link that cannot carry them they expire long before a backlog grows. The rate drops by a
@@ -1092,10 +1102,8 @@ float AdaptiveTierRate(const State &state, ClientRecord &client)
 	const ServerConfig &config = state.server->config;
 	if (config.adaptiveTierScaleMax <= 1)
 	{
-		client.adaptiveCalm = UINT32_MAX;
-		client.adaptiveCheckTick = 0;
-		client.adaptiveSampled = false;
-		return client.adaptiveRate = 1;
+		ResetAdaptiveTierRate(client);
+		return client.adaptiveRate;
 	}
 	const float least = 1.0f / static_cast<float>(config.adaptiveTierScaleMax);
 	// A maximum lowered by a configuration change applies at once.
@@ -1681,6 +1689,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			client.tiersStale = true;
 			client.tierScale = 1;
 			client.tierRate = 1;
+			ResetAdaptiveTierRate(client);
 			for (auto &[entity, known] : client.known)
 				if (known.tierInterval != 1)
 				{

@@ -1107,6 +1107,61 @@ TEST_F(EcsAdaptiveTiers, TurningItOnForgetsWhatExpiredBefore)
 	}
 }
 
+// Nor is what expired while there were no tiers to scale, whether they were cleared or the observer went, and the
+// back-off from before does not last over the gap.
+TEST_F(EcsAdaptiveTiers, TiersComingBackStartFromNow)
+{
+	StartCrowd(1, 3, 100000);
+	flecs::entity owner = ClientEntity(0);
+	// Known without the observer too.
+	for (flecs::entity e : crowd)
+		e.add<ecs::VisibleTo>(owner);
+	const ecs::InterestObserver observer = owner.get<ecs::InterestObserver>();
+	for (const bool clearTiers : {true, false})
+	{
+		SCOPED_TRACE(clearTiers ? "tiers cleared" : "observer removed");
+		serverPeer->SetPerConnectionOutgoingBandwidthLimit(100000);
+		SetAdaptive(4);
+		for (int i = 0; i < 200; ++i)
+			Churn();
+		ASSERT_GT(ServerStats(0).tierScale, 1.5f);
+
+		const auto tiers = config.rankTiers;
+		if (clearTiers)
+		{
+			config.rankTiers.clear();
+			SetAdaptive(4);
+		}
+		else
+			owner.remove<ecs::InterestObserver>();
+		const uint64_t before = Expired();
+		for (int i = 0; i < 200; ++i)
+			Churn();
+		EXPECT_GT(Expired(), before);
+		EXPECT_FLOAT_EQ(1.0f, ServerStats(0).tierScale);
+		serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
+		for (int i = 0; i < 100; ++i)
+			Churn();
+		const uint64_t settled = Expired();
+
+		if (clearTiers)
+		{
+			config.rankTiers = tiers;
+			SetAdaptive(4);
+		}
+		else
+			owner.set(observer);
+		const uint64_t ranks = ServerStats(0).tierRanks;
+		for (int i = 0; i < 100; ++i)
+		{
+			Churn();
+			ASSERT_FLOAT_EQ(1.0f, ServerStats(0).tierScale) << "frame " << i;
+		}
+		EXPECT_GT(ServerStats(0).tierRanks, ranks);
+		EXPECT_EQ(settled, Expired());
+	}
+}
+
 // An entity whose due tick came between two messages goes with the next even if messages go every
 // pass again by then, instead of waiting out another interval.
 TEST_F(EcsAdaptiveTiers, AHeldEntityGoesWhenTheMessagesStopBeingHeld)
