@@ -293,22 +293,45 @@ TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 		}
 }
 
-// Acknowledgements for four data datagrams go alone at once, for three they wait: one-way bulk traffic does not
-// hold its sender's window for the whole hold.
-TEST(ReliabilityLayerAcks, FourDatagramsAreAcknowledgedAtOnce)
+// Acknowledgements for four full data datagrams go alone at once, for three they wait: one-way bulk traffic does not
+// hold its sender's window for the whole hold. Small datagrams, which fill no window, wait whatever their number.
+TEST(ReliabilityLayerAcks, FourFullDatagramsAreAcknowledgedAtOnce)
 {
-	for (const unsigned datagrams : {3u, 4u})
+	const unsigned full = ReliabilityLayer::MaxUnfragmentedPayload(MAXIMUM_MTU_SIZE, EncryptionMode::Plaintext, Reliability::Reliable);
+	struct Case
 	{
-		SCOPED_TRACE(datagrams);
+		unsigned datagrams, bytes;
+		size_t acks;
+	};
+	for (const Case &c : {Case{3, full, 0}, Case{4, full, 1}, Case{9, 400, 0}})
+	{
+		SCOPED_TRACE(testing::Message() << c.datagrams << " datagrams of " << c.bytes);
 		ReliabilityLayerPair p;
 		p.UpdateA();
 		p.UpdateB();
-		// One a millisecond, each updating b, well within the hold.
-		size_t acks = 0;
-		for (unsigned i = 0; i < datagrams; ++i)
+		// Acknowledged bursts first, to open a's window over the datagrams below.
+		for (unsigned ms = 0; ms < 1000; ++ms)
 		{
 			p.now += 1000;
-			SendReliable(p.a, p.now);
+			if (ms % 100 == 0)
+				for (unsigned i = 0; i < 12; ++i)
+					SendReliable(p.a, p.now, full);
+			p.UpdateA();
+			for (auto &datagram : p.aSock.sent)
+				p.DeliverToB(datagram);
+			p.aSock.sent.clear();
+			p.UpdateB();
+			for (auto &datagram : p.bSock.sent)
+				p.DeliverToA(datagram);
+			p.bSock.sent.clear();
+		}
+		ASSERT_EQ(MessagesAwaitingAck(p.a), 0u);
+		// One a millisecond, each updating b, well within the hold.
+		size_t acks = 0;
+		for (unsigned i = 0; i < c.datagrams; ++i)
+		{
+			p.now += 1000;
+			SendReliable(p.a, p.now, c.bytes);
 			p.UpdateA();
 			ASSERT_EQ(p.aSock.sent.size(), 1u);
 			p.DeliverToB(p.aSock.sent[0]);
@@ -316,9 +339,28 @@ TEST(ReliabilityLayerAcks, FourDatagramsAreAcknowledgedAtOnce)
 			p.UpdateB();
 			for (const auto &datagram : p.bSock.sent)
 				acks += IsAckDatagram(datagram) ? 1 : 0;
+			p.bSock.sent.clear();
 		}
-		EXPECT_EQ(acks, datagrams >= 4 ? 1u : 0u);
+		EXPECT_EQ(acks, c.acks);
 	}
+}
+
+// Overdue acknowledgements ride on the data the same update sends, not in a datagram of their own just ahead of it.
+TEST(ReliabilityLayerAcks, OverdueAcknowledgementsRideOnTheSameUpdatesData)
+{
+	ReliabilityLayerPair p;
+	p.UpdateA();
+	p.UpdateB();
+	p.now += 1000;
+	SendReliable(p.a, p.now);
+	p.UpdateA();
+	ASSERT_EQ(p.aSock.sent.size(), 1u);
+	p.DeliverToB(p.aSock.sent[0]);
+	p.now += 25000;
+	SendReliable(p.b, p.now);
+	p.UpdateB();
+	ASSERT_EQ(p.bSock.sent.size(), 1u);
+	EXPECT_TRUE(CarriesAcks(p.bSock.sent[0]));
 }
 
 // Both ends send 60 updates a second, at each phase between them, and update as a peer's network thread does:

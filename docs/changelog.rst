@@ -15,8 +15,8 @@ Unreleased
   acknowledgement commands with the data of a packet and GameNetworkingSockets piggybacks its acks. An ACK datagram
   goes alone at the first update after acknowledgements have waited 20 ms for one (GameNetworkingSockets
   waits up to 50 ms), so a game sending 60 updates a second each way sends hardly any, or at once when they cover
-  four data datagrams, as QUIC acknowledges every second packet, so one-way bulk traffic does not stall its
-  sender's window waiting for them. Before, every acknowledgement went in an ACK datagram of
+  four full datagrams' bytes, as TCP acknowledges every second full-sized segment, so one-way bulk traffic does not
+  stall its sender's window waiting for them. Before, every acknowledgement went in an ACK datagram of
   its own within 10 ms: a game sending 60 updates a second each way sent about as many datagrams of acknowledgements
   as of data. On ArcaneMP's crowd bench (150 players over real connections), packets a second per player fell from
   113 to 66 upstream and from 127 to 73 downstream, ACK-only datagrams from about 50 to 1, with the same position
