@@ -815,6 +815,14 @@ struct ClientRecord
 	uint64_t viewFingerprint = 0;
 	bool tiersStale = false;   // entities were spawned since the tiers were last assigned
 	SpatialPoint tierFacing{}; // the observer's direction when the tiers were last assigned
+	SpatialPoint tierFocus{};  // the observer's position when the tiers were last assigned
+	SpatialPoint tierCamera{}; // and its camera's (its position without one)
+	uint32_t tierScale = 1;    // the scale the tiers were last assigned with
+	// The adaptive tier scale (ServerConfig::adaptiveTierScaleMax): the factor, the samples in a
+	// row the send queue was calm, and the tick of the next sample.
+	uint32_t adaptiveScale = 1;
+	uint32_t adaptiveCalm = 0;
+	uint32_t adaptiveCheckTick = 0;
 	// Spatial entities the client's observer saw at the last pass (diffed against the grid).
 	std::vector<flecs::entity_t> inView; // sorted
 	// Visible entities waiting for the spawn budget.

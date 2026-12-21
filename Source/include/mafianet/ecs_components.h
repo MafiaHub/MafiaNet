@@ -145,6 +145,23 @@ struct ServerConfig
 	/// Its own entities rank first, and ReplicationPriority divides the distance (read when the
 	/// view next changes). 0: distance only.
 	float rankFacing = 0;
+	/// Ranks a client's view again once its observer (or camera) moved this far since the last
+	/// ranking, so walking up to a crowd brings it into the near tiers at once. 0: never for that.
+	float rankMoveDistance = 0;
+	/// Ranks each client's view again at least every this many passes (staggered across clients),
+	/// so entities walking towards or away from a still observer change tier. Each ranking costs
+	/// O(view) for that client: 10 to 30 passes is plenty. 0: only on the other triggers (the view
+	/// changing, spawns, ownership, turning, rankMoveDistance, the client's tier scale).
+	uint32_t rankIntervalTicks = 0;
+	/// Adaptive tier scale (the client's view of ClientBudget::tierScale driven by the transport):
+	/// while a client's reliable send queue holds more than adaptiveTierQueueBytes, its tier
+	/// intervals double, up to this factor; they halve back after the queue stayed under a quarter of
+	/// that for four samples in a row (one sample every 16 passes). Multiplies ClientBudget::tierScale.
+	/// 0 or 1: off.
+	uint32_t adaptiveTierScaleMax = 0;
+	/// The queued bytes (all priorities, waiting for the congestion window or a bandwidth limit)
+	/// above which a client counts as congested for adaptiveTierScaleMax.
+	uint32_t adaptiveTierQueueBytes = 16384;
 	/// Entropy-code update and mutation messages (an adaptive range coder over their bits), sent
 	/// that way only when smaller. Saves bytes at a CPU cost per client and per message: measure
 	/// before turning it on for many clients.
@@ -498,6 +515,9 @@ struct ReplicationStats
 	/// motion (first values, teleports), and changes of time base taken over by a blend (a new
 	/// owner whose values are dated before the last owner's; per component).
 	uint64_t presentedExtrapolated = 0, presentedSnaps = 0, presentedHandoffs = 0;
+	/// Server: the factor on this client's tier intervals now (ClientBudget::tierScale times the
+	/// adaptive scale of ServerConfig::adaptiveTierScaleMax; 1 without tiers).
+	uint32_t tierScale = 1;
 };
 
 // -------------------------------------------------------------------------------------------
@@ -559,6 +579,9 @@ struct ClientBudget
 	uint32_t spawnsPerPass = 0;
 	/// Bytes of mutation data per pass; entities over it wait, ranked by accumulated priority.
 	uint32_t mutationBytesPerPass = 0;
+	/// Multiplies each proximity tier's interval (ServerConfig::rankTiers) for this client, at most
+	/// 255 ticks: 2 halves its tiered update rates, for a slow or metered link. 0 or 1: as configured.
+	uint32_t tierScale = 0;
 };
 
 /// Server, on a ConnectedClient entity: the limit on the ClientToServer messages of that client,

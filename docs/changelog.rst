@@ -3,6 +3,22 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Unreleased
+----------
+
+Wire-compatible with 1.1.3; every new setting defaults to the old behaviour.
+
+**ECS replication**
+
+* ``ServerConfig::rankIntervalTicks`` and ``ServerConfig::rankMoveDistance``: proximity tiers were ranked again only
+  when a client's view changed, entities spawned or the observer turned, so an entity walking from 40 m to 1 m of a
+  still observer kept its far tier (a 150-player bench measured 22 to 25 Hz at 0 to 5 m instead of the near tier's
+  28 to 30 Hz). The view is now ranked again every ``rankIntervalTicks`` passes (staggered across clients) and once the
+  observer or its camera moved ``rankMoveDistance``.
+* ``ClientBudget::tierScale`` multiplies a client's tier intervals; ``ServerConfig::adaptiveTierScaleMax`` (with
+  ``adaptiveTierQueueBytes``) sets it from the transport's send queue for that client, doubling on congestion and
+  halving back after it stays calm. ``ReplicationStats::tierScale`` reports the factor in use.
+
 Version 1.1.3
 -------------
 

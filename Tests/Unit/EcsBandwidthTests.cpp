@@ -9,6 +9,7 @@
 
 #include "EcsFixture.h"
 
+#include <algorithm>
 #include <map>
 #include <memory>
 
@@ -614,4 +615,190 @@ TEST_F(EcsScoredTiers, OwnedAndPrioritizedEntitiesRankFirst)
 	counts = Received(client, {nearest, important});
 	EXPECT_GE(counts[1], 55);
 	EXPECT_NEAR(10, counts[0], 2);
+}
+
+namespace ecs_bandwidth_tests_detail
+{
+// The nearest entity every tick, the rest every 6th; each test picks the refresh settings.
+class EcsRankRefresh : public EcsNet
+{
+protected:
+	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
+	void Start(ecs::ServerConfig config)
+	{
+		config.interest = {{0, 0}, {1000, 1000}, 50};
+		config.rankTiers = {{1, 1}, {0, 6}};
+		StartServer(config);
+	}
+
+	flecs::entity At(float x, float y)
+	{
+		return server.entity().add<ecs::Replicated>().set(Sample{}).set(ecs::Spatial{{x, y}});
+	}
+
+	flecs::world &Connect(const std::vector<flecs::entity> &entities)
+	{
+		flecs::world &client = AddClient();
+		EXPECT_TRUE(RunUntil([&]
+		                     { return Authorized(client); }));
+		ClientEntity(0).set(ecs::InterestObserver{{100, 100}, 200, 220});
+		EXPECT_TRUE(RunUntil([&]
+		                     {
+			for (flecs::entity e : entities)
+				if (!Spawned(client, e))
+					return false;
+			return true; }));
+		Frames(5);
+		return client;
+	}
+
+	// Updates the client receives of each entity over 60 frames of changes.
+	std::vector<int> Received(flecs::world &client, const std::vector<flecs::entity> &entities)
+	{
+		auto counts = std::make_shared<std::map<flecs::entity_t, int>>();
+		auto observer = client.observer<Sample>().event(flecs::OnSet).each([counts](flecs::entity e, Sample &)
+		                                                                   { ++(*counts)[e.id()]; });
+		for (uint32_t frame = 1; frame <= 60; ++frame)
+		{
+			for (flecs::entity e : entities)
+				e.set(Sample{frame});
+			Frame();
+		}
+		observer.destruct();
+		std::vector<int> result;
+		for (flecs::entity e : entities)
+			result.push_back((*counts)[Mirror(client, e).id()]);
+		return result;
+	}
+
+	// Moves \a entity to (x, y) without changing what the observer sees.
+	void Walk(flecs::entity entity, float x, float y) { entity.set(ecs::Spatial{{x, y}}); }
+};
+}
+using namespace ecs_bandwidth_tests_detail;
+
+TEST_F(EcsRankRefresh, WithoutRefreshAnApproachingEntityKeepsItsTier)
+{
+	// The defaults rank only when the view changes: the 40 m entity walking to 1 m of a still
+	// observer stays in the slow tier, as before.
+	Start({});
+	flecs::entity closest = At(110, 100);
+	flecs::entity walker = At(140, 100);
+	flecs::world &client = Connect({closest, walker});
+	Walk(walker, 101, 100);
+	Frames(30);
+	const std::vector<int> counts = Received(client, {closest, walker});
+	EXPECT_GE(counts[0], 55);
+	EXPECT_NEAR(10, counts[1], 2);
+	EXPECT_EQ(1u, ServerStats(0).tierScale);
+}
+
+TEST_F(EcsRankRefresh, AnApproachingEntityTakesTheNearTierWithinTheInterval)
+{
+	ecs::ServerConfig config;
+	config.rankIntervalTicks = 10;
+	Start(config);
+	flecs::entity closest = At(110, 100);
+	flecs::entity walker = At(140, 100);
+	flecs::world &client = Connect({closest, walker});
+	std::vector<int> counts = Received(client, {closest, walker});
+	EXPECT_GE(counts[0], 55);
+	EXPECT_NEAR(10, counts[1], 2);
+	Walk(walker, 101, 100);
+	Frames(10); // one interval
+	counts = Received(client, {closest, walker});
+	EXPECT_GE(counts[1], 55);
+	EXPECT_NEAR(10, counts[0], 2);
+}
+
+TEST_F(EcsRankRefresh, AWalkingObserverRanksAgain)
+{
+	ecs::ServerConfig config;
+	config.rankMoveDistance = 5;
+	Start(config);
+	flecs::entity closest = At(110, 100);
+	flecs::entity farther = At(140, 100);
+	flecs::world &client = Connect({closest, farther});
+	std::vector<int> counts = Received(client, {closest, farther});
+	EXPECT_GE(counts[0], 55);
+	EXPECT_NEAR(10, counts[1], 2);
+
+	// Under the distance: no new ranking (the 140 m entity is now the nearer, by 1 m).
+	ecs::InterestObserver observer{{124, 100}, 200, 220};
+	ClientEntity(0).set(observer);
+	Frames(3);
+	observer.position = {103, 100};
+	ClientEntity(0).set(observer);
+	Frames(3);
+	counts = Received(client, {closest, farther});
+	EXPECT_GE(counts[0], 55);
+
+	observer.position = {139, 100};
+	ClientEntity(0).set(observer);
+	Frames(3);
+	counts = Received(client, {closest, farther});
+	EXPECT_GE(counts[1], 55);
+	EXPECT_NEAR(10, counts[0], 2);
+}
+
+TEST_F(EcsRankRefresh, TierScaleStretchesTheIntervalsUntilReset)
+{
+	Start({});
+	flecs::entity closest = At(110, 100);
+	flecs::entity farther = At(140, 100);
+	flecs::world &client = Connect({closest, farther});
+	ClientEntity(0).set(ecs::ClientBudget{0, 0, 2});
+	Frames(3);
+	std::vector<int> counts = Received(client, {closest, farther});
+	EXPECT_NEAR(30, counts[0], 2);
+	EXPECT_NEAR(5, counts[1], 2);
+	EXPECT_EQ(2u, ServerStats(0).tierScale);
+
+	ClientEntity(0).set(ecs::ClientBudget{0, 0, 100}); // 6 x 100 is capped at 255 ticks
+	Frames(3);
+	EXPECT_EQ(100u, ServerStats(0).tierScale);
+	counts = Received(client, {closest, farther});
+	EXPECT_LE(counts[1], 1);
+
+	ClientEntity(0).remove<ecs::ClientBudget>();
+	Frames(3);
+	EXPECT_EQ(1u, ServerStats(0).tierScale);
+	Frames(260); // the 255-tick slot comes round
+	counts = Received(client, {closest, farther});
+	EXPECT_GE(counts[0], 55);
+	EXPECT_NEAR(10, counts[1], 2);
+}
+
+TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffACongestedClientAndRecovers)
+{
+	ecs::ServerConfig config;
+	config.adaptiveTierScaleMax = 8;
+	config.adaptiveTierQueueBytes = 1024;
+	Start(config);
+	serverPeer->SetPerConnectionOutgoingBandwidthLimit(16000); // 2 KB/s
+	std::vector<flecs::entity> crowd;
+	for (int i = 0; i < 40; ++i)
+		crowd.push_back(At(100.0f + static_cast<float>(i), 120));
+	Connect(crowd);
+	uint32_t frame = 0;
+	auto churn = [&]
+	{
+		++frame;
+		for (size_t i = 0; i < crowd.size(); ++i)
+			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+	};
+	// The scale doubles while the queue stays over the threshold, never past the maximum.
+	uint32_t highest = 0;
+	for (int i = 0; i < 300; ++i)
+	{
+		churn();
+		Frame();
+		highest = std::max(highest, ServerStats(0).tierScale);
+	}
+	EXPECT_GE(highest, 4u);
+	EXPECT_LE(highest, 8u);
+	// Changes stop: the queue drains and the scale halves back, a step per four calm samples.
+	EXPECT_TRUE(RunUntil([&]
+	                     { return ServerStats(0).tierScale == 1; }, 20000));
 }
