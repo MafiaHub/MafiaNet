@@ -818,6 +818,25 @@ TEST_F(EcsRankRefresh, TierScaleStretchesTheIntervalsUntilReset)
 	EXPECT_EQ(1u, ServerStats(0).tierScale);
 }
 
+TEST_F(EcsRankRefresh, ClearingTheTiersSendsEveryTickAgain)
+{
+	ecs::ServerConfig config;
+	Start(config);
+	flecs::entity closest = At(110, 100);
+	flecs::entity farther = At(140, 100);
+	flecs::world &client = Connect({closest, farther});
+	std::vector<int> counts = Received(client, {closest, farther});
+	EXPECT_NEAR(10, counts[1], 2);
+	// Live, without tiers: the entity the slow tier held goes every tick, not every 6th.
+	config.interest = {{0, 0}, {1000, 1000}, 50};
+	config.rankTiers.clear();
+	server.set(ecs::Server{serverPeer, config});
+	Frames(3);
+	counts = Received(client, {closest, farther});
+	EXPECT_GE(counts[0], 55);
+	EXPECT_GE(counts[1], 55);
+}
+
 TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffACongestedClientAndRecovers)
 {
 	ecs::ServerConfig config;
@@ -846,6 +865,20 @@ TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffACongestedClientAndRecovers)
 	}
 	EXPECT_GE(highest, 4u);
 	EXPECT_LE(highest, 8u);
+	// A maximum lowered live applies on the next pass, not at the next sample.
+	if (ServerStats(0).tierScale > 2)
+	{
+		ecs::ServerConfig lowered = server.get<ecs::Server>().config;
+		lowered.adaptiveTierScaleMax = 2;
+		server.set(ecs::Server{serverPeer, lowered});
+		churn();
+		Frame();
+		EXPECT_LE(ServerStats(0).tierScale, 2u);
+		lowered.adaptiveTierScaleMax = 8;
+		server.set(ecs::Server{serverPeer, lowered});
+	}
+	else
+		ADD_FAILURE() << "the scale was " << ServerStats(0).tierScale << " when the maximum was lowered";
 	// Changes stop: the queue drains and the scale halves back, a step per four calm samples.
 	EXPECT_TRUE(RunUntil([&]
 	                     { return ServerStats(0).tierScale == 1; }, 20000));

@@ -818,6 +818,7 @@ struct ClientRecord
 	SpatialPoint tierFocus{};  // the observer's position when the tiers were last assigned
 	SpatialPoint tierCamera{}; // and its camera's (its position without one)
 	uint32_t tierScale = 1;    // the scale the tiers were last assigned with
+	bool tiered = false;       // the known entities hold tier intervals (reset when tiers stop)
 	// The adaptive tier scale (ServerConfig::adaptiveTierScaleMax): the factor, the samples in a
 	// row the send queue was calm, and the tick of the next sample.
 	uint32_t adaptiveScale = 1;

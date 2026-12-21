@@ -1539,6 +1539,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 				client.tierFocus = observer->position;
 				client.tierCamera = camera;
 				client.tierScale = scale;
+				client.tiered = true;
 				++client.stats.tierRanks;
 				thread_local std::vector<std::pair<float, flecs::entity_t>> ranked;
 				ranked.clear();
@@ -1587,6 +1588,21 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 						break;
 				}
 			}
+		}
+		else if (client.tiered)
+		{
+			// Tiers cleared or the observer gone: every known entity goes every tick again, and
+			// the tiers are ranked afresh if they come back.
+			client.tiered = false;
+			client.tiersStale = true;
+			client.tierScale = 1;
+			for (auto &[entity, known] : client.known)
+				if (known.tierInterval != 1)
+				{
+					known.tierInterval = 1;
+					if (known.queued)
+						Queue(client, entity, known, NextDue(tick, known.netId, 1));
+				}
 		}
 	}
 	// A child is visible with its parent (lightyear's ReplicateLike): up the hierarchy, an entity
