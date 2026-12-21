@@ -3724,6 +3724,10 @@ void RakPeer::GetStatisticsList(std::vector<SystemAddress> &addresses, std::vect
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::ReadPublishedStatistics(const ConnectedSystem &system, RakNetStatistics *rns)
 {
+	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
+	const SlotReader reader(*this);
+	if (!reader)
+		return false;
 	FillStatistics(remoteSystemList[system.guid.systemIndex], rns);
 	// A connection leaves the published list before its slot is given to another.
 	const auto current = std::atomic_load(&connectedSystems);

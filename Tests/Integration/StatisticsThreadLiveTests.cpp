@@ -18,6 +18,8 @@
 #include "mafianet/statistics.h"
 
 #include <algorithm>
+#include <atomic>
+#include <thread>
 #include <vector>
 
 TEST(StatisticsThreadLive, ReadsWhileTheNetworkThreadUpdatesThem)
@@ -159,4 +161,56 @@ TEST(StatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 	}
 	EXPECT_EQ(rounds, 5u);
 	EXPECT_GT(sawBoth, 0u);
+}
+
+// Threads that keep asking for a connection's statistics, alone and in the list, while the peer shuts down get
+// nothing, never memory Shutdown freed: it waits for them to leave the slots. Under ASan, a read of the freed slots
+// is reported.
+TEST(StatisticsThreadLive, ReadsWhileThePeerShutsDown)
+{
+	Peer server, client;
+	const unsigned threads = std::max(4u, std::thread::hardware_concurrency());
+	uint64_t found = 0;
+	for (int round = 0; round < 20; ++round)
+	{
+		SCOPED_TRACE(round);
+		ASSERT_NE(TestHelpers::StartOnLoopback(server.get(), 256, 256), 0);
+		ASSERT_NE(TestHelpers::StartOnLoopback(client.get(), 1), 0);
+		ASSERT_TRUE(TestHelpers::WaitAndConnectTwoPeersLocally(client.get(), server.get(), 10000));
+		const SystemAddress toClient = client->GetMyBoundAddress();
+		RakNetStatistics probe;
+		ASSERT_NE(server->GetStatistics(toClient, &probe), nullptr);
+		std::atomic<bool> stop{false};
+		std::atomic<uint64_t> reads{0};
+		std::vector<std::thread> pollers;
+		for (unsigned i = 0; i < threads; ++i)
+			pollers.emplace_back([&, i]
+			                     {
+				RakNetStatistics statistics;
+				std::vector<SystemAddress> addresses;
+				std::vector<RakNetGUID> guids;
+				std::vector<RakNetStatistics> list;
+				while (!stop.load())
+				{
+					if (i % 2 == 0)
+					{
+						if (server->GetStatistics(toClient, &statistics) != nullptr)
+							reads.fetch_add(1);
+					}
+					else
+					{
+						server->GetStatisticsList(addresses, guids, list);
+						reads.fetch_add(list.size());
+					}
+				} });
+		RakSleep(5);
+		server->Shutdown(0);
+		RakSleep(5);
+		stop.store(true);
+		for (auto &poller : pollers)
+			poller.join();
+		found += reads.load();
+		client->Shutdown(0);
+	}
+	EXPECT_GT(found, 0u);
 }
