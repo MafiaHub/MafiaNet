@@ -119,7 +119,8 @@ int DriveBatchedSend(unsigned total, TransmitFn transmit)
 /// SendBatch's signature nor of RNS2_SendParameters, whose layout an application
 /// may have been built with: a SendBatch override from before this class still
 /// works, and reports nothing (see Accepted()).
-class RNS2SendBatchResults
+/// Exported: an override in an application calls Report(), as DriveBatchedSend does.
+class RAK_DLL_EXPORT RNS2SendBatchResults
 {
 public:
 	/// Results for \a sends[0..count), \a count at most MMSG_BATCH_MAX.

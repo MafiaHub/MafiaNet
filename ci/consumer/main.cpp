@@ -2,8 +2,10 @@
 // start it (which initialises libsodium), shut it down. Exit code 0 on success.
 #include "mafianet/remote_procedure_call.h"
 #include "mafianet/ecs.h"
+#include "mafianet/mmsg_batch.h"
 #include "mafianet/peer_interface.h"
 #include "mafianet/server.h"
+#include "mafianet/statistics.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -54,6 +56,24 @@ int main()
 		world.remove<MafiaNet::ecs::Server>();
 		world.progress();
 	}
+	// Out-of-line functions an application calls, which a shared library must export: the counts of a system that is
+	// not connected, and the results a SendBatch override reports (DriveBatchedSend reports them too).
+	MafiaNet::DatagramStatistics counts;
+	const bool countsOfNobody = peer->GetDatagramStatistics(MafiaNet::UNASSIGNED_SYSTEM_ADDRESS, &counts);
+	MafiaNet::RNS2_SendParameters sends[3];
+	uint64_t accepted = 0;
+	{
+		const MafiaNet::RNS2SendBatchResults results(sends, 3);
+		const int sent = MafiaNet::DriveBatchedSend(sends, 3, [](unsigned offset, unsigned) -> int
+		                                            { return offset == 1 ? -1 : 1; });
+		MafiaNet::RNS2SendBatchResults::Report(sends + 2, 1, true);
+		accepted = results.Accepted(sent);
+	}
+	if (countsOfNobody || accepted != 0b101)
+	{
+		std::printf("datagram counts or batch results are wrong: %d %llu\n", (int) countsOfNobody, (unsigned long long) accepted);
+		return 1;
+	}
 	peer->Shutdown(0);
 	MafiaNet::RakPeerInterface::DestroyInstance(peer);
 	if (result != MafiaNet::RAKNET_STARTED)
@@ -66,7 +86,8 @@ int main()
 	auto server = MafiaNet::Server::listen(0, {1});
 	if (!server)
 		return 1;
-	server->on<MafiaNet::PlayerJoined>([](MafiaNet::Player player) { player.disconnect(); });
+	server->on<MafiaNet::PlayerJoined>([](MafiaNet::Player player)
+	                                   { player.disconnect(); });
 	server->poll();
 	if (!server->players().empty())
 		return 1;
