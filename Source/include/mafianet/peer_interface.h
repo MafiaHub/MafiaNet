@@ -798,7 +798,8 @@ public:
 	// --------------------------------------------------------------------------------------------EVERYTHING AFTER THIS COMMENT IS FOR INTERNAL USE ONLY--------------------------------------------------------------------------------------------
 
 	/// \internal
-	// Call manually if RAKPEER_USER_THREADED==1 at least every 30 milliseconds.
+	// Call manually if RAKPEER_USER_THREADED==1 at least every 30 milliseconds (ReliabilityLayer::kMaxManualUpdateIntervalMs):
+	// the other end resends what is not acknowledged in time, and allows for no longer interval.
 	// updateBitStream should be:
 	// 	BitStream updateBitStream( MAXIMUM_MTU_SIZE );
 	virtual bool RunUpdateCycle(BitStream &updateBitStream) = 0;

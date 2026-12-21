@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <random>
@@ -117,9 +118,9 @@ TEST(ReliabilityLayerAcks, RttSampleComesOnlyFromTheDatagramTheDelayWasMeasuredF
 	p.now += 1000;
 	p.DeliverToA(p.bSock.sent[0]);
 	EXPECT_EQ(MessagesAwaitingAck(p.a), 0u);
-	// One sample of 2 ms: 2 x 2 + 4 x 2 + 30 ms margin + 30 ms the peer may hold an ack (20 ms, then up to one
-	// update wait).
-	EXPECT_LE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 2000u + 4 * 2000u + 30000u + 30000u + 1000u);
+	// One sample of 2 ms: 2 x 2 + 4 x 2 + 30 ms margin + 50 ms the peer may hold an ack (20 ms, then up to one
+	// manual update interval).
+	EXPECT_LE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 2000u + 4 * 2000u + 30000u + 50000u + 1000u);
 }
 
 // A peer cannot drive the RTT estimate with the delay it reports: a delay longer than the datagram has been
@@ -291,6 +292,59 @@ TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 			EXPECT_EQ(stats.runningTotal[USER_MESSAGE_BYTES_RESENT], 0u);
 			EXPECT_EQ(ReliabilityLayerPair::Drain(p.b).size(), sent);
 		}
+}
+
+// A receiver its application updates only every ReliabilityLayer::kMaxManualUpdateIntervalMs, the longest interval
+// RunUpdateCycle() documents, holds an acknowledgement up to 20 ms and then one whole interval: what the sender's
+// retransmission timeout adds for the hold covers the longest seen, without its 30 ms margin, and nothing is resent.
+TEST(ReliabilityLayerAcks, TheTimeoutCoversTheHoldAtTheDocumentedManualCadence)
+{
+	constexpr unsigned interval = ReliabilityLayer::kMaxManualUpdateIntervalMs;
+	static_assert(interval == 30, "the interval peer_interface.h documents");
+	CCTimeType longestHold = 0;
+	for (unsigned phase = 0; phase < interval; ++phase)
+	{
+		SCOPED_TRACE(testing::Message() << "phase " << phase);
+		ReliabilityLayerPair p;
+		// 1 ms each way.
+		std::vector<std::vector<char>> toA, toB;
+		CCTimeType oldestHeldSince = 0;
+		for (unsigned ms = 0; ms < 8000; ++ms)
+		{
+			p.now += 1000;
+			for (auto &datagram : toB)
+			{
+				if (oldestHeldSince == 0)
+					oldestHeldSince = p.now;
+				p.DeliverToB(datagram);
+			}
+			for (auto &datagram : toA)
+				p.DeliverToA(datagram);
+			toA.clear();
+			toB.clear();
+			if (ms % 16 == 0 && ms < 7900)
+				SendReliable(p.a, p.now, 200);
+			p.UpdateA();
+			toB.swap(p.aSock.sent);
+			if (ms % interval != phase)
+				continue;
+			p.UpdateB();
+			toA.swap(p.bSock.sent);
+			if (!toA.empty())
+			{
+				ASSERT_TRUE(IsAckDatagram(toA[0]));
+				longestHold = std::max(longestHold, p.now - oldestHeldSince);
+				oldestHeldSince = 0;
+			}
+		}
+		RakNetStatistics stats;
+		p.a.GetStatistics(&stats);
+		EXPECT_EQ(stats.runningTotal[USER_MESSAGE_BYTES_RESENT], 0u);
+		EXPECT_EQ(stats.messagesInResendBuffer, 0u);
+		// Every sample is the 2 ms path: the timeout is 2 x 2 ms, the 30 ms margin and what it allows the hold.
+		EXPECT_GE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 2000u + 30000u + longestHold);
+	}
+	EXPECT_GT(longestHold, 40000u);
 }
 
 // Acknowledgements for four full data datagrams go alone at once, for three they wait: one-way bulk traffic does not

@@ -169,6 +169,10 @@ public:
 	/// The longest, in milliseconds, a peer's network thread waits between two updates of its layers when no
 	/// datagram or send wakes it. An acknowledgement held for its bound goes out up to this much later.
 	static constexpr unsigned kMaxUpdateWaitMs = 10;
+	/// The longest, in milliseconds, between two updates of a peer the application drives itself
+	/// (RakPeerInterface::RunUpdateCycle). The other end's retransmission timeout allows for it.
+	static constexpr unsigned kMaxManualUpdateIntervalMs = 30;
+	static_assert(kMaxUpdateWaitMs <= kMaxManualUpdateIntervalMs, "a peer's own thread updates at least as often as its application must");
 
 	// Constructor
 	ReliabilityLayer();

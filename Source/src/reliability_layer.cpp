@@ -155,16 +155,17 @@ static constexpr unsigned int kPiggybackAckBytes = 24;
 
 // How long a receiver holds an acknowledgement for a data datagram to carry it before it goes in one of its own
 // (Valve's GameNetworkingSockets waits up to 50 ms, k_usecMaxDataAckDelay): at the first update after it has waited
-// this long (UpdateInternal), so up to ReliabilityLayer::kMaxUpdateWaitMs later.
-// kPeerMaxAckDelay is that bound, QUIC's max_ack_delay (RFC 9002), which includes the receiver's timer granularity:
+// this long (UpdateInternal), so up to one update interval later: ReliabilityLayer::kMaxUpdateWaitMs with a peer's own
+// thread, kMaxManualUpdateIntervalMs when the application updates it. The sender cannot tell which, so
+// kPeerMaxAckDelay is the longer bound, QUIC's max_ack_delay (RFC 9002), which includes the receiver's timer granularity:
 // the sender adds it to its retransmission timeout (CCRakNetSlidingWindow::SetPeerMaxAckDelay), whose RTT samples
 // exclude it.
 #if CC_TIME_TYPE_BYTES == 4
 static constexpr CCTimeType kStandaloneAckDelay = 20;
-static constexpr CCTimeType kPeerMaxAckDelay = kStandaloneAckDelay + ReliabilityLayer::kMaxUpdateWaitMs;
+static constexpr CCTimeType kPeerMaxAckDelay = kStandaloneAckDelay + ReliabilityLayer::kMaxManualUpdateIntervalMs;
 #else
 static constexpr CCTimeType kStandaloneAckDelay = 20000;
-static constexpr CCTimeType kPeerMaxAckDelay = kStandaloneAckDelay + ReliabilityLayer::kMaxUpdateWaitMs * 1000;
+static constexpr CCTimeType kPeerMaxAckDelay = kStandaloneAckDelay + ReliabilityLayer::kMaxManualUpdateIntervalMs * 1000;
 #endif
 // Pending acknowledgements go alone at once when they cover more bytes than this many full datagrams hold (so four
 // full ones do), as TCP acknowledges every second full-sized segment (RFC 5681 4.2) and not only after its delay:

@@ -29,11 +29,12 @@ Unreleased
   delay longer than the send age, or a sample over 2 s, is refused, so a peer cannot pull the RTT estimate down.
   The same holds with the UDT congestion control (``USE_SLIDING_WINDOW_CONGESTION_CONTROL=0``), which builds again;
   the timestamp its datagrams carry no longer gives a sample to every datagram an ACK covers.
-* The 20 ms hold, with the 10 ms the network thread may sleep between updates
-  (``ReliabilityLayer::kMaxUpdateWaitMs``, which it now waits by), is a bound the sender counts on, as QUIC's
-  max_ack_delay (RFC 9002), which includes the receiver's timer granularity: 30 ms are added to the retransmission
-  timeout, whose RTT no longer includes the wait. A reliable message on a quiet
-  one-way link is not resent while its acknowledgement waits.
+* An acknowledgement goes at the first update after its 20 ms hold: up to 10 ms later with the network thread
+  (``ReliabilityLayer::kMaxUpdateWaitMs``), up to 30 ms with a peer updated through ``RunUpdateCycle()``, which must be
+  called at least that often (``kMaxManualUpdateIntervalMs``). The sender counts on the longer bound, as QUIC's
+  max_ack_delay (RFC 9002), which includes the receiver's timer granularity: 50 ms are added to the retransmission
+  timeout, whose RTT no longer includes the wait. A reliable message on a quiet one-way link is not resent while its
+  acknowledgement waits.
 * The first data datagram of an update keeps room for pending acknowledgements only while that costs no datagram:
   a message only the room would keep out takes the room back.
 
