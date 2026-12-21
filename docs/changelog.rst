@@ -23,17 +23,24 @@ Unreleased
   delay and voice loss; on a link with 2% loss and 40 ms more latency, from 113 to 68 upstream.
 * ACK datagrams and piggybacked acknowledgements carry how long the receiver has held them since the newest
   datagram among them arrived (units of 32 microseconds, as GameNetworkingSockets' ack delay), and that datagram's
-  number. The sender takes a round-trip sample only from that datagram, its send age less the delay, as
-  GameNetworkingSockets does: the other datagrams acknowledged with it still count for the window and recovery,
-  but an older one's acknowledgement waited longer than the delay says. A delay of 0xFFFF carries no sample; a
-  delay longer than the send age, or a sample over 2 s, is refused, so a peer cannot pull the RTT estimate down.
-  The same holds with the UDT congestion control (``USE_SLIDING_WINDOW_CONGESTION_CONTROL=0``), which builds again;
-  the timestamp its datagrams carry no longer gives a sample to every datagram an ACK covers.
+  number. The sender takes a round-trip sample only from that datagram, as GameNetworkingSockets does: the other
+  datagrams acknowledged with it still count for the window and recovery, but an older one's acknowledgement waited
+  longer than the delay says. A delay of 0xFFFF carries no sample, and neither does a datagram acknowledged more than
+  2 s after it was sent.
+* The reported delay is taken out of the round trip as QUIC does (RFC 9002 5.3): no more of it than the peer may hold an
+  acknowledgement (50 ms), and none when that would put the sample below the lowest round trip measured, before any
+  delay is taken out, in the last 10 to 20 s. A peer that overstates its delay cannot pull the retransmission timeout
+  under the path's round trip. A connection whose every acknowledgement is held keeps those holds in its estimate,
+  so its timeout is that much longer, as with QUIC.
+* The same holds with the UDT congestion control (``USE_SLIDING_WINDOW_CONGESTION_CONTROL=0``), which builds again;
+  the timestamp its datagrams carry no longer gives a sample to every datagram an ACK covers. There, piggybacked
+  acknowledgements carry the arrival rate that an ACK datagram does, in a header bit and 4 bytes of their own, while the
+  sender asks for it: without it UDT never leaves slow start on loss. The default build's datagrams do not have either.
 * An acknowledgement goes at the first update after its 20 ms hold: up to 10 ms later with the network thread
   (``ReliabilityLayer::kMaxUpdateWaitMs``), up to 30 ms with a peer updated through ``RunUpdateCycle()``, which must be
   called at least that often (``kMaxManualUpdateIntervalMs``). The sender counts on the longer bound, as QUIC's
   max_ack_delay (RFC 9002), which includes the receiver's timer granularity: 50 ms are added to the retransmission
-  timeout, whose RTT no longer includes the wait. A reliable message on a quiet one-way link is not resent while its
+  timeout. A reliable message on a quiet one-way link is not resent while its
   acknowledgement waits.
 * The first data datagram of an update keeps room for pending acknowledgements only while that costs no datagram:
   a message only the room would keep out takes the room back.
@@ -44,9 +51,13 @@ Unreleased
   them those that carried only acknowledgements or only NAKs (``MAFIANET_HAS_DATAGRAM_COUNTS``), counted when the
   socket accepts them, the network simulator's delayed ones included; one the socket refuses is not. With
   ``USE_THREADED_SEND``, off by default, they count when handed to the send thread. False when the system is not
-  connected. What an anti-DDoS edge counts as packets per second.
+  connected, or its connection ends during the call. What an anti-DDoS edge counts as packets per second.
   ``RakNetStatistics`` is unchanged, and the new function is declared last in ``RakPeerInterface``, so a binary
   built against 1.1 keeps its layout.
+* ``RNS2_SendParameters`` and ``RakNetSocket2::SendBatch`` are unchanged. Which datagrams of a batch the socket accepted
+  is reported beside them, to ``RNS2SendBatchResults`` (``mmsg_batch.h``). A ``SendBatch`` override that only returns its
+  count, as any built with a 1.1 header, keeps working: the datagrams counted are then the first ones, as many as it
+  returned. The number is right; for a batch it accepted partly, their kind and connection are a guess.
 
 **Tests**
 
@@ -56,9 +67,6 @@ Unreleased
   peer_datagram handshake seed's REQUEST_1 version byte set to 13, and the ACK datagrams of the peer_datagram and
   reliability_layer seeds rewritten in the new acknowledgement format. 9 to 12 were development versions, so the
   number skips them.
-* ``SplitRetryCausesAccountForEveryRetransmittedPayloadByte`` uses seed 18: with piggybacked acknowledgements seed
-  17 no longer cuts the window. Over seeds 1-30 the scenario cuts as often (27 seeds, 50 cuts, against 25 and 48)
-  and resends as much as 1.1.3 does (721 against 702 kB).
 
 Version 1.1.3
 -------------
