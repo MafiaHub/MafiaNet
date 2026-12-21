@@ -309,13 +309,17 @@ TEST(ReliabilityLayerAcks, FourFullDatagramsAreAcknowledgedAtOnce)
 		ReliabilityLayerPair p;
 		p.UpdateA();
 		p.UpdateB();
-		// Acknowledged bursts first, to open a's window over the datagrams below.
+		// Acknowledged bursts first, to open a's window over the datagrams below, and traffic from b, whose
+		// round-trip samples make its congestion control hold every acknowledgement for 10 ms.
 		for (unsigned ms = 0; ms < 1000; ++ms)
 		{
 			p.now += 1000;
 			if (ms % 100 == 0)
+			{
 				for (unsigned i = 0; i < 12; ++i)
 					SendReliable(p.a, p.now, full);
+				SendReliable(p.b, p.now);
+			}
 			p.UpdateA();
 			for (auto &datagram : p.aSock.sent)
 				p.DeliverToB(datagram);

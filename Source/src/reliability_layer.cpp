@@ -2641,9 +2641,10 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 	// cover more than kMaxHeldFullDatagrams full datagrams. Sending them at the last update before would send them alone
 	// at 10 to 15 ms, as the network thread wakes for every datagram and at least every kMaxUpdateWaitMs, before a
 	// game's next 60 Hz datagram could carry them. The peer's retransmission timeout allows for the later update
-	// (kPeerMaxAckDelay).
-	if (forceSendACKs || (congestionManager.ShouldSendACKs(time, timeSinceLastTick) && acknowlegements.Size() > 0 &&
-	                      (time >= oldestPendingAckAt + kStandaloneAckDelay || pendingAckBytes > kMaxHeldFullDatagrams * congestionManager.GetMTU())))
+	// (kPeerMaxAckDelay). The bytes do not wait for the congestion control's own ACK timer (ShouldSendACKs).
+	const bool enoughToAck = pendingAckBytes > kMaxHeldFullDatagrams * congestionManager.GetMTU();
+	const bool heldLongEnough = time >= oldestPendingAckAt + kStandaloneAckDelay && congestionManager.ShouldSendACKs(time, timeSinceLastTick);
+	if (forceSendACKs || (acknowlegements.Size() > 0 && (enoughToAck || heldLongEnough)))
 	{
 		SendACKs(s, systemAddress, time, rnr, updateBitStream, sendBatch);
 	}
