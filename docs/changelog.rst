@@ -42,8 +42,9 @@ Unreleased
 
 * ``RakPeerInterface::GetDatagramStatistics(address, DatagramStatistics *)``: datagrams sent to a connection, and of
   them those that carried only acknowledgements or only NAKs (``MAFIANET_HAS_DATAGRAM_COUNTS``), counted when the
-  socket accepts them, the network simulator's delayed ones included; one the socket refuses is not. False when the
-  system is not connected. What an anti-DDoS edge counts as packets per second.
+  socket accepts them, the network simulator's delayed ones included; one the socket refuses is not. With
+  ``USE_THREADED_SEND``, off by default, they count when handed to the send thread. False when the system is not
+  connected. What an anti-DDoS edge counts as packets per second.
   ``RakNetStatistics`` is unchanged, and the new function is declared last in ``RakPeerInterface``, so a binary
   built against 1.1 keeps its layout.
 

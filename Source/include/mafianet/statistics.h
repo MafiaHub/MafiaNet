@@ -65,7 +65,8 @@ enum RNSPerSecondMetrics
 /// Datagrams sent to one connection since it opened: every kind together, and of them those that carried only
 /// acknowledgements or only NAKs. What an anti-DDoS edge counts as packets per second. Counted when the
 /// socket accepts a datagram, after the network simulator's loss and delay (RakPeerInterface::ApplyNetworkSimulator):
-/// one it refuses (a full send buffer, an unreachable destination) is not.
+/// one it refuses (a full send buffer, an unreachable destination) is not. With USE_THREADED_SEND, off by default, a
+/// datagram is counted when it is handed to the send thread, whether or not the socket then accepts it.
 struct DatagramStatistics
 {
 	uint64_t sent = 0;
