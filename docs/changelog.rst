@@ -53,7 +53,8 @@ major version, the release that carries this is 2.0. Rebuild applications agains
   them those that carried only acknowledgements or only NAKs (``MAFIANET_HAS_DATAGRAM_COUNTS``), counted when the
   socket accepts them, the network simulator's delayed ones included; one the socket refuses is not. With
   ``USE_THREADED_SEND``, off by default, they count when handed to the send thread. False when the system is not
-  connected, or its connection ends during the call. What an anti-DDoS edge counts as packets per second.
+  connected, or its connection ends or the peer shuts down during the call (``Shutdown`` waits for such a
+  reader before it frees the connections). What an anti-DDoS edge counts as packets per second.
   ``RakNetStatistics`` is unchanged, and the new function is declared last in ``RakPeerInterface``, so a binary
   built against 1.1 keeps its layout.
 * ``RNS2_SendParameters`` and ``RakNetSocket2::SendBatch`` are unchanged. Which datagrams of a batch the socket accepted
