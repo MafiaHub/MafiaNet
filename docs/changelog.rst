@@ -6,7 +6,9 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
-Wire-compatible with 1.1.3; every new setting defaults to the old behaviour.
+Wire-compatible with 1.1.3; every new setting defaults to the old behaviour. ``ServerConfig``, ``ClientBudget`` and
+``ReplicationStats`` grew: rebuild an application that uses the ECS replication with this library, do not swap the
+shared library under it.
 
 **ECS replication**
 

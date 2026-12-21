@@ -1105,9 +1105,18 @@ float AdaptiveTierRate(const State &state, ClientRecord &client)
 	client.adaptiveCheckTick = tick + AdaptiveSampleTicks + stagger;
 	if (!client.adaptiveCheckTick)
 		client.adaptiveCheckTick = 1;
+	// A sample that is not calm breaks the row of calm ones.
+	auto notCalm = [&]
+	{
+		if (client.adaptiveCalm != UINT32_MAX)
+			client.adaptiveCalm = 0;
+	};
 	RakNetStatistics statistics;
 	if (!state.peer->GetStatistics(client.address, &statistics))
+	{
+		notCalm();
 		return client.adaptiveRate;
+	}
 	double queued = 0;
 	for (double bytes : statistics.bytesInSendBuffer)
 		queued += bytes;
@@ -1131,13 +1140,15 @@ float AdaptiveTierRate(const State &state, ClientRecord &client)
 		if (client.adaptiveCalm != UINT32_MAX && ++client.adaptiveCalm >= AdaptiveCalmSamples)
 			client.adaptiveCalm = UINT32_MAX;
 	}
+	else
+		notCalm();
 	return client.adaptiveRate;
 }
 
 // Passes per mutation message for a client: as many as the nearest tier's interval while its
 // connection is congested, so that one datagram carries what would go in several, each with its own
 // headers; those bytes carry updates instead. An entity goes at most stride - 1 passes after its
-// due tick, with its value then, and as often as before.
+// due tick, with its value then, and as often as before; one that goes every pass still does.
 uint32_t MutationStride(const ServerConfig &config, const ClientRecord &client)
 {
 	if (client.adaptiveCalm == UINT32_MAX)
@@ -1591,7 +1602,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			const float rate = AdaptiveTierRate(state, client);
 			client.stats.tierScale = static_cast<float>(scale) / rate;
 			client.mutationStride = MutationStride(server.config, client);
-			if (viewChanged || client.tiersStale || turned || walked || due || scale != client.tierScale || rate != client.tierRate)
+			if (viewChanged || client.tiersStale || turned || walked || due || scale != client.tierScale || rate != client.tierRate || server.config.adaptiveTierScaleMax != client.tierMost)
 			{
 				client.tiersStale = false;
 				client.tierFacing = facing;
@@ -1599,6 +1610,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 				client.tierCamera = camera;
 				client.tierScale = scale;
 				client.tierRate = rate;
+				client.tierMost = server.config.adaptiveTierScaleMax;
 				client.tiered = true;
 				++client.stats.tierRanks;
 				thread_local std::vector<std::pair<float, flecs::entity_t>> ranked;
@@ -2123,8 +2135,9 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	due.swap(client.wheel[tick % ClientRecord::WheelSlots]);
 	candidates.reserve(due.size());
 	const uint64_t neverMutated = server.tagMask | server.onceMask;
-	// Between two mutation messages of a congested client, what is due waits for the next.
-	const uint32_t stride = client.mutationStride;
+	// Between two mutation messages of a congested client, what is due waits for the next. Not under
+	// a byte budget, which is per pass: the passes that send nothing would lose theirs.
+	const uint32_t stride = byteBudget ? 1 : client.mutationStride;
 	const bool held = stride > 1 && (tick + static_cast<uint32_t>(client.entity)) % stride != 0;
 	for (flecs::entity_t entity : due)
 	{
@@ -2138,11 +2151,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 			continue;
 		}
 		known->second.queued = false;
-		if (held)
-		{
-			Queue(client, entity, known->second, tick + 1);
-			continue;
-		}
+		const bool waited = std::exchange(known->second.held, false);
 		auto record = server.entities.find(entity);
 		if (record == server.entities.end() || !TickNewer(record->second.lastChange, known->second.ackedTick))
 			continue; // acknowledged: queued again when it changes
@@ -2183,9 +2192,15 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 			if (const auto *own = static_cast<const SendInterval *>(ecs_get_id(w, entity, intervalId)))
 				interval = std::max<uint32_t>(interval, own->ticks);
 		interval = std::max<uint32_t>(interval, known->second.tierInterval);
-		if (interval > 1 && TickNewer(NextDue(tick - (stride - 1), record->second.netId, interval), tick))
+		if (interval > 1 && !waited && (tick + record->second.netId) % interval != 0)
 		{
 			Queue(client, entity, known->second, NextDue(tick, record->second.netId, interval));
+			continue;
+		}
+		if (held && interval > 1)
+		{
+			known->second.held = true;
+			Queue(client, entity, known->second, tick + 1);
 			continue;
 		}
 		// Sent (or deferred) now; until acknowledged it goes again at its next due tick.

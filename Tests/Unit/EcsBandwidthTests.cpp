@@ -1036,6 +1036,79 @@ TEST_F(EcsAdaptiveTiers, SettlesAtWhatTheLinkCarriesFarTierFirst)
 	EXPECT_NEAR(1.0 / 3, open.distant, 0.01);
 }
 
+// The bytes per pass are a client's own limit: a pass that sent nothing would lose its share.
+TEST_F(EcsAdaptiveTiers, AByteBudgetIsSpentEveryPass)
+{
+	config.mutationBytesPerPass = 300;
+	StartCrowd(2, 4, 100000);
+	SetAdaptive(4);
+	const Outcome congested = Measure();
+	EXPECT_GT(congested.highest, 1.0f);
+	EXPECT_GT(congested.messages, 0.9);
+}
+
+// An entity that is not ranked goes every pass, a congested client's too.
+TEST_F(EcsAdaptiveTiers, AnUnrankedEntityStillGoesEveryPass)
+{
+	StartCrowd(2, 4, 220000);
+	SetAdaptive(4);
+	flecs::entity unranked = server.entity().add<ecs::Replicated>().set(Sample{});
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(*client, unranked); }));
+	Measure();
+	serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
+	Frames(5);
+	EXPECT_GE(Received(*client, {unranked})[0], 58);
+}
+
+// An entity whose due tick came between two messages goes with the next even if messages go every
+// pass again by then, instead of waiting out another interval.
+TEST_F(EcsAdaptiveTiers, AHeldEntityGoesWhenTheMessagesStopBeingHeld)
+{
+	StartCrowd(3, 12, 60000);
+	for (int phase = 0; phase < 3; ++phase)
+	{
+		SCOPED_TRACE(phase);
+		serverPeer->SetPerConnectionOutgoingBandwidthLimit(60000);
+		SetAdaptive(4);
+		for (int i = 0; i < 200; ++i)
+			Churn();
+		EXPECT_GT(ServerStats(0).tierScale, 1.0f);
+		serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
+		for (int i = 0; i < 400 + phase; ++i)
+			Churn();
+		EXPECT_FLOAT_EQ(1.0f, ServerStats(0).tierScale);
+		std::map<flecs::entity_t, uint32_t> last;
+		uint32_t longest = 0;
+		auto observer = client->observer<Sample>().event(flecs::OnSet).each([&](flecs::entity e, Sample &)
+		                                                                    {
+			auto [it, first] = last.try_emplace(e.id(), frame);
+			longest = std::max(longest, frame - it->second);
+			it->second = frame; });
+		for (int i = 0; i < 24; ++i)
+			Churn();
+		SetAdaptive(1);
+		for (int i = 0; i < 48; ++i)
+			Churn();
+		observer.destruct();
+		EXPECT_LE(longest, 14u);
+	}
+}
+
+// A new maximum stretches the tiers anew at once, whatever the rate does.
+TEST_F(EcsAdaptiveTiers, AChangedMaximumRanksAgain)
+{
+	StartCrowd(1, 3, 0);
+	SetAdaptive(4);
+	Frames(3);
+	const uint64_t ranks = ServerStats(0).tierRanks;
+	Frames(3);
+	EXPECT_EQ(ranks, ServerStats(0).tierRanks);
+	SetAdaptive(8);
+	Frames(3);
+	EXPECT_EQ(ranks + 1, ServerStats(0).tierRanks);
+}
+
 // Once the far tier is stretched all the way, the near one gives way too.
 TEST_F(EcsAdaptiveTiers, TheNearTierGivesWayLast)
 {
