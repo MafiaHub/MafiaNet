@@ -3646,6 +3646,10 @@ bool RakPeer::SendOutOfBand(const char *host, unsigned short remotePort, const c
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakNetStatistics *rns)
 {
+	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
+	const SlotReader reader(*this);
+	if (!reader)
+		return 0;
 	static RakNetStatistics staticStatistics;
 	RakNetStatistics *systemStats;
 	if (rns == 0)
@@ -3701,11 +3705,13 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::GetStatisticsList(std::vector<SystemAddress> &addresses, std::vector<RakNetGUID> &guids, std::vector<RakNetStatistics> &statistics)
 {
+	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
+	const SlotReader reader(*this);
 	addresses.clear();
 	guids.clear();
 	statistics.clear();
 
-	if (remoteSystemList == 0 || endThreads == true)
+	if (!reader || remoteSystemList == 0 || endThreads == true)
 		return;
 
 	const auto systems = std::atomic_load(&connectedSystems);
@@ -3743,6 +3749,10 @@ void RakPeer::FillStatistics(RemoteSystemStruct &remoteSystem, RakNetStatistics 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::GetStatistics(const unsigned int index, RakNetStatistics *rns)
 {
+	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
+	const SlotReader reader(*this);
+	if (!reader)
+		return false;
 	if (index < maximumNumberOfPeers && remoteSystemList[index].isActive)
 	{
 		FillStatistics(remoteSystemList[index], rns);
