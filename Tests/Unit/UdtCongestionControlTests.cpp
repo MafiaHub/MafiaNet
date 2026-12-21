@@ -4,17 +4,25 @@
  *  This source code is licensed under the MIT-style license found in the
  *  license.txt file in the root directory of this source tree.
  *
- *  The round-trip samples the UDT congestion control takes from acknowledgements. Built only with
- *  USE_SLIDING_WINDOW_CONGESTION_CONTROL=0, which no CI job builds.
+ *  What the UDT congestion control takes from acknowledgements: round-trip samples and the peer's arrival rate.
+ *  Built only with USE_SLIDING_WINDOW_CONGESTION_CONTROL=0, which no CI job builds.
  */
 
 #include "mafianet/reliability_layer.h"
+
+#include "ReliabilityLayerPair.h"
+
+#include "mafianet/message_identifiers.h"
+#include "mafianet/statistics.h"
 
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
 
 #include <gtest/gtest.h>
 
+#include <deque>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace udt_congestion_control_tests_detail
 {
@@ -72,6 +80,78 @@ TEST(UdtCongestionControl, TheLowestRoundTripExpiresWhenThePathGetsLonger)
 	EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(50000));
 	udt.OnAck(21000000, 50000, 100000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
 	EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(100000));
+}
+
+// Both ends always have more to send than their bandwidth limit lets out, in messages that leave a datagram room for
+// acknowledgements, so that hardly any goes alone: they carry the arrival rate UDT waits for, and it leaves slow start
+// at the first loss.
+TEST(UdtCongestionControl, SustainedTrafficBothWaysLeavesSlowStartOnLoss)
+{
+	MafiaNetTest::SimulatedClockPair p;
+	struct InFlight
+	{
+		CCTimeType due;
+		bool toB;
+		std::vector<char> bytes;
+	};
+	std::deque<InFlight> inFlight;
+	std::vector<char> payload(1000, (char) ID_USER_PACKET_ENUM);
+	unsigned acksAlone = 0, datagrams = 0, lost = 0;
+	bool asksForRate[2] = {}; // needsBAndAs in the header of a's and b's last data datagram: it is in slow start
+	auto queued = [](MafiaNet::ReliabilityLayer &layer)
+	{
+		MafiaNet::RakNetStatistics statistics;
+		return layer.GetStatistics(&statistics)->messageInSendBuffer[(int) MafiaNet::Priority::High];
+	};
+	auto run = [&](unsigned ms, bool lossy)
+	{
+		for (unsigned t = 0; t < ms; ++t)
+		{
+			p.now += 1000;
+			while (!inFlight.empty() && inFlight.front().due <= p.now)
+			{
+				InFlight datagram = std::move(inFlight.front());
+				inFlight.pop_front();
+				if (datagram.toB)
+					p.DeliverToB(datagram.bytes);
+				else
+					p.DeliverToA(datagram.bytes);
+			}
+			MafiaNetTest::SimulatedClockPair::Drain(p.a);
+			MafiaNetTest::SimulatedClockPair::Drain(p.b);
+			for (auto *layer : {&p.a, &p.b})
+				while (queued(*layer) < 20)
+					ASSERT_TRUE(layer->Send(payload.data(), BYTES_TO_BITS((MafiaNet::BitSize_t) payload.size()), MafiaNet::Priority::High, MafiaNet::Reliability::Reliable, 0, true, MAXIMUM_MTU_SIZE, p.now, 0));
+			constexpr unsigned bitsPerSecond = 8 * 1000 * 1000; // about a datagram a millisecond
+			p.a.Update(&p.aSock, p.bAddr, MAXIMUM_MTU_SIZE, p.now, bitsPerSecond, p.handlers, &p.rnr, p.updateBitStream);
+			p.b.Update(&p.bSock, p.aAddr, MAXIMUM_MTU_SIZE, p.now, bitsPerSecond, p.handlers, &p.rnr, p.updateBitStream);
+			for (const bool toB : {true, false})
+			{
+				auto &sent = toB ? p.aSock.sent : p.bSock.sent;
+				for (auto &datagram : sent)
+				{
+					if ((datagram[0] & 0xC0) == 0xC0)
+						++acksAlone;
+					else if ((datagram[0] & 0x20) == 0)
+						asksForRate[toB ? 0 : 1] = (datagram[0] & 0x04) != 0;
+					++datagrams;
+					if (lossy && t % 19 == 0)
+						++lost;
+					else
+						inFlight.push_back({p.now + 5000, toB, std::move(datagram)});
+				}
+				sent.clear();
+			}
+		}
+	};
+	run(300, false);
+	EXPECT_TRUE(asksForRate[0]);
+	EXPECT_TRUE(asksForRate[1]);
+	EXPECT_LT(acksAlone * 50, datagrams) << acksAlone << " of " << datagrams;
+	run(100, true);
+	EXPECT_GT(lost, 0u);
+	EXPECT_FALSE(asksForRate[0]);
+	EXPECT_FALSE(asksForRate[1]);
 }
 
 #endif

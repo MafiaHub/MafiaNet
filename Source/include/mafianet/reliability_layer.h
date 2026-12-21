@@ -815,6 +815,7 @@ private:
 	void PopListHead(bool modifyUnacknowledgedBytes);
 	bool IsResendQueueEmpty(void) const;
 	BitSize_t DataDatagramCapacityBits(BitSize_t nextPacketBits);
+	bool GetArrivalRateForAck(CCTimeType time, float &AS);
 	void SerializeAcks(BitStream &out, CCTimeType time, BitSize_t maxRangeBits);
 	bool ApplyIncomingAcks(BitStream &socketData, unsigned int length, SystemAddress &systemAddress, std::vector<PluginInterface2 *> &messageHandlerList, CCTimeType timeRead,
 	                       bool hasBAndAS, float AS);

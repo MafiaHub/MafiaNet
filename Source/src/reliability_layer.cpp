@@ -33,6 +33,7 @@
 #endif
 #include <math.h>
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -221,11 +222,12 @@ struct DatagramHeaderFormat
 
 	// Use floats to save bandwidth
 	//	float B; // Link capacity
-	float AS; // Data arrival rate
+	float AS = 0; // Data arrival rate
 	bool isACK;
 	bool isNAK;
 	bool isPacketPair;
-	bool hasBAndAS;
+	// On an ACK datagram and, with the UDT congestion control, a data datagram with hasAcks: AS is in the header.
+	bool hasBAndAS = false;
 	bool isContinuousSend;
 	bool needsBAndAs;
 	// A data datagram that also carries acknowledgements, right after the header (PiggybackAcks).
@@ -283,12 +285,19 @@ struct DatagramHeaderFormat
 			b->Write(isContinuousSend);
 			b->Write(needsBAndAs);
 			b->Write(hasAcks);
+#if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
+			b->Write(hasBAndAS);
+#endif
 			b->AlignWriteToByteBoundary();
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
 			MafiaNet::TimeMS timeMSLow = (MafiaNet::TimeMS) sourceSystemTime & 0xFFFFFFFF;
 			b->Write(timeMSLow);
 #endif
 			b->Write(datagramNumber);
+#if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
+			if (hasBAndAS)
+				b->Write(AS); // GetDataHeaderByteLength has room for it
+#endif
 		}
 	}
 
@@ -330,6 +339,9 @@ struct DatagramHeaderFormat
 				b->Read(isContinuousSend);
 				b->Read(needsBAndAs);
 				b->Read(hasAcks);
+#if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
+				b->Read(hasBAndAS);
+#endif
 				b->AlignReadToByteBoundary();
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
 				MafiaNet::TimeMS timeMS;
@@ -337,6 +349,10 @@ struct DatagramHeaderFormat
 				sourceSystemTime = (CCTimeType) timeMS;
 #endif
 				b->Read(datagramNumber);
+#if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
+				if (hasBAndAS)
+					b->Read(AS);
+#endif
 			}
 		}
 	}
@@ -811,6 +827,9 @@ bool ReliabilityLayer::ApplyIncomingAcks(BitStream &socketData, unsigned int len
 		return false;
 	}
 
+	// The peer's word: UDT divides by it.
+	hasBAndAS = hasBAndAS && std::isfinite(AS) && AS > 0;
+
 	std::size_t k = 0;
 	while (k < unreliableWithAckReceiptHistory.size())
 	{
@@ -1089,7 +1108,7 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 		// datagram is acknowledged: if they are malformed it is dropped unacknowledged, and its sender resends it.
 		if (dhf.hasAcks)
 		{
-			if (!ApplyIncomingAcks(socketData, length, systemAddress, messageHandlerList, timeRead, false, 0.0f))
+			if (!ApplyIncomingAcks(socketData, length, systemAddress, messageHandlerList, timeRead, dhf.hasBAndAS, dhf.AS))
 				return false;
 			socketData.AlignReadToByteBoundary();
 		}
@@ -2532,6 +2551,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 			// (kPiggybackAckBytes), as ENet packs acknowledgement commands with the data of a packet. The rest
 			// wait for the next one, or go alone.
 			dhf.hasAcks = datagramIndex == 0 && piggybackAckRoom && !dhf.isPacketPair && acknowlegements.Size() > 0;
+			dhf.hasBAndAS = dhf.hasAcks && GetArrivalRateForAck(time, dhf.AS);
 			dhf.Serialize(&updateBitStream);
 			// The carried acknowledgements count in the datagram's size (wireBytes) as its messages do.
 			const BitSize_t datagramHeaderBits = updateBitStream.GetNumberOfBitsUsed();
@@ -4420,6 +4440,20 @@ bool ReliabilityLayer::IsResendQueueEmpty(void) const
 	return resendLinkedListHead == 0;
 }
 //-------------------------------------------------------------------------------------------------------
+// The rate data arrives at, which acknowledgements carry while the sender asks for it: UDT leaves slow start only once
+// it has it. False when there is none to send, as always with the sliding window.
+//-------------------------------------------------------------------------------------------------------
+bool ReliabilityLayer::GetArrivalRateForAck(CCTimeType time, float &AS)
+{
+	if (!remoteSystemNeedsBAndAS)
+		return false;
+	double linkCapacity = 0, arrivalRate = 0;
+	bool hasRate = false;
+	congestionManager.OnSendAckGetBAndAS(time, &hasRate, &linkCapacity, &arrivalRate);
+	AS = (float) arrivalRate;
+	return hasRate;
+}
+//-------------------------------------------------------------------------------------------------------
 void ReliabilityLayer::SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch)
 {
 	BitSize_t maxDatagramPayload = GetMaxDatagramSizeExcludingMessageHeaderBits();
@@ -4435,17 +4469,7 @@ void ReliabilityLayer::SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, 
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
 		dhf.sourceSystemTime = time;
 #endif
-		double B;
-		double AS;
-		bool hasBAndAS;
-		if (remoteSystemNeedsBAndAS)
-		{
-			congestionManager.OnSendAckGetBAndAS(time, &hasBAndAS, &B, &AS);
-			dhf.AS = (float) AS;
-			dhf.hasBAndAS = hasBAndAS;
-		}
-		else
-			dhf.hasBAndAS = false;
+		dhf.hasBAndAS = GetArrivalRateForAck(time, dhf.AS);
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
 		dhf.sourceSystemTime = nextAckTimeToSend;
 #endif
