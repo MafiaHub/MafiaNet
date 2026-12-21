@@ -119,6 +119,30 @@ static void RaiseSocketBuffer(MafiaNet::RNS2Socket sock, int optname, int target
 		return;
 	}
 
+#ifdef __linux__
+	// On Linux, setsockopt clamps to sysctl_wmem_max/rmem_max before doubling, whereas a fresh
+	// socket inherits sysctl_wmem_default/rmem_default unclamped. Probe on a temporary socket so
+	// a host with default > max is never clamped down on the live socket.
+	if (haveCurrent)
+	{
+		const MafiaNet::RNS2Socket probe = socket__(AF_INET, SOCK_DGRAM, 0);
+		if (probe != (MafiaNet::RNS2Socket) -1)
+		{
+			int req = targetBytes;
+			int probed = 0;
+			socklen_t probedLen = sizeof(probed);
+			const bool shrinks = setsockopt__(probe, SOL_SOCKET, optname, (char *) &req, sizeof(req)) != 0 ||
+				getsockopt__(probe, SOL_SOCKET, optname, (char *) &probed, &probedLen) != 0 ||
+				probed <= current;
+			closesocket__(probe);
+			if (shrinks)
+			{
+				return;
+			}
+		}
+	}
+#endif
+
 	const int floorBytes = currentRequested > fallbackBytes ? currentRequested : fallbackBytes;
 	for (int candidate = targetBytes; candidate >= floorBytes; candidate /= 2)
 	{
