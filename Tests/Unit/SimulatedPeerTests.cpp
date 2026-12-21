@@ -13,7 +13,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "SimulatedNetwork.h"
@@ -742,6 +745,7 @@ namespace simulated_peer_tests_detail
 struct DatagramStatisticsPeer : RakPeer
 {
 	using RakPeer::ReadPublishedDatagramStatistics;
+	using RakPeer::SlotReader;
 	ConnectedSystem Published(const RakNetGUID guid) const { return FindDatagramTarget(guid); }
 };
 }
@@ -776,4 +780,47 @@ TEST(SimulatedPeer, DatagramStatisticsOfAConnectionThatEndedWhileBeingReadAreRef
 	EXPECT_FALSE(server->ReadPublishedDatagramStatistics(found, statistics));
 	EXPECT_EQ(statistics.sent, 0u) << "left alone when refused";
 	EXPECT_TRUE(server->ReadPublishedDatagramStatistics(again, statistics));
+}
+
+// A thread that found the connection just before the peer shut down reads nothing: the slots are gone.
+TEST(SimulatedPeer, DatagramStatisticsOfAPeerThatShutDownWhileBeingReadAreRefused)
+{
+	SimulatedNetwork net(9);
+	auto owned = std::make_unique<DatagramStatisticsPeer>();
+	DatagramStatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto found = server->Published(client->GetMyGUID());
+	ASSERT_NE(found.mtu, 0);
+	server->Shutdown(0);
+	DatagramStatistics statistics;
+	EXPECT_FALSE(server->ReadPublishedDatagramStatistics(found, statistics));
+}
+
+// Shutdown does not free the slots while a thread reads them: it waits for the reader to leave.
+TEST(SimulatedPeer, ShutdownWaitsForAReaderOfTheSlots)
+{
+	SimulatedNetwork net(10);
+	auto owned = std::make_unique<DatagramStatisticsPeer>();
+	DatagramStatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	std::atomic<bool> shutDown{false};
+	std::thread closing;
+	{
+		const DatagramStatisticsPeer::SlotReader reader(*server);
+		ASSERT_TRUE(static_cast<bool>(reader));
+		closing = std::thread([&]
+		                      {
+			server->Shutdown(0);
+			shutDown.store(true); });
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		EXPECT_FALSE(shutDown.load());
+	}
+	closing.join();
+	EXPECT_TRUE(shutDown.load());
+	const DatagramStatisticsPeer::SlotReader late(*server);
+	EXPECT_FALSE(static_cast<bool>(late));
 }
