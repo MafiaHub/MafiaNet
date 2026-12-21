@@ -103,7 +103,7 @@ void CCRakNetUDT::Init(CCTimeType curTime, uint32_t maxDatagramPayload)
 	lastRttOnIncreaseSendRate = 1000000;
 #endif
 	nextCongestionControlBlock = 0;
-	lastRtt = 0;
+	lastRtt.reset();
 
 	//	B=DEFAULT_TRANSFER_RATE;
 	AS = UNDEFINED_TRANSFER_RATE;
@@ -542,14 +542,17 @@ bool CCRakNetUDT::OnGotPacket(DatagramSequenceNumberType datagramSequenceNumber,
 	return true;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
-void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> rttSample, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
+void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> rttSample, CCTimeType, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
-	const CCTimeType rtt = rttSample.value_or(lastRtt);
+	if (rttSample)
+	{
 #if CC_TIME_TYPE_BYTES == 4
-	RakAssert(rtt < 10000);
+		RakAssert(*rttSample < 10000);
 #else
-	RakAssert(rtt < 10000000);
+		RakAssert(*rttSample < 10000000);
 #endif
+		lastRtt = rttSample;
+	}
 	(void) _B;
 
 	if (hasBAndAS)
@@ -568,12 +571,13 @@ void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> rttSample,
 	if (isInSlowStart == true)
 	{
 		nextCongestionControlBlock = nextDatagramSequenceNumber;
-		lastRttOnIncreaseSendRate = rtt;
+		if (rttSample)
+			lastRttOnIncreaseSendRate = *rttSample;
 		UpdateWindowSizeAndAckOnAckPreSlowStart(totalUserDataBytesAcked);
 	}
 	else
 	{
-		UpdateWindowSizeAndAckOnAckPerSyn(curTime, rtt, isContinuousSend, sequenceNumber);
+		UpdateWindowSizeAndAckOnAckPerSyn(curTime, isContinuousSend, sequenceNumber);
 	}
 
 	lastUpdateWindowSizeAndAck = curTime;
@@ -638,7 +642,7 @@ void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPreSlowStart(double totalUserDataBy
 		CWND = CWND_MIN_THRESHOLD;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
-void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeType rtt, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
+void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
 	(void) curTime;
 	(void) sequenceNumber;
@@ -649,7 +653,9 @@ void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeTy
 		return;
 	}
 
-	pingsLastInterval.push_back(rtt);
+	if (!lastRtt)
+		return;
+	pingsLastInterval.push_back(*lastRtt);
 	static const int intervalSize = 33; // Should be odd
 	if (pingsLastInterval.size() > static_cast<std::size_t>(intervalSize))
 		pingsLastInterval.pop_front();
@@ -687,7 +693,7 @@ void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeTy
 			//printf("Ping stable. slope=%f%%. Rate=%f MBPS. Rtt=%i\n", 100.0*slopeSum/average, GetLocalSendRate(),  rtt );
 
 			// No packetloss over time threshhold, and rtt decreased, so send faster
-			lastRttOnIncreaseSendRate = rtt;
+			lastRttOnIncreaseSendRate = *lastRtt;
 			DecreaseTimeBetweenSends();
 		}
 
@@ -695,8 +701,6 @@ void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeTy
 		hadPacketlossThisBlock = false;
 		nextCongestionControlBlock = nextDatagramSequenceNumber;
 	}
-
-	lastRtt = rtt;
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------

@@ -139,7 +139,7 @@ public:
 	/// hasBAndAS are possibly written with the ack, see OnSendAck()
 	/// B and AS are used in the calculations in UpdateWindowSizeAndAckOnAckPerSyn
 	/// B and AS are updated at most once per SYN
-	/// \a rtt is empty when the acknowledgement carries no round-trip sample: the last one stands in.
+	/// \a rttSample is empty when the acknowledgement carries no round-trip sample: the last one stands in.
 	void OnAck(CCTimeType curTime, std::optional<CCTimeType> rttSample, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
 	void OnDuplicateAck(CCTimeType, DatagramSequenceNumberType) {}
 
@@ -378,7 +378,7 @@ protected:
 	void UpdateWindowSizeAndAckOnAckPreSlowStart(double totalUserDataBytesAcked);
 
 	/// Update the corresponding variables post-slow start
-	void UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeType rtt, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
+	void UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
 
 
 	/// Sets halveSNDOnNoDataTime to the future, and also resets ExpCount, which is used to multiple the RTO on no data arriving at all
@@ -399,7 +399,7 @@ protected:
 	int bytesCanSendThisTick;
 
 	CCTimeType lastRttOnIncreaseSendRate;
-	CCTimeType lastRtt;
+	std::optional<CCTimeType> lastRtt; // empty until the first sample
 	CCTimeType peerMaxAckDelay = 0;
 
 	DatagramSequenceNumberType nextCongestionControlBlock;

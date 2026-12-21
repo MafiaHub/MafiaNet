@@ -794,9 +794,8 @@ void ReliabilityLayer::SerializeAcks(BitStream &out, CCTimeType time, BitSize_t 
 // carried by a data datagram. False: they are invalid.
 //-------------------------------------------------------------------------------------------------------
 bool ReliabilityLayer::ApplyIncomingAcks(BitStream &socketData, unsigned int length, SystemAddress &systemAddress, std::vector<PluginInterface2 *> &messageHandlerList, CCTimeType timeRead,
-                                         bool hasBAndAS, float AS, CCTimeType timestampRtt)
+                                         bool hasBAndAS, float AS)
 {
-	(void) timestampRtt;
 	uint16_t packedDelay = kNoAckDelay;
 	DatagramSequenceNumberType sampleDatagram;
 	bool readSample = socketData.Read(packedDelay);
@@ -854,10 +853,6 @@ bool ReliabilityLayer::ApplyIncomingAcks(BitStream &socketData, unsigned int len
 				continue;
 			datagram.acknowledged = true;
 			mtuBlackHoleEvidence.OnDatagramAcked(datagram.wireBytes);
-#if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
-			const std::optional<CCTimeType> ping = timestampRtt;
-			const CCTimeType sendAge = timestampRtt;
-#else
 			// Recovery judges every datagram by when it was sent. Only the datagram the ack delay was measured
 			// for gives a round-trip sample, its send age less that delay: an older one's acknowledgement waited
 			// longer than the delay says. A delay longer than the send age, or a sample past kMaxRttSample, is
@@ -870,7 +865,6 @@ bool ReliabilityLayer::ApplyIncomingAcks(BitStream &socketData, unsigned int len
 				if (ackDelay <= sendAge && sendAge - ackDelay <= kMaxRttSample)
 					ping = sendAge - ackDelay;
 			}
-#endif
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
 			const auto ackedBytes = datagram.wireBytes;
 #else
@@ -1000,12 +994,7 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 #endif
 		//		congestionManager.OnAck(timeRead, rtt, dhf.hasBAndAS, dhf.B, dhf.AS, totalUserDataBytesAcked );
 
-#if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
-		const CCTimeType timestampRtt = rtt;
-#else
-		const CCTimeType timestampRtt = 0;
-#endif
-		if (!ApplyIncomingAcks(socketData, length, systemAddress, messageHandlerList, timeRead, dhf.hasBAndAS, dhf.AS, timestampRtt))
+		if (!ApplyIncomingAcks(socketData, length, systemAddress, messageHandlerList, timeRead, dhf.hasBAndAS, dhf.AS))
 			return false;
 	}
 	else if (dhf.isNAK)
@@ -1106,7 +1095,7 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 		// datagram is acknowledged: if they are malformed it is dropped unacknowledged, and its sender resends it.
 		if (dhf.hasAcks)
 		{
-			if (!ApplyIncomingAcks(socketData, length, systemAddress, messageHandlerList, timeRead, false, 0.0f, (CCTimeType) congestionManager.GetRTT()))
+			if (!ApplyIncomingAcks(socketData, length, systemAddress, messageHandlerList, timeRead, false, 0.0f))
 				return false;
 			socketData.AlignReadToByteBoundary();
 		}

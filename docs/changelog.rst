@@ -27,6 +27,8 @@ Unreleased
   GameNetworkingSockets does: the other datagrams acknowledged with it still count for the window and recovery,
   but an older one's acknowledgement waited longer than the delay says. A delay of 0xFFFF carries no sample; a
   delay longer than the send age, or a sample over 2 s, is refused, so a peer cannot pull the RTT estimate down.
+  The same holds with the UDT congestion control (``USE_SLIDING_WINDOW_CONGESTION_CONTROL=0``), which builds again;
+  the timestamp its datagrams carry no longer gives a sample to every datagram an ACK covers.
 * The 20 ms hold, with the 10 ms the network thread may sleep between updates
   (``ReliabilityLayer::kMaxUpdateWaitMs``, which it now waits by), is a bound the sender counts on, as QUIC's
   max_ack_delay (RFC 9002), which includes the receiver's timer granularity: 30 ms are added to the retransmission

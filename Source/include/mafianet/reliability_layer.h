@@ -821,7 +821,7 @@ private:
 	BitSize_t DataDatagramCapacityBits(BitSize_t nextPacketBits);
 	void SerializeAcks(BitStream &out, CCTimeType time, BitSize_t maxRangeBits);
 	bool ApplyIncomingAcks(BitStream &socketData, unsigned int length, SystemAddress &systemAddress, std::vector<PluginInterface2 *> &messageHandlerList, CCTimeType timeRead,
-	                       bool hasBAndAS, float AS, CCTimeType timestampRtt);
+	                       bool hasBAndAS, float AS);
 	void SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 
 	std::vector<InternalPacket *> packetsToSendThisUpdate;
