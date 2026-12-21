@@ -6,7 +6,9 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
-**Protocol 13: not wire-compatible with 1.1.x.** Every peer updates together.
+**Protocol 13: not wire-compatible with 1.1.x.** Every peer updates together. As the README promises wire changes only with a new
+major version, the release that carries this is 2.0. Rebuild applications against its headers too:
+``RakPeerInterface`` has a new virtual function, and internal classes changed size.
 
 **Transport**
 
