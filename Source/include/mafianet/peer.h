@@ -1039,6 +1039,9 @@ protected:
 	// the slots: a reader that overlaps it finds nothing instead of freed memory.
 	std::atomic<bool> slotsReadable{false};
 	std::atomic<unsigned int> slotReaders{0};
+	// Set while Shutdown is held up by a reader still in the slots, for as long as it is: so a test can tell a
+	// Shutdown that waits for its reader from one the scheduler has not run yet.
+	std::atomic<bool> shutdownHeldBySlotReader{false};
 	class SlotReader
 	{
 	public:

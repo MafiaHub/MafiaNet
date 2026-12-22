@@ -1145,7 +1145,11 @@ void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel
 	// Readers of the slots on other threads (SlotReader) finish before the slots are reset and freed.
 	slotsReadable.store(false);
 	while (slotReaders.load() != 0)
+	{
+		shutdownHeldBySlotReader.store(true);
 		std::this_thread::yield();
+	}
+	shutdownHeldBySlotReader.store(false);
 	playerRoster->Reset();
 
 	//	char c=0;
@@ -3733,6 +3737,11 @@ bool RakPeer::ReadPublishedStatistics(const ConnectedSystem &system, RakNetStati
 	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
 	const SlotReader reader(*this);
 	if (!reader)
+		return false;
+	// The connection must still be published before its slot is touched: one found before a Shutdown and a Startup
+	// with fewer slots could otherwise name a slot past the end of the new list. Generations are never reused, even
+	// across Startup, so a connection of this run is the only match.
+	if (const auto now = std::atomic_load(&connectedSystems); !now || FindDatagramTarget(*now, system.guid).generation != system.generation || system.guid.systemIndex >= maximumNumberOfPeers)
 		return false;
 	FillStatistics(remoteSystemList[system.guid.systemIndex], rns);
 	// A connection leaves the published list before its slot is given to another.

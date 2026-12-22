@@ -167,6 +167,7 @@ TEST(StatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 // Threads that keep asking for a connection's statistics, alone and in the list, while the peer shuts down get
 // nothing, never memory Shutdown freed: it waits for them to leave the slots. Under ASan, a read of the freed slots
 // is reported.
+// A stress guard for the sanitizers, not proof of the wait: ShutdownWaitsForAReaderOfTheSlots is that.
 TEST(StatisticsThreadLive, ReadsWhileThePeerShutsDown)
 {
 	Peer server, client;
