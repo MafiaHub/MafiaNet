@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <thread>
@@ -341,6 +342,42 @@ TEST(PeerSystemList, ASlotGivenToAConnectionStillConnectingIsNotPublishedAsConne
 	ASSERT_EQ(server->ActiveSlot(net.AddressOf(second)).guid.systemIndex, old.guid.systemIndex);
 	ASSERT_NE(IS_CONNECTED, server->GetConnectionState(net.AddressOf(second)));
 	EXPECT_EQ(0, server->Published(second->GetMyGUID()).mtu);
+}
+
+// A connection still in its handshake that moves to another address is found at that address, not its old one.
+TEST(PeerSystemList, StatisticsOfAConnectionStillConnectingFollowItsNewAddress)
+{
+	SimulatedNetwork net;
+	auto owned = std::make_unique<StatisticsPeer>();
+	StatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(client, server));
+	ASSERT_TRUE(net.RunUntil([&]
+	                         { return server->ActiveSlot(net.AddressOf(client)).generation != 0; },
+	                         5000, 1));
+	ASSERT_NE(IS_CONNECTED, server->GetConnectionState(net.AddressOf(client)));
+
+	const SystemAddress newAddress("10.0.1.42", 4242);
+	server->ChangeSystemAddress(client->GetMyGUID(), newAddress);
+	net.Step(1);
+	ASSERT_NE(IS_CONNECTED, server->GetConnectionState(newAddress));
+	RakNetStatistics statistics;
+	EXPECT_NE(nullptr, server->GetStatistics(newAddress, &statistics));
+	EXPECT_EQ(nullptr, server->GetStatistics(net.AddressOf(client), &statistics));
+}
+
+// The sum over no connection is all zeros, not what the buffer held from the last call.
+TEST(PeerSystemList, TheSumOfNoConnectionIsZeroInAReusedBuffer)
+{
+	SimulatedNetwork net;
+	auto *server = net.AddPeer(1, 1);
+	RakNetStatistics statistics;
+	std::memset(&statistics, 0xFF, sizeof(statistics));
+	ASSERT_NE(nullptr, server->GetStatistics(UNASSIGNED_SYSTEM_ADDRESS, &statistics));
+	EXPECT_EQ(0u, statistics.runningTotal[ACTUAL_BYTES_SENT]);
+	EXPECT_EQ(0u, statistics.messageInSendBuffer[0]);
+	EXPECT_EQ(0u, statistics.expiredUnreliableMessages);
 }
 
 // Shutdown does not free the slots while a thread reads them: it waits for the reader to leave.
