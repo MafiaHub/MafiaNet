@@ -3707,6 +3707,38 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 	return 0;
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out)
+{
+	// The slots are read only in ReadPublishedDatagramStatistics, under a SlotReader: not their pointer here either.
+	if (out == nullptr || endThreads == true)
+		return false;
+	// Found in the published list, not the slots: a closed connection's slot keeps its address and its counters until
+	// the network thread gives it to another.
+	const ConnectedSystem system = FindDatagramTarget(systemAddress);
+	return system.mtu != 0 && ReadPublishedDatagramStatistics(system, *out);
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::ReadPublishedDatagramStatistics(const ConnectedSystem &system, DatagramStatistics &out)
+{
+	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
+	const SlotReader reader(*this);
+	if (!reader)
+		return false;
+	// The connection must still be published before its slot is touched: one found before a Shutdown and a Startup
+	// with fewer slots could otherwise name a slot past the end of the new list. Generations are never reused, even
+	// across Startup, so a connection of this run is the only match.
+	if (const auto now = std::atomic_load(&connectedSystems); !now || FindDatagramTarget(*now, system.guid).generation != system.generation || system.guid.systemIndex >= maximumNumberOfPeers)
+		return false;
+	DatagramStatistics read;
+	remoteSystemList[system.guid.systemIndex].reliabilityLayer.GetDatagramStatistics(&read);
+	// A connection leaves the published list before its slot is given to another.
+	const auto current = std::atomic_load(&connectedSystems);
+	if (!current || FindDatagramTarget(*current, system.guid).generation != system.generation)
+		return false;
+	out = read;
+	return true;
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::GetStatisticsList(std::vector<SystemAddress> &addresses, std::vector<RakNetGUID> &guids, std::vector<RakNetStatistics> &statistics)
 {
 	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
@@ -7835,7 +7867,7 @@ RAK_THREAD_DECLARATION(MafiaNet::UpdateNetworkLoop)
 		rakPeer->RunUpdateCycle(updateBitStream);
 
 		// Pending sends go out this often, unless quitAndDataEvents is set
-		rakPeer->quitAndDataEvents.WaitOnEvent(10);
+		rakPeer->quitAndDataEvents.WaitOnEvent(ReliabilityLayer::kMaxUpdateWaitMs);
 	}
 
 	rakPeer->isMainLoopThreadActive = false;

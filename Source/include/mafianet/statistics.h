@@ -59,6 +59,21 @@ enum RNSPerSecondMetrics
 /// \brief Network Statisics Usage
 ///
 /// Store Statistics information related to network usage
+/// GetDatagramStatistics() and DatagramStatistics exist.
+#define MAFIANET_HAS_DATAGRAM_COUNTS 1
+
+/// Datagrams sent to one connection since it opened: every kind together, and of them those that carried only
+/// acknowledgements or only NAKs. What an anti-DDoS edge counts as packets per second. Counted when the
+/// socket accepts a datagram, after the network simulator's loss and delay (RakPeerInterface::ApplyNetworkSimulator):
+/// one it refuses (a full send buffer, an unreachable destination) is not. With USE_THREADED_SEND, off by default, a
+/// datagram is counted when it is handed to the send thread, whether or not the socket then accepts it.
+struct DatagramStatistics
+{
+	uint64_t sent = 0;
+	uint64_t ackOnly = 0;
+	uint64_t nakOnly = 0;
+};
+
 struct RAK_DLL_EXPORT RakNetStatistics
 {
 	/// For each type in RNSPerSecondMetrics, what is the value over the last 1 second?
