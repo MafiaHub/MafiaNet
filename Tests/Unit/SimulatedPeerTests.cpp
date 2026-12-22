@@ -747,6 +747,7 @@ struct DatagramStatisticsPeer : RakPeer
 	using RakPeer::ReadPublishedDatagramStatistics;
 	using RakPeer::SlotReader;
 	bool SlotsReadable() const { return slotsReadable.load(); }
+	bool ShutdownHeldBySlotReader() const { return shutdownHeldBySlotReader.load(); }
 	ConnectedSystem Published(const RakNetGUID guid) const { return FindDatagramTarget(guid); }
 };
 }
@@ -799,6 +800,26 @@ TEST(SimulatedPeer, DatagramStatisticsOfAPeerThatShutDownWhileBeingReadAreRefuse
 	EXPECT_FALSE(server->ReadPublishedDatagramStatistics(found, statistics));
 }
 
+// A connection found before a Shutdown and a Startup with fewer slots names a slot of the old list, possibly past
+// the end of the new one: refused before the slot is touched.
+TEST(SimulatedPeer, AConnectionFromBeforeARestartIsRefusedBeforeItsSlotIsRead)
+{
+	SimulatedNetwork net(10);
+	auto owned = std::make_unique<DatagramStatisticsPeer>();
+	DatagramStatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	auto stale = server->Published(client->GetMyGUID());
+	ASSERT_NE(stale.mtu, 0);
+	// A connection of a previous run with far more slots: its slot is so far past the end of this run's list that
+	// reading it faults on any build, not only under a sanitizer, whose guard zones a slot this size would skip.
+	stale.guid.systemIndex = 65000;
+	stale.generation += 1000;
+	DatagramStatistics statistics;
+	EXPECT_FALSE(server->ReadPublishedDatagramStatistics(stale, statistics));
+}
+
 // Shutdown does not free the slots while a thread reads them: it waits for the reader to leave.
 TEST(SimulatedPeer, ShutdownWaitsForAReaderOfTheSlots)
 {
@@ -817,17 +838,12 @@ TEST(SimulatedPeer, ShutdownWaitsForAReaderOfTheSlots)
 		                      {
 			server->Shutdown(0);
 			shutDown.store(true); });
-		// Shutdown closes the slots to new readers just before it waits for the ones inside, so once they are closed it
-		// is at that wait. Waited for, not slept on: a closing thread the scheduler holds back proves nothing.
+		// Waited for, not slept on: Shutdown says when this reader is what holds it up, so a closing thread the
+		// scheduler has not run yet proves nothing either way. Without the wait it never says so, and is done.
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (server->SlotsReadable() && std::chrono::steady_clock::now() < deadline)
+		while (!server->ShutdownHeldBySlotReader() && !shutDown.load() && std::chrono::steady_clock::now() < deadline)
 			std::this_thread::yield();
-		EXPECT_FALSE(server->SlotsReadable());
-		// From there only this reader keeps it from freeing them. Without the wait it would be done at once; a
-		// correct Shutdown stays put however long this looks.
-		const auto watched = std::chrono::steady_clock::now() + std::chrono::milliseconds(20);
-		while (!shutDown.load() && std::chrono::steady_clock::now() < watched)
-			std::this_thread::yield();
+		EXPECT_TRUE(server->ShutdownHeldBySlotReader());
 		EXPECT_FALSE(shutDown.load());
 	}
 	closing.join();

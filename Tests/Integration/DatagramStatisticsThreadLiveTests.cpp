@@ -103,6 +103,7 @@ TEST(DatagramStatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 
 // Threads that keep asking for a connection's counts while the peer shuts down get false, never memory Shutdown
 // freed: it waits for them to leave the slots. Under ASan, a read of the freed slots is reported.
+// A stress guard for the sanitizers, not proof of the wait: ShutdownWaitsForAReaderOfTheSlots is that.
 TEST(DatagramStatisticsThreadLive, ReadsWhileThePeerShutsDown)
 {
 	Peer server, client;
