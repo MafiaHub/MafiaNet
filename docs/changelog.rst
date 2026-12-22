@@ -99,9 +99,9 @@ every application against these headers, and do not swap the shared library unde
   plain variables they were. ``RakNetStatistics`` is unchanged. Each field is a value the network thread stored; two of
   them may be from either side of one update. A call that overlaps ``Shutdown`` finds nothing: ``Shutdown`` waits for it
   before it frees the connections. The ThreadSanitizer suppression that hid the counters' race is gone.
-  ``GetStatistics(address)`` for a system that is not connected, the sum over ``UNASSIGNED_SYSTEM_ADDRESS`` and
-  ``GetStatistics(index)`` still look at the slots without synchronization, as other getters do, while connections come
-  and go.
+  ``GetStatistics(address)`` for a system still connecting or closing, the sum over ``UNASSIGNED_SYSTEM_ADDRESS`` and
+  ``GetStatistics(index)`` find the connection in a published list of every active slot in the same way: a slot freed
+  and given to another connection while being read is not reported as the old one's.
 
 **Tests**
 

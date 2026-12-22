@@ -121,11 +121,18 @@ namespace peer_system_list_tests_detail
 {
 struct StatisticsPeer : RakPeer
 {
-	using RakPeer::ReadPublishedStatistics;
 	using RakPeer::SlotReader;
 	bool SlotsReadable() const { return slotsReadable.load(); }
 	bool ShutdownHeldBySlotReader() const { return shutdownHeldBySlotReader.load(); }
 	ConnectedSystem Published(const RakNetGUID guid) const { return FindDatagramTarget(guid); }
+	bool ReadPublishedStatistics(const ConnectedSystem &system, RakNetStatistics *rns) { return RakPeer::ReadPublishedStatistics(system, rns, connectedSystems); }
+	// The entry of activeSlots for \a address, whatever the state of its connection: none (generation 0) if not there.
+	ConnectedSystem ActiveSlot(const SystemAddress address) const
+	{
+		const auto slots = std::atomic_load(&activeSlots);
+		return slots ? FindDatagramTarget(*slots, address) : ConnectedSystem{UNASSIGNED_SYSTEM_ADDRESS, UNASSIGNED_RAKNET_GUID, 0};
+	}
+	bool ReadActiveSlotStatistics(const ConnectedSystem &slot, RakNetStatistics *rns) { return RakPeer::ReadPublishedStatistics(slot, rns, activeSlots); }
 };
 }
 using namespace peer_system_list_tests_detail;
@@ -252,6 +259,88 @@ TEST(PeerSystemList, AConnectionFromBeforeARestartIsRefusedBeforeItsSlotIsRead)
 	stale.generation += 1000;
 	RakNetStatistics statistics;
 	EXPECT_FALSE(server->ReadPublishedStatistics(stale, &statistics));
+}
+
+// A connection still connecting is not in the published list of connections, but its statistics are read: from
+// its entry among the active slots.
+TEST(PeerSystemList, StatisticsOfAConnectionStillConnectingAreRead)
+{
+	SimulatedNetwork net;
+	auto owned = std::make_unique<StatisticsPeer>();
+	StatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(client, server));
+	// Until the server holds a slot for the client that is not yet connected.
+	ASSERT_TRUE(net.RunUntil([&]
+	                         { return server->ActiveSlot(net.AddressOf(client)).generation != 0; },
+	                         5000, 1));
+	ASSERT_EQ(0u, server->Published(client->GetMyGUID()).mtu);
+	RakNetStatistics statistics;
+	EXPECT_NE(nullptr, server->GetStatistics(net.AddressOf(client), &statistics));
+}
+
+// The entry of a slot freed and given to another connection, as a reader that found it just before holds it: its
+// counters are not read as the old connection's, by address, by index or in the sum.
+TEST(PeerSystemList, StatisticsOfASlotGivenToAnotherConnectionAreRefusedToItsOldEntry)
+{
+	SimulatedNetwork net;
+	auto owned = std::make_unique<StatisticsPeer>();
+	StatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto old = server->ActiveSlot(net.AddressOf(client));
+	ASSERT_NE(0u, old.generation);
+	RakNetStatistics statistics;
+	EXPECT_TRUE(server->ReadActiveSlotStatistics(old, &statistics));
+
+	// Freed: out of the active slots, before anything in it is reset.
+	client->CloseConnection(net.AddressOf(server), true);
+	ASSERT_TRUE(net.RunUntil([&]
+	                         { return server->ActiveSlot(net.AddressOf(client)).generation == 0; },
+	                         5000));
+	EXPECT_FALSE(server->ReadActiveSlotStatistics(old, &statistics));
+	EXPECT_FALSE(server->GetStatistics(old.guid.systemIndex, &statistics));
+
+	net.Step(1000);
+	net.Inbox(client).clear();
+	net.Inbox(server).clear();
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto again = server->ActiveSlot(net.AddressOf(client));
+	ASSERT_EQ(again.guid.systemIndex, old.guid.systemIndex);
+	ASSERT_NE(again.generation, old.generation);
+	EXPECT_FALSE(server->ReadActiveSlotStatistics(old, &statistics));
+	EXPECT_TRUE(server->ReadActiveSlotStatistics(again, &statistics));
+	EXPECT_TRUE(server->GetStatistics(again.guid.systemIndex, &statistics));
+	EXPECT_NE(nullptr, server->GetStatistics(net.AddressOf(client), &statistics));
+	EXPECT_NE(nullptr, server->GetStatistics(UNASSIGNED_SYSTEM_ADDRESS, &statistics));
+}
+
+// A slot whose last connection was closed silently, still CONNECTED as it was freed, is given to a connection still
+// in its handshake: not published as connected until that one connects.
+TEST(PeerSystemList, ASlotGivenToAConnectionStillConnectingIsNotPublishedAsConnected)
+{
+	SimulatedNetwork net;
+	auto owned = std::make_unique<StatisticsPeer>();
+	StatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *first = net.AddPeer(1);
+	RakPeer *second = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(first, server));
+	const auto old = server->ActiveSlot(net.AddressOf(first));
+	server->CloseConnection(net.AddressOf(first), false);
+	ASSERT_TRUE(net.RunUntil([&]
+	                         { return server->ActiveSlot(net.AddressOf(first)).generation == 0; },
+	                         5000, 1));
+
+	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(second, server));
+	ASSERT_TRUE(net.RunUntil([&]
+	                         { return server->ActiveSlot(net.AddressOf(second)).generation != 0; },
+	                         5000, 1));
+	ASSERT_EQ(server->ActiveSlot(net.AddressOf(second)).guid.systemIndex, old.guid.systemIndex);
+	ASSERT_NE(IS_CONNECTED, server->GetConnectionState(net.AddressOf(second)));
+	EXPECT_EQ(0, server->Published(second->GetMyGUID()).mtu);
 }
 
 // Shutdown does not free the slots while a thread reads them: it waits for the reader to leave.

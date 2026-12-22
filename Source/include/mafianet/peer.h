@@ -1035,6 +1035,10 @@ protected:
 	static ConnectedSystem FindDatagramTarget(const ConnectedSystems &systems, const AddressOrGUID target);
 	DatagramSendResult QueueDatagram(const char *data, uint64_t bits, const DatagramSendOptions &options, const AddressOrGUID target);
 	std::shared_ptr<const ConnectedSystems> connectedSystems;
+	// Every active slot, whatever its connectMode: those still connecting and those closing as well as the connected
+	// ones. Sorted by guid like connectedSystems. A slot leaves it before it is given to another, so a reader that
+	// finds an entry's generation still here after its copy read that connection's counters.
+	std::shared_ptr<const ConnectedSystems> activeSlots;
 	// A thread other than the network thread that reads remoteSystemList (a connection's statistics) holds a
 	// SlotReader while it does. Shutdown clears slotsReadable, then waits for the readers to leave before it frees
 	// the slots: a reader that overlaps it finds nothing instead of freed memory.
@@ -1085,9 +1089,13 @@ protected:
 	/// End a connection now: report it to the application if it was reported or is our pending Connect(),
 	/// flush outstanding acks and free the slot. Network thread only.
 	void EndConnection(RemoteSystemStruct *remoteSystem, MafiaNet::TimeUS timeNS, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
+	/// Publish connectedSystems and activeSlots from the slots. Network thread only: after a connection reaches or
+	/// leaves CONNECTED, and after a slot is assigned or freed, before the slot can be given to another.
 	void PublishConnectedSystems();
-	/// The statistics of an entry of connectedSystems the caller loaded, from its slot's atomic counters alone. False when the connection ended meanwhile, and the slot may be another's. Any thread.
-	bool ReadPublishedStatistics(const ConnectedSystem &system, RakNetStatistics *rns);
+	/// The statistics of an entry of \a published (connectedSystems or activeSlots) the caller loaded, from its slot's atomic counters alone. False when the entry left \a published meanwhile, and the slot may be another's. Any thread.
+	bool ReadPublishedStatistics(const ConnectedSystem &system, RakNetStatistics *rns, const std::shared_ptr<const ConnectedSystems> &published);
+	/// Whether \a systems, sorted by guid, still holds \a system: the same guid and generation.
+	static bool IsPublished(const ConnectedSystems &systems, const ConnectedSystem &system);
 	/// The datagram counts of an entry of connectedSystems the caller loaded. False, \a out left alone, when the connection ended meanwhile, and the slot may be another's. Any thread.
 	bool ReadPublishedDatagramStatistics(const ConnectedSystem &system, DatagramStatistics &out);
 	PlayerId RetirePlayer(const RemoteSystemStruct &system);
