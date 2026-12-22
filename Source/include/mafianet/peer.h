@@ -765,6 +765,7 @@ public:
 
 	/// \internal
 	bool SendOutOfBand(const char *host, unsigned short remotePort, const char *data, BitSize_t dataLength, unsigned connectionSocketIndex = 0);
+	bool GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out);
 
 	// static Packet *AllocPacket(unsigned dataSize);
 
@@ -1024,8 +1025,9 @@ protected:
 	struct ConnectedSystem
 	{
 		SystemAddress address;
-		RakNetGUID guid;
+		RakNetGUID guid; // its systemIndex is the connection's slot in remoteSystemList
 		int mtu;
+		uint64_t generation = 0; // RemoteSystemStruct::generation
 	};
 	// Sorted by guid, so a target named by its guid alone is found by binary search.
 	using ConnectedSystems = std::vector<ConnectedSystem>;
@@ -1033,6 +1035,42 @@ protected:
 	static ConnectedSystem FindDatagramTarget(const ConnectedSystems &systems, const AddressOrGUID target);
 	DatagramSendResult QueueDatagram(const char *data, uint64_t bits, const DatagramSendOptions &options, const AddressOrGUID target);
 	std::shared_ptr<const ConnectedSystems> connectedSystems;
+	// A thread other than the network thread that reads remoteSystemList (a connection's statistics) holds a
+	// SlotReader while it does. Shutdown clears slotsReadable, then waits for the readers to leave before it frees
+	// the slots: a reader that overlaps it finds nothing instead of freed memory.
+	std::atomic<bool> slotsReadable{false};
+	std::atomic<unsigned int> slotReaders{0};
+	// Set while Shutdown is held up by a reader still in the slots, for as long as it is: so a test can tell a
+	// Shutdown that waits for its reader from one the scheduler has not run yet.
+	std::atomic<bool> shutdownHeldBySlotReader{false};
+	class SlotReader
+	{
+	public:
+		explicit SlotReader(RakPeer &peer)
+		    : peer(peer)
+		{
+			// Once Shutdown has begun, a reader does not count itself even for a moment: readers polling in a loop
+			// would otherwise keep the count above zero, and Shutdown waiting for it.
+			if (!peer.slotsReadable.load())
+				return;
+			peer.slotReaders.fetch_add(1);
+			readable = peer.slotsReadable.load();
+			if (!readable)
+				peer.slotReaders.fetch_sub(1);
+		}
+		~SlotReader()
+		{
+			if (readable)
+				peer.slotReaders.fetch_sub(1);
+		}
+		SlotReader(const SlotReader &) = delete;
+		SlotReader &operator=(const SlotReader &) = delete;
+		explicit operator bool() const { return readable; }
+
+	private:
+		RakPeer &peer;
+		bool readable = false;
+	};
 	std::unique_ptr<PlayerRoster> playerRoster;
 	uint64_t lastConnectionGeneration = 0; // Network thread only, retained across Startup.
 	void SetConnectMode(RemoteSystemStruct &system, RemoteSystemStruct::ConnectMode mode);
@@ -1048,6 +1086,8 @@ protected:
 	/// flush outstanding acks and free the slot. Network thread only.
 	void EndConnection(RemoteSystemStruct *remoteSystem, MafiaNet::TimeUS timeNS, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 	void PublishConnectedSystems();
+	/// The datagram counts of an entry of connectedSystems the caller loaded. False, \a out left alone, when the connection ended meanwhile, and the slot may be another's. Any thread.
+	bool ReadPublishedDatagramStatistics(const ConnectedSystem &system, DatagramStatistics &out);
 	PlayerId RetirePlayer(const RemoteSystemStruct &system);
 
 	// Use a hash, with binaryAddress plus port mod length as the index

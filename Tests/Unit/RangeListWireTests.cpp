@@ -12,7 +12,7 @@
 #include <gtest/gtest.h>
 
 #include "mafianet/bit_stream.h"
-#include "mafianet/cc_sliding_window.h"
+#include "mafianet/reliability_layer.h" // DatagramSequenceNumberType, whichever congestion control is built
 #include "mafianet/range_list.h"
 
 #include <cstring>

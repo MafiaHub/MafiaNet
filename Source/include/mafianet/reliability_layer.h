@@ -35,6 +35,7 @@
 #include "mafianet/bit_stream.h"
 #include "mafianet/native_feature_includes.h"
 #include "mafianet/session_crypto.h"
+#include "mafianet/datagram_counters.h"
 #include "mafianet/mtu_black_hole.h"
 #include "mafianet/plugin_interface2.h"
 #include "mafianet/rand.h"
@@ -166,6 +167,14 @@ struct BPSTracker
 class ReliabilityLayer //<ReliabilityLayer>
 {
 public:
+	/// The longest, in milliseconds, a peer's network thread waits between two updates of its layers when no
+	/// datagram or send wakes it. An acknowledgement held for its bound goes out up to this much later.
+	static constexpr unsigned kMaxUpdateWaitMs = 10;
+	/// The longest, in milliseconds, between two updates of a peer the application drives itself
+	/// (RakPeerInterface::RunUpdateCycle). The other end's retransmission timeout allows for it.
+	static constexpr unsigned kMaxManualUpdateIntervalMs = 30;
+	static_assert(kMaxUpdateWaitMs <= kMaxManualUpdateIntervalMs, "a peer's own thread updates at least as often as its application must");
+
 	// Constructor
 	ReliabilityLayer();
 
@@ -219,6 +228,9 @@ public:
 	/// Test-only: reliable message numbers re-split headers have marked received so far: the work
 	/// ResolveReSplitCopy has done, which a header's size bounds.
 	uint64_t GetReSplitNumbersMarkedForTesting() const;
+
+	/// Test-only: the retransmission timeout of a message sent once, from the round-trip samples so far.
+	CCTimeType GetRetransmissionTimeoutForTesting() const;
 
 	/// Set the time, in MS, to use before considering ourselves disconnected after not being able to deliver a reliable packet
 	/// Default time is 10,000 or 10 seconds in release and 30,000 or 30 seconds in debug.
@@ -309,6 +321,8 @@ public:
 	/// Get Statistics
 	/// \return A pointer to a static struct, filled out with current statistical information.
 	RakNetStatistics *GetStatistics(RakNetStatistics *rns);
+	/// RakPeerInterface::GetDatagramStatistics. Any thread.
+	void GetDatagramStatistics(DatagramStatistics *out) const;
 
 	///Are we waiting for any data to be sent out or be processed by the player?
 	bool IsOutgoingDataWaiting(void);
@@ -385,7 +399,8 @@ private:
 	///            to this batch (coalesced into a sendmmsg) instead of being sent
 	///            immediately. All other processing (encryption, loss simulation,
 	///            metrics) still happens per datagram.
-	void SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddress, MafiaNet::BitStream *bitStream, RakNetRandom *rnr, CCTimeType currentTime, RNS2SendBatch *sendBatch = nullptr);
+	void SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddress, MafiaNet::BitStream *bitStream, RakNetRandom *rnr, CCTimeType currentTime, RNS2SendBatch *sendBatch = nullptr,
+	                   DatagramKind kind = DatagramKind::Data);
 
 	///Parse an internalPacket and create a bitstream to represent this data
 	/// \return Returns number of bits used
@@ -732,6 +747,7 @@ private:
 		MafiaNet::TimeMS sendTime;
 		//	SystemAddress systemAddress;
 		unsigned int extraSocketOptions;
+		DatagramKind kind;
 	};
 	std::deque<DataAndTime *> delayList;
 
@@ -742,6 +758,17 @@ private:
 	int64_t outgoingCreditBitMicros; // One bit of new payload costs one million units.
 
 	CCTimeType nextAckTimeToSend;
+	// When the oldest and the newest datagram awaiting acknowledgement arrived: the first times when the pending
+	// acknowledgements go alone (kStandaloneAckDelay), the second is the delay they report, for the datagram
+	// newestPendingAckNumber, the one the sender takes its round-trip sample from (SerializeAcks).
+	CCTimeType oldestPendingAckAt = 0;
+	// The bytes of the data datagrams the pending acknowledgements cover since they were last all sent
+	// (kMaxHeldFullDatagrams).
+	unsigned pendingAckBytes = 0;
+	CCTimeType newestPendingAckAt = 0;
+	DatagramSequenceNumberType newestPendingAckNumber;
+	// The first data datagram of this update keeps room for acknowledgements (DataDatagramCapacityBits).
+	bool piggybackAckRoom = false;
 
 
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
@@ -761,6 +788,9 @@ private:
 	// Unreliable messages dropped unsent past their expiresAt since Reset().
 	// RakNetStatistics::expiredUnreliableMessages. Counted on the network thread, read by GetStatistics on the caller's.
 	std::atomic<uint64_t> expiredUnreliableMessages{0};
+	// DatagramStatistics: counted when the socket accepts a datagram, which for one in a send batch is at its
+	// flush. The batch of a peer's update cycle is flushed before the next, so before this layer is reset.
+	DatagramCounters datagramCounters;
 	// Split messages whose first part expired unsent: the rest of their parts are dropped as they are popped.
 	std::vector<SplitPacketIdType> expiredSplitIds;
 	// The reliable-message receive window: a message further than this past the
@@ -784,6 +814,11 @@ private:
 	void AddToListTail(InternalPacket *internalPacket, bool modifyUnacknowledgedBytes);
 	void PopListHead(bool modifyUnacknowledgedBytes);
 	bool IsResendQueueEmpty(void) const;
+	BitSize_t DataDatagramCapacityBits(BitSize_t nextPacketBits);
+	bool GetArrivalRateForAck(CCTimeType time, float &AS);
+	void SerializeAcks(BitStream &out, CCTimeType time, BitSize_t maxRangeBits);
+	bool ApplyIncomingAcks(BitStream &socketData, unsigned int length, SystemAddress &systemAddress, std::vector<PluginInterface2 *> &messageHandlerList, CCTimeType timeRead,
+	                       bool hasBAndAS, float AS);
 	void SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch = nullptr);
 
 	std::vector<InternalPacket *> packetsToSendThisUpdate;

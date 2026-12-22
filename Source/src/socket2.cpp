@@ -136,7 +136,7 @@ RNS2SendResult RakNetSocket2::SendBatch(RNS2_SendParameters *sends, unsigned cou
 	// A failed Send() is reported as a per-message error, so DriveBatchedSend
 	// drops that datagram and continues -- matching the plain Send() loop this
 	// replaced, which ignored an individual sendto failure and kept going.
-	return DriveBatchedSend(count,
+	return DriveBatchedSend(sends, count,
 	                        [&](unsigned offset, unsigned remaining) -> int
 	                        {
 		                        (void) remaining;
@@ -456,7 +456,7 @@ RNS2SendResult RNS2_Linux::SendBatch(RNS2_SendParameters *sends, unsigned count)
 	// through that same -1, so ClassifySendmmsgErrno (unit-tested in
 	// MmsgBatchTests) splits them before handing the result back: the two mean
 	// opposite things to DriveBatchedSend (stop vs. drop one and continue).
-	const RNS2SendResult sent = DriveBatchedSend(count,
+	const RNS2SendResult sent = DriveBatchedSend(sends, count,
 	                                             [&](unsigned offset, unsigned remaining) -> int
 	                                             {
 		                                             unsigned chunk = remaining < MMSG_BATCH_MAX ? remaining : MMSG_BATCH_MAX;

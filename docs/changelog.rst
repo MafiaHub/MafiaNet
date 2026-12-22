@@ -3,6 +3,75 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Unreleased
+----------
+
+**Protocol 13: not wire-compatible with 1.1.x.** Every peer updates together. As the README promises wire changes only with a new
+major version, the release that carries this is 2.0, and the project version says so from here: 2.0.0, so the shared
+library's SOVERSION and the CMake package's same-major compatibility no longer pass this build off as a 1.x one. Rebuild applications against its headers too:
+``RakPeerInterface`` has a new virtual function, and internal classes changed size.
+
+**Transport**
+
+* Acknowledgements ride on data datagrams. A data datagram that goes out while acknowledgements are pending carries
+  them after its header (a new header bit, then the ack delay and up to 19 bytes of ranges), as ENet packs
+  acknowledgement commands with the data of a packet and GameNetworkingSockets piggybacks its acks. An ACK datagram
+  goes alone at the first update after acknowledgements have waited 20 ms for one (GameNetworkingSockets
+  waits up to 50 ms), so a game sending 60 updates a second each way sends hardly any, or at once when they cover
+  four full datagrams' bytes, as TCP acknowledges every second full-sized segment, so one-way bulk traffic does not
+  stall its sender's window waiting for them. Before, every acknowledgement went in an ACK datagram of
+  its own within 10 ms: a game sending 60 updates a second each way sent about as many datagrams of acknowledgements
+  as of data. On ArcaneMP's crowd bench (150 players over real connections), packets a second per player fell from
+  113 to 66 upstream and from 127 to 73 downstream, ACK-only datagrams from about 50 to 1, with the same position
+  delay and voice loss; on a link with 2% loss and 40 ms more latency, from 113 to 68 upstream.
+* ACK datagrams and piggybacked acknowledgements carry how long the receiver has held them since the newest
+  datagram among them arrived (units of 32 microseconds, as GameNetworkingSockets' ack delay), and that datagram's
+  number. The sender takes a round-trip sample only from that datagram, as GameNetworkingSockets does: the other
+  datagrams acknowledged with it still count for the window and recovery, but an older one's acknowledgement waited
+  longer than the delay says. A delay of 0xFFFF carries no sample, and neither does a datagram acknowledged more than
+  2 s after it was sent.
+* The reported delay is taken out of the round trip as QUIC does (RFC 9002 5.3): no more of it than the peer may hold an
+  acknowledgement (50 ms), and none when that would put the sample below the lowest round trip measured, before any
+  delay is taken out, in the last 10 to 20 s. A peer that overstates its delay cannot pull the retransmission timeout
+  under the path's round trip. A connection whose every acknowledgement is held keeps those holds in its estimate,
+  so its timeout is that much longer, as with QUIC.
+* The same holds with the UDT congestion control (``USE_SLIDING_WINDOW_CONGESTION_CONTROL=0``), which builds again;
+  the timestamp its datagrams carry no longer gives a sample to every datagram an ACK covers. There, piggybacked
+  acknowledgements carry the arrival rate that an ACK datagram does, in a header bit and 4 bytes of their own, while the
+  sender asks for it: without it UDT never leaves slow start on loss. The default build's datagrams do not have either.
+* An acknowledgement goes at the first update after its 20 ms hold: up to 10 ms later with the network thread
+  (``ReliabilityLayer::kMaxUpdateWaitMs``), up to 30 ms with a peer updated through ``RunUpdateCycle()``, which must be
+  called at least that often (``kMaxManualUpdateIntervalMs``). The sender counts on the longer bound, as QUIC's
+  max_ack_delay (RFC 9002), which includes the receiver's timer granularity: 50 ms are added to the retransmission
+  timeout. A reliable message on a quiet one-way link is not resent while its
+  acknowledgement waits.
+* The first data datagram of an update keeps room for pending acknowledgements only while that costs no datagram:
+  a message only the room would keep out takes the room back.
+
+**Statistics**
+
+* ``RakPeerInterface::GetDatagramStatistics(address, DatagramStatistics *)``: datagrams sent to a connection, and of
+  them those that carried only acknowledgements or only NAKs (``MAFIANET_HAS_DATAGRAM_COUNTS``), counted when the
+  socket accepts them, the network simulator's delayed ones included; one the socket refuses is not. With
+  ``USE_THREADED_SEND``, off by default, they count when handed to the send thread. False when the system is not
+  connected, or its connection ends or the peer shuts down during the call (``Shutdown`` waits for such a
+  reader before it frees the connections). What an anti-DDoS edge counts as packets per second.
+  ``RakNetStatistics`` is unchanged, and the new function is declared last in ``RakPeerInterface``, so a binary
+  built against 1.1 keeps its layout.
+* ``RNS2_SendParameters`` and ``RakNetSocket2::SendBatch`` are unchanged. Which datagrams of a batch the socket accepted
+  is reported beside them, to ``RNS2SendBatchResults`` (``mmsg_batch.h``). A ``SendBatch`` override that only returns its
+  count, as any built with a 1.1 header, keeps working: the datagrams counted are then the first ones, as many as it
+  returned. The number is right; for a batch it accepted partly, their kind and connection are a guess.
+
+**Tests**
+
+* Known answers in ServerIdentityTests recomputed independently for version 13 from the documented transcript
+  and key schedule (Python cryptography/hmac, which reproduces the version-8 vectors byte for byte); the
+  server_reply seeds' REPLY_2 signatures re-signed with the test identity key after verifying the old ones; the
+  peer_datagram handshake seed's REQUEST_1 version byte set to 13, and the ACK datagrams of the peer_datagram and
+  reliability_layer seeds rewritten in the new acknowledgement format. 9 to 12 were development versions, so the
+  number skips them.
+
 Version 1.1.3
 -------------
 

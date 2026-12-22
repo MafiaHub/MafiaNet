@@ -48,8 +48,10 @@ else use congestion avoidance
 #define __CONGESTION_CONTROL_SLIDING_WINDOW_H
 
 #include "mafianet/native_types.h"
+#include "mafianet/rtt_minimum.h"
 #include "mafianet/time.h"
 #include "mafianet/types.h"
+#include <optional>
 
 /// Sizeof an UDP header in byte
 #define UDP_HEADER_SIZE 28
@@ -131,7 +133,11 @@ public:
 	/// hasBAndAS are possibly written with the ack, see OnSendAck()
 	/// B and AS are used in the calculations in UpdateWindowSizeAndAckOnAckPerSyn
 	/// B and AS are updated at most once per SYN
-	void OnAck(CCTimeType curTime, CCTimeType rtt, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, uint32_t datagramBytes, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
+	/// \a sendAge is the time since the datagram was sent. It is a round-trip sample when \a ackDelay, how long the
+	/// peer says it held the acknowledgement, is given; the estimate takes that delay out as QUIC does (RFC 9002
+	/// 5.3, RttMinimum::Adjust), no more of it than SetPeerMaxAckDelay(). Empty: the datagram still counts for the
+	/// window and for recovery, but the RTT estimate is left alone.
+	void OnAck(CCTimeType curTime, std::optional<CCTimeType> ackDelay, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, uint32_t datagramBytes, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
 	void OnDuplicateAck(CCTimeType curTime, DatagramSequenceNumberType sequenceNumber);
 
 	/// Call when you send an ack, to see if the ack should have the B and AS parameters transmitted
@@ -155,6 +161,11 @@ public:
 	/// This is per message, which is different from UDT, but RakNet supports packetloss with continuing data where UDT is only MafiaNet::Reliability::ReliableOrdered
 	/// Minimum value is 100 milliseconds
 	CCTimeType GetRTOForRetransmission(unsigned char timesSent) const;
+
+	/// The longest the peer holds an acknowledgement before sending it (QUIC's max_ack_delay, RFC 9002 6.2.1):
+	/// added to the retransmission timeout, whose RTT estimate need not include that hold, and the most of a
+	/// reported delay taken out of a round-trip sample.
+	void SetPeerMaxAckDelay(CCTimeType delay) { peerMaxAckDelay = delay; }
 
 	/// Set the maximum amount of data that can be sent in one datagram
 	/// Default to MAXIMUM_MTU_SIZE-UDP_HEADER_SIZE
@@ -211,9 +222,11 @@ protected:
 	bool IsInSlowStart(void) const;
 
 	double lastRtt, estimatedRTT, deviationRtt;
+	CCTimeType peerMaxAckDelay = 0;
 	double pacingCredit;
-	CCTimeType pacingClock, baselineEpoch;
-	double previousMinRtt, currentMinRtt, recentMinimum, completedMinimum;
+	CCTimeType pacingClock;
+	RttMinimum<CCTimeType> minRtt;
+	double recentMinimum, completedMinimum;
 	CCTimeType recentEpoch, lastDelayBackoff, lastAckAt;
 	unsigned intervalAcks, intervalGaps;
 	bool excessiveGaps;

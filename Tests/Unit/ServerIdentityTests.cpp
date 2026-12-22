@@ -335,8 +335,8 @@ TEST(ServerIdentityCrypto, SignatureMatchesKnownAnswer)
 
 	IdentityBlock block;
 	ASSERT_TRUE(SignServerIdentity(key.secretKey, MakeInfo(0x40, 0x0102030405060708ull), MakeInfo(0x60, 0x1112131415161718ull), &block));
-	EXPECT_EQ(FromHex("ba7b4eb393cb15fa2415ae2b0f0bc96de0da4e10900532643ec7d13509b8d27c"
-	                  "ec33c1e56bc559b3699c52efad9ea4d98b16ea6ed4debebe5858ef51b450980f"),
+	EXPECT_EQ(FromHex("677c86e1e116a63994bc8efc2bf2f7eddc4a3cb9155b11110a4c2ec2ac7964f8"
+	                  "dffe9ebc45185b957da3f474c7d3192faf61794757787c063740a889a97d4204"),
 	          Bytes(block.signature, 64));
 }
 
@@ -460,8 +460,8 @@ TEST(ServerIdentityCrypto, KeyScheduleIncludesTheIdentityBlock)
 	const IdentityKey key = IdentityKey::FromSeed(0x00);
 	IdentityBlock identity;
 	ASSERT_TRUE(SignServerIdentity(key.secretKey, initiatorInfo, responderInfo, &identity));
-	EXPECT_EQ(FromHex("c9b68264294c1faf3a660533e0dee1f22056d657d66cd6726da784e6e6cac790"
-	                  "b0f0e7e1d3d816eca36fd5cdfcb9d2f1f1b2b16b47cf200bd9846308e39f6a09"),
+	EXPECT_EQ(FromHex("9a527d92ef0ddb67002fa0aee3c87405e632d6e275021bd8a4b16b1c5478fb5b"
+	                  "8fa58307421123a2a619f4d84ddfb2c36cdedc13fab5d4756e6ef02e40c7260d"),
 	          Bytes(identity.signature, 64));
 
 	auto derive = [&](const IdentityBlock &block, bool initiator, SessionKeys *out)
@@ -476,12 +476,12 @@ TEST(ServerIdentityCrypto, KeyScheduleIncludesTheIdentityBlock)
 	ASSERT_TRUE(derive(identity, false, &responderWithIdentity));
 	ASSERT_TRUE(derive(IdentityBlock(), true, &without));
 	// info is 214 bytes with the block and 118 without; keyIR then keyRI.
-	EXPECT_EQ(FromHex("a54dce5257981106f14f835edb930279f52e653bbd5ee59ea6333ef1adfe0c52"), Bytes(withIdentity.send, 32));
-	EXPECT_EQ(FromHex("6ed81332ee7857d8d7dd88cb90655b8a6b2a5e48927ec5cbe75dc32961a6bd6f"), Bytes(withIdentity.recv, 32));
+	EXPECT_EQ(FromHex("ac9a71a713cea81c1f2eced1fe3b60da4297e889dc883f22bc1a12422e968aa1"), Bytes(withIdentity.send, 32));
+	EXPECT_EQ(FromHex("ac8840b7270c278b84e98ad52464c0ff60198197b3f6922cbbd22ceeefdcc181"), Bytes(withIdentity.recv, 32));
 	EXPECT_EQ(Bytes(withIdentity.send, 32), Bytes(responderWithIdentity.recv, 32));
 	EXPECT_EQ(Bytes(withIdentity.recv, 32), Bytes(responderWithIdentity.send, 32));
-	EXPECT_EQ(FromHex("ee6a7493d9138571a06e6b93a4ec30040db31bdf7b2911bd60711bd1eefefb34"), Bytes(without.send, 32));
-	EXPECT_EQ(FromHex("5979c84fb1c0cda409bdf13ccd35751ce1549b8e1c596b801d0b76ae6d120191"), Bytes(without.recv, 32));
+	EXPECT_EQ(FromHex("5023cb4367bed8a873979cae90eacf6a91751805688ff5fa43b3c54695aefc8e"), Bytes(without.send, 32));
+	EXPECT_EQ(FromHex("03e4784a0b825444a6b33b40ade153208289401c7d75fcd8a12c2cf70f4684ff"), Bytes(without.recv, 32));
 
 	// The overload without an identity block is the absent block.
 	SessionKeys overload;
