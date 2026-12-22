@@ -8,10 +8,14 @@
  */
 
 #include "EcsFixture.h"
+#include "mafianet/thread_pool_executor.h"
+#include "../../Source/src/ecs_internal.h"
 
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <set>
+#include <string>
 
 using namespace MafiaNet;
 using namespace MafiaNet::ecstest;
@@ -462,53 +466,179 @@ TEST_F(EcsTraffic, MixedRuleSetsAndBaselinesConverge)
 	EXPECT_EQ(0u, client.get<ecs::ReplicationStats>().rejected);
 }
 
-TEST_F(EcsTraffic, MoreBaselinesThanSharedEncodingsConverge)
+namespace ecs_bandwidth_tests_detail
 {
-	// Twelve clients two ticks apart in round trip acknowledge different ticks: more baselines per
-	// entity and pass than it keeps shared encodings for, so the rest are encoded per client.
-	std::vector<flecs::entity> entities;
-	for (int i = 0; i < 20; ++i)
-		entities.push_back(server.entity().add<ecs::Replicated>().set(Sample{}).set(Level{0}));
-	for (int i = 0; i < 12; ++i)
-		AddClient();
-	auto mirrored = [&](bool values)
+// A value that names the frame it was written in, with a text whose length changes from frame to
+// frame: a few bytes, or more than the server keeps of a buffer between passes.
+struct Text
+{
+	uint32_t frame = 0;
+	std::string text;
+};
+
+Text TextOf(uint32_t frame, uint32_t index)
+{
+	const std::size_t length = (frame + index) % 11 == 0 ? ecs::detail::PrivateBodies::KeptBodyBytes + 100 : (frame * 7 + index) % 40;
+	return {frame, std::string(length, static_cast<char>('a' + (frame + index) % 26))};
+}
+
+struct TextProtocol
+{
+	TextProtocol(flecs::world &world)
+	{
+		world.module<TextProtocol>();
+		world.import <ecs::Replication>();
+		world.component<Text>().member<uint32_t>("frame").member<std::string>("text").add<ecs::Replicate>();
+	}
+};
+
+// More clients than an entity has shared encodings, a tick apart in round trip: each acknowledges
+// another tick, so every pass needs a baseline per client and encodes the rest for one client each.
+class OverflowRun : public EcsNet
+{
+public:
+	using Cache = ecs::detail::EntityRecord::EncodeCache;
+	static constexpr std::size_t Clients = Cache::Slots + 4;
+	static constexpr uint32_t Entities = 12;
+	void TestBody() override {}
+
+	// The mutation bytes each client was sent.
+	std::vector<uint64_t> Go(ParallelExecutor *executor)
+	{
+		ecs::ServerConfig config;
+		config.componentStats = true;
+		config.executor = executor;
+		StartServer(config);
+		for (uint32_t i = 0; i < Entities; ++i)
+			entities.push_back(server.entity().add<ecs::Replicated>().set(TextOf(0, i)));
+		for (std::size_t c = 0; c < Clients; ++c)
+			AddClient();
+		EXPECT_TRUE(RunUntil([&]
+		                     { return Mirrored(0); }));
+		for (uint32_t c = 0; c < Clients; ++c)
+		{
+			SimulatedNetwork::LinkRule down, up;
+			down.delayMs = frameMs * (c / 2 + 1);
+			up.delayMs = frameMs * ((c + 1) / 2 + 1);
+			net.SetLink(serverPeer, clients[c].peer, down);
+			net.SetLink(clients[c].peer, serverPeer, up);
+		}
+		constexpr uint32_t Settled = 40, Last = 120;
+		for (uint32_t frame = 1; frame <= Last; ++frame)
+		{
+			for (uint32_t i = 0; i < Entities; ++i)
+				entities[i].set(TextOf(frame, i));
+			Frame();
+			ExpectWholeValues();
+			if (frame >= Settled)
+				ExpectOverflow();
+		}
+		EXPECT_TRUE(RunUntil([&]
+		                     { return Mirrored(Last); }));
+		std::vector<uint64_t> bytes;
+		for (std::size_t c = 0; c < Clients; ++c)
+		{
+			EXPECT_EQ(0u, ClientStats(*clients[c].world).rejected);
+			EXPECT_GT(ClientEntity(c).get<ecs::ComponentTraffic>().Find(server.id<Text>())->mutationBits, 0u);
+			bytes.push_back(ServerStats(c).mutationBytes);
+		}
+		return bytes;
+	}
+
+protected:
+	void Register(flecs::world &world) override { world.import <TextProtocol>(); }
+
+private:
+	bool Mirrored(uint32_t frame)
 	{
 		for (auto &client : clients)
-			for (const flecs::entity &entity : entities)
-			{
-				if (!Spawned(*client.world, entity))
+			for (uint32_t i = 0; i < Entities; ++i)
+				if (!Spawned(*client.world, entities[i]) || Mirror(*client.world, entities[i]).get<Text>().frame != frame)
 					return false;
-				const flecs::entity mirror = Mirror(*client.world, entity);
-				if (values && (mirror.get<Sample>().value != entity.get<Sample>().value || mirror.get<Sample>().padding[6] != entity.get<Sample>().padding[6] || mirror.get<Level>().value != entity.get<Level>().value))
-					return false;
-			}
 		return true;
-	};
-	ASSERT_TRUE(RunUntil([&]
-	                     { return mirrored(false); }));
-	for (size_t c = 0; c < clients.size(); ++c)
-	{
-		SimulatedNetwork::LinkRule rule;
-		rule.delayMs = 10 * static_cast<uint32_t>(c + 1);
-		net.SetLinkBothWays(clients[c].peer, serverPeer, rule);
 	}
-	for (uint32_t frame = 1; frame <= 60; ++frame)
+
+	// Whatever frame a client is at, the value is that frame's.
+	void ExpectWholeValues()
 	{
-		for (size_t i = 0; i < entities.size(); ++i)
+		for (auto &client : clients)
+			for (uint32_t i = 0; i < Entities; ++i)
+			{
+				const Text &shown = Mirror(*client.world, entities[i]).get<Text>();
+				EXPECT_EQ(TextOf(shown.frame, i).text, shown.text) << "frame " << shown.frame << " entity " << i;
+			}
+	}
+
+	// The pass just run found every slot taken and served clients whose baseline is in none of them.
+	void ExpectOverflow()
+	{
+		const ecs::detail::ServerSide &side = *ecs::detail::FindState(server)->server;
+		for (const flecs::entity &entity : entities)
 		{
-			entities[i].set(Noisy(frame, static_cast<uint32_t>(i)));
-			if (i % 2)
-				entities[i].set(Level{static_cast<uint8_t>(frame + i)});
+			const Cache &cache = *side.entities.at(entity).encoded;
+			EXPECT_EQ((static_cast<uint64_t>(side.tick) << 8) | Cache::Slots, cache.published.load());
+			std::set<uint32_t> baselines, shared, alone;
+			for (const auto &slot : cache.slots)
+				shared.insert(slot.base);
+			for (const auto &[guid, client] : side.clients)
+			{
+				const uint32_t base = client.known.at(entity).ackedTick;
+				EXPECT_LE(side.tick - base, side.config.deltaHistoryTicks) << "too old to be a baseline";
+				EXPECT_TRUE(std::any_of(client.pending.begin(), client.pending.end(), [&](const auto &sent)
+				                        { return sent.second.tick == side.tick && std::count(sent.second.entities.begin(), sent.second.entities.end(), entity.id()); }));
+				baselines.insert(base);
+				if (!shared.count(base))
+					alone.insert(base);
+			}
+			EXPECT_EQ(Clients, baselines.size());
+			EXPECT_EQ(Clients - Cache::Slots, alone.size());
 		}
-		Frame();
 	}
-	ASSERT_TRUE(RunUntil([&]
-	                     { return mirrored(true); }));
-	for (size_t c = 0; c < clients.size(); ++c)
+
+	std::vector<flecs::entity> entities;
+};
+}
+
+TEST(EcsEncodeCache, MoreBaselinesThanSharedEncodingsConverge)
+{
+	OverflowRun().Go(nullptr);
+}
+
+TEST(EcsEncodeCache, MoreBaselinesThanSharedEncodingsSendTheSameOnAnExecutor)
+{
+	// Which clients get the slots is a race; what each is sent is not.
+	const std::vector<uint64_t> serial = OverflowRun().Go(nullptr);
+	ThreadPoolExecutor executor(4);
+	EXPECT_EQ(serial, OverflowRun().Go(&executor));
+}
+
+TEST(EcsEncodeCache, PrivateBodiesKeepBoundedStorageBetweenPasses)
+{
+	using ecs::detail::PrivateBodies;
+	const auto &kept = PrivateBodies::Storage();
+	for (int pass = 0; pass < 2; ++pass)
 	{
-		EXPECT_EQ(0u, ClientStats(*clients[c].world).rejected);
-		EXPECT_GT(ClientEntity(c).get<ecs::ComponentTraffic>().Find(server.id<Sample>())->mutationBits, 0u);
+		{
+			PrivateBodies bodies;
+			std::vector<ecs::detail::EntityRecord::EncodedBody *> taken;
+			for (std::size_t i = 0; i < PrivateBodies::KeptBodies + 50; ++i)
+			{
+				taken.push_back(&bodies.Next());
+				taken.back()->base = static_cast<uint32_t>(i);
+				taken.back()->bits.bytes.resize(i % 2 ? 40 : PrivateBodies::KeptBodyBytes + 1);
+			}
+			for (std::size_t i = 0; i < taken.size(); ++i)
+				ASSERT_EQ(i, taken[i]->base);
+		}
+		ASSERT_EQ(PrivateBodies::KeptBodies, kept.size());
+		for (std::size_t i = 0; i < kept.size(); ++i)
+			ASSERT_TRUE(i % 2 ? kept[i].bits.bytes.capacity() >= 40 : kept[i].bits.bytes.capacity() <= PrivateBodies::KeptBodyBytes) << i;
 	}
+	// A small pass uses what is there.
+	const auto *first = &kept.front();
+	PrivateBodies bodies;
+	EXPECT_EQ(first, &bodies.Next());
+	EXPECT_EQ(PrivateBodies::KeptBodies, kept.size());
 }
 
 namespace ecs_bandwidth_tests_detail

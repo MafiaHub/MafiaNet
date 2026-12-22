@@ -1301,10 +1301,10 @@ void PickBaselines(const State &state, const EntityRecord &record, const KnownEn
 // A mutation body, encoded once per pass for each (entity, mask, baselines) and shared by every
 // client that acknowledged the same ticks (kept on the entity's record: no lookup). One that cannot
 // be shared is added to privateBodies.
-const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, std::deque<EntityRecord::EncodedBody> &privateBodies)
+const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &record, uint64_t mask, uint32_t tick, uint32_t base, uint32_t prev, PrivateBodies &privateBodies)
 {
 	const bool countBits = state.server->config.componentStats;
-	auto encode = [&](EntityRecord::EncodedBody &out)
+	auto encode = [&](EntityRecord::EncodedBody &out) -> const EntityRecord::EncodedBody &
 	{
 		thread_local FastBitWriter bits;
 		bits.Clear();
@@ -1312,12 +1312,10 @@ const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &
 			out.ruleBits.assign(state.rules.size(), 0);
 		WriteMutationBody(bits, state, record, mask, tick, base, prev, countBits ? out.ruleBits.data() : nullptr);
 		bits.Into(out.bits);
+		return out;
 	};
 	if (!state.server->shareEncodings)
-	{
-		encode(privateBodies.emplace_back());
-		return privateBodies.back();
-	}
+		return encode(privateBodies.Next());
 	auto &cache = *record.encoded;
 	auto find = [&](uint64_t published) -> const EntityRecord::EncodedBody *
 	{
@@ -1332,25 +1330,34 @@ const EntityRecord::EncodedBody &SharedMutationBody(State &state, EntityRecord &
 		}
 		return nullptr;
 	};
-	if (const auto *hit = find(cache.published.load(std::memory_order_acquire)))
-		return *hit;
-	std::lock_guard<std::mutex> guard(cache.lock);
-	const uint64_t published = cache.published.load(std::memory_order_acquire);
+	// Slots are only ever added during a pass: once all are taken, a miss stays one.
+	auto full = [&](uint64_t published)
+	{
+		return (published >> 8) == tick && (published & 0xff) >= EntityRecord::EncodeCache::Slots;
+	};
+	uint64_t published = cache.published.load(std::memory_order_acquire);
 	if (const auto *hit = find(published))
 		return *hit;
-	const unsigned count = (published >> 8) == tick ? static_cast<unsigned>(published & 0xff) : 0;
-	if (count >= EntityRecord::EncodeCache::Slots)
+	if (!full(published))
 	{
-		encode(privateBodies.emplace_back()); // more distinct baselines this pass than slots: this client's own
-		return privateBodies.back();
+		std::lock_guard<std::mutex> guard(cache.lock);
+		published = cache.published.load(std::memory_order_acquire);
+		if (const auto *hit = find(published))
+			return *hit;
+		if (!full(published))
+		{
+			const unsigned count = (published >> 8) == tick ? static_cast<unsigned>(published & 0xff) : 0;
+			auto &slot = cache.slots[count];
+			slot.mask = mask;
+			slot.base = base;
+			slot.prev = prev;
+			encode(slot);
+			cache.published.store((static_cast<uint64_t>(tick) << 8) | (count + 1), std::memory_order_release);
+			return slot;
+		}
 	}
-	auto &slot = cache.slots[count];
-	slot.mask = mask;
-	slot.base = base;
-	slot.prev = prev;
-	encode(slot);
-	cache.published.store((static_cast<uint64_t>(tick) << 8) | (count + 1), std::memory_order_release);
-	return slot;
+	// More distinct baselines this pass than slots: this client's own, encoded outside the lock.
+	return encode(privateBodies.Next());
 }
 
 // The sizes of the bit codes (WriteVarBits, FastBitWriter::Gap, WriteRuleSet), to fill a message
@@ -2249,7 +2256,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	};
 	std::vector<Chosen> chosen;
 	chosen.reserve(candidates.size());
-	std::deque<EntityRecord::EncodedBody> privateBodies; // bodies not shared (a single client); stable addresses
+	PrivateBodies privateBodies; // bodies not shared (a single client, or past the cache's slots)
 	uint64_t usedBytes = 0;
 	for (const Candidate &candidate : candidates)
 	{

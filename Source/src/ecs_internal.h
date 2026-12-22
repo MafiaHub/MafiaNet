@@ -11,6 +11,7 @@
 #include "mafianet/plugin_interface2.h"
 #include "mafianet/time.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <mutex>
@@ -721,6 +722,42 @@ struct EntityRecord
 	// A vector, not a deque: MSVC's std::deque move is not noexcept, so a vector of deques of
 	// move-only samples would be copied when it grows (and does not compile). The window is short.
 	std::vector<std::vector<RewindSample>> rewind;
+};
+
+// The mutation bodies one client's pass encodes for itself alone. Their addresses stay put until it is
+// destroyed. The storage is the thread's, used again by the next pass it runs (one at a time), and
+// keeps no more than the bounds below between passes.
+class PrivateBodies
+{
+public:
+	static constexpr std::size_t KeptBodies = 1024, KeptBodyBytes = 1024;
+	static std::deque<EntityRecord::EncodedBody> &Storage()
+	{
+		thread_local std::deque<EntityRecord::EncodedBody> bodies;
+		return bodies;
+	}
+
+	PrivateBodies() = default;
+	PrivateBodies(const PrivateBodies &) = delete;
+	PrivateBodies &operator=(const PrivateBodies &) = delete;
+	~PrivateBodies()
+	{
+		while (bodies.size() > KeptBodies)
+			bodies.pop_back();
+		for (std::size_t i = 0; i < std::min(used, bodies.size()); ++i)
+			if (bodies[i].bits.bytes.capacity() > KeptBodyBytes)
+				bodies[i] = {};
+	}
+	EntityRecord::EncodedBody &Next()
+	{
+		if (used == bodies.size())
+			bodies.emplace_back();
+		return bodies[used++];
+	}
+
+private:
+	std::deque<EntityRecord::EncodedBody> &bodies = Storage();
+	std::size_t used = 0;
 };
 
 // What one client knows about one entity.
