@@ -259,6 +259,12 @@ TEST(SocketResolveLive, MappedLiteralOnDualStackSocketResolvesToIpv4)
 // policy itself is unit tested in SocketBufferTests.cpp; this checks it is applied to the sockets RakPeer binds.
 TEST(SocketBufferSizingLive, PeerSocketBuffersAreNeverBelowTheOsDefault)
 {
+	// Start the peer first: on Windows it is what initializes Winsock, without which socket() fails.
+	PeerGuard guard;
+	SocketDescriptor sd(0, "127.0.0.1");
+	sd.socketFamily = AF_INET;
+	ASSERT_EQ(guard.peer->Startup(1, &sd, 1), RAKNET_STARTED);
+
 	const RNS2Socket fresh = socket__(AF_INET, SOCK_DGRAM, 0);
 	ASSERT_NE(fresh, (RNS2Socket) -1);
 	int defaultSnd = 0, defaultRcv = 0;
@@ -268,10 +274,6 @@ TEST(SocketBufferSizingLive, PeerSocketBuffersAreNeverBelowTheOsDefault)
 	ASSERT_EQ(getsockopt__(fresh, SOL_SOCKET, SO_RCVBUF, (char *) &defaultRcv, &len), 0);
 	closesocket__(fresh);
 
-	PeerGuard guard;
-	SocketDescriptor sd(0, "127.0.0.1");
-	sd.socketFamily = AF_INET;
-	ASSERT_EQ(guard.peer->Startup(1, &sd, 1), RAKNET_STARTED);
 	std::vector<RakNetSocket2 *> sockets;
 	guard.peer->GetSockets(sockets);
 	ASSERT_EQ(sockets.size(), 1u);
