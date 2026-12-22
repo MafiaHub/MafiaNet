@@ -126,7 +126,8 @@ struct ServerConfig
 	/// Ordering channel of the update stream (and of Ordered messages). Read when the server starts.
 	char updateChannel = 0;
 	/// Mutations are encoded against the value the client acknowledged last (delta compression)
-	/// when that is at most this many ticks old; older (or 0: always) they are encoded in full.
+	/// when that is at most this many ticks old, or older and surely still held by the client (values
+	/// with strings, collections or a hand-written codec); else (or 0: always) they are encoded in full.
 	/// Clients keep this many ticks of received values per component. Read when the server starts.
 	uint32_t deltaHistoryTicks = 32;
 	/// Send rates by distance (sorted by distance), for entities with Spatial and clients with an

@@ -1271,15 +1271,28 @@ void WriteMutationBody(FastBitWriter &out, const State &state, const EntityRecor
 }
 
 // The baselines a client's mutation of \a mask can use: its acknowledged tick (and the one
-// before, for extrapolated rules) when within the delta window, past the entity's floor, and
-// recorded for every rule of the mask; 0 for none.
+// before, for extrapolated rules) when the client still holds its values, past the entity's floor,
+// and recorded for every rule of the mask; 0 for none. An acknowledged tick older than the delta
+// window serves values that are not numbers only, where a delta saves more than the tick costs.
 void PickBaselines(const State &state, const EntityRecord &record, const KnownEntity &known, uint64_t mask, uint32_t tick, uint32_t &base, uint32_t &prev)
 {
 	base = prev = 0;
 	const uint32_t window = state.server->config.deltaHistoryTicks;
+	auto heldSinceIdle = [&](uint32_t candidate)
+	{
+		if (candidate != known.ackedTick)
+			return false;
+		const bool idle = !TickNewer(known.sentTick, candidate);
+		if (!idle && (candidate != known.burstBase || tick - known.burstStart > window))
+			return false;
+		for (uint32_t i = 0; i < state.rules.size(); ++i)
+			if ((mask & (uint64_t(1) << i)) && !state.rules[i].value.pure)
+				return true;
+		return false;
+	};
 	auto usable = [&](uint32_t candidate)
 	{
-		if (!candidate || !window || !TickNewer(tick, candidate) || tick - candidate > window)
+		if (!candidate || !window || !TickNewer(tick, candidate) || (tick - candidate > window && !heldSinceIdle(candidate)))
 			return false;
 		if (known.baseFloor && TickNewer(known.baseFloor, candidate))
 			return false;
@@ -1917,6 +1930,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		fresh.parentSent = parentNetId;
 		fresh.mask = mask;
 		fresh.ackedTick = tick;
+		fresh.sentTick = tick;
 		fresh.baseFloor = tick;
 		fresh.netId = record.netId;
 		client.known.emplace(entity, fresh);
@@ -2274,6 +2288,12 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		const bool timed = (candidate.changed & server.ownerWriterMask) != 0;
 		chosen.push_back({candidate.record->netId, candidate.entity, &body, candidate.changed, base, prev, timed, timed ? OriginAge(*candidate.record, tick) : -1});
 		candidate.known->accumulated = 0;
+		if (!TickNewer(candidate.known->sentTick, candidate.known->ackedTick))
+		{
+			candidate.known->burstStart = tick;
+			candidate.known->burstBase = candidate.known->ackedTick;
+		}
+		candidate.known->sentTick = tick;
 		client.stats.mutations += PopCount(candidate.changed);
 		if (!client.traffic.empty())
 			for (uint32_t i = 0; i < client.traffic.size(); ++i)

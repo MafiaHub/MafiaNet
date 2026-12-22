@@ -81,7 +81,7 @@ inline bool TickNewer(uint32_t a, uint32_t b)
 }
 // Bumped when the records change shape without the registered components changing (part of the
 // protocol hash, so peers of different versions refuse each other).
-constexpr uint8_t WireVersion = 5;
+constexpr uint8_t WireVersion = 6;
 
 // Origin time: when an owner read the values of an update from its game, as server-tick time in
 // 1 / OriginFraction ticks. The server relays it with owner-written values as an age (units back
@@ -769,6 +769,12 @@ struct KnownEntity
 	// Baselines before this tick are not used (the client may not hold the server's values for
 	// owner-written components it wrote itself).
 	uint32_t baseFloor = 0;
+	// The last mutation of the entity; the first since every earlier one was acknowledged, and the
+	// acknowledged tick then. The client received no value in between, so however old that tick is,
+	// it keeps the values of it for the delta window from burstStart on.
+	uint32_t sentTick = 0;
+	uint32_t burstStart = 0;
+	uint32_t burstBase = 0;
 	uint32_t epochSent = 0;     // the authority epoch the client was told about
 	bool owned = false;         // the client was told it owns the entity
 	bool paused = false;        // out of view but kept by the client (RetainOnClients)

@@ -6,7 +6,7 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
-**Protocol 13: not wire-compatible with 1.1.x.** Every peer updates together. As the README promises wire changes only with a new
+**Protocol 13 and ECS wire version 6: not wire-compatible with 1.1.x.** Every peer updates together. As the README promises wire changes only with a new
 major version, the release that carries this is 2.0, and the project version says so from here: 2.0.0, so the shared
 library's SOVERSION and the CMake package's same-major compatibility no longer pass this build off as a 1.x one. Rebuild applications against its headers too:
 ``RakPeerInterface`` has a new virtual function, and internal classes changed size.
@@ -61,6 +61,13 @@ every application against these headers, and do not swap the shared library unde
 
 **ECS replication**
 
+* A value that changes less often than every ``ServerConfig::deltaHistoryTicks`` ticks (32, half a second at 60 Hz) is
+  sent as a delta too. Before, the acknowledged value was no baseline any more by then and the whole value went out, in
+  every pass until it was acknowledged. The server now uses it however old it is when the client is sure to hold it: it
+  acknowledged the last mutation of the entity before the change. Components of numbers only are sent as before.
+* A changed value of a hand-written codec (``ecs::Codec``) travels as the bytes that differ from the client's copy,
+  when that is smaller, instead of whole. A map of 20 keys of 100 bytes on each of 200 entities, one key changed every 2
+  seconds per entity, cost a client 9.5 Mbit/s before and 0.18 Mbit/s now.
 * ``ServerConfig::rankIntervalTicks`` and ``ServerConfig::rankMoveDistance``: proximity tiers were ranked again only
   when a client's view changed, entities spawned or the observer turned, so an entity walking from 40 m to 1 m of a
   still observer kept its far tier (a 150-player bench measured 22 to 25 Hz at 0 to 5 m instead of the near tier's
