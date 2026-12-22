@@ -18,6 +18,7 @@
 
 #include "mafianet/peer_interface.h"
 #include "mafianet/socket2.h"
+#include "mafianet/socket_defines.h"
 
 #ifndef _WIN32
 #include <sys/socket.h>
@@ -251,4 +252,41 @@ TEST(SocketResolveLive, MappedLiteralOnDualStackSocketResolvesToIpv4)
 	EXPECT_EQ(out[0].GetIPVersion(), 4);
 	EXPECT_EQ(MafiaNet::to_string(out[0], false), "127.0.0.1");
 	EXPECT_EQ(out[0].GetPort(), 9);
+}
+
+// The peer's socket buffers are at least what a fresh socket gets from the OS: the library raises them, never
+// shrinks them (the old code forced SO_SNDBUF to 16 KiB, a 1000th of a tuned Linux server's default). The sizing
+// policy itself is unit tested in SocketBufferTests.cpp; this checks it is applied to the sockets RakPeer binds.
+TEST(SocketBufferSizingLive, PeerSocketBuffersAreNeverBelowTheOsDefault)
+{
+	const RNS2Socket fresh = socket__(AF_INET, SOCK_DGRAM, 0);
+	ASSERT_NE(fresh, (RNS2Socket) -1);
+	int defaultSnd = 0, defaultRcv = 0;
+	socklen_t len = sizeof(int);
+	ASSERT_EQ(getsockopt__(fresh, SOL_SOCKET, SO_SNDBUF, (char *) &defaultSnd, &len), 0);
+	len = sizeof(int);
+	ASSERT_EQ(getsockopt__(fresh, SOL_SOCKET, SO_RCVBUF, (char *) &defaultRcv, &len), 0);
+	closesocket__(fresh);
+
+	PeerGuard guard;
+	SocketDescriptor sd(0, "127.0.0.1");
+	sd.socketFamily = AF_INET;
+	ASSERT_EQ(guard.peer->Startup(1, &sd, 1), RAKNET_STARTED);
+	std::vector<RakNetSocket2 *> sockets;
+	guard.peer->GetSockets(sockets);
+	ASSERT_EQ(sockets.size(), 1u);
+	ASSERT_TRUE(sockets[0]->IsBerkleySocket());
+
+	const RNS2Socket fd = static_cast<RNS2_Berkley *>(sockets[0])->GetSocket();
+	int sndBuf = 0, rcvBuf = 0;
+	len = sizeof(int);
+	ASSERT_EQ(getsockopt__(fd, SOL_SOCKET, SO_SNDBUF, (char *) &sndBuf, &len), 0);
+	len = sizeof(int);
+	ASSERT_EQ(getsockopt__(fd, SOL_SOCKET, SO_RCVBUF, (char *) &rcvBuf, &len), 0);
+
+	EXPECT_GE(sndBuf, defaultSnd);
+	EXPECT_GE(rcvBuf, defaultRcv);
+	// Every supported OS grants a UDP socket more than 64 KiB without tuning.
+	EXPECT_GT(sndBuf, 64 * 1024);
+	EXPECT_GT(rcvBuf, 64 * 1024);
 }
