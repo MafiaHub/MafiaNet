@@ -3717,7 +3717,9 @@ bool RakPeer::ReadPublishedDatagramStatistics(const ConnectedSystem &system, Dat
 		return false;
 	DatagramStatistics read;
 	remoteSystemList[system.guid.systemIndex].reliabilityLayer.GetDatagramStatistics(&read);
-	// A connection leaves the published list before its slot is given to another.
+	// A connection leaves the published list before its slot is given to another. The fence orders the relaxed
+	// counter reads above before the list's recheck; it pairs with the one at the end of PublishConnectedSystems.
+	std::atomic_thread_fence(std::memory_order_acquire);
 	const auto current = std::atomic_load(&connectedSystems);
 	if (!current || FindDatagramTarget(*current, system.guid).generation != system.generation)
 		return false;
@@ -4991,6 +4993,10 @@ void RakPeer::PublishConnectedSystems()
 	std::sort(snapshot->begin(), snapshot->end(), [](const ConnectedSystem &a, const ConnectedSystem &b)
 	          { return a.guid.g < b.guid.g; });
 	std::atomic_store(&connectedSystems, std::shared_ptr<const ConnectedSystems>(std::move(snapshot)));
+	// Pairs with the acquire fence of a reader of the slots: a counter it reads that was stored after this point (a
+	// freed slot's reset, its next connection's traffic) makes its recheck of the list see this publication, so the
+	// read is refused. The counters themselves are relaxed and order nothing.
+	std::atomic_thread_fence(std::memory_order_release);
 }
 
 void RakPeer::AddToActiveSystemList(unsigned int remoteSystemListIndex)
