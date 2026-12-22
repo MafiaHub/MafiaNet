@@ -21,25 +21,28 @@
 #define __CONGESTION_CONTROL_UDT_H
 
 #include "mafianet/native_types.h"
+#include "mafianet/rtt_minimum.h"
 #include "mafianet/time.h"
 #include "mafianet/types.h"
+#include <optional>
 #include <deque>
 
 #define CC_TIME_TYPE_BYTES 8
 
-namespace MafiaNet
-{
-
+// Global, as cc_sliding_window.h declares them: the tests use them with either congestion control.
 #if CC_TIME_TYPE_BYTES == 8
-typedef uint64_t CCTimeType;
+typedef MafiaNet::TimeUS CCTimeType;
 #else
-typedef uint32_t CCTimeType;
+typedef MafiaNet::TimeMS CCTimeType;
 #endif
 
-typedef uint24_t DatagramSequenceNumberType;
+typedef MafiaNet::uint24_t DatagramSequenceNumberType;
 typedef double BytesPerMicrosecond;
 typedef double BytesPerSecond;
 typedef double MicrosecondsPerByte;
+
+namespace MafiaNet
+{
 
 /// CC_RAKNET_UDT_PACKET_HISTORY_LENGTH should be a power of 2 for the writeIndex variables to wrap properly
 #define CC_RAKNET_UDT_PACKET_HISTORY_LENGTH 64
@@ -137,8 +140,11 @@ public:
 	/// hasBAndAS are possibly written with the ack, see OnSendAck()
 	/// B and AS are used in the calculations in UpdateWindowSizeAndAckOnAckPerSyn
 	/// B and AS are updated at most once per SYN
-	void OnAck(CCTimeType curTime, CCTimeType rtt, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
-	void OnDuplicateAck(CCTimeType curTime, DatagramSequenceNumberType sequenceNumber) {}
+	/// \a sendAge, the time since the datagram was sent, is a round-trip sample when \a ackDelay, how long the peer
+	/// says it held the acknowledgement, is given; that delay is taken out as QUIC does (RFC 9002 5.3,
+	/// RttMinimum::Adjust), no more of it than SetPeerMaxAckDelay(). Empty: the last sample stands in.
+	void OnAck(CCTimeType curTime, std::optional<CCTimeType> ackDelay, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
+	void OnDuplicateAck(CCTimeType, DatagramSequenceNumberType) {}
 
 	/// Call when you send an ack, to see if the ack should have the B and AS parameters transmitted
 	/// Call before calling OnSendAck()
@@ -161,6 +167,10 @@ public:
 	/// This is per message, which is different from UDT, but RakNet supports packetloss with continuing data where UDT is only MafiaNet::Reliability::ReliableOrdered
 	/// Minimum value is 100 milliseconds
 	CCTimeType GetRTOForRetransmission(unsigned char timesSent) const;
+
+	/// The longest the peer holds an acknowledgement (QUIC's max_ack_delay): added to the retransmission timeout, and
+	/// the most of a reported delay taken out of a round-trip sample.
+	void SetPeerMaxAckDelay(CCTimeType delay) { peerMaxAckDelay = delay; }
 
 	/// Set the maximum amount of data that can be sent in one datagram
 	/// Default to MAXIMUM_MTU_SIZE-UDP_HEADER_SIZE
@@ -372,7 +382,7 @@ protected:
 	void UpdateWindowSizeAndAckOnAckPreSlowStart(double totalUserDataBytesAcked);
 
 	/// Update the corresponding variables post-slow start
-	void UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeType rtt, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
+	void UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
 
 
 	/// Sets halveSNDOnNoDataTime to the future, and also resets ExpCount, which is used to multiple the RTO on no data arriving at all
@@ -393,7 +403,9 @@ protected:
 	int bytesCanSendThisTick;
 
 	CCTimeType lastRttOnIncreaseSendRate;
-	CCTimeType lastRtt;
+	std::optional<CCTimeType> lastRtt; // empty until the first sample
+	RttMinimum<CCTimeType> minRtt;
+	CCTimeType peerMaxAckDelay = 0;
 
 	DatagramSequenceNumberType nextCongestionControlBlock;
 	bool hadPacketlossThisBlock;

@@ -7,7 +7,10 @@
 
 #include "mafianet/mmsg_batch.h"
 
+#include <algorithm>
 #include <atomic>
+#include <bitset>
+#include <functional>
 
 namespace MafiaNet
 {
@@ -29,6 +32,44 @@ bool MmsgUnavailable(void)
 void MarkMmsgUnavailable(void)
 {
 	g_mmsgUnavailable.store(true, std::memory_order_relaxed);
+}
+
+// Out of line, as Slot below: the thread's one waiting batch, whichever binary asks.
+static thread_local RNS2SendBatchResults *waitingResults = nullptr;
+
+RNS2SendBatchResults::RNS2SendBatchResults(const RNS2_SendParameters *sends, unsigned count)
+    : sends(sends), count(count), outer(waitingResults)
+{
+	RakAssert(count <= MMSG_BATCH_MAX);
+	waitingResults = this;
+}
+
+RNS2SendBatchResults::~RNS2SendBatchResults()
+{
+	waitingResults = outer;
+}
+
+void RNS2SendBatchResults::Report(const RNS2_SendParameters *sends, unsigned count, bool accepted)
+{
+	RNS2SendBatchResults *results = waitingResults;
+	// std::less orders pointers into different arrays, which < need not.
+	const std::less<const RNS2_SendParameters *> before;
+	if (results == nullptr || before(sends, results->sends) || !before(sends, results->sends + results->count))
+		return;
+	const unsigned first = (unsigned) (sends - results->sends);
+	const uint64_t bits = First(std::min(count, results->count - first)) << first;
+	results->reported |= bits;
+	results->accepted = accepted ? results->accepted | bits : results->accepted & ~bits;
+}
+
+uint64_t RNS2SendBatchResults::Accepted(RNS2SendResult returned) const
+{
+	if (returned <= 0)
+		return 0;
+	const unsigned total = std::min((unsigned) returned, count);
+	if (reported == First(count) && std::bitset<64>(accepted).count() == total)
+		return accepted;
+	return First(total);
 }
 
 // One buffer block per thread that actually batches -- see the declaration in

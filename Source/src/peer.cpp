@@ -605,6 +605,7 @@ StartupResult RakPeer::Startup(unsigned int maxConnections, SocketDescriptor *so
 		remoteSystemLookup = new RemoteSystemIndex *[remoteSystemLookupSize];
 
 		activeSystemList = new RemoteSystemStruct *[maximumNumberOfPeers];
+		slotsReadable.store(true);
 
 		for (i = 0; i < maximumNumberOfPeers; i++)
 		//for ( i = 0; i < remoteSystemListSize; i++ )
@@ -637,6 +638,9 @@ StartupResult RakPeer::Startup(unsigned int maxConnections, SocketDescriptor *so
 			// All entries in activeSystemList have valid pointers all the time.
 			activeSystemList[i] = &remoteSystemList[i];
 		}
+		// Empty, not absent: a started peer with no connection reads as such, not as one shutting down. Before the
+		// network thread starts, so this thread is still the only one writing the lists.
+		PublishConnectedSystems();
 
 		for (i = 0; i < remoteSystemLookupSize; i++)
 		{
@@ -1141,6 +1145,15 @@ void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel
 #endif // RAKPEER_USER_THREADED!=1
 
 	std::atomic_store(&connectedSystems, std::shared_ptr<const ConnectedSystems>{});
+	std::atomic_store(&activeSlots, std::shared_ptr<const ConnectedSystems>{});
+	// Readers of the slots on other threads (SlotReader) finish before the slots are reset and freed.
+	slotsReadable.store(false);
+	while (slotReaders.load() != 0)
+	{
+		shutdownHeldBySlotReader.store(true);
+		std::this_thread::yield();
+	}
+	shutdownHeldBySlotReader.store(false);
 	playerRoster->Reset();
 
 	//	char c=0;
@@ -3641,6 +3654,10 @@ bool RakPeer::SendOutOfBand(const char *host, unsigned short remotePort, const c
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakNetStatistics *rns)
 {
+	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
+	const SlotReader reader(*this);
+	if (!reader)
+		return 0;
 	static RakNetStatistics staticStatistics;
 	RakNetStatistics *systemStats;
 	if (rns == 0)
@@ -3650,62 +3667,142 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 
 	if (systemAddress == UNASSIGNED_SYSTEM_ADDRESS)
 	{
+		// A crude sum, of the slots found in activeSlots: not those given to another while being read. None while the
+		// peer shuts down; the sum of no connection, all zeros, when there are none, so a reused buffer never keeps
+		// the last call's figures as this one's.
+		const auto slots = std::atomic_load(&activeSlots);
+		if (!slots || endThreads == true)
+			return 0;
+		// The first connection read whole, as before, the others' counters added to it.
 		bool firstWrite = false;
-		// Return a crude sum
-		for (unsigned short i = 0; i < maximumNumberOfPeers; i++)
+		for (const ConnectedSystem &slot : *slots)
 		{
-			if (remoteSystemList[i].isActive)
+			RakNetStatistics rnsTemp;
+			if (!ReadPublishedStatistics(slot, &rnsTemp, activeSlots))
+				continue;
+			if (firstWrite == false)
 			{
-				RakNetStatistics rnsTemp;
-				FillStatistics(remoteSystemList[i], &rnsTemp);
-
-				if (firstWrite == false)
-				{
-					memcpy(systemStats, &rnsTemp, sizeof(RakNetStatistics));
-					firstWrite = true;
-				}
-				else
-					(*systemStats) += rnsTemp;
+				*systemStats = rnsTemp;
+				firstWrite = true;
 			}
+			else
+				(*systemStats) += rnsTemp;
 		}
+		if (firstWrite == false)
+			*systemStats = RakNetStatistics{};
 		return systemStats;
 	}
 	else
 	{
-		RemoteSystemStruct *rss;
-		rss = GetRemoteSystemFromSystemAddress(systemAddress, false, false);
-		if (rss && endThreads == false)
+		// A connected system is found in the published list, so nothing the network thread writes to the slots
+		// is read but the counters.
+		if (const auto systems = std::atomic_load(&connectedSystems); systems && endThreads == false)
 		{
-			FillStatistics(*rss, systemStats);
-			return systemStats;
+			const ConnectedSystem system = FindDatagramTarget(*systems, systemAddress);
+			// It ended while being read: not found, rather than what the slot holds by now.
+			if (system.mtu)
+				return ReadPublishedStatistics(system, systemStats, connectedSystems) ? systemStats : 0;
+		}
+		// Not connected: one still connecting, or one closing. Found in activeSlots, not by walking the slots the
+		// network thread writes, and read only while it is still there: a slot freed and given to another meanwhile
+		// is not found, rather than read as the other's counters.
+		if (const auto slots = std::atomic_load(&activeSlots); slots && endThreads == false)
+		{
+			const ConnectedSystem slot = FindDatagramTarget(*slots, systemAddress);
+			if (slot.generation != 0 && ReadPublishedStatistics(slot, systemStats, activeSlots))
+				return systemStats;
 		}
 	}
 
 	return 0;
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out)
+{
+	// The slots are read only in ReadPublishedDatagramStatistics, under a SlotReader: not their pointer here either.
+	if (out == nullptr || endThreads == true)
+		return false;
+	// Found in the published list, not the slots: a closed connection's slot keeps its address and its counters until
+	// the network thread gives it to another.
+	const ConnectedSystem system = FindDatagramTarget(systemAddress);
+	return system.mtu != 0 && ReadPublishedDatagramStatistics(system, *out);
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::ReadPublishedDatagramStatistics(const ConnectedSystem &system, DatagramStatistics &out)
+{
+	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
+	const SlotReader reader(*this);
+	if (!reader)
+		return false;
+	// The connection must still be published before its slot is touched: one found before a Shutdown and a Startup
+	// with fewer slots could otherwise name a slot past the end of the new list. Generations are never reused, even
+	// across Startup, so a connection of this run is the only match.
+	if (const auto now = std::atomic_load(&connectedSystems); !now || FindDatagramTarget(*now, system.guid).generation != system.generation || system.guid.systemIndex >= maximumNumberOfPeers)
+		return false;
+	DatagramStatistics read;
+	remoteSystemList[system.guid.systemIndex].reliabilityLayer.GetDatagramStatistics(&read);
+	// A connection leaves the published list before its slot is given to another. The fence orders the relaxed
+	// counter reads above before the list's recheck; it pairs with the one at the end of PublishConnectedSystems.
+	std::atomic_thread_fence(std::memory_order_acquire);
+	const auto current = std::atomic_load(&connectedSystems);
+	if (!current || FindDatagramTarget(*current, system.guid).generation != system.generation)
+		return false;
+	out = read;
+	return true;
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::GetStatisticsList(std::vector<SystemAddress> &addresses, std::vector<RakNetGUID> &guids, std::vector<RakNetStatistics> &statistics)
 {
+	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
+	const SlotReader reader(*this);
 	addresses.clear();
 	guids.clear();
 	statistics.clear();
 
-	if (remoteSystemList == 0 || endThreads == true)
+	if (!reader || remoteSystemList == 0 || endThreads == true)
 		return;
 
-	unsigned int i;
-	for (i = 0; i < activeSystemListSize; i++)
+	const auto systems = std::atomic_load(&connectedSystems);
+	if (!systems)
+		return;
+	for (const ConnectedSystem &system : *systems)
 	{
-		if ((activeSystemList[i])->isActive &&
-		    (activeSystemList[i])->connectMode == RakPeer::RemoteSystemStruct::CONNECTED)
-		{
-			addresses.push_back((activeSystemList[i])->systemAddress);
-			guids.push_back((activeSystemList[i])->guid);
-			RakNetStatistics rns;
-			FillStatistics(*activeSystemList[i], &rns);
-			statistics.push_back(rns);
-		}
+		RakNetStatistics rns;
+		if (!ReadPublishedStatistics(system, &rns, connectedSystems))
+			continue;
+		addresses.push_back(system.address);
+		guids.push_back(system.guid);
+		statistics.push_back(rns);
 	}
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::ReadPublishedStatistics(const ConnectedSystem &system, RakNetStatistics *rns, const std::shared_ptr<const ConnectedSystems> &published)
+{
+	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
+	const SlotReader reader(*this);
+	if (!reader)
+		return false;
+	// The connection must still be published before its slot is touched: one found before a Shutdown and a Startup
+	// with fewer slots could otherwise name a slot past the end of the new list. Generations are never reused, even
+	// across Startup, so a connection of this run is the only match.
+	if (const auto now = std::atomic_load(&published); !now || !IsPublished(*now, system) || system.guid.systemIndex >= maximumNumberOfPeers)
+		return false;
+	FillStatistics(remoteSystemList[system.guid.systemIndex], rns);
+	// An entry leaves both published lists before its slot is given to another. The fence orders the relaxed
+	// counter reads above before the list's recheck; it pairs with the one at the end of PublishConnectedSystems.
+	std::atomic_thread_fence(std::memory_order_acquire);
+	const auto current = std::atomic_load(&published);
+	return current && IsPublished(*current, system);
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::IsPublished(const ConnectedSystems &systems, const ConnectedSystem &system)
+{
+	// By guid and generation: a slot still connecting may have no guid yet, and two slots racing to connect the same
+	// guid are both active, so the guid alone does not name one entry.
+	const auto range = std::equal_range(systems.begin(), systems.end(), system, [](const ConnectedSystem &a, const ConnectedSystem &b)
+	                                    { return a.guid.g < b.guid.g; });
+	return system.generation != 0 && std::any_of(range.first, range.second, [&](const ConnectedSystem &entry)
+	                                             { return entry.generation == system.generation; });
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::FillStatistics(RemoteSystemStruct &remoteSystem, RakNetStatistics *rns)
@@ -3717,12 +3814,18 @@ void RakPeer::FillStatistics(RemoteSystemStruct &remoteSystem, RakNetStatistics 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::GetStatistics(const unsigned int index, RakNetStatistics *rns)
 {
-	if (index < maximumNumberOfPeers && remoteSystemList[index].isActive)
-	{
-		FillStatistics(remoteSystemList[index], rns);
-		return true;
-	}
-	return false;
+	// Shutdown frees the slots only once no reader is in them, and after this one it finds none.
+	const SlotReader reader(*this);
+	if (!reader)
+		return false;
+	// The slot's entry in activeSlots, read only while it is still there: not the counters of a connection the slot
+	// was given to meanwhile.
+	const auto slots = std::atomic_load(&activeSlots);
+	if (!slots || endThreads == true || index >= maximumNumberOfPeers)
+		return false;
+	const auto slot = std::find_if(slots->begin(), slots->end(), [index](const ConnectedSystem &entry)
+	                               { return entry.guid.systemIndex == index; });
+	return slot != slots->end() && ReadPublishedStatistics(*slot, rns, activeSlots);
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::WaitForPackets(MafiaNet::TimeMS timeoutMs)
@@ -4668,6 +4771,9 @@ RakPeer::RemoteSystemStruct *RakPeer::AssignSystemAddressToRemoteSystemList(cons
 			remoteSystem->connectionTime = time;
 			remoteSystem->myExternalSystemAddress = UNASSIGNED_SYSTEM_ADDRESS;
 			remoteSystem->lastReliableSend = time;
+			// Its statistics can be read from now on, as those of this connection. Only once its connectMode is its
+			// own: the slot's last connection may have left it CONNECTED, and this one would be published as such.
+			PublishConnectedSystems();
 
 #ifdef _DEBUG
 			int indexLoopupCheck = GetIndexFromSystemAddress(systemAddress, true);
@@ -4935,21 +5041,32 @@ void RakPeer::PublishConnectedSystems()
 {
 	// Only the update thread walks the live slots. Readers keep their version alive while copying.
 	auto snapshot = std::make_shared<ConnectedSystems>();
+	auto slots = std::make_shared<ConnectedSystems>();
 	snapshot->reserve(activeSystemListSize);
+	slots->reserve(activeSystemListSize);
 	for (unsigned int i = 0; i < activeSystemListSize; ++i)
 	{
 		const auto &system = *activeSystemList[i];
-		if (system.isActive && system.connectMode == RemoteSystemStruct::CONNECTED)
-		{
-			// Other getters lazily set guid.systemIndex. Take the hint from the slot itself.
-			RakNetGUID guid(system.guid.g);
-			guid.systemIndex = system.remoteSystemIndex;
-			snapshot->push_back({system.systemAddress, guid, system.MTUSize.load(std::memory_order_relaxed)});
-		}
+		if (!system.isActive)
+			continue;
+		// Other getters lazily set guid.systemIndex. Take the hint from the slot itself.
+		RakNetGUID guid(system.guid.g);
+		guid.systemIndex = system.remoteSystemIndex;
+		const ConnectedSystem entry{system.systemAddress, guid, system.MTUSize.load(std::memory_order_relaxed), system.generation};
+		slots->push_back(entry);
+		if (system.connectMode == RemoteSystemStruct::CONNECTED)
+			snapshot->push_back(entry);
 	}
-	std::sort(snapshot->begin(), snapshot->end(), [](const ConnectedSystem &a, const ConnectedSystem &b)
-	          { return a.guid.g < b.guid.g; });
+	const auto byGuid = [](const ConnectedSystem &a, const ConnectedSystem &b)
+	{ return a.guid.g < b.guid.g; };
+	std::sort(snapshot->begin(), snapshot->end(), byGuid);
+	std::sort(slots->begin(), slots->end(), byGuid);
 	std::atomic_store(&connectedSystems, std::shared_ptr<const ConnectedSystems>(std::move(snapshot)));
+	std::atomic_store(&activeSlots, std::shared_ptr<const ConnectedSystems>(std::move(slots)));
+	// Pairs with the acquire fence of a reader of the slots: a counter it reads that was stored after this point (a
+	// freed slot's reset, its next connection's traffic) makes its recheck of the list see this publication, so the
+	// read is refused. The counters themselves are relaxed and order nothing.
+	std::atomic_thread_fence(std::memory_order_release);
 }
 
 void RakPeer::AddToActiveSystemList(unsigned int remoteSystemListIndex)
@@ -5245,6 +5362,10 @@ void RakPeer::CloseConnectionInternal2(const AddressOrGUID &systemIdentifier, bo
 					// Found the index to stop
 					// printf("--- Address %s has become inactive\n", MafiaNet::to_string(remoteSystemList[index].systemAddress).c_str());
 					remoteSystemList[index].isActive = false;
+					// A free slot is in no state of a connection: not CONNECTED still, until it is given to another.
+					remoteSystemList[index].connectMode = RemoteSystemStruct::NO_ACTION;
+					// Out of activeSlots before anything here is reset, or the slot is given to another.
+					PublishConnectedSystems();
 
 					remoteSystemList[index].guid = UNASSIGNED_RAKNET_GUID;
 					remoteSystemList[index].raceFirstAddress = UNASSIGNED_SYSTEM_ADDRESS;
@@ -6941,8 +7062,9 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 			{
 				unsigned int existingSystemIndex = GetRemoteSystemIndex(rssFromGuid->systemAddress);
 				ReferenceRemoteSystem(bcs->systemIdentifier.systemAddress, existingSystemIndex);
-				if (rssFromGuid->connectMode == RemoteSystemStruct::CONNECTED)
-					PublishConnectedSystems();
+				// Whatever its state: activeSlots holds the connections still connecting or closing too, and their
+				// statistics are found by the address they have now.
+				PublishConnectedSystems();
 			}
 		}
 		else if (bcs->command == BufferedCommandStruct::BCS_GET_SOCKET)
@@ -7790,7 +7912,7 @@ RAK_THREAD_DECLARATION(MafiaNet::UpdateNetworkLoop)
 		rakPeer->RunUpdateCycle(updateBitStream);
 
 		// Pending sends go out this often, unless quitAndDataEvents is set
-		rakPeer->quitAndDataEvents.WaitOnEvent(10);
+		rakPeer->quitAndDataEvents.WaitOnEvent(ReliabilityLayer::kMaxUpdateWaitMs);
 	}
 
 	rakPeer->isMainLoopThreadActive = false;

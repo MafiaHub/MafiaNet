@@ -762,6 +762,23 @@ TEST(InterestGrid, PulledChildrenAndRemovalsKeepTheHeldSetExact)
 	EXPECT_EQ(std::set<NetworkID>(visible.begin(), visible.end()), (std::set<NetworkID>{5, 90, 95}));
 }
 
+TEST(InterestGrid, PulledChildrenAreHeldWithDistanceIntervals)
+{
+	InterestGrid grid;
+	const PeerGuid camera{1};
+	ASSERT_TRUE(grid.Configure({{0, 0}, {1000, 1000}, 50}));
+	ASSERT_TRUE(grid.SetDistanceIntervals({{0.5f, 2}}));
+	ASSERT_TRUE(grid.SetObserverRadius(camera, {100, 100}, 50, 80));
+	ASSERT_TRUE(grid.Track(90, {{110, 100}}));
+	ASSERT_TRUE(grid.Track(5, {{900, 100}}));
+	ASSERT_TRUE(grid.SetDependency(5, 90));
+	EXPECT_EQ(Visible(grid, camera).size(), 2u);
+	// Without its parent, the child stays within the leave radius.
+	ASSERT_TRUE(grid.SetPosition(5, {165, 100}));
+	ASSERT_TRUE(grid.SetPosition(90, {900, 500}));
+	EXPECT_EQ(Visible(grid, camera), std::vector<NetworkID>{5});
+}
+
 TEST(InterestGrid, ChildEligibilityChangesReachTheParentsViewers)
 {
 	InterestGrid grid;
@@ -2093,6 +2110,50 @@ public:
 };
 } // namespace interest_grid_tests_detail
 using namespace interest_grid_tests_detail;
+
+// A rebuild on an executor considers each object once, so none may be taken for another: not after removals, and not
+// when the grid is filled again after Clear.
+TEST(InterestGrid, RefreshObserversOnAnExecutorSeesObjectsTrackedAfterRemoveAndClear)
+{
+	GridThreadExecutor executor;
+	InterestGrid grid;
+	const std::vector<PeerGuid> guids{PeerGuid{1}, PeerGuid{2}};
+	ASSERT_TRUE(grid.Configure({{0, 0}, {100, 100}, 10}));
+	for (int round = 0; round < 2; ++round)
+	{
+		std::set<NetworkID> tracked;
+		auto track = [&](NetworkID id)
+		{
+			ASSERT_TRUE(grid.Track(id, {{50, 50}}));
+			ASSERT_TRUE(grid.SetAlwaysVisible(id, id == 1));
+			tracked.insert(id);
+		};
+		auto remove = [&](NetworkID id)
+		{
+			grid.Remove(id);
+			tracked.erase(id);
+		};
+		auto expectAllSeen = [&]
+		{
+			InterestGridTestAccess::RefreshObservers(grid, guids, executor);
+			for (const PeerGuid guid : guids)
+			{
+				const auto visible = InterestGridTestAccess::VisibleOf(grid, guid);
+				EXPECT_EQ(std::set<NetworkID>(visible.begin(), visible.end()), tracked);
+			}
+		};
+		for (const PeerGuid guid : guids)
+			ASSERT_TRUE(grid.SetObserverRadius(guid, {50, 50}, 20, 20));
+		for (NetworkID id = 1; id <= 8; ++id)
+			track(id);
+		expectAllSeen();
+		remove(4);
+		remove(6);
+		track(9);
+		expectAllSeen();
+		grid.Clear();
+	}
+}
 
 // RefreshObservers on an executor then VisibleOf leaves every observer, and the statistics, exactly as one GetVisible
 // each in the same order does: the same visible sets in the same order, the same distance bands, the same rebuilds and

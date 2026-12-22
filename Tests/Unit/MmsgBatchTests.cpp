@@ -25,6 +25,7 @@
 #endif
 #include <algorithm> // sort, adjacent_find (CompactRecvSlots accounting)
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -722,6 +723,180 @@ TEST(SocketSendBatch, DropsOnlyTheDatagramThatFailed)
 	EXPECT_EQ(socket.sent[0].port, 1000);
 	EXPECT_EQ(socket.sent[1].port, 1002) << "the datagram after the bad one must still go out";
 	EXPECT_EQ(socket.sent[2].port, 1003);
+}
+
+TEST(DriveBatchedSend, ReportsWhichDatagramsWereAccepted)
+{
+	// Two accepted, one dropped, one accepted, then no progress: the total is 3, and it is known which.
+	RNS2_SendParameters sends[6];
+	const RNS2SendBatchResults results(sends, 6);
+	RNS2SendBatchResults::Report(sends, 6, true); // from an attempt before this one: the last stands
+	const int sent = DriveBatchedSend(sends, 6, [&](unsigned offset, unsigned) -> int
+	                                  {
+		if (offset == 0)
+			return 2;
+		if (offset == 2)
+			return -1;
+		return offset == 3 ? 1 : 0; });
+	EXPECT_EQ(sent, 3);
+	EXPECT_EQ(results.Accepted(sent), 0b001011u);
+}
+
+namespace mmsg_batch_tests_detail
+{
+// RNS2_SendParameters as 1.1 declares it.
+struct ReleasedSendParameters
+{
+	ReleasedSendParameters() { ttl = 0; }
+	char *data;
+	int length;
+	SystemAddress systemAddress;
+	int ttl;
+};
+
+// A SendBatch override as one built with 1.1's headers: it returns the count, and knows of no other result.
+// Calls onSend in place of the socket; \a delegate hands the batch to the library's implementation instead.
+struct ReleasedOverrideSocket : RecordingSocket
+{
+	RNS2SendResult returns = 0;
+	bool delegate = false;
+	RNS2SendResult SendBatch(RNS2_SendParameters *sends, unsigned count) override
+	{
+		return delegate ? RakNetSocket2::SendBatch(sends, count) : returns;
+	}
+};
+
+// Data, ACK, NAK and data for one connection, flushed through \a socket.
+DatagramStatistics CountsOfABatchOfFour(RakNetSocket2 &socket)
+{
+	DatagramCounters counters;
+	{
+		RNS2SendBatch batch;
+		for (const DatagramKind kind : {DatagramKind::Data, DatagramKind::Ack, DatagramKind::Nak, DatagramKind::Data})
+			batch.Add(&socket, MakeDest(1), "x", 1, &counters, kind);
+	}
+	DatagramStatistics statistics;
+	counters.Read(statistics);
+	return statistics;
+}
+}
+using namespace mmsg_batch_tests_detail;
+
+// Applications pass arrays of it, and override what takes them, built with any 1.x header.
+TEST(SocketSendBatch, SendParametersKeepTheirReleasedLayout)
+{
+	EXPECT_EQ(sizeof(RNS2_SendParameters), sizeof(ReleasedSendParameters));
+	EXPECT_EQ(alignof(RNS2_SendParameters), alignof(ReleasedSendParameters));
+	RNS2_SendParameters now;
+	ReleasedSendParameters released;
+	auto offsets = [](const auto &p)
+	{
+		const char *start = reinterpret_cast<const char *>(&p);
+		return std::vector<std::ptrdiff_t>{reinterpret_cast<const char *>(&p.data) - start, reinterpret_cast<const char *>(&p.length) - start,
+		                                   reinterpret_cast<const char *>(&p.systemAddress) - start, reinterpret_cast<const char *>(&p.ttl) - start};
+	};
+	EXPECT_EQ(offsets(now), offsets(released));
+}
+
+// An override that only returns the count: that many datagrams are counted, the first ones, which is exact when all
+// or none were accepted. Data, ACK, NAK and data each time, through a fresh batch.
+TEST(RNS2SendBatch, AnOverrideThatReturnsAllOfItsCountHasThemAllCounted)
+{
+	ReleasedOverrideSocket socket;
+	socket.returns = 4;
+	const DatagramStatistics counted = CountsOfABatchOfFour(socket);
+	EXPECT_EQ(counted.sent, 4u);
+	EXPECT_EQ(counted.ackOnly, 1u);
+	EXPECT_EQ(counted.nakOnly, 1u);
+}
+
+TEST(RNS2SendBatch, AnOverrideThatReturnsPartOfItsCountHasTheFirstOnesCounted)
+{
+	ReleasedOverrideSocket socket;
+	socket.returns = 2;
+	const DatagramStatistics counted = CountsOfABatchOfFour(socket);
+	EXPECT_EQ(counted.sent, 2u);
+	EXPECT_EQ(counted.ackOnly, 1u);
+	EXPECT_EQ(counted.nakOnly, 0u);
+}
+
+TEST(RNS2SendBatch, AnOverrideThatReturnsNoneHasNoneCounted)
+{
+	ReleasedOverrideSocket socket;
+	socket.returns = 0;
+	EXPECT_EQ(CountsOfABatchOfFour(socket).sent, 0u);
+}
+
+TEST(RNS2SendBatch, AnOverrideThatReturnsAnErrorHasNoneCounted)
+{
+	ReleasedOverrideSocket socket;
+	socket.returns = -1;
+	EXPECT_EQ(CountsOfABatchOfFour(socket).sent, 0u);
+}
+
+// One that hands the batch on to the library's SendBatch has it counted exactly.
+TEST(RNS2SendBatch, AnOverrideThatDelegatesIsCountedExactly)
+{
+	ReleasedOverrideSocket socket;
+	socket.delegate = true;
+	socket.failOnly = 1; // the ACK
+	const DatagramStatistics counted = CountsOfABatchOfFour(socket);
+	EXPECT_EQ(counted.sent, 3u);
+	EXPECT_EQ(counted.ackOnly, 0u);
+	EXPECT_EQ(counted.nakOnly, 1u);
+}
+
+// Reports are for the entries of the batch waited for alone: neither another array's (an override sending a copy),
+// nor past its end, nor an inner batch's reach it.
+TEST(RNS2SendBatchResults, OnlyTheWaitingBatchsOwnEntriesAreTaken)
+{
+	RNS2_SendParameters sends[MMSG_BATCH_MAX], others[2];
+	RNS2SendBatchResults::Report(sends, 1, true); // nobody waits
+	const RNS2SendBatchResults results(sends, 3);
+	RNS2SendBatchResults::Report(sends, 3, false);
+	RNS2SendBatchResults::Report(others, 2, true);
+	RNS2SendBatchResults::Report(sends + 3, 1, true);
+	{
+		const RNS2SendBatchResults inner(others, 2);
+		RNS2SendBatchResults::Report(others, 2, true);
+		EXPECT_EQ(inner.Accepted(2), 0b11u);
+	}
+	RNS2SendBatchResults::Report(sends + 2, MMSG_BATCH_MAX - 2, true);
+	EXPECT_EQ(results.Accepted(1), 0b100u);
+	// Reports that disagree with the count returned are not believed.
+	EXPECT_EQ(results.Accepted(2), 0b011u);
+}
+
+TEST(RNS2SendBatchResults, AFullBatchUsesEveryBit)
+{
+	RNS2_SendParameters sends[MMSG_BATCH_MAX];
+	const RNS2SendBatchResults full(sends, MMSG_BATCH_MAX);
+	RNS2SendBatchResults::Report(sends, MMSG_BATCH_MAX, true);
+	EXPECT_EQ(full.Accepted(MMSG_BATCH_MAX), ~uint64_t{0});
+}
+
+TEST(RNS2SendBatch, CountsEachAcceptedDatagramByItsKindInItsOwnCounters)
+{
+	RecordingSocket socket;
+	socket.failOnly = 1; // the first connection's ACK
+	DatagramCounters first, second;
+	{
+		RNS2SendBatch batch;
+		batch.Add(&socket, MakeDest(1), "a", 1, &first, DatagramKind::Data);
+		batch.Add(&socket, MakeDest(1), "b", 1, &first, DatagramKind::Ack);
+		batch.Add(&socket, MakeDest(1), "c", 1, &first, DatagramKind::Nak);
+		batch.Add(&socket, MakeDest(2), "d", 1, &second, DatagramKind::Ack);
+		batch.Add(&socket, MakeDest(3), "e", 1);
+	}
+	DatagramStatistics statistics;
+	first.Read(statistics);
+	EXPECT_EQ(statistics.sent, 2u);
+	EXPECT_EQ(statistics.ackOnly, 0u);
+	EXPECT_EQ(statistics.nakOnly, 1u);
+	second.Read(statistics);
+	EXPECT_EQ(statistics.sent, 1u);
+	EXPECT_EQ(statistics.ackOnly, 1u);
+	EXPECT_EQ(statistics.nakOnly, 0u);
 }
 
 TEST(SocketSendBatch, ForwardsPerDatagramTtl)

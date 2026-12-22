@@ -33,6 +33,8 @@
 #endif
 #include <math.h>
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <utility>
 #include <vector>
 #include "mafianet/linux_adapter.h"
@@ -121,7 +123,8 @@ BPSTracker::BPSTracker()
 BPSTracker::~BPSTracker() {}
 void BPSTracker::Reset()
 {
-	total1 = lastSec1 = 0;
+	total1 = 0;
+	lastSec1 = 0;
 	dataQueue.clear();
 }
 //uint64_t BPSTracker::GetBPS2(RakNetTimeUS time) {ClearExpired2(time); return lastSec2;}
@@ -147,6 +150,70 @@ void BPSTracker::ClearExpired1(MafiaNet::TimeUS time)
 	}
 }
 
+// Room the first data datagram of an update keeps for acknowledgements while some are pending (PiggybackAcks): the
+// ack delay, its datagram, the range count and a few ranges. Acknowledgements that do not fit wait for the next
+// one, or go alone.
+static constexpr unsigned int kPiggybackAckBytes = 24;
+
+// How long a receiver holds an acknowledgement for a data datagram to carry it before it goes in one of its own
+// (Valve's GameNetworkingSockets waits up to 50 ms, k_usecMaxDataAckDelay): at the first update after it has waited
+// this long (UpdateInternal), so up to one update interval later: ReliabilityLayer::kMaxUpdateWaitMs with a peer's own
+// thread, kMaxManualUpdateIntervalMs when the application updates it. The sender cannot tell which, so
+// kPeerMaxAckDelay is the longer bound, QUIC's max_ack_delay (RFC 9002), which includes the receiver's timer granularity:
+// the sender adds it to its retransmission timeout (CCRakNetSlidingWindow::SetPeerMaxAckDelay), and takes at most this
+// much of a reported delay out of a round-trip sample.
+#if CC_TIME_TYPE_BYTES == 4
+static constexpr CCTimeType kStandaloneAckDelay = 20;
+static constexpr CCTimeType kPeerMaxAckDelay = kStandaloneAckDelay + ReliabilityLayer::kMaxManualUpdateIntervalMs;
+#else
+static constexpr CCTimeType kStandaloneAckDelay = 20000;
+static constexpr CCTimeType kPeerMaxAckDelay = kStandaloneAckDelay + ReliabilityLayer::kMaxManualUpdateIntervalMs * 1000;
+#endif
+// Pending acknowledgements go alone at once when they cover more bytes than this many full datagrams hold (so four
+// full ones do), as TCP acknowledges every second full-sized segment (RFC 5681 4.2) and not only after its delay:
+// one-way bulk traffic, which no data datagram goes back with, would otherwise wait the whole hold for every
+// acknowledgement and stall its sender's window. The window is in bytes, so bytes are what the sender waits for.
+// Counting datagrams, as QUIC does (RFC 9000 13.2.2), trips on small ones that fill no window: a player hearing 20
+// others receives four between two of its own updates.
+static constexpr unsigned kMaxHeldFullDatagrams = 3;
+
+// The wait of an acknowledgement, written in units of 32 microseconds (GameNetworkingSockets'
+// k_nAckDelayPrecisionShift), so the sender takes it out of the round trip it measures. kNoAckDelay: no sample,
+// as when the wait is too long to write.
+static constexpr int kAckDelayShift = 5;
+static constexpr uint16_t kNoAckDelay = 0xFFFF;
+// What SerializeAcks writes ahead of the ranges: the packed delay, and the 24-bit number of its datagram.
+static constexpr unsigned int kAckSampleBytes = sizeof(uint16_t) + 3;
+
+// A datagram acknowledged later than this after it was sent gives no round-trip sample, as GameNetworkingSockets
+// refuses one above 2000 ms.
+#if CC_TIME_TYPE_BYTES == 4
+static constexpr CCTimeType kMaxRttSample = 2000;
+#else
+static constexpr CCTimeType kMaxRttSample = 2000000;
+#endif
+
+static uint16_t PackAckDelay(CCTimeType delay)
+{
+#if CC_TIME_TYPE_BYTES == 4
+	const uint64_t micros = uint64_t{delay} * 1000;
+#else
+	const uint64_t micros = uint64_t{delay};
+#endif
+	const uint64_t units = micros >> kAckDelayShift;
+	return units < kNoAckDelay ? static_cast<uint16_t>(units) : kNoAckDelay;
+}
+
+static CCTimeType UnpackAckDelay(uint16_t packed)
+{
+	const uint64_t micros = uint64_t{packed} << kAckDelayShift;
+#if CC_TIME_TYPE_BYTES == 4
+	return static_cast<CCTimeType>(micros / 1000);
+#else
+	return static_cast<CCTimeType>(micros);
+#endif
+}
+
 struct DatagramHeaderFormat
 {
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
@@ -156,13 +223,16 @@ struct DatagramHeaderFormat
 
 	// Use floats to save bandwidth
 	//	float B; // Link capacity
-	float AS; // Data arrival rate
+	float AS = 0; // Data arrival rate
 	bool isACK;
 	bool isNAK;
 	bool isPacketPair;
-	bool hasBAndAS;
+	// On an ACK datagram and, with the UDT congestion control, a data datagram with hasAcks: AS is in the header.
+	bool hasBAndAS = false;
 	bool isContinuousSend;
 	bool needsBAndAs;
+	// A data datagram that also carries acknowledgements, right after the header (PiggybackAcks).
+	bool hasAcks = false;
 	bool isValid; // To differentiate between what I serialized, and offline data
 
 	static BitSize_t GetDataHeaderBitLength()
@@ -175,7 +245,7 @@ struct DatagramHeaderFormat
 		//return 2 + 3 + sizeof(MafiaNet::TimeMS) + sizeof(float)*2;
 		return 2 + 3 +
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
-		       sizeof(RakNetTimeMS) +
+		       sizeof(MafiaNet::TimeMS) +
 #endif
 		       sizeof(float) * 1;
 	}
@@ -215,12 +285,20 @@ struct DatagramHeaderFormat
 			b->Write(isPacketPair);
 			b->Write(isContinuousSend);
 			b->Write(needsBAndAs);
+			b->Write(hasAcks);
+#if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
+			b->Write(hasBAndAS);
+#endif
 			b->AlignWriteToByteBoundary();
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
 			MafiaNet::TimeMS timeMSLow = (MafiaNet::TimeMS) sourceSystemTime & 0xFFFFFFFF;
 			b->Write(timeMSLow);
 #endif
 			b->Write(datagramNumber);
+#if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
+			if (hasBAndAS)
+				b->Write(AS); // GetDataHeaderByteLength has room for it
+#endif
 		}
 	}
 
@@ -261,6 +339,10 @@ struct DatagramHeaderFormat
 				b->Read(isPacketPair);
 				b->Read(isContinuousSend);
 				b->Read(needsBAndAs);
+				b->Read(hasAcks);
+#if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
+				b->Read(hasBAndAS);
+#endif
 				b->AlignReadToByteBoundary();
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
 				MafiaNet::TimeMS timeMS;
@@ -268,6 +350,10 @@ struct DatagramHeaderFormat
 				sourceSystemTime = (CCTimeType) timeMS;
 #endif
 				b->Read(datagramNumber);
+#if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
+				if (hasBAndAS)
+					b->Read(AS);
+#endif
 			}
 		}
 	}
@@ -384,6 +470,7 @@ void ReliabilityLayer::Reset(bool resetVariables, int mtuSize)
 		// the wire MTU, which sealed datagrams then fill exactly.
 		cipherOverheadBytes = encryptionMode == EncryptionMode::Required ? DatagramCipher::kMaxOverhead : 0;
 		congestionManager.Init(MafiaNet::GetTimeUS(), mtuSize - UDP_HEADER_SIZE - cipherOverheadBytes);
+		congestionManager.SetPeerMaxAckDelay(kPeerMaxAckDelay);
 	}
 	currentMtuBytes = mtuSize;
 }
@@ -434,6 +521,11 @@ uint64_t ReliabilityLayer::GetReSplitNumbersMarkedForTesting() const
 	return reSplitNumbersMarked;
 }
 
+CCTimeType ReliabilityLayer::GetRetransmissionTimeoutForTesting() const
+{
+	return congestionManager.GetRTOForRetransmission(1);
+}
+
 //-------------------------------------------------------------------------------------------------------
 bool ReliabilityLayer::IsEncrypted() const
 {
@@ -473,6 +565,8 @@ MafiaNet::TimeMS ReliabilityLayer::GetTimeoutTime()
 //-------------------------------------------------------------------------------------------------------
 void ReliabilityLayer::InitializeVariables()
 {
+	oldestPendingAckAt = newestPendingAckAt = 0;
+	newestPendingAckNumber = 0;
 	nakRetryBytes = rtoRetryBytes = 0;
 	nakRetryWindowCuts = rtoRetryWindowCuts = 0;
 	droppedUnauthenticatedDatagrams = 0;
@@ -486,7 +580,7 @@ void ReliabilityLayer::InitializeVariables()
 		orderedReadIndex[stream] = 0;
 		highestSequencedReadIndex[stream] = 0;
 	}
-	memset(&statistics, 0, sizeof(statistics));
+	statistics.Reset();
 	memset(&heapIndexOffsets, 0, sizeof(heapIndexOffsets));
 
 	statistics.connectionStartTime = MafiaNet::GetTimeUS();
@@ -494,6 +588,7 @@ void ReliabilityLayer::InitializeVariables()
 	mtuBlackHoleEvidence.Reset();
 	mtuStepDowns = 0;
 	expiredUnreliableMessages.store(0, std::memory_order_relaxed);
+	datagramCounters.Reset();
 	expiredSplitIds.clear();
 	splitPacketId = 0;
 	outgoingCreditBitMicros = 0;
@@ -696,6 +791,112 @@ void ReliabilityLayer::FreeThreadSafeMemory(void)
 // because some data is used internally, such as packet acknowledgment and
 //split packets
 //-------------------------------------------------------------------------------------------------------
+//-------------------------------------------------------------------------------------------------------
+// Writes the pending acknowledgements, what fits of their ranges in \a maxRangeBits, for an ACK datagram or a
+// data datagram to carry (PiggybackAcks). Ahead of the ranges, the round-trip sample: how long the receiver has
+// held them since the newest datagram among them arrived, and that datagram's number, the only one the sender
+// takes a sample from (as GameNetworkingSockets does): an older datagram's ack waited longer than the delay says.
+//-------------------------------------------------------------------------------------------------------
+void ReliabilityLayer::SerializeAcks(BitStream &out, CCTimeType time, BitSize_t maxRangeBits)
+{
+	const uint16_t packedDelay = PackAckDelay(time > newestPendingAckAt ? time - newestPendingAckAt : 0);
+	out.Write(packedDelay);
+	if (packedDelay != kNoAckDelay)
+		out.Write(newestPendingAckNumber);
+	acknowlegements.Serialize(&out, maxRangeBits, true);
+}
+//-------------------------------------------------------------------------------------------------------
+// Applies the acknowledgements SerializeAcks wrote, at the read position of socketData: from an ACK datagram, or
+// carried by a data datagram. False: they are invalid.
+//-------------------------------------------------------------------------------------------------------
+bool ReliabilityLayer::ApplyIncomingAcks(BitStream &socketData, unsigned int length, SystemAddress &systemAddress, std::vector<PluginInterface2 *> &messageHandlerList, CCTimeType timeRead,
+                                         bool hasBAndAS, float AS)
+{
+	uint16_t packedDelay = kNoAckDelay;
+	DatagramSequenceNumberType sampleDatagram;
+	bool readSample = socketData.Read(packedDelay);
+	if (readSample && packedDelay != kNoAckDelay)
+		readSample = socketData.Read(sampleDatagram);
+	incomingAcks.Clear();
+	if (!readSample || !incomingAcks.Deserialize(&socketData))
+	{
+		for (unsigned int messageHandlerIndex = 0; messageHandlerIndex < messageHandlerList.size(); messageHandlerIndex++)
+		{
+			messageHandlerList[messageHandlerIndex]->OnReliabilityLayerNotification("incomingAcks.Deserialize failed", BYTES_TO_BITS(length), systemAddress, true);
+		}
+
+		return false;
+	}
+
+	// The peer's word: UDT divides by it.
+	hasBAndAS = hasBAndAS && std::isfinite(AS) && AS > 0;
+
+	std::size_t k = 0;
+	while (k < unreliableWithAckReceiptHistory.size())
+	{
+		if (incomingAcks.IsWithinRange(unreliableWithAckReceiptHistory[k].datagramNumber))
+		{
+			InternalPacket *ackReceipt = AllocateFromInternalPacketPool();
+			AllocInternalPacketData(ackReceipt, 5, false);
+			ackReceipt->dataBitLength = BYTES_TO_BITS(5);
+			ackReceipt->data[0] = (MessageID) ID_SND_RECEIPT_ACKED;
+			memcpy(ackReceipt->data + sizeof(MessageID), &unreliableWithAckReceiptHistory[k].sendReceiptSerial, sizeof(uint32_t));
+			outputQueue.push_back(ackReceipt);
+
+			// Remove, keeping the order of the rest
+			unreliableWithAckReceiptHistory.erase(unreliableWithAckReceiptHistory.begin() + k);
+		}
+		else
+		{
+			k++;
+		}
+	}
+
+	// Offsets into datagramHistory, in the 24-bit sequence space: one at or past half of it is a number behind
+	// the history, popped from it long acknowledged or given up. A range reaching back there is applied from the
+	// history's start, and the ranges after it still are.
+	constexpr uint32_t behindHistory = 1u << 23;
+	for (const auto &range : incomingAcks.ranges)
+	{
+		// note: minIndex is ensured to be always <= maxIndex - otherwise Deserialize() would have failed
+		RakAssert(range.minIndex <= range.maxIndex);
+		const uint32_t lastOffset = (range.maxIndex - datagramHistoryPopCount).val;
+		if (lastOffset >= behindHistory)
+			continue;
+		const uint32_t firstOffset = (range.minIndex - datagramHistoryPopCount).val;
+		for (uint32_t offset = firstOffset < behindHistory ? firstOffset : 0; offset <= lastOffset && offset < datagramHistory.size(); ++offset)
+		{
+			const DatagramSequenceNumberType datagramNumber = datagramHistoryPopCount + DatagramSequenceNumberType(offset);
+			auto &datagram = datagramHistory[offset];
+			if (datagram.acknowledged)
+				continue;
+			datagram.acknowledged = true;
+			mtuBlackHoleEvidence.OnDatagramAcked(datagram.wireBytes);
+			// Recovery judges every datagram by when it was sent. Only the datagram the ack delay was measured
+			// for gives a round-trip sample: an older one's acknowledgement waited longer than the delay says.
+			// The congestion control judges how much of the delay to believe (RttMinimum).
+			const CCTimeType sendAge = timeRead > datagram.timeSent ? timeRead - datagram.timeSent : 0;
+			std::optional<CCTimeType> ackDelay;
+			if (packedDelay != kNoAckDelay && datagramNumber == sampleDatagram && sendAge <= kMaxRttSample)
+				ackDelay = UnpackAckDelay(packedDelay);
+#if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
+			const auto ackedBytes = datagram.wireBytes;
+#else
+			const auto ackedBytes = totalUserDataBytesAcked;
+#endif
+			congestionManager.OnAck(timeRead, ackDelay, sendAge, hasBAndAS, 0, AS, ackedBytes, bandwidthExceededStatistic, datagramNumber);
+
+			if (datagram.head)
+			{
+				for (auto *message = datagram.head; message; message = message->next)
+					RemovePacketFromResendListAndDeleteOlderReliableSequenced(message->messageNumber, timeRead, messageHandlerList, systemAddress);
+				RemoveFromDatagramHistory(datagramNumber);
+			}
+		}
+	}
+	return true;
+}
+
 bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
     const char *buffer, unsigned int length, SystemAddress &systemAddress, std::vector<PluginInterface2 *> &messageHandlerList, int mtuSize,
     RakNetSocket2 *s, RakNetRandom *rnr, CCTimeType timeRead, BitStream &updateBitStream)
@@ -807,96 +1008,8 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 #endif
 		//		congestionManager.OnAck(timeRead, rtt, dhf.hasBAndAS, dhf.B, dhf.AS, totalUserDataBytesAcked );
 
-		incomingAcks.Clear();
-		if (!incomingAcks.Deserialize(&socketData))
-		{
-			for (unsigned int messageHandlerIndex = 0; messageHandlerIndex < messageHandlerList.size(); messageHandlerIndex++)
-			{
-				messageHandlerList[messageHandlerIndex]->OnReliabilityLayerNotification("incomingAcks.Deserialize failed", BYTES_TO_BITS(length), systemAddress, true);
-			}
-
+		if (!ApplyIncomingAcks(socketData, length, systemAddress, messageHandlerList, timeRead, dhf.hasBAndAS, dhf.AS))
 			return false;
-		}
-
-		std::size_t k = 0;
-		while (k < unreliableWithAckReceiptHistory.size())
-		{
-			if (incomingAcks.IsWithinRange(unreliableWithAckReceiptHistory[k].datagramNumber))
-			{
-				InternalPacket *ackReceipt = AllocateFromInternalPacketPool();
-				AllocInternalPacketData(ackReceipt, 5, false);
-				ackReceipt->dataBitLength = BYTES_TO_BITS(5);
-				ackReceipt->data[0] = (MessageID) ID_SND_RECEIPT_ACKED;
-				memcpy(ackReceipt->data + sizeof(MessageID), &unreliableWithAckReceiptHistory[k].sendReceiptSerial, sizeof(uint32_t));
-				outputQueue.push_back(ackReceipt);
-
-				// Remove, keeping the order of the rest
-				unreliableWithAckReceiptHistory.erase(unreliableWithAckReceiptHistory.begin() + k);
-			}
-			else
-			{
-				k++;
-			}
-		}
-
-		// early out, if we've got no outstanding datagramHistory entries
-		if (datagramHistory.empty())
-		{
-			receivePacketCount++;
-			return true;
-		}
-
-		for (i = 0; i < incomingAcks.ranges.size(); i++)
-		{
-			// note: minIndex is ensured to be always <= maxIndex - otherwise Deserialize() would have failed
-			RakAssert(incomingAcks.ranges[i].minIndex <= incomingAcks.ranges[i].maxIndex);
-
-			if (incomingAcks.ranges[i].maxIndex == (uint24_t) (0xFFFFFFFF))
-			{
-				for (unsigned int messageHandlerIndex = 0; messageHandlerIndex < messageHandlerList.size(); messageHandlerIndex++)
-				{
-					messageHandlerList[messageHandlerIndex]->OnReliabilityLayerNotification("incomingAcks maxIndex is max value", BYTES_TO_BITS(length), systemAddress, true);
-				}
-
-				// it's an invalid incoming package --- let's abort processing (there's no point in continuing processing other ranges if the package is invalid)
-				return false;
-			}
-
-			for (datagramNumber = incomingAcks.ranges[i].minIndex; datagramNumber <= incomingAcks.ranges[i].maxIndex; datagramNumber++)
-			{
-				const DatagramSequenceNumberType offsetIntoList = datagramNumber - datagramHistoryPopCount;
-				if (offsetIntoList >= datagramHistory.size())
-				{
-					// reached the end of the datagramHistory list - hence, we are done
-					receivePacketCount++;
-					return true;
-				}
-
-				auto &datagram = datagramHistory[offsetIntoList];
-				if (datagram.acknowledged)
-					continue;
-				datagram.acknowledged = true;
-				mtuBlackHoleEvidence.OnDatagramAcked(datagram.wireBytes);
-#if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
-				const CCTimeType ping = rtt;
-#else
-				const CCTimeType ping = timeRead > datagram.timeSent ? timeRead - datagram.timeSent : 0;
-#endif
-#if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
-				const auto ackedBytes = datagram.wireBytes;
-#else
-				const auto ackedBytes = totalUserDataBytesAcked;
-#endif
-				congestionManager.OnAck(timeRead, ping, dhf.hasBAndAS, 0, dhf.AS, ackedBytes, bandwidthExceededStatistic, datagramNumber);
-
-				if (datagram.head)
-				{
-					for (auto *message = datagram.head; message; message = message->next)
-						RemovePacketFromResendListAndDeleteOlderReliableSequenced(message->messageNumber, timeRead, messageHandlerList, systemAddress);
-					RemoveFromDatagramHistory(datagramNumber);
-				}
-			}
-		}
 	}
 	else if (dhf.isNAK)
 	{
@@ -992,11 +1105,29 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 
 		// Ack dhf.datagramNumber
 		// Ack even unreliable messages for congestion control, just don't resend them on no ack
+		// Acknowledgements this datagram carries for ours (PiggybackAcks), ahead of its messages. Read before the
+		// datagram is acknowledged: if they are malformed it is dropped unacknowledged, and its sender resends it.
+		if (dhf.hasAcks)
+		{
+			if (!ApplyIncomingAcks(socketData, length, systemAddress, messageHandlerList, timeRead, dhf.hasBAndAS, dhf.AS))
+				return false;
+			socketData.AlignReadToByteBoundary();
+		}
+
+		if (acknowlegements.Size() == 0)
+		{
+			oldestPendingAckAt = timeRead;
+			pendingAckBytes = 0;
+		}
+		pendingAckBytes += length;
+		newestPendingAckAt = timeRead;
+		newestPendingAckNumber = dhf.datagramNumber;
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
 		SendAcknowledgementPacket(dhf.datagramNumber, dhf.sourceSystemTime);
 #else
 		SendAcknowledgementPacket(dhf.datagramNumber, 0);
 #endif
+
 
 		InternalPacket *internalPacket = CreateInternalPacketFromBitStream(&socketData, timeRead);
 		if (internalPacket == 0)
@@ -1908,7 +2039,8 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 			bsp.data = (char *) dat->data;
 			bsp.length = dat->length;
 			bsp.systemAddress = systemAddress;
-			dat->s->Send(&bsp);
+			if (dat->s->Send(&bsp) >= 0)
+				datagramCounters.Count(dat->kind);
 
 			delete dat;
 		}
@@ -2007,11 +2139,6 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 		return;
 	}
 
-	if (forceSendACKs || congestionManager.ShouldSendACKs(time, timeSinceLastTick))
-	{
-		SendACKs(s, systemAddress, time, rnr, updateBitStream, sendBatch);
-	}
-
 	constexpr unsigned microsPerUnit = CC_TIME_TYPE_BYTES == 4 ? 1000 : 1;
 	datagramGaps.Update(uint64_t{time} * microsPerUnit, NAKs);
 	if (NAKs.Size() > 0)
@@ -2023,7 +2150,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 		dhfNAK.isPacketPair = false;
 		dhfNAK.Serialize(&updateBitStream);
 		NAKs.Serialize(&updateBitStream, GetMaxDatagramSizeExcludingMessageHeaderBits(), true);
-		SendBitStream(s, systemAddress, &updateBitStream, rnr, time, sendBatch);
+		SendBitStream(s, systemAddress, &updateBitStream, rnr, time, sendBatch, DatagramKind::Nak);
 	}
 
 	DatagramHeaderFormat dhf;
@@ -2140,7 +2267,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 					if (time - internalPacket->nextActionTime < (((CCTimeType) -1) / 2))
 					{
 						nextPacketBitLength = internalPacket->headerLength + internalPacket->dataBitLength;
-						if (datagramSizeSoFar + nextPacketBitLength > GetMaxDatagramSizeExcludingMessageHeaderBits())
+						if (datagramSizeSoFar + nextPacketBitLength > DataDatagramCapacityBits(nextPacketBitLength))
 						{
 							// Gathers all PushPackets()
 							PushDatagram();
@@ -2272,7 +2399,7 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 
 					internalPacket->headerLength = GetMessageHeaderLengthBits(internalPacket);
 					nextPacketBitLength = internalPacket->headerLength + internalPacket->dataBitLength;
-					if (datagramSizeSoFar + nextPacketBitLength > GetMaxDatagramSizeExcludingMessageHeaderBits())
+					if (datagramSizeSoFar + nextPacketBitLength > DataDatagramCapacityBits(nextPacketBitLength))
 					{
 						// Hit MTU. May still push packets if smaller ones exist at a lower priority
 						RakAssert(datagramSizeSoFar != 0);
@@ -2421,8 +2548,24 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 			dhf.sourceSystemTime = MafiaNet::GetTimeUS();
 #endif
 			updateBitStream.Reset();
+			// PiggybackAcks: the first datagram of the update carries what acknowledgements fit its room for them
+			// (kPiggybackAckBytes), as ENet packs acknowledgement commands with the data of a packet. The rest
+			// wait for the next one, or go alone.
+			dhf.hasAcks = datagramIndex == 0 && piggybackAckRoom && !dhf.isPacketPair && acknowlegements.Size() > 0;
+			dhf.hasBAndAS = dhf.hasAcks && GetArrivalRateForAck(time, dhf.AS);
 			dhf.Serialize(&updateBitStream);
+			// The carried acknowledgements count in the datagram's size (wireBytes) as its messages do.
 			const BitSize_t datagramHeaderBits = updateBitStream.GetNumberOfBitsUsed();
+			if (dhf.hasAcks)
+			{
+				SerializeAcks(updateBitStream, time, BYTES_TO_BITS(kPiggybackAckBytes - kAckSampleBytes));
+				updateBitStream.AlignWriteToByteBoundary();
+				if (acknowlegements.Size() == 0)
+				{
+					oldestPendingAckAt = time;
+					congestionManager.OnSendAck(time, 0); // as SendACKs tells it, so it waits for new ones
+				}
+			}
 			CC_DEBUG_PRINTF_2("S%i ", dhf.datagramNumber.val);
 
 			while (msgIndex < msgTerm)
@@ -2497,6 +2640,19 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 	}
 
 
+	// Acknowledgements ride on the next data datagram when there is one (PiggybackAcks), this update's included, which
+	// is why this comes after it. Alone at the first update after they have waited kStandaloneAckDelay, or once they
+	// cover more than kMaxHeldFullDatagrams full datagrams. Sending them at the last update before would send them alone
+	// at 10 to 15 ms, as the network thread wakes for every datagram and at least every kMaxUpdateWaitMs, before a
+	// game's next 60 Hz datagram could carry them. The peer's retransmission timeout allows for the later update
+	// (kPeerMaxAckDelay). The bytes do not wait for the congestion control's own ACK timer (ShouldSendACKs).
+	const bool enoughToAck = pendingAckBytes > kMaxHeldFullDatagrams * congestionManager.GetMTU();
+	const bool heldLongEnough = time >= oldestPendingAckAt + kStandaloneAckDelay && congestionManager.ShouldSendACKs(time, timeSinceLastTick);
+	if (forceSendACKs || (acknowlegements.Size() > 0 && (enoughToAck || heldLongEnough)))
+	{
+		SendACKs(s, systemAddress, time, rnr, updateBitStream, sendBatch);
+	}
+
 	statistics.isLimitedByOutgoingBandwidthLimit = bitsPerSecondLimit != 0 && outgoingCreditBitMicros <= 0 && !outgoingPacketBuffer.empty();
 
 	// Keep on top of deleting old unreliable split packets so they don't clog the list.
@@ -2506,7 +2662,8 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 //-------------------------------------------------------------------------------------------------------
 // Writes a bitstream to the socket
 //-------------------------------------------------------------------------------------------------------
-void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddress, MafiaNet::BitStream *bitStream, RakNetRandom *rnr, CCTimeType currentTime, RNS2SendBatch *sendBatch)
+void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddress, MafiaNet::BitStream *bitStream, RakNetRandom *rnr, CCTimeType currentTime, RNS2SendBatch *sendBatch,
+                                     DatagramKind kind)
 {
 	(void) systemAddress;
 	(void) rnr;
@@ -2563,7 +2720,9 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 		dat->length = length;
 		dat->sendTime = 0;
 		dat->extraSocketOptions = extraSocketOptions;
+		dat->kind = kind;
 		delayList.push_front(dat);
+		return; // sent, and counted, from delayList
 #else
 		MafiaNet::TimeMS delay = minExtraPing;
 		if (extraPingVariance > 0)
@@ -2575,6 +2734,7 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 			dat->s = s;
 			dat->length = length;
 			dat->sendTime = MafiaNet::GetTimeMS() + delay;
+			dat->kind = kind;
 			for (std::size_t i = 0; i < delayList.size(); i++)
 			{
 				if (dat->sendTime < delayList[i]->sendTime)
@@ -2601,6 +2761,8 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 	block->s = s;
 	block->systemAddress = systemAddress;
 	SendToThread::ProcessBlock(block);
+	// The send thread may outlive this layer, so its result cannot come back to it: counted when handed over.
+	datagramCounters.Count(kind);
 #else
 	// SocketLayer::SendTo( s, ( char* ) bitStream->GetData(), length, systemAddress);
 
@@ -2609,7 +2771,7 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 		// Defer only the transmit: the datagram above is fully prepared
 		// (encrypted, metered). The batch flushes (one sendmmsg on Linux) at the
 		// owner's loop boundary.
-		sendBatch->Add(s, systemAddress, (const char *) bitStream->GetData(), (int) length);
+		sendBatch->Add(s, systemAddress, (const char *) bitStream->GetData(), (int) length, &datagramCounters, kind);
 	}
 	else
 	{
@@ -2617,7 +2779,8 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 		bsp.data = (char *) bitStream->GetData();
 		bsp.length = length;
 		bsp.systemAddress = systemAddress;
-		s->Send(&bsp);
+		if (s->Send(&bsp) >= 0)
+			datagramCounters.Count(kind);
 	}
 #endif
 }
@@ -4014,20 +4177,25 @@ void ReliabilityLayer::KillConnection(void)
 //-------------------------------------------------------------------------------------------------------
 // Statistics
 //-------------------------------------------------------------------------------------------------------
-RakNetStatistics *ReliabilityLayer::GetStatistics(RakNetStatistics *rns)
+void ReliabilityLayer::GetDatagramStatistics(DatagramStatistics *out) const
+{
+	datagramCounters.Read(*out);
+}
+//-------------------------------------------------------------------------------------------------------
+RakNetStatistics *ReliabilityLayer::GetStatistics(RakNetStatistics *rns) const
 {
 	unsigned i;
 	MafiaNet::TimeUS time = MafiaNet::GetTimeUS();
 	uint64_t uint64Denominator;
 	double doubleDenominator;
 
+	*rns = RakNetStatistics{};
 	for (i = 0; i < RNS_PER_SECOND_METRICS_COUNT; i++)
 	{
-		statistics.valueOverLastSecond[i] = bpsMetrics[i].GetBPS1Threadsafe(time);
-		statistics.runningTotal[i] = bpsMetrics[i].GetTotal1();
+		rns->valueOverLastSecond[i] = bpsMetrics[i].GetBPS1Threadsafe(time);
+		rns->runningTotal[i] = bpsMetrics[i].GetTotal1();
 	}
-
-	memcpy(rns, &statistics, sizeof(statistics));
+	statistics.Read(*rns);
 
 	if (rns->valueOverLastSecond[USER_MESSAGE_BYTES_SENT] + rns->valueOverLastSecond[USER_MESSAGE_BYTES_RESENT] > 0)
 		rns->packetlossLastSecond = (float) ((double) rns->valueOverLastSecond[USER_MESSAGE_BYTES_RESENT] / ((double) rns->valueOverLastSecond[USER_MESSAGE_BYTES_SENT] + (double) rns->valueOverLastSecond[USER_MESSAGE_BYTES_RESENT]));
@@ -4048,10 +4216,6 @@ RakNetStatistics *ReliabilityLayer::GetStatistics(RakNetStatistics *rns)
 	rns->droppedUnauthenticatedDatagrams = droppedUnauthenticatedDatagrams;
 	rns->mtuStepDowns = mtuStepDowns;
 	rns->expiredUnreliableMessages = expiredUnreliableMessages.load(std::memory_order_relaxed);
-	rns->isLimitedByCongestionControl = statistics.isLimitedByCongestionControl;
-	rns->BPSLimitByCongestionControl = statistics.BPSLimitByCongestionControl;
-	rns->isLimitedByOutgoingBandwidthLimit = statistics.isLimitedByOutgoingBandwidthLimit;
-	rns->BPSLimitByOutgoingBandwidthLimit = statistics.BPSLimitByOutgoingBandwidthLimit;
 
 	return rns;
 }
@@ -4099,6 +4263,24 @@ void ReliabilityLayer::ResetPacketsAndDatagrams(void)
 	datagramsToSendThisUpdateIsPair.clear();
 	datagramSizesInBytes.clear();
 	datagramSizeSoFar = 0;
+	piggybackAckRoom = acknowlegements.Size() > 0;
+}
+
+//-------------------------------------------------------------------------------------------------------
+// What the datagram being packed holds: the first of an update keeps kPiggybackAckBytes for the pending
+// acknowledgements, but only while that costs no datagram. The message of \a nextPacketBits that only the room
+// would keep out of it takes the room instead, and the acknowledgements wait: the datagrams of an update are the
+// same ones with acknowledgements pending as without.
+//-------------------------------------------------------------------------------------------------------
+BitSize_t ReliabilityLayer::DataDatagramCapacityBits(BitSize_t nextPacketBits)
+{
+	const BitSize_t full = GetMaxDatagramSizeExcludingMessageHeaderBits();
+	if (!piggybackAckRoom || !packetsToSendThisUpdateDatagramBoundaries.empty())
+		return full;
+	const BitSize_t withRoom = full - BYTES_TO_BITS(kPiggybackAckBytes);
+	if (datagramSizeSoFar + nextPacketBits > withRoom && datagramSizeSoFar + nextPacketBits <= full)
+		piggybackAckRoom = false;
+	return full;
 }
 //-------------------------------------------------------------------------------------------------------
 void ReliabilityLayer::PushPacket(CCTimeType time, InternalPacket *internalPacket, bool isReliable)
@@ -4255,6 +4437,20 @@ bool ReliabilityLayer::IsResendQueueEmpty(void) const
 	return resendLinkedListHead == 0;
 }
 //-------------------------------------------------------------------------------------------------------
+// The rate data arrives at, which acknowledgements carry while the sender asks for it: UDT leaves slow start only once
+// it has it. False when there is none to send, as always with the sliding window.
+//-------------------------------------------------------------------------------------------------------
+bool ReliabilityLayer::GetArrivalRateForAck(CCTimeType time, float &AS)
+{
+	if (!remoteSystemNeedsBAndAS)
+		return false;
+	double linkCapacity = 0, arrivalRate = 0;
+	bool hasRate = false;
+	congestionManager.OnSendAckGetBAndAS(time, &hasRate, &linkCapacity, &arrivalRate);
+	AS = (float) arrivalRate;
+	return hasRate;
+}
+//-------------------------------------------------------------------------------------------------------
 void ReliabilityLayer::SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, CCTimeType time, RakNetRandom *rnr, BitStream &updateBitStream, RNS2SendBatch *sendBatch)
 {
 	BitSize_t maxDatagramPayload = GetMaxDatagramSizeExcludingMessageHeaderBits();
@@ -4270,17 +4466,7 @@ void ReliabilityLayer::SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, 
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
 		dhf.sourceSystemTime = time;
 #endif
-		double B;
-		double AS;
-		bool hasBAndAS;
-		if (remoteSystemNeedsBAndAS)
-		{
-			congestionManager.OnSendAckGetBAndAS(time, &hasBAndAS, &B, &AS);
-			dhf.AS = (float) AS;
-			dhf.hasBAndAS = hasBAndAS;
-		}
-		else
-			dhf.hasBAndAS = false;
+		dhf.hasBAndAS = GetArrivalRateForAck(time, dhf.AS);
 #if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
 		dhf.sourceSystemTime = nextAckTimeToSend;
 #endif
@@ -4288,8 +4474,8 @@ void ReliabilityLayer::SendACKs(RakNetSocket2 *s, SystemAddress &systemAddress, 
 		updateBitStream.Reset();
 		dhf.Serialize(&updateBitStream);
 		CC_DEBUG_PRINTF_1("AckSnd ");
-		acknowlegements.Serialize(&updateBitStream, maxDatagramPayload, true);
-		SendBitStream(s, systemAddress, &updateBitStream, rnr, time, sendBatch);
+		SerializeAcks(updateBitStream, time, maxDatagramPayload - BYTES_TO_BITS(kAckSampleBytes));
+		SendBitStream(s, systemAddress, &updateBitStream, rnr, time, sendBatch, DatagramKind::Ack);
 		congestionManager.OnSendAck(time, updateBitStream.GetNumberOfBytesUsed());
 
 		// I think this is causing a bug where if the estimated bandwidth is very low for the recipient, only acks ever get sent

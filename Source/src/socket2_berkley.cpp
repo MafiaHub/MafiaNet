@@ -33,6 +33,9 @@
 
 #include "mafianet/itoa.h"
 #include "mafianet/wsa_startup_singleton.h"
+#include "mafianet/socket_buffer.h"
+
+#include <stdio.h> // fopen, /proc/sys/net/core limits
 
 // Domain name resolution. Writes the numeric form of the first address
 // getaddrinfo returns for \a addressFamily (AF_INET, AF_INET6, or AF_UNSPEC for
@@ -103,18 +106,48 @@ static int Resolve_Berkley(const char *host, unsigned short port, int addressFam
 	return count;
 }
 
+#if defined(__linux__)
+// net.core.wmem_max / rmem_max: what Linux grants an unprivileged SO_SNDBUF / SO_RCVBUF without clamping, or 0.
+static int SocketBufferLimit(int optname)
+{
+	FILE *f = fopen(optname == SO_SNDBUF ? "/proc/sys/net/core/wmem_max" : "/proc/sys/net/core/rmem_max", "r");
+	if (f == nullptr)
+		return 0;
+	int limit = 0;
+	if (fscanf(f, "%d", &limit) != 1)
+		limit = 0;
+	fclose(f);
+	return limit;
+}
+#else
+static int SocketBufferLimit(int)
+{
+	return 0; // only Linux clamps silently; the others refuse, which the halving handles
+}
+#endif
+
+static void RaiseBerkleySocketBuffer(MafiaNet::RNS2Socket sock, int optname)
+{
+	auto get = [&](int &reported)
+	{
+		socklen_t len = sizeof(reported);
+		return getsockopt__(sock, SOL_SOCKET, optname, (char *) &reported, &len) == 0;
+	};
+	auto set = [&](int requested)
+	{ return setsockopt__(sock, SOL_SOCKET, optname, (char *) &requested, sizeof(requested)) == 0; };
+	MafiaNet::RaiseSocketBuffer(get, set, MafiaNet::SOCKET_BUFFER_TARGET_BYTES, MafiaNet::SOCKET_BUFFER_MINIMUM_BYTES, SocketBufferLimit(optname), MafiaNet::SOCKET_BUFFER_REPORT_SCALE);
+}
+
 void RNS2_Berkley::SetSocketOptions(void)
 {
 	[[maybe_unused]] int r; // only checked by RakAssert (debug builds)
-	// This doubles the max throughput rate
-	int sock_opt = 1024 * 256;
-	r = setsockopt__(rns2Socket, SOL_SOCKET, SO_RCVBUF, (char *) &sock_opt, sizeof(sock_opt));
-	RakAssert(r == 0);
+	// Raise the receive buffer towards 4 MiB, never below the OS default (socket_buffer.h): a small one drops bursts.
+	RaiseBerkleySocketBuffer(rns2Socket, SO_RCVBUF);
 
 	// Immediate hard close. Don't linger the socket, or recreating the socket quickly on Vista fails.
 	// Fails on some platforms when the socket protocol is not plain UDP
 
-	sock_opt = 0;
+	int sock_opt = 0;
 	r = setsockopt__(rns2Socket, SOL_SOCKET, SO_LINGER, (char *) &sock_opt, sizeof(sock_opt));
 	// Do not assert, ignore failure
 
@@ -132,11 +165,8 @@ void RNS2_Berkley::SetSocketOptions(void)
 	// Ignore errors - this call may fail on older Windows versions
 #endif
 
-	// This doesn't make much difference: 10% maybe
-	// Not supported on console 2
-	sock_opt = 1024 * 16;
-	r = setsockopt__(rns2Socket, SOL_SOCKET, SO_SNDBUF, (char *) &sock_opt, sizeof(sock_opt));
-	RakAssert(r == 0);
+	// Same for the send buffer: the socket blocks, and a full send buffer stalls the network thread in the kernel.
+	RaiseBerkleySocketBuffer(rns2Socket, SO_SNDBUF);
 }
 
 void RNS2_Berkley::SetNonBlockingSocket(unsigned long nonblocking)

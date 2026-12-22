@@ -4,18 +4,18 @@
 // that receive and acknowledge. Each iteration times one server pass (server.progress(): receive
 // acks, change tracking, per-client pass, send); the network step and the clients run untimed.
 // The server peer counts what replication hands to RakPeer::Send (the same boundary the removed
-// ReplicaManager3 benchmarks counted at) and times that call, so "send_share" is the part of a
-// pass spent enqueueing into the transport rather than replicating.
+// ReplicaManager3 benchmarks counted at), and Rig adds the mutations, which go through SendDatagram.
+// "send_share" is the part of a pass spent in Send, so without the mutations (with an executor:
+// summed over its threads, so it can pass 1).
 
 #include "mafianet/ecs.h"
+#include "mafianet/thread_pool_executor.h"
 #include "SimulatedNetwork.h"
+#include "allocation_counter.h"
 #include <benchmark/benchmark.h>
 
 #include <algorithm>
 #include <chrono>
-#include <thread>
-#include <mutex>
-#include <condition_variable>
 #include <atomic>
 #include <deque>
 #include <cmath>
@@ -357,18 +357,20 @@ public:
 	{
 		const Clock::time_point start = Clock::now();
 		const uint32_t result = RakPeer::Send(bits, priority, reliability, channel, to, broadcast, receipt);
-		sendSeconds += Seconds(start);
-		++messages;
-		bytes += bits->GetNumberOfBytesUsed();
+		sendNanoseconds.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count(), std::memory_order_relaxed);
+		messages.fetch_add(1, std::memory_order_relaxed);
+		bytes.fetch_add(bits->GetNumberOfBytesUsed(), std::memory_order_relaxed);
 		return result;
 	}
 	void Reset()
 	{
-		sendSeconds = 0;
+		sendNanoseconds = 0;
 		messages = bytes = 0;
 	}
-	double sendSeconds = 0;
-	uint64_t messages = 0, bytes = 0;
+	double SendSeconds() const { return static_cast<double>(sendNanoseconds.load()) * 1e-9; }
+	// With an executor, clients are served on several threads at once.
+	std::atomic<int64_t> sendNanoseconds{0};
+	std::atomic<uint64_t> messages{0}, bytes{0};
 };
 
 struct Rig
@@ -411,6 +413,9 @@ struct Rig
 		for (int i = 0; i < count; ++i)
 		{
 			RakPeer *peer = net.AddPeer(1);
+			// Not a random one: the server's maps then order the clients the same in every run, which decides
+			// who finds an entity's shared encodings taken.
+			SimulatedNetwork::SetGuid(peer, clients.size() + 1);
 			net.SetReceiveEnabled(peer, false);
 			auto world = std::make_unique<flecs::world>();
 			import(*world);
@@ -460,20 +465,33 @@ struct Rig
 		return false;
 	}
 
-	uint64_t ServerMutations()
+	uint64_t ServerTotal(uint64_t ecs::ReplicationStats::*counter)
 	{
 		uint64_t total = 0;
 		server.each([&](const ecs::ConnectedClient &, const ecs::ReplicationStats &stats)
-		            { total += stats.mutations; });
+		            { total += stats.*counter; });
 		return total;
 	}
+	uint64_t ServerMutations() { return ServerTotal(&ecs::ReplicationStats::mutations); }
+
+	// What the server sent since ResetTraffic(): the messages its peer saw, and the mutations.
+	void ResetTraffic()
+	{
+		serverPeer->Reset();
+		mutationMessagesBefore = ServerTotal(&ecs::ReplicationStats::mutationMessages);
+		mutationBytesBefore = ServerTotal(&ecs::ReplicationStats::mutationBytes);
+	}
+	uint64_t MessagesSent() { return serverPeer->messages + ServerTotal(&ecs::ReplicationStats::mutationMessages) - mutationMessagesBefore; }
+	uint64_t BytesSent() { return serverPeer->bytes + ServerTotal(&ecs::ReplicationStats::mutationBytes) - mutationBytesBefore; }
+
+	uint64_t mutationMessagesBefore = 0, mutationBytesBefore = 0;
 };
 
-void Report(benchmark::State &state, const TimedPeer &peer, double passSeconds)
+void Report(benchmark::State &state, Rig &rig, double passSeconds)
 {
-	state.counters["bytes_per_tick"] = benchmark::Counter(static_cast<double>(peer.bytes), benchmark::Counter::kAvgIterations);
-	state.counters["messages_per_tick"] = benchmark::Counter(static_cast<double>(peer.messages), benchmark::Counter::kAvgIterations);
-	state.counters["send_share"] = passSeconds > 0 ? peer.sendSeconds / passSeconds : 0;
+	state.counters["bytes_per_tick"] = benchmark::Counter(static_cast<double>(rig.BytesSent()), benchmark::Counter::kAvgIterations);
+	state.counters["messages_per_tick"] = benchmark::Counter(static_cast<double>(rig.MessagesSent()), benchmark::Counter::kAvgIterations);
+	state.counters["send_share"] = passSeconds > 0 ? rig.serverPeer->SendSeconds() / passSeconds : 0;
 }
 
 // The steady state: \a count replicated entities known to every client, \a changed of them
@@ -496,7 +514,7 @@ void MeasureSteadyState(benchmark::State &state, int count, int stride = 1)
 	}
 	rig.StepClients();
 	rig.server.progress(); // drain the acks of the spawn pass
-	rig.serverPeer->Reset();
+	rig.ResetTraffic();
 	const uint64_t mutationsBefore = rig.ServerMutations();
 	double total = 0;
 	uint32_t generation = 0;
@@ -523,7 +541,7 @@ void MeasureSteadyState(benchmark::State &state, int count, int stride = 1)
 	if (mutations != static_cast<uint64_t>(clientCount) * changed * state.iterations())
 		state.SkipWithError("unexpected number of mutations sent");
 	state.counters["mutations_per_tick"] = benchmark::Counter(static_cast<double>(mutations), benchmark::Counter::kAvgIterations);
-	Report(state, *rig.serverPeer, total);
+	Report(state, rig, total);
 }
 
 // Same shape as the removed ReplicaManager3_ServerTick: 100 entities with one uint32.
@@ -559,14 +577,14 @@ void Ecs_Join1000(benchmark::State &state)
 		for (uint32_t i = 0; i < 1000; ++i)
 			rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Counter{i});
 		rig.AddClients(clientCount);
-		rig.serverPeer->Reset();
+		rig.ResetTraffic();
 		double serverSeconds = 0;
 		if (!rig.Settle(1000, &serverSeconds))
 		{
 			state.SkipWithError("clients never mirrored the world");
 			return;
 		}
-		bytes += rig.serverPeer->bytes;
+		bytes += rig.BytesSent();
 		state.SetIterationTime(serverSeconds);
 	}
 	state.counters["bytes_per_join"] = benchmark::Counter(static_cast<double>(bytes), benchmark::Counter::kAvgIterations);
@@ -611,7 +629,7 @@ void Ecs_InterestWorld(benchmark::State &state)
 		rig.StepClients();
 		rig.server.progress();
 	}
-	rig.serverPeer->Reset();
+	rig.ResetTraffic();
 	double total = 0;
 	float offset = 0;
 	for (auto _ : state)
@@ -634,7 +652,7 @@ void Ecs_InterestWorld(benchmark::State &state)
 	for (auto &client : rig.clients)
 		visible += static_cast<uint64_t>(client->count<ecs::Remote>());
 	state.counters["visible_per_client"] = static_cast<double>(visible) / clientCount;
-	Report(state, *rig.serverPeer, total);
+	Report(state, rig, total);
 }
 BENCHMARK(Ecs_InterestWorld)->ArgsProduct({{1, 20, 100, 200}, {500, 50000}})->ArgNames({"clients", "changed_of_50000"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
 
@@ -674,89 +692,6 @@ BENCHMARK(Ecs_ClientApply)->ArgName("changed_of_50000")->Arg(500)->Arg(50000)->U
 
 namespace ecs_replication_bench_detail
 {
-// A small persistent pool for ServerConfig::executor (the interest grid's observer rebuilds).
-class Pool final : public ParallelExecutor
-{
-public:
-	explicit Pool(unsigned threads)
-	{
-		for (unsigned i = 0; i < threads; ++i)
-			workers.emplace_back([this]
-			                     { Work(); });
-	}
-	~Pool() override
-	{
-		{
-			std::lock_guard<std::mutex> lock(mutex);
-			stop = true;
-		}
-		wake.notify_all();
-		for (auto &t : workers)
-			t.join();
-	}
-	void ParallelFor(unsigned int count, void (*fn)(void *, unsigned int), void *ctx) override
-	{
-		{
-			std::lock_guard<std::mutex> lock(mutex);
-			job = fn;
-			context = ctx;
-			next = 0;
-			total = count;
-			done.store(0);
-			++generation;
-		}
-		wake.notify_all();
-		Run();
-		std::unique_lock<std::mutex> lock(mutex);
-		finished.wait(lock, [this]
-		              { return done.load() == total; });
-	}
-
-private:
-	void Run()
-	{
-		for (;;)
-		{
-			const unsigned i = next.fetch_add(1);
-			if (i >= total)
-				return;
-			job(context, i);
-			if (done.fetch_add(1) + 1 == total)
-			{
-				std::lock_guard<std::mutex> lock(mutex);
-				finished.notify_all();
-			}
-		}
-	}
-	void Work()
-	{
-		uint64_t seen = 0;
-		for (;;)
-		{
-			{
-				std::unique_lock<std::mutex> lock(mutex);
-				wake.wait(lock, [&]
-				          { return stop || generation != seen; });
-				if (stop)
-					return;
-				seen = generation;
-			}
-			Run();
-		}
-	}
-	std::vector<std::thread> workers;
-	std::mutex mutex;
-	std::condition_variable wake, finished;
-	void (*job)(void *, unsigned int) = nullptr;
-	void *context = nullptr;
-	std::atomic<unsigned> next{0};
-	unsigned total = 0;
-	std::atomic<unsigned> done{0};
-	uint64_t generation = 0;
-	bool stop = false;
-};
-
-
 // A game server as it is today: 300 players who all see each other, each with an avatar; 100
 // vehicles, 500 static map objects and 200 NPCs, all visible to everyone (no interest grid). Every
 // tick every avatar moves (transform and velocity), a third of the vehicles drive and every NPC
@@ -778,10 +713,10 @@ void MeasureGameServer(benchmark::State &state)
 	config.compressMessages = state.range(1) == 5;
 	config.componentStats = true; // the bytes of each component (counters below; ~5% of the pass)
 	// threads: every client's pass and the value recording on a pool (ServerConfig::executor).
-	std::unique_ptr<Pool> pool;
+	std::unique_ptr<ThreadPoolExecutor> pool;
 	if (state.range(3) > 1)
 	{
-		pool = std::make_unique<Pool>(static_cast<unsigned>(state.range(3)));
+		pool = std::make_unique<ThreadPoolExecutor>(static_cast<unsigned>(state.range(3)));
 		config.executor = pool.get();
 	}
 	Rig rig(config);
@@ -853,7 +788,7 @@ void MeasureGameServer(benchmark::State &state)
 		rig.StepClients();
 		rig.server.progress();
 	}
-	rig.serverPeer->Reset();
+	rig.ResetTraffic();
 	rig.wireBytes = rig.wireDatagrams = 0;
 
 	double serverTotal = 0, clientTotal = 0;
@@ -901,11 +836,11 @@ void MeasureGameServer(benchmark::State &state)
 	state.counters["wire_bytes_per_client_tick"] = wirePerClientTick;
 	state.counters["wire_kbit_s_per_client_30hz"] = wirePerClientTick * 8 * 30 / 1000;
 	state.counters["datagrams_per_client_tick"] = static_cast<double>(rig.wireDatagrams) / ticks / players;
-	const double bytesPerClientTick = static_cast<double>(rig.serverPeer->bytes) / ticks / players;
+	const double bytesPerClientTick = static_cast<double>(rig.BytesSent()) / ticks / players;
 	state.counters["bytes_per_client_tick"] = bytesPerClientTick;
 	state.counters["kbit_s_per_client_30hz"] = bytesPerClientTick * 8 * 30 / 1000;
 	state.counters["client_apply_us"] = clientTotal / ticks / players * 1e6;
-	state.counters["send_share"] = serverTotal > 0 ? rig.serverPeer->sendSeconds / serverTotal : 0;
+	state.counters["send_share"] = serverTotal > 0 ? rig.serverPeer->SendSeconds() / serverTotal : 0;
 	// Values per component (the ones sent), and the rest of the messages: ids, masks, baselines,
 	// headers (before compression, so not meaningful with encoding 5).
 	if (rig.server.has<ecs::ComponentTraffic>())
@@ -925,7 +860,7 @@ void MeasureGameServer(benchmark::State &state)
 	}
 
 	// One more player joins the full server.
-	rig.serverPeer->Reset();
+	rig.ResetTraffic();
 	rig.AddClients(1);
 	double joinSeconds = 0;
 	if (rig.Settle(total, &joinSeconds))
@@ -1176,7 +1111,7 @@ void Ecs_OwnedAvatars(benchmark::State &state)
 		rig.StepClients();
 		rig.server.progress();
 	}
-	rig.serverPeer->Reset();
+	rig.ResetTraffic();
 	rig.wireBytes = rig.wireDatagrams = 0;
 	const uint64_t mutationsBefore = rig.ServerMutations();
 
@@ -1197,10 +1132,10 @@ void Ecs_OwnedAvatars(benchmark::State &state)
 	const double mutations = static_cast<double>(rig.ServerMutations() - mutationsBefore);
 	state.counters["wire_bytes_per_client_tick"] = wirePerClientTick;
 	state.counters["wire_kbit_s_per_client_30hz"] = wirePerClientTick * 8 * 30 / 1000;
-	state.counters["bytes_per_client_tick"] = static_cast<double>(rig.serverPeer->bytes) / ticks / players;
-	state.counters["bytes_per_mutation"] = mutations > 0 ? static_cast<double>(rig.serverPeer->bytes) / mutations : 0;
+	state.counters["bytes_per_client_tick"] = static_cast<double>(rig.BytesSent()) / ticks / players;
+	state.counters["bytes_per_mutation"] = mutations > 0 ? static_cast<double>(rig.BytesSent()) / mutations : 0;
 	state.counters["mutations_per_client_tick"] = mutations / ticks / players;
-	state.counters["send_share"] = serverTotal > 0 ? rig.serverPeer->sendSeconds / serverTotal : 0;
+	state.counters["send_share"] = serverTotal > 0 ? rig.serverPeer->SendSeconds() / serverTotal : 0;
 }
 BENCHMARK(Ecs_OwnedAvatars)->ArgsProduct({{300}, {0, 1}})->ArgNames({"players", "bands"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(200);
 
@@ -1225,10 +1160,10 @@ void Ecs_CityServer(benchmark::State &state)
 		config.rankTiers = {{32, 1}, {64, 2}, {0, 4}};
 	if (tuning >= 4)
 		config.rankFacing = 2;
-	std::unique_ptr<Pool> pool;
+	std::unique_ptr<ThreadPoolExecutor> pool;
 	if (tuning >= 2)
 	{
-		pool = std::make_unique<Pool>(8);
+		pool = std::make_unique<ThreadPoolExecutor>(8);
 		config.executor = pool.get();
 	}
 	Rig rig(config, static_cast<unsigned short>(players + 64));
@@ -1318,7 +1253,7 @@ void Ecs_CityServer(benchmark::State &state)
 		rig.StepClients();
 		rig.server.progress();
 	}
-	rig.serverPeer->Reset();
+	rig.ResetTraffic();
 	rig.wireBytes = rig.wireDatagrams = 0;
 
 	double clientTotal = 0, gameTotal = 0, passTotal = 0;
@@ -1380,7 +1315,7 @@ void Ecs_CityServer(benchmark::State &state)
 		visible += static_cast<uint64_t>(client->count<ecs::Remote>());
 	const double wirePerClientTick = static_cast<double>(rig.wireBytes) / ticks / players;
 	state.counters["visible_per_client"] = static_cast<double>(visible) / players;
-	state.counters["bytes_per_client_tick"] = static_cast<double>(rig.serverPeer->bytes) / ticks / players;
+	state.counters["bytes_per_client_tick"] = static_cast<double>(rig.BytesSent()) / ticks / players;
 	state.counters["wire_kbit_s_per_client_30hz"] = wirePerClientTick * 8 * 30 / 1000;
 	state.counters["server_mbit_s_30hz"] = static_cast<double>(rig.wireBytes) / ticks * 8 * 30 / 1e6;
 	state.counters["client_apply_us"] = clientTotal / ticks / players * 1e6;
@@ -1391,8 +1326,13 @@ void Ecs_CityServer(benchmark::State &state)
 // map (layout 1). Each game moves and writes its own avatar every tick and the server relays it,
 // with the interest grid (300 m view) on. threads: the server's executor (0: none). latency: 1
 // gives each client its own one-way delay of 10 to 120 ms (5 ms jitter), so clients acknowledge
-// different ticks, as players on a public server do; 0 keeps every link at 1 ms.
-void Ecs_CrowdedRoom(benchmark::State &state)
+// different ticks, as players on a public server do; 0 keeps every link at 1 ms. scene: 1 sets
+// distance bands inside the room; 2 gives every avatar an object elsewhere that is relevant with it
+// and adds landmarks with their own range; 3 leaves half the players standing still and a quarter
+// writing every third tick.
+// allocs_per_tick and alloc_bytes_per_tick count operator new in server.progress(), on every thread
+// (allocation_counter.h), over 20 more ticks after the timed ones; a sanitizer build leaves them out.
+void MeasureCrowd(benchmark::State &state, int scene)
 {
 	const int players = static_cast<int>(state.range(0));
 	const bool spread = state.range(1) != 0;
@@ -1400,10 +1340,10 @@ void Ecs_CrowdedRoom(benchmark::State &state)
 	const bool latency = state.range(3) != 0;
 	ecs::ServerConfig config;
 	config.interest = {{-4096, -4096}, {4096, 4096}, 64};
-	std::unique_ptr<Pool> pool;
+	std::unique_ptr<ThreadPoolExecutor> pool;
 	if (threads)
 	{
-		pool = std::make_unique<Pool>(threads);
+		pool = std::make_unique<ThreadPoolExecutor>(threads);
 		config.executor = pool.get();
 	}
 	Rig rig(config, static_cast<unsigned short>(players + 64), &ecs_bench::Import<ecs_bench::OwnedProtocol>);
@@ -1469,6 +1409,15 @@ void Ecs_CrowdedRoom(benchmark::State &state)
 			if (ToPeerGuid(client->get<ecs::Client>().peer->GetMyGUID()) == guid)
 				worlds[i] = client.get();
 	}
+	if (scene == 1)
+		ecs::GetInterestGrid(rig.server)->SetDistanceIntervals({{0.02f, 2}, {0.04f, 3}});
+	if (scene == 2)
+	{
+		for (flecs::entity avatar : avatars)
+			rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{2}).set(ecs::Spatial{{3000, 3000}}).add<ecs::RelevantWith>(avatar);
+		for (int i = 0; i < 20; ++i)
+			rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{3}).set(ecs::Spatial{{random(-400, 400), random(-400, 400)}}).set(ecs::InterestScope{VIRTUAL_WORLD_DEFAULT, 0, 600});
+	}
 	std::vector<flecs::entity> mirrors(avatars.size());
 	uint32_t tick = 0;
 	// Every game walks its avatar on a 1 m circle and writes it; the server game moves the
@@ -1484,6 +1433,8 @@ void Ecs_CrowdedRoom(benchmark::State &state)
 			if (!mirrors[i].is_valid())
 				mirrors[i] = flecs::entity(*worlds[i], ecs::FindRemote(*worlds[i], avatars[i]));
 			if (!mirrors[i].is_valid() || !mirrors[i].has<ecs::Controlled>())
+				continue;
+			if (scene == 3 && (i % 2 || (i % 4 && tick % 3)))
 				continue;
 			const float a = t + static_cast<float>(i);
 			mirrors[i].set(transform(homes[i].first + std::cos(a), homes[i].second + std::sin(a), a));
@@ -1504,7 +1455,7 @@ void Ecs_CrowdedRoom(benchmark::State &state)
 		follow();
 		rig.server.progress();
 	}
-	rig.serverPeer->Reset();
+	rig.ResetTraffic();
 	rig.wireBytes = rig.wireDatagrams = 0;
 	const uint64_t mutationsBefore = rig.ServerMutations();
 
@@ -1533,12 +1484,40 @@ void Ecs_CrowdedRoom(benchmark::State &state)
 	state.counters["p50_ms"] = percentile(0.50);
 	state.counters["p95_ms"] = percentile(0.95);
 	state.counters["p99_ms"] = percentile(0.99);
+	state.counters["max_ms"] = samples.back() * 1e3;
 	state.counters["visible_per_client"] = static_cast<double>(visible) / players;
 	state.counters["mutations_per_tick"] = static_cast<double>(rig.ServerMutations() - mutationsBefore) / ticks;
-	state.counters["messages_per_tick"] = static_cast<double>(rig.serverPeer->messages) / ticks;
-	state.counters["bytes_per_tick"] = static_cast<double>(rig.serverPeer->bytes) / ticks;
+	state.counters["messages_per_tick"] = static_cast<double>(rig.MessagesSent()) / ticks;
+	state.counters["bytes_per_tick"] = static_cast<double>(rig.BytesSent()) / ticks;
 	state.counters["datagrams_per_tick"] = static_cast<double>(rig.wireDatagrams) / ticks;
 	state.counters["wire_bytes_per_tick"] = static_cast<double>(rig.wireBytes) / ticks;
+
+	if (!CountsAllocations())
+		return;
+	constexpr int CountedTicks = 20;
+	const AllocationCount before = CountedAllocations();
+	for (int i = 0; i < CountedTicks; ++i)
+	{
+		play();
+		rig.StepClients();
+		follow();
+		CountAllocations(true);
+		rig.server.progress();
+		CountAllocations(false);
+	}
+	const AllocationCount after = CountedAllocations();
+	state.counters["allocs_per_tick"] = static_cast<double>(after.blocks - before.blocks) / CountedTicks;
+	state.counters["alloc_bytes_per_tick"] = static_cast<double>(after.bytes - before.bytes) / CountedTicks;
+}
+
+void Ecs_CrowdedRoom(benchmark::State &state)
+{
+	MeasureCrowd(state, 0);
+}
+
+void Ecs_CrowdedRoomScenes(benchmark::State &state)
+{
+	MeasureCrowd(state, static_cast<int>(state.range(4)));
 }
 }
 using namespace ecs_replication_bench_detail;
@@ -1564,8 +1543,15 @@ BENCHMARK(Ecs_CityServer)
 using namespace ecs_replication_bench_detail;
 
 BENCHMARK(Ecs_CrowdedRoom)
-    ->ArgsProduct({{10, 25, 50, 100, 250, 500}, {0, 1}, {0, 8}, {0, 1}})
+    ->ArgsProduct({{10, 25, 50, 100, 150, 200, 250, 500}, {0, 1}, {0, 8}, {0, 1}})
     ->ArgNames({"players", "spread", "threads", "latency"})
+    ->UseManualTime()
+    ->Unit(benchmark::kMillisecond)
+    ->Iterations(200);
+
+BENCHMARK(Ecs_CrowdedRoomScenes)
+    ->ArgsProduct({{100, 200}, {0}, {0, 8}, {1}, {1, 2, 3}})
+    ->ArgNames({"players", "spread", "threads", "latency", "scene"})
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)
     ->Iterations(200);

@@ -13,7 +13,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "SimulatedNetwork.h"
@@ -649,4 +652,202 @@ TEST(SimulatedPeer, BudgetQueueVisitorOmitsExpiredUnreliablePayloads)
 	ASSERT_TRUE(budget.queued);
 	net.Step(600); // includes the first periodic cull after changing the timeout
 	EXPECT_EQ(queuedUserBytes(), 0u);
+}
+
+// Two seconds of state updates at 60 Hz from \a a to \a b, and from \a b to \a a when \a both.
+static void StreamUpdates(SimulatedNetwork &net, RakPeer *a, RakPeer *b, bool both)
+{
+	const auto toA = net.AddressOf(a), toB = net.AddressOf(b);
+	char payload[200] = {(char) ID_USER_PACKET_ENUM};
+	for (int t = 0; t < 2000; t += 16)
+	{
+		a->Send(payload, sizeof(payload), Priority::High, Reliability::Unreliable, 0, toB, false);
+		if (both)
+			b->Send(payload, sizeof(payload), Priority::High, Reliability::Unreliable, 0, toA, false);
+		net.Step(16);
+	}
+}
+
+// Acknowledgements ride on the data datagrams going the other way (PiggybackAcks), as ENet's do, so a game
+// sending both ways sends almost no datagram of acknowledgements alone: about half its datagrams were.
+TEST(SimulatedPeer, AcknowledgementsRideOnDataGoingTheOtherWay)
+{
+	SimulatedNetwork net(3);
+	auto *a = net.AddPeer(1, 1);
+	auto *b = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(b, a));
+	net.Step(200);
+	DatagramStatistics before, after;
+	ASSERT_TRUE(a->GetDatagramStatistics(net.AddressOf(b), &before));
+	StreamUpdates(net, a, b, true);
+	ASSERT_TRUE(a->GetDatagramStatistics(net.AddressOf(b), &after));
+	const uint64_t datagrams = after.sent - before.sent;
+	const uint64_t acks = after.ackOnly - before.ackOnly;
+	EXPECT_GT(datagrams, 100u);
+	EXPECT_LT(acks * 20, datagrams) << acks << " of " << datagrams << " datagrams carried only acknowledgements";
+}
+
+// With nothing to carry them, acknowledgements still go alone, after kStandaloneAckDelay at most.
+TEST(SimulatedPeer, AcknowledgementsGoAloneWhenNoDataGoesBack)
+{
+	SimulatedNetwork net(4);
+	auto *a = net.AddPeer(1, 1);
+	auto *b = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(b, a));
+	net.Step(200);
+	DatagramStatistics before, after;
+	ASSERT_TRUE(b->GetDatagramStatistics(net.AddressOf(a), &before));
+	StreamUpdates(net, a, b, false);
+	ASSERT_TRUE(b->GetDatagramStatistics(net.AddressOf(a), &after));
+	EXPECT_GT(after.ackOnly - before.ackOnly, 40u);
+}
+
+// A datagram the network simulator holds back is counted when it leaves, not dropped from the count.
+TEST(SimulatedPeer, DatagramsHeldByTheSimulatorAreCountedWhenTheyLeave)
+{
+	SimulatedNetwork net(6);
+	auto *a = net.AddPeer(1, 1);
+	auto *b = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(b, a));
+	net.Step(200);
+	a->ApplyNetworkSimulator(0.0f, 30, 0);
+	DatagramStatistics before, after;
+	ASSERT_TRUE(a->GetDatagramStatistics(net.AddressOf(b), &before));
+	StreamUpdates(net, a, b, true);
+	net.Step(200);
+	ASSERT_TRUE(a->GetDatagramStatistics(net.AddressOf(b), &after));
+	EXPECT_GT(after.sent - before.sent, 100u);
+	EXPECT_FALSE(a->GetDatagramStatistics(SystemAddress("10.9.9.9", 1), &after));
+}
+
+// A closed connection's slot keeps its counters until it is reused: they are not reported as a connection's.
+TEST(SimulatedPeer, DatagramStatisticsAreOnlyThoseOfAConnection)
+{
+	SimulatedNetwork net(7);
+	auto *a = net.AddPeer(1, 1);
+	auto *b = net.AddPeer(1);
+	const SystemAddress toA = net.AddressOf(a), toB = net.AddressOf(b);
+	DatagramStatistics statistics;
+	EXPECT_FALSE(b->GetDatagramStatistics(toA, &statistics));
+	ASSERT_TRUE(net.Connect(b, a));
+	EXPECT_TRUE(a->GetDatagramStatistics(toB, &statistics));
+	EXPECT_TRUE(b->GetDatagramStatistics(toA, &statistics));
+	EXPECT_GT(statistics.sent, 0u);
+	b->CloseConnection(toA, true);
+	ASSERT_TRUE(net.RunUntilReceived(a, ID_DISCONNECTION_NOTIFICATION, 5000));
+	net.Step(1000);
+	EXPECT_FALSE(a->GetDatagramStatistics(toB, &statistics));
+	EXPECT_FALSE(b->GetDatagramStatistics(toA, &statistics));
+}
+
+namespace simulated_peer_tests_detail
+{
+struct DatagramStatisticsPeer : RakPeer
+{
+	using RakPeer::ReadPublishedDatagramStatistics;
+	using RakPeer::SlotReader;
+	bool SlotsReadable() const { return slotsReadable.load(); }
+	bool ShutdownHeldBySlotReader() const { return shutdownHeldBySlotReader.load(); }
+	ConnectedSystem Published(const RakNetGUID guid) const { return FindDatagramTarget(guid); }
+};
+}
+using namespace simulated_peer_tests_detail;
+
+// A thread that found a connection in the published list just before it ended reads a slot that may be another
+// connection's by then, even one of the same peer: refused.
+TEST(SimulatedPeer, DatagramStatisticsOfAConnectionThatEndedWhileBeingReadAreRefused)
+{
+	SimulatedNetwork net(8);
+	auto owned = std::make_unique<DatagramStatisticsPeer>();
+	DatagramStatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto found = server->Published(client->GetMyGUID());
+	DatagramStatistics statistics;
+	ASSERT_TRUE(server->ReadPublishedDatagramStatistics(found, statistics));
+	EXPECT_GT(statistics.sent, 0u);
+
+	client->CloseConnection(net.AddressOf(server), true);
+	ASSERT_TRUE(net.RunUntilReceived(server, ID_DISCONNECTION_NOTIFICATION, 5000));
+	statistics = {};
+	EXPECT_FALSE(server->ReadPublishedDatagramStatistics(found, statistics));
+
+	net.Step(1000);
+	net.Inbox(client).clear();
+	net.Inbox(server).clear();
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto again = server->Published(client->GetMyGUID());
+	ASSERT_EQ(again.guid.systemIndex, found.guid.systemIndex);
+	EXPECT_FALSE(server->ReadPublishedDatagramStatistics(found, statistics));
+	EXPECT_EQ(statistics.sent, 0u) << "left alone when refused";
+	EXPECT_TRUE(server->ReadPublishedDatagramStatistics(again, statistics));
+}
+
+// A thread that found the connection just before the peer shut down reads nothing: the slots are gone.
+TEST(SimulatedPeer, DatagramStatisticsOfAPeerThatShutDownWhileBeingReadAreRefused)
+{
+	SimulatedNetwork net(9);
+	auto owned = std::make_unique<DatagramStatisticsPeer>();
+	DatagramStatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	const auto found = server->Published(client->GetMyGUID());
+	ASSERT_NE(found.mtu, 0);
+	server->Shutdown(0);
+	DatagramStatistics statistics;
+	EXPECT_FALSE(server->ReadPublishedDatagramStatistics(found, statistics));
+}
+
+// A connection found before a Shutdown and a Startup with fewer slots names a slot of the old list, possibly past
+// the end of the new one: refused before the slot is touched.
+TEST(SimulatedPeer, AConnectionFromBeforeARestartIsRefusedBeforeItsSlotIsRead)
+{
+	SimulatedNetwork net(10);
+	auto owned = std::make_unique<DatagramStatisticsPeer>();
+	DatagramStatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	auto stale = server->Published(client->GetMyGUID());
+	ASSERT_NE(stale.mtu, 0);
+	// A connection of a previous run with far more slots: its slot is so far past the end of this run's list that
+	// reading it faults on any build, not only under a sanitizer, whose guard zones a slot this size would skip.
+	stale.guid.systemIndex = 65000;
+	stale.generation += 1000;
+	DatagramStatistics statistics;
+	EXPECT_FALSE(server->ReadPublishedDatagramStatistics(stale, statistics));
+}
+
+// Shutdown does not free the slots while a thread reads them: it waits for the reader to leave.
+TEST(SimulatedPeer, ShutdownWaitsForAReaderOfTheSlots)
+{
+	SimulatedNetwork net(10);
+	auto owned = std::make_unique<DatagramStatisticsPeer>();
+	DatagramStatisticsPeer *server = owned.get();
+	net.AddCustomPeer(std::move(owned), 1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	std::atomic<bool> shutDown{false};
+	std::thread closing;
+	{
+		const DatagramStatisticsPeer::SlotReader reader(*server);
+		ASSERT_TRUE(static_cast<bool>(reader));
+		closing = std::thread([&]
+		                      {
+			server->Shutdown(0);
+			shutDown.store(true); });
+		// Waited for, not slept on: Shutdown says when this reader is what holds it up, so a closing thread the
+		// scheduler has not run yet proves nothing either way. Without the wait it never says so, and is done.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (!server->ShutdownHeldBySlotReader() && !shutDown.load() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+		EXPECT_TRUE(server->ShutdownHeldBySlotReader());
+		EXPECT_FALSE(shutDown.load());
+	}
+	closing.join();
+	EXPECT_TRUE(shutDown.load());
+	const DatagramStatisticsPeer::SlotReader late(*server);
+	EXPECT_FALSE(static_cast<bool>(late));
 }

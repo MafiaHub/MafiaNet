@@ -96,7 +96,7 @@ Windows from the [releases page](https://github.com/MafiaHub/MafiaNet/releases),
 `CMAKE_PREFIX_PATH` (libsodium is still found on your machine):
 
 ```cmake
-find_package(MafiaNet 1.0 REQUIRED)            # any 1.x
+find_package(MafiaNet 2.0 REQUIRED)            # any 2.x
 target_link_libraries(game PRIVATE MafiaNet::MafiaNet)
 ```
 

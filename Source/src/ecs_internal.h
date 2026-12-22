@@ -11,6 +11,7 @@
 #include "mafianet/plugin_interface2.h"
 #include "mafianet/time.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <mutex>
@@ -723,6 +724,42 @@ struct EntityRecord
 	std::vector<std::vector<RewindSample>> rewind;
 };
 
+// The mutation bodies one client's pass encodes for itself alone. Their addresses stay put until it is
+// destroyed. The storage is the thread's, used again by the next pass it runs (one at a time), and
+// keeps no more than the bounds below between passes.
+class PrivateBodies
+{
+public:
+	static constexpr std::size_t KeptBodies = 1024, KeptBodyBytes = 1024;
+	static std::deque<EntityRecord::EncodedBody> &Storage()
+	{
+		thread_local std::deque<EntityRecord::EncodedBody> bodies;
+		return bodies;
+	}
+
+	PrivateBodies() = default;
+	PrivateBodies(const PrivateBodies &) = delete;
+	PrivateBodies &operator=(const PrivateBodies &) = delete;
+	~PrivateBodies()
+	{
+		while (bodies.size() > KeptBodies)
+			bodies.pop_back();
+		for (std::size_t i = 0; i < std::min(used, bodies.size()); ++i)
+			if (bodies[i].bits.bytes.capacity() > KeptBodyBytes)
+				bodies[i] = {};
+	}
+	EntityRecord::EncodedBody &Next()
+	{
+		if (used == bodies.size())
+			bodies.emplace_back();
+		return bodies[used++];
+	}
+
+private:
+	std::deque<EntityRecord::EncodedBody> &bodies = Storage();
+	std::size_t used = 0;
+};
+
 // What one client knows about one entity.
 struct KnownEntity
 {
@@ -748,6 +785,7 @@ struct KnownEntity
 	// Queued in the client's send wheel for dueTick (values it has not acknowledged).
 	bool queued = false;
 	uint32_t dueTick = 0;
+	bool held = false;     // its due tick came between two mutation messages (ClientRecord::mutationStride)
 	float accumulated = 0; // priority accumulated while a budget deferred it
 };
 
@@ -821,6 +859,24 @@ struct ClientRecord
 	uint64_t viewFingerprint = 0;
 	bool tiersStale = false;   // entities were spawned since the tiers were last assigned
 	SpatialPoint tierFacing{}; // the observer's direction when the tiers were last assigned
+	SpatialPoint tierFocus{};  // the observer's position when the tiers were last assigned
+	SpatialPoint tierCamera{}; // and its camera's (its position without one)
+	uint32_t tierScale = 1;    // ClientBudget::tierScale, the adaptive rate and
+	float tierRate = 1;        // ServerConfig::adaptiveTierScaleMax the tiers were last
+	uint32_t tierMost = 0;     // assigned with
+	bool tiered = false;       // the known entities hold tier intervals (reset when tiers stop)
+	// The adaptive tier scale (ServerConfig::adaptiveTierScaleMax): the share of the tiers' full
+	// update rate the client gets, the calm samples since its connection was last congested (never:
+	// UINT32_MAX), the tick of the next sample, whether one was taken since the scale was turned on,
+	// and the messages expired and the mutation messages sent at the last one.
+	float adaptiveRate = 1;
+	uint32_t adaptiveCalm = UINT32_MAX;
+	uint32_t adaptiveCheckTick = 0;
+	bool adaptiveSampled = false;
+	uint64_t adaptiveExpired = 0;
+	uint64_t adaptiveSent = 0;
+	// Passes per mutation message: more than 1 for a congested client (MutationStride).
+	uint32_t mutationStride = 1;
 	// Spatial entities the client's observer saw at the last pass (diffed against the grid).
 	std::vector<flecs::entity_t> inView; // sorted
 	// Visible entities waiting for the spawn budget.

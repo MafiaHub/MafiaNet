@@ -4,7 +4,6 @@
 #include "mafianet/virtual_world.h"
 #include <functional>
 #include <memory>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -153,8 +152,6 @@ private:
 	void RadiusObserversNear(SpatialPoint center, float range, std::vector<std::pair<PeerGuid, SpatialPoint>> &out) const;
 	/// Called with true when Track() adds an object and with false when Remove() or Clear() drops one; Configure() keeps it.
 	void SetTrackingListener(std::function<void(NetworkID, bool)> listener);
-	/// The observer's intervals above 1 from its last rebuild, or null for an unknown observer; valid until the grid next changes.
-	const std::unordered_map<NetworkID, unsigned> *UpdateIntervalsOf(PeerGuid guid) const;
 	/// Does, for each of guids (distinct) in order, what GetVisible() does before it copies the visible set out (the call counted, the observer rebuilt if it is due), with the
 	/// rebuilds spread over executor's threads. Each observer ends exactly as one GetVisible() each would leave it, and so do the statistics.
 	void RefreshObservers(const std::vector<PeerGuid> &guids, ParallelExecutor &executor);

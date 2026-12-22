@@ -6,7 +6,58 @@ All notable changes to MafiaNet are documented here.
 Unreleased
 ----------
 
-The ECS wire version is 6: 1.1 peers and newer ones do not work together.
+**Protocol 13 and ECS wire version 6: not wire-compatible with 1.1.x.** Every peer updates together. As the README promises wire changes only with a new
+major version, the release that carries this is 2.0, and the project version says so from here: 2.0.0, so the shared
+library's SOVERSION and the CMake package's same-major compatibility no longer pass this build off as a 1.x one. Rebuild applications against its headers too:
+``RakPeerInterface`` has a new virtual function, and internal classes changed size.
+
+The ECS replication settings below all default to the old behaviour. **Not ABI-compatible with 1.x** either: rebuild
+every application against these headers, and do not swap the shared library under one built with older ones.
+
+* ``ServerConfig`` (and so the ``ecs::Server`` component), ``ClientBudget`` and ``ReplicationStats``, which applications
+  create and read, have new members; those of ``ServerConfig`` are in the middle, so an initializer that lists its
+  members by position must be checked too.
+* ``ReliabilityLayer::GetStatistics`` is now ``const``, and that class and ``BPSTracker`` store their counters
+  differently. ``reliability_layer.h`` is an internal header: no public function takes or returns a
+  ``ReliabilityLayer``, and it is not exported from the Windows DLL. A program that links to it on Linux or macOS all
+  the same, with or without the ECS replication, no longer finds the old ``GetStatistics`` and must be rebuilt as well.
+
+**Transport**
+
+* Acknowledgements ride on data datagrams. A data datagram that goes out while acknowledgements are pending carries
+  them after its header (a new header bit, then the ack delay and up to 19 bytes of ranges), as ENet packs
+  acknowledgement commands with the data of a packet and GameNetworkingSockets piggybacks its acks. An ACK datagram
+  goes alone at the first update after acknowledgements have waited 20 ms for one (GameNetworkingSockets
+  waits up to 50 ms), so a game sending 60 updates a second each way sends hardly any, or at once when they cover
+  four full datagrams' bytes, as TCP acknowledges every second full-sized segment, so one-way bulk traffic does not
+  stall its sender's window waiting for them. Before, every acknowledgement went in an ACK datagram of
+  its own within 10 ms: a game sending 60 updates a second each way sent about as many datagrams of acknowledgements
+  as of data. On ArcaneMP's crowd bench (150 players over real connections), packets a second per player fell from
+  113 to 66 upstream and from 127 to 73 downstream, ACK-only datagrams from about 50 to 1, with the same position
+  delay and voice loss; on a link with 2% loss and 40 ms more latency, from 113 to 68 upstream.
+* ACK datagrams and piggybacked acknowledgements carry how long the receiver has held them since the newest
+  datagram among them arrived (units of 32 microseconds, as GameNetworkingSockets' ack delay), and that datagram's
+  number. The sender takes a round-trip sample only from that datagram, as GameNetworkingSockets does: the other
+  datagrams acknowledged with it still count for the window and recovery, but an older one's acknowledgement waited
+  longer than the delay says. A delay of 0xFFFF carries no sample, and neither does a datagram acknowledged more than
+  2 s after it was sent.
+* The reported delay is taken out of the round trip as QUIC does (RFC 9002 5.3): no more of it than the peer may hold an
+  acknowledgement (50 ms), and none when that would put the sample below the lowest round trip measured, before any
+  delay is taken out, in the last 10 to 20 s. A peer that overstates its delay cannot pull the retransmission timeout
+  under the path's round trip. A connection whose every acknowledgement is held keeps those holds in its estimate,
+  so its timeout is that much longer, as with QUIC.
+* The same holds with the UDT congestion control (``USE_SLIDING_WINDOW_CONGESTION_CONTROL=0``), which builds again;
+  the timestamp its datagrams carry no longer gives a sample to every datagram an ACK covers. There, piggybacked
+  acknowledgements carry the arrival rate that an ACK datagram does, in a header bit and 4 bytes of their own, while the
+  sender asks for it: without it UDT never leaves slow start on loss. The default build's datagrams do not have either.
+* An acknowledgement goes at the first update after its 20 ms hold: up to 10 ms later with the network thread
+  (``ReliabilityLayer::kMaxUpdateWaitMs``), up to 30 ms with a peer updated through ``RunUpdateCycle()``, which must be
+  called at least that often (``kMaxManualUpdateIntervalMs``). The sender counts on the longer bound, as QUIC's
+  max_ack_delay (RFC 9002), which includes the receiver's timer granularity: 50 ms are added to the retransmission
+  timeout. A reliable message on a quiet one-way link is not resent while its
+  acknowledgement waits.
+* The first data datagram of an update keeps room for pending acknowledgements only while that costs no datagram:
+  a message only the room would keep out takes the room back.
 
 **ECS replication**
 
@@ -17,6 +68,56 @@ The ECS wire version is 6: 1.1 peers and newer ones do not work together.
 * A changed value of a hand-written codec (``ecs::Codec``) travels as the bytes that differ from the client's copy,
   when that is smaller, instead of whole. A map of 20 keys of 100 bytes on each of 200 entities, one key changed every 2
   seconds per entity, cost a client 9.5 Mbit/s before and 0.18 Mbit/s now.
+* ``ServerConfig::rankIntervalTicks`` and ``ServerConfig::rankMoveDistance``: proximity tiers were ranked again only
+  when a client's view changed, entities spawned or the observer turned, so an entity walking from 40 m to 1 m of a
+  still observer kept its far tier (a 150-player bench measured 22 to 25 Hz at 0 to 5 m instead of the near tier's
+  28 to 30 Hz). The view is now ranked again every ``rankIntervalTicks`` passes (staggered across clients) and once the
+  observer or its camera moved ``rankMoveDistance``.
+* A client's view counts as changed only when what it holds changes, not when the grid lists it in a new order: under
+  a visible limit the list is by distance, so anything moving in view ranked the tiers again (and diffed the view)
+  on nearly every pass. ArcaneMP's crowd bench ranked each client about 55 times a second, with the knobs or without.
+* ``ClientBudget::tierScale`` multiplies a client's tier intervals; ``ServerConfig::adaptiveTierScaleMax`` (with
+  ``adaptiveTierQueueBytes``) sets it from the transport's send queue and expired messages for that client (mutations
+  expire after two passes queued, so a saturated link drops them before the queue grows): additive increase and
+  multiplicative decrease on the client's update rate, by the share of its messages that expired, the nearest tier
+  last. A congested client gets its updates in fewer, fuller messages. On ArcaneMP's crowd bench (150 players, links
+  of 150 and 120 kbit/s each) it delivers within 1% of the updates that
+  sending everything does, with 80% fewer messages expired and players within 5 m at 27 and 23 Hz instead of 25 and 19.
+  ``ReplicationStats::tierScale`` reports the factor in use and ``ReplicationStats::tierRanks`` counts the client's
+  rankings.
+
+**Statistics**
+
+* ``RakPeerInterface::GetDatagramStatistics(address, DatagramStatistics *)``: datagrams sent to a connection, and of
+  them those that carried only acknowledgements or only NAKs (``MAFIANET_HAS_DATAGRAM_COUNTS``), counted when the
+  socket accepts them, the network simulator's delayed ones included; one the socket refuses is not. With
+  ``USE_THREADED_SEND``, off by default, they count when handed to the send thread. False when the system is not
+  connected, or its connection ends or the peer shuts down during the call (``Shutdown`` waits for such a
+  reader before it frees the connections). What an anti-DDoS edge counts as packets per second.
+  ``RakNetStatistics`` is unchanged, and the new function is declared last in ``RakPeerInterface``, so a binary
+  built against 1.1 keeps its layout.
+* ``RNS2_SendParameters`` and ``RakNetSocket2::SendBatch`` are unchanged. Which datagrams of a batch the socket accepted
+  is reported beside them, to ``RNS2SendBatchResults`` (``mmsg_batch.h``). A ``SendBatch`` override that only returns its
+  count, as any built with a 1.1 header, keeps working: the datagrams counted are then the first ones, as many as it
+  returned. The number is right; for a batch it accepted partly, their kind and connection are a guess.
+* For a connected system, ``RakPeerInterface::GetStatistics(address)`` and ``GetStatisticsList()`` no longer race with
+  the network thread, which the adaptive tier scale made frequent: the connection is found in the published list of
+  connected systems, and its counters are stored atomically by the one thread that writes them, at the cost of the
+  plain variables they were. ``RakNetStatistics`` is unchanged. Each field is a value the network thread stored; two of
+  them may be from either side of one update. A call that overlaps ``Shutdown`` finds nothing: ``Shutdown`` waits for it
+  before it frees the connections. The ThreadSanitizer suppression that hid the counters' race is gone.
+  ``GetStatistics(address)`` for a system still connecting or closing, the sum over ``UNASSIGNED_SYSTEM_ADDRESS`` and
+  ``GetStatistics(index)`` find the connection in a published list of every active slot in the same way: a slot freed
+  and given to another connection while being read is not reported as the old one's.
+
+**Tests**
+
+* Known answers in ServerIdentityTests recomputed independently for version 13 from the documented transcript
+  and key schedule (Python cryptography/hmac, which reproduces the version-8 vectors byte for byte); the
+  server_reply seeds' REPLY_2 signatures re-signed with the test identity key after verifying the old ones; the
+  peer_datagram handshake seed's REQUEST_1 version byte set to 13, and the ACK datagrams of the peer_datagram and
+  reliability_layer seeds rewritten in the new acknowledgement format. 9 to 12 were development versions, so the
+  number skips them.
 
 Version 1.1.3
 -------------

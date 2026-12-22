@@ -19,6 +19,7 @@
 
 #include "mafianet/rand.h"
 #include "mafianet/mtu_size.h"
+#include <algorithm>
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
@@ -55,6 +56,7 @@ double RTTVarMultiple = 4.0;
 // ****************************************************** PUBLIC METHODS ******************************************************
 
 CCRakNetUDT::CCRakNetUDT()
+    : minRtt(1000 * SYN)
 {
 }
 
@@ -81,7 +83,7 @@ void CCRakNetUDT::Init(CCTimeType curTime, uint32_t maxDatagramPayload)
 	DecCount = 0;
 	nextDatagramSequenceNumber = 0;
 	lastPacketPairPacketArrivalTime = 0;
-	lastPacketPairSequenceNumber = (DatagramSequenceNumberType) (const uint32_t) -1;
+	lastPacketPairSequenceNumber = (DatagramSequenceNumberType) (uint32_t) -1;
 	lastPacketArrivalTime = 0;
 	CWND = CWND_MIN_THRESHOLD;
 	lastUpdateWindowSizeAndAck = 0;
@@ -103,7 +105,8 @@ void CCRakNetUDT::Init(CCTimeType curTime, uint32_t maxDatagramPayload)
 	lastRttOnIncreaseSendRate = 1000000;
 #endif
 	nextCongestionControlBlock = 0;
-	lastRtt = 0;
+	lastRtt.reset();
+	minRtt.Reset(curTime);
 
 	//	B=DEFAULT_TRANSFER_RATE;
 	AS = UNDEFINED_TRANSFER_RATE;
@@ -352,14 +355,14 @@ BytesPerMicrosecond CCRakNetUDT::CalculateListMedianRecursive(const BytesPerMicr
 bool CCRakNetUDT::GreaterThan(DatagramSequenceNumberType a, DatagramSequenceNumberType b)
 {
 	// a > b?
-	const DatagramSequenceNumberType halfSpan = (DatagramSequenceNumberType) (((DatagramSequenceNumberType) (const uint32_t) -1) / (DatagramSequenceNumberType) 2);
+	const DatagramSequenceNumberType halfSpan = (DatagramSequenceNumberType) (((DatagramSequenceNumberType) (uint32_t) -1) / (DatagramSequenceNumberType) 2);
 	return b != a && b - a > halfSpan;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
 bool CCRakNetUDT::LessThan(DatagramSequenceNumberType a, DatagramSequenceNumberType b)
 {
 	// a < b?
-	const DatagramSequenceNumberType halfSpan = ((DatagramSequenceNumberType) (const uint32_t) -1) / (DatagramSequenceNumberType) 2;
+	const DatagramSequenceNumberType halfSpan = ((DatagramSequenceNumberType) (uint32_t) -1) / (DatagramSequenceNumberType) 2;
 	return b != a && b - a < halfSpan;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
@@ -373,6 +376,7 @@ CCTimeType CCRakNetUDT::GetSenderRTOForACK(void) const
 // ----------------------------------------------------------------------------------------------------------------------------
 CCTimeType CCRakNetUDT::GetRTOForRetransmission(unsigned char timesSent) const
 {
+	(void) timesSent;
 #if CC_TIME_TYPE_BYTES == 4
 	const CCTimeType maxThreshold = 10000;
 	const CCTimeType minThreshold = 100;
@@ -386,7 +390,7 @@ CCTimeType CCRakNetUDT::GetRTOForRetransmission(unsigned char timesSent) const
 		return (CCTimeType) maxThreshold;
 	}
 
-	CCTimeType ret = lastRttOnIncreaseSendRate * 2;
+	CCTimeType ret = lastRttOnIncreaseSendRate * 2 + peerMaxAckDelay;
 
 	if (ret < minThreshold)
 		return minThreshold;
@@ -398,6 +402,7 @@ CCTimeType CCRakNetUDT::GetRTOForRetransmission(unsigned char timesSent) const
 void CCRakNetUDT::OnResend(CCTimeType curTime, MafiaNet::TimeUS nextActionTime)
 {
 	(void) curTime;
+	(void) nextActionTime;
 
 	if (isInSlowStart)
 	{
@@ -435,7 +440,7 @@ void CCRakNetUDT::OnNAK(CCTimeType curTime, DatagramSequenceNumberType nakSequen
 		if (pingsLastInterval.size() > 10)
 		{
 			for (int i = 0; i < 10; i++)
-				printf("%i, ", pingsLastInterval[pingsLastInterval.size() - 1 - i] / 1000);
+				printf("%llu, ", (unsigned long long) (pingsLastInterval[pingsLastInterval.size() - 1 - i] / 1000));
 		}
 		printf("\n");
 		IncreaseTimeBetweenSends();
@@ -540,13 +545,17 @@ bool CCRakNetUDT::OnGotPacket(DatagramSequenceNumberType datagramSequenceNumber,
 	return true;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
-void CCRakNetUDT::OnAck(CCTimeType curTime, CCTimeType rtt, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
+void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> ackDelay, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
+	if (ackDelay)
+	{
 #if CC_TIME_TYPE_BYTES == 4
-	RakAssert(rtt < 10000);
+		RakAssert(sendAge < 10000);
 #else
-	RakAssert(rtt < 10000000);
+		RakAssert(sendAge < 10000000);
 #endif
+		lastRtt = minRtt.Adjust(curTime, sendAge, std::min(*ackDelay, peerMaxAckDelay));
+	}
 	(void) _B;
 
 	if (hasBAndAS)
@@ -565,12 +574,13 @@ void CCRakNetUDT::OnAck(CCTimeType curTime, CCTimeType rtt, bool hasBAndAS, Byte
 	if (isInSlowStart == true)
 	{
 		nextCongestionControlBlock = nextDatagramSequenceNumber;
-		lastRttOnIncreaseSendRate = rtt;
+		if (ackDelay)
+			lastRttOnIncreaseSendRate = *lastRtt;
 		UpdateWindowSizeAndAckOnAckPreSlowStart(totalUserDataBytesAcked);
 	}
 	else
 	{
-		UpdateWindowSizeAndAckOnAckPerSyn(curTime, rtt, isContinuousSend, sequenceNumber);
+		UpdateWindowSizeAndAckOnAckPerSyn(curTime, isContinuousSend, sequenceNumber);
 	}
 
 	lastUpdateWindowSizeAndAck = curTime;
@@ -635,7 +645,7 @@ void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPreSlowStart(double totalUserDataBy
 		CWND = CWND_MIN_THRESHOLD;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
-void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeType rtt, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
+void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
 	(void) curTime;
 	(void) sequenceNumber;
@@ -646,12 +656,14 @@ void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeTy
 		return;
 	}
 
-	pingsLastInterval.push_back(rtt);
+	if (!lastRtt)
+		return;
+	pingsLastInterval.push_back(*lastRtt);
 	static const int intervalSize = 33; // Should be odd
 	if (pingsLastInterval.size() > static_cast<std::size_t>(intervalSize))
 		pingsLastInterval.pop_front();
 	if (GreaterThan(sequenceNumber, nextCongestionControlBlock) &&
-	    sequenceNumber - nextCongestionControlBlock >= intervalSize &&
+	    (uint32_t) (sequenceNumber - nextCongestionControlBlock) >= static_cast<uint32_t>(intervalSize) &&
 	    pingsLastInterval.size() == static_cast<std::size_t>(intervalSize))
 	{
 		double slopeSum = 0.0;
@@ -684,7 +696,7 @@ void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeTy
 			//printf("Ping stable. slope=%f%%. Rate=%f MBPS. Rtt=%i\n", 100.0*slopeSum/average, GetLocalSendRate(),  rtt );
 
 			// No packetloss over time threshhold, and rtt decreased, so send faster
-			lastRttOnIncreaseSendRate = rtt;
+			lastRttOnIncreaseSendRate = *lastRtt;
 			DecreaseTimeBetweenSends();
 		}
 
@@ -692,8 +704,6 @@ void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, CCTimeTy
 		hadPacketlossThisBlock = false;
 		nextCongestionControlBlock = nextDatagramSequenceNumber;
 	}
-
-	lastRtt = rtt;
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------
