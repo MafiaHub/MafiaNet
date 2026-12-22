@@ -85,7 +85,7 @@ As a subdirectory or with FetchContent:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(MafiaNet GIT_REPOSITORY https://github.com/MafiaHub/MafiaNet.git GIT_TAG v1.1.3)
+FetchContent_Declare(MafiaNet GIT_REPOSITORY https://github.com/MafiaHub/MafiaNet.git GIT_TAG v1.2.0)
 FetchContent_MakeAvailable(MafiaNet)
 
 target_link_libraries(game PRIVATE MafiaNet::MafiaNetStatic)   # or MafiaNet::MafiaNet (shared)
@@ -96,7 +96,7 @@ Windows from the [releases page](https://github.com/MafiaHub/MafiaNet/releases),
 `CMAKE_PREFIX_PATH` (libsodium is still found on your machine):
 
 ```cmake
-find_package(MafiaNet 2.0 REQUIRED)            # any 2.x
+find_package(MafiaNet 1.2 REQUIRED)            # 1.2 or newer 1.x
 target_link_libraries(game PRIVATE MafiaNet::MafiaNet)
 ```
 

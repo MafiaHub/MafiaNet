@@ -3,15 +3,13 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
-Unreleased
-----------
+Version 1.2.0
+-------------
 
-**Protocol 13 and ECS wire version 6: not wire-compatible with 1.1.x.** Every peer updates together. As the README promises wire changes only with a new
-major version, the release that carries this is 2.0, and the project version says so from here: 2.0.0, so the shared
-library's SOVERSION and the CMake package's same-major compatibility no longer pass this build off as a 1.x one. Rebuild applications against its headers too:
+**Protocol 13 and ECS wire version 6: not wire-compatible with 1.1.x.** Every peer updates together. Rebuild applications against its headers too:
 ``RakPeerInterface`` has a new virtual function, and internal classes changed size.
 
-The ECS replication settings below all default to the old behaviour. **Not ABI-compatible with 1.x** either: rebuild
+The ECS replication settings below all default to the old behaviour. **Not ABI-compatible with 1.1.x** either: rebuild
 every application against these headers, and do not swap the shared library under one built with older ones.
 
 * ``ServerConfig`` (and so the ``ecs::Server`` component), ``ClientBudget`` and ``ReplicationStats``, which applications
