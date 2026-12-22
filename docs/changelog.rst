@@ -7,7 +7,8 @@ Unreleased
 ----------
 
 **Protocol 13: not wire-compatible with 1.1.x.** Every peer updates together. As the README promises wire changes only with a new
-major version, the release that carries this is 2.0. Rebuild applications against its headers too:
+major version, the release that carries this is 2.0, and the project version says so from here: 2.0.0, so the shared
+library's SOVERSION and the CMake package's same-major compatibility no longer pass this build off as a 1.x one. Rebuild applications against its headers too:
 ``RakPeerInterface`` has a new virtual function, and internal classes changed size.
 
 **Transport**
