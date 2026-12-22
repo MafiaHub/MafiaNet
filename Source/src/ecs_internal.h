@@ -742,6 +742,7 @@ struct KnownEntity
 	// Queued in the client's send wheel for dueTick (values it has not acknowledged).
 	bool queued = false;
 	uint32_t dueTick = 0;
+	bool held = false;     // its due tick came between two mutation messages (ClientRecord::mutationStride)
 	float accumulated = 0; // priority accumulated while a budget deferred it
 };
 
@@ -815,6 +816,24 @@ struct ClientRecord
 	uint64_t viewFingerprint = 0;
 	bool tiersStale = false;   // entities were spawned since the tiers were last assigned
 	SpatialPoint tierFacing{}; // the observer's direction when the tiers were last assigned
+	SpatialPoint tierFocus{};  // the observer's position when the tiers were last assigned
+	SpatialPoint tierCamera{}; // and its camera's (its position without one)
+	uint32_t tierScale = 1;    // ClientBudget::tierScale, the adaptive rate and
+	float tierRate = 1;        // ServerConfig::adaptiveTierScaleMax the tiers were last
+	uint32_t tierMost = 0;     // assigned with
+	bool tiered = false;       // the known entities hold tier intervals (reset when tiers stop)
+	// The adaptive tier scale (ServerConfig::adaptiveTierScaleMax): the share of the tiers' full
+	// update rate the client gets, the calm samples since its connection was last congested (never:
+	// UINT32_MAX), the tick of the next sample, whether one was taken since the scale was turned on,
+	// and the messages expired and the mutation messages sent at the last one.
+	float adaptiveRate = 1;
+	uint32_t adaptiveCalm = UINT32_MAX;
+	uint32_t adaptiveCheckTick = 0;
+	bool adaptiveSampled = false;
+	uint64_t adaptiveExpired = 0;
+	uint64_t adaptiveSent = 0;
+	// Passes per mutation message: more than 1 for a congested client (MutationStride).
+	uint32_t mutationStride = 1;
 	// Spatial entities the client's observer saw at the last pass (diffed against the grid).
 	std::vector<flecs::entity_t> inView; // sorted
 	// Visible entities waiting for the spawn budget.

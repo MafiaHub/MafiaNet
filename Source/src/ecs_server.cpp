@@ -8,6 +8,7 @@
 #include "mafianet/get_time.h"
 #include "mafianet/message_identifiers.h"
 #include "mafianet/peer_interface.h"
+#include "mafianet/statistics.h"
 
 #include <cstring>
 #include <algorithm>
@@ -1070,6 +1071,134 @@ uint32_t MutationMessageBudget(const State &state, ClientRecord &client)
 	return client.mutationMessageBytes;
 }
 
+// The adaptive tier scale (ServerConfig::adaptiveTierScaleMax): additive increase, multiplicative
+// decrease on the share of the tiers' full update rate a client gets.
+constexpr uint32_t AdaptiveSampleTicks = 16;
+constexpr float AdaptiveIncrease = 1.0f / 16;   // of the full rate, per calm sample
+constexpr float AdaptiveDecrease = 0.25f;       // of the share of messages dropped
+constexpr float AdaptiveBacklogDecrease = 0.3f; // on a backlog over adaptiveTierQueueBytes (CUBIC's 0.7)
+constexpr uint32_t AdaptiveCalmSamples = 64;    // calm samples after which a client is not congested
+constexpr uint32_t MostMutationStride = 3;
+
+// Back to an uncongested client no sample was taken of: what the transport drops while the scale is
+// off, or there are no tiers to scale, is not held against the link when it starts again.
+void ResetAdaptiveTierRate(ClientRecord &client)
+{
+	client.adaptiveRate = 1;
+	client.adaptiveCalm = UINT32_MAX;
+	client.adaptiveCheckTick = 0;
+	client.adaptiveSampled = false;
+}
+
+// The share of its tiers' full update rate a client gets, sampled every 16 passes (staggered:
+// RakPeer looks the connection up by a search). Mutations live about two passes in the send queue,
+// so on a link that cannot carry them they expire long before a backlog grows. The rate drops by a
+// part of the share of them that expired (as WebRTC's loss-based congestion control, GCC, does), not
+// by a fixed factor, which would leave the link idle, and climbs by a small step each calm sample.
+// The two balance where some of them still expire, on purpose: a message dropped unsent costs the
+// link nothing, an idle link costs updates.
+float AdaptiveTierRate(const State &state, ClientRecord &client)
+{
+	const ServerConfig &config = state.server->config;
+	if (config.adaptiveTierScaleMax <= 1)
+	{
+		ResetAdaptiveTierRate(client);
+		return client.adaptiveRate;
+	}
+	const float least = 1.0f / static_cast<float>(config.adaptiveTierScaleMax);
+	// A maximum lowered by a configuration change applies at once.
+	client.adaptiveRate = std::max(client.adaptiveRate, least);
+	const uint32_t tick = state.server->tick;
+	if (client.adaptiveCheckTick && TickNewer(client.adaptiveCheckTick, tick))
+		return client.adaptiveRate;
+	const uint32_t stagger = client.adaptiveCheckTick ? 0 : static_cast<uint32_t>(client.entity & 0xf);
+	client.adaptiveCheckTick = tick + AdaptiveSampleTicks + stagger;
+	if (!client.adaptiveCheckTick)
+		client.adaptiveCheckTick = 1;
+	// A sample that is not calm breaks the row of calm ones.
+	auto notCalm = [&]
+	{
+		if (client.adaptiveCalm != UINT32_MAX)
+			client.adaptiveCalm = 0;
+	};
+	RakNetStatistics statistics;
+	if (!state.peer->GetStatistics(client.address, &statistics))
+	{
+		notCalm();
+		return client.adaptiveRate;
+	}
+	double queued = 0;
+	for (double bytes : statistics.bytesInSendBuffer)
+		queued += bytes;
+	// The first sample only sets what the next counts from: what expired before the scale was turned
+	// on says nothing of the link now. The queue does.
+	if (!std::exchange(client.adaptiveSampled, true))
+	{
+		client.adaptiveExpired = statistics.expiredUnreliableMessages;
+		client.adaptiveSent = client.stats.mutationMessages;
+	}
+	const uint64_t expired = statistics.expiredUnreliableMessages - std::min(client.adaptiveExpired, statistics.expiredUnreliableMessages);
+	const uint64_t sent = client.stats.mutationMessages - client.adaptiveSent;
+	client.adaptiveExpired = statistics.expiredUnreliableMessages;
+	client.adaptiveSent = client.stats.mutationMessages;
+	float decrease = 0;
+	if (expired)
+		decrease = AdaptiveDecrease * static_cast<float>(expired) / static_cast<float>(std::max(sent, expired));
+	if (queued > config.adaptiveTierQueueBytes)
+		decrease = std::max(decrease, AdaptiveBacklogDecrease);
+	if (decrease > 0)
+	{
+		client.adaptiveRate = std::max(client.adaptiveRate * (1 - decrease), least);
+		client.adaptiveCalm = 0;
+	}
+	else if (queued * 4 <= config.adaptiveTierQueueBytes)
+	{
+		client.adaptiveRate = std::min(client.adaptiveRate + AdaptiveIncrease, 1.0f);
+		if (client.adaptiveCalm != UINT32_MAX && ++client.adaptiveCalm >= AdaptiveCalmSamples)
+			client.adaptiveCalm = UINT32_MAX;
+	}
+	else
+		notCalm();
+	return client.adaptiveRate;
+}
+
+// Passes per mutation message for a client: as many as the nearest tier's interval while its
+// connection is congested, so that one datagram carries what would go in several, each with its own
+// headers; those bytes carry updates instead. An entity goes at most stride - 1 passes after its
+// due tick, with its value then, and as often as before; one that goes every pass still does.
+uint32_t MutationStride(const ServerConfig &config, const ClientRecord &client)
+{
+	if (client.adaptiveCalm == UINT32_MAX)
+		return 1;
+	return std::min(std::max<uint32_t>(config.rankTiers.front().everyTicks, 1), MostMutationStride);
+}
+
+// The factors on the nearest tier's interval and on the others' that bring a view of \a ranked
+// entities to \a rate of its tiers' full update rate: the farther tiers are stretched first, up to
+// \a most, and the nearest only once they are (all of it, when it holds the whole view).
+void TierStretch(const std::vector<RankTier> &tiers, std::size_t ranked, float rate, float most, float &nearest, float &farther)
+{
+	nearest = farther = 1;
+	if (rate >= 1)
+		return;
+	float nearLoad = 0, farLoad = 0; // updates a pass
+	for (std::size_t i = 0; i < tiers.size() && ranked; ++i)
+	{
+		const std::size_t held = tiers[i].count ? std::min<std::size_t>(tiers[i].count, ranked) : ranked;
+		(i == 0 ? nearLoad : farLoad) += static_cast<float>(held) / static_cast<float>(std::max<uint32_t>(tiers[i].everyTicks, 1));
+		ranked -= held;
+	}
+	const float target = rate * (nearLoad + farLoad);
+	if (target > nearLoad + farLoad / most)
+		farther = std::max(farLoad / (target - nearLoad), 1.0f);
+	else
+	{
+		farther = most;
+		const float left = target - farLoad / most;
+		nearest = left * most > nearLoad ? std::max(nearLoad / left, 1.0f) : most;
+	}
+}
+
 // The current quantized value of a rule (recorded at the start of the pass).
 const Lanes &Current(const State &state, const EntityRecord &record, uint32_t rule)
 {
@@ -1433,10 +1562,18 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 				server.grid->GetVisible(client.guid, fetched);
 		}
 		// A visible set that did not change since the last pass (observers rebuild only every few
-		// passes) needs no diff and no new tiers: a fingerprint of its ids in order tells.
-		uint64_t fingerprint = 1469598103934665603ull ^ visibleIds->size();
+		// passes) needs no diff and no new tiers: a fingerprint of its ids tells. A sum of mixed ids,
+		// not a hash in order: the grid lists the set by distance under a visible limit, an order
+		// that changes whenever anything in view moves, and ranking again on every such pass left
+		// rankIntervalTicks and rankMoveDistance nothing to decide.
+		uint64_t fingerprint = visibleIds->size();
 		for (NetworkID id : *visibleIds)
-			fingerprint = (fingerprint ^ id) * 1099511628211ull;
+		{
+			uint64_t mixed = id + 0x9e3779b97f4a7c15ull; // splitmix64's finalizer
+			mixed = (mixed ^ (mixed >> 30)) * 0xbf58476d1ce4e5b9ull;
+			mixed = (mixed ^ (mixed >> 27)) * 0x94d049bb133111ebull;
+			fingerprint += mixed ^ (mixed >> 31);
+		}
 		const bool viewChanged = fingerprint != client.viewFingerprint || client.fullScan;
 		if (viewChanged)
 		{
@@ -1450,9 +1587,17 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		}
 		// Proximity tiers: the view is ranked by a score (the distance, stretched behind a facing
 		// observer and divided by ReplicationPriority; the client's own entities first) and each
-		// known entity takes its tier's interval. Again whenever the view changes, entities were
-		// spawned since (an entity entering the view is known only once spawned) or the observer
-		// turned (Unreal Iris's field-of-view prioritizer, an owner boost).
+		// known entity takes its tier's interval, times the client's tier scale. Again whenever the
+		// view changes, entities were spawned since (an entity entering the view is known only once
+		// spawned), the observer turned (Unreal Iris's field-of-view prioritizer, an owner boost) or
+		// walked rankMoveDistance, the tier scale changed, and every rankIntervalTicks passes.
+		// The periodic ranking is what follows the ranked entities' own movement: tracking each
+		// entity's distance between rankings would cost a pass over the view every pass anyway, and
+		// a ranking is one pass over the view plus an nth_element per tier (O(view)), cheap next to
+		// encoding. Its phase differs per client so that a crowd of clients spreads its rankings
+		// over the interval instead of ranking on the same pass.
+		client.stats.tierScale = 1; // without tiers or an observer
+		client.mutationStride = 1;
 		if (!server.config.rankTiers.empty() && observer)
 		{
 			SpatialPoint facing{};
@@ -1461,10 +1606,30 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			if (faces)
 				facing = {observer->facing.x / facingLength, observer->facing.y / facingLength};
 			const bool turned = faces && facing.x * client.tierFacing.x + facing.y * client.tierFacing.y < 0.966f; // 15 degrees
-			if (viewChanged || client.tiersStale || turned)
+			const SpatialPoint camera = observer->camera ? *observer->camera : observer->position;
+			auto movedFrom = [&](const SpatialPoint &from, const SpatialPoint &to)
+			{
+				const float dx = to.x - from.x, dy = to.y - from.y;
+				return dx * dx + dy * dy > server.config.rankMoveDistance * server.config.rankMoveDistance;
+			};
+			const bool walked = server.config.rankMoveDistance > 0 && (movedFrom(client.tierFocus, observer->position) || movedFrom(client.tierCamera, camera));
+			const uint32_t every = server.config.rankIntervalTicks;
+			const bool due = every && (tick + static_cast<uint32_t>(client.entity) * 2654435761u) % every == 0;
+			const uint32_t scale = std::min<uint32_t>(std::max<uint32_t>(budget ? budget->tierScale : 0, 1), 255);
+			const float rate = AdaptiveTierRate(state, client);
+			client.stats.tierScale = static_cast<float>(scale) / rate;
+			client.mutationStride = MutationStride(server.config, client);
+			if (viewChanged || client.tiersStale || turned || walked || due || scale != client.tierScale || rate != client.tierRate || server.config.adaptiveTierScaleMax != client.tierMost)
 			{
 				client.tiersStale = false;
 				client.tierFacing = facing;
+				client.tierFocus = observer->position;
+				client.tierCamera = camera;
+				client.tierScale = scale;
+				client.tierRate = rate;
+				client.tierMost = server.config.adaptiveTierScaleMax;
+				client.tiered = true;
+				++client.stats.tierRanks;
 				thread_local std::vector<std::pair<float, flecs::entity_t>> ranked;
 				ranked.clear();
 				ranked.reserve(visibleIds->size());
@@ -1489,13 +1654,16 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 					}
 					ranked.push_back({score, entity});
 				}
+				float nearest, farther;
+				TierStretch(server.config.rankTiers, ranked.size(), rate, static_cast<float>(server.config.adaptiveTierScaleMax), nearest, farther);
 				auto begin = ranked.begin();
 				for (const RankTier &tier : server.config.rankTiers)
 				{
 					const auto end = tier.count && static_cast<std::size_t>(ranked.end() - begin) > tier.count ? begin + tier.count : ranked.end();
 					if (end != ranked.end())
 						std::nth_element(begin, end, ranked.end());
-					const uint8_t interval = static_cast<uint8_t>(std::min<uint32_t>(std::max<uint32_t>(tier.everyTicks, 1), 255));
+					const float stretch = static_cast<float>(scale) * (begin == ranked.begin() ? nearest : farther);
+					const uint8_t interval = static_cast<uint8_t>(std::min(std::round(static_cast<float>(std::max<uint32_t>(tier.everyTicks, 1)) * stretch), 255.0f));
 					for (auto it = begin; it != end; ++it)
 					{
 						auto known = client.known.find(it->second);
@@ -1512,6 +1680,23 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 						break;
 				}
 			}
+		}
+		else if (client.tiered)
+		{
+			// Tiers cleared or the observer gone: every known entity goes every tick again, and
+			// the tiers are ranked afresh if they come back.
+			client.tiered = false;
+			client.tiersStale = true;
+			client.tierScale = 1;
+			client.tierRate = 1;
+			ResetAdaptiveTierRate(client);
+			for (auto &[entity, known] : client.known)
+				if (known.tierInterval != 1)
+				{
+					known.tierInterval = 1;
+					if (known.queued)
+						Queue(client, entity, known, NextDue(tick, known.netId, 1));
+				}
 		}
 	}
 	// A child is visible with its parent (lightyear's ReplicateLike): up the hierarchy, an entity
@@ -1968,6 +2153,10 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	due.swap(client.wheel[tick % ClientRecord::WheelSlots]);
 	candidates.reserve(due.size());
 	const uint64_t neverMutated = server.tagMask | server.onceMask;
+	// Between two mutation messages of a congested client, what is due waits for the next. Not under
+	// a byte budget, which is per pass: the passes that send nothing would lose theirs.
+	const uint32_t stride = byteBudget ? 1 : client.mutationStride;
+	const bool held = stride > 1 && (tick + static_cast<uint32_t>(client.entity)) % stride != 0;
 	for (flecs::entity_t entity : due)
 	{
 		auto known = client.known.find(entity);
@@ -1980,6 +2169,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 			continue;
 		}
 		known->second.queued = false;
+		const bool waited = std::exchange(known->second.held, false);
 		auto record = server.entities.find(entity);
 		if (record == server.entities.end() || !TickNewer(record->second.lastChange, known->second.ackedTick))
 			continue; // acknowledged: queued again when it changes
@@ -2020,9 +2210,16 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 			if (const auto *own = static_cast<const SendInterval *>(ecs_get_id(w, entity, intervalId)))
 				interval = std::max<uint32_t>(interval, own->ticks);
 		interval = std::max<uint32_t>(interval, known->second.tierInterval);
-		if (interval > 1 && (tick + record->second.netId) % interval != 0)
+		if (interval > 1 && !waited && (tick + record->second.netId) % interval != 0)
 		{
 			Queue(client, entity, known->second, NextDue(tick, record->second.netId, interval));
+			continue;
+		}
+		// One due more often than messages go is not held: it would go only as often as they do.
+		if (held && interval >= stride)
+		{
+			known->second.held = true;
+			Queue(client, entity, known->second, tick + 1);
 			continue;
 		}
 		// Sent (or deferred) now; until acknowledged it goes again at its next due tick.
@@ -2208,7 +2405,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		client.minInputLead = INT32_MAX;
 	}
 
-	if (!sentSomething && server.config.tickHeartbeat)
+	if (!sentSomething && !held && server.config.tickHeartbeat)
 	{
 		BitStream heartbeat;
 		BeginRecord(heartbeat, Kind::Tick);

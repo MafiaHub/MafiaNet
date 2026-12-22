@@ -27,6 +27,7 @@
 #include "mafianet/packet_priority.h"
 #include "mafianet/bit_stream.h"
 #include "mafianet/internal_packet.h"
+#include "mafianet/live_statistics.h"
 #include "mafianet/statistics.h"
 #include "mafianet/range_list.h"
 #include "mafianet/datagram_gap_tracker.h"
@@ -135,7 +136,7 @@ struct BPSTracker
 		(void) time;
 		return lastSec1;
 	}
-	inline uint64_t GetBPS1Threadsafe(CCTimeType time)
+	inline uint64_t GetBPS1Threadsafe(CCTimeType time) const
 	{
 		(void) time;
 		return lastSec1;
@@ -156,7 +157,8 @@ struct BPSTracker
 		CCTimeType time;
 	};
 
-	uint64_t total1, lastSec1;
+	// Written on the network thread, read by GetStatistics on the caller's.
+	SingleWriter<uint64_t> total1, lastSec1;
 	//	uint64_t total2, lastSec2;
 	std::deque<TimeAndValue2> dataQueue;
 	void ClearExpired1(CCTimeType time);
@@ -318,9 +320,8 @@ public:
 	/// Causes IsDeadConnection to return true
 	void KillConnection(void);
 
-	/// Get Statistics
-	/// \return A pointer to a static struct, filled out with current statistical information.
-	RakNetStatistics *GetStatistics(RakNetStatistics *rns);
+	/// Fills \a rns with the current statistics and returns it. Any thread.
+	RakNetStatistics *GetStatistics(RakNetStatistics *rns) const;
 	/// RakPeerInterface::GetDatagramStatistics. Any thread.
 	void GetDatagramStatistics(DatagramStatistics *out) const;
 
@@ -666,7 +667,7 @@ private:
 	//int MAX_AVERAGE_PACKETS_PER_SECOND; // Name says it all
 	//	int RECEIVED_PACKET_LOG_LENGTH, requestedReceivedPacketLogLength; // How big the receivedPackets array is
 	//	unsigned int *receivedPackets;
-	RakNetStatistics statistics;
+	LiveStatistics statistics;
 
 	// Algorithm for blending ordered and sequenced on the same channel:
 	// 1. Each ordered message transmits OrderingIndexType orderedWriteIndex. There are NUMBER_OF_ORDERED_STREAMS independent values of these. The value
@@ -784,7 +785,7 @@ private:
 	// last acknowledged: the size-specific half of the black-hole signature.
 	MtuBlackHoleEvidence mtuBlackHoleEvidence;
 	// Step-downs since Reset(). RakNetStatistics::mtuStepDowns.
-	uint32_t mtuStepDowns;
+	SingleWriter<uint32_t> mtuStepDowns;
 	// Unreliable messages dropped unsent past their expiresAt since Reset().
 	// RakNetStatistics::expiredUnreliableMessages. Counted on the network thread, read by GetStatistics on the caller's.
 	std::atomic<uint64_t> expiredUnreliableMessages{0};
@@ -868,7 +869,7 @@ private:
 	// handed to the congestion manager (Reset() and StepDownMtuAfterBlackHole()).
 	int cipherOverheadBytes;
 	// Received datagrams that failed to open (forged, corrupted, replayed, too old).
-	uint64_t droppedUnauthenticatedDatagrams;
+	SingleWriter<uint64_t> droppedUnauthenticatedDatagrams;
 	// Datagrams SendBitStream discarded because the mode is Required and no keys are installed.
 	uint64_t droppedKeylessSends;
 };

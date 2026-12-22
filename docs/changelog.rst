@@ -11,6 +11,17 @@ major version, the release that carries this is 2.0, and the project version say
 library's SOVERSION and the CMake package's same-major compatibility no longer pass this build off as a 1.x one. Rebuild applications against its headers too:
 ``RakPeerInterface`` has a new virtual function, and internal classes changed size.
 
+The ECS replication settings below all default to the old behaviour. **Not ABI-compatible with 1.x** either: rebuild
+every application against these headers, and do not swap the shared library under one built with older ones.
+
+* ``ServerConfig`` (and so the ``ecs::Server`` component), ``ClientBudget`` and ``ReplicationStats``, which applications
+  create and read, have new members; those of ``ServerConfig`` are in the middle, so an initializer that lists its
+  members by position must be checked too.
+* ``ReliabilityLayer::GetStatistics`` is now ``const``, and that class and ``BPSTracker`` store their counters
+  differently. ``reliability_layer.h`` is an internal header: no public function takes or returns a
+  ``ReliabilityLayer``, and it is not exported from the Windows DLL. A program that links to it on Linux or macOS all
+  the same, with or without the ECS replication, no longer finds the old ``GetStatistics`` and must be rebuilt as well.
+
 **Transport**
 
 * Acknowledgements ride on data datagrams. A data datagram that goes out while acknowledgements are pending carries
@@ -48,6 +59,26 @@ library's SOVERSION and the CMake package's same-major compatibility no longer p
 * The first data datagram of an update keeps room for pending acknowledgements only while that costs no datagram:
   a message only the room would keep out takes the room back.
 
+**ECS replication**
+
+* ``ServerConfig::rankIntervalTicks`` and ``ServerConfig::rankMoveDistance``: proximity tiers were ranked again only
+  when a client's view changed, entities spawned or the observer turned, so an entity walking from 40 m to 1 m of a
+  still observer kept its far tier (a 150-player bench measured 22 to 25 Hz at 0 to 5 m instead of the near tier's
+  28 to 30 Hz). The view is now ranked again every ``rankIntervalTicks`` passes (staggered across clients) and once the
+  observer or its camera moved ``rankMoveDistance``.
+* A client's view counts as changed only when what it holds changes, not when the grid lists it in a new order: under
+  a visible limit the list is by distance, so anything moving in view ranked the tiers again (and diffed the view)
+  on nearly every pass. ArcaneMP's crowd bench ranked each client about 55 times a second, with the knobs or without.
+* ``ClientBudget::tierScale`` multiplies a client's tier intervals; ``ServerConfig::adaptiveTierScaleMax`` (with
+  ``adaptiveTierQueueBytes``) sets it from the transport's send queue and expired messages for that client (mutations
+  expire after two passes queued, so a saturated link drops them before the queue grows): additive increase and
+  multiplicative decrease on the client's update rate, by the share of its messages that expired, the nearest tier
+  last. A congested client gets its updates in fewer, fuller messages. On ArcaneMP's crowd bench (150 players, links
+  of 150 and 120 kbit/s each) it delivers within 1% of the updates that
+  sending everything does, with 80% fewer messages expired and players within 5 m at 27 and 23 Hz instead of 25 and 19.
+  ``ReplicationStats::tierScale`` reports the factor in use and ``ReplicationStats::tierRanks`` counts the client's
+  rankings.
+
 **Statistics**
 
 * ``RakPeerInterface::GetDatagramStatistics(address, DatagramStatistics *)``: datagrams sent to a connection, and of
@@ -62,6 +93,15 @@ library's SOVERSION and the CMake package's same-major compatibility no longer p
   is reported beside them, to ``RNS2SendBatchResults`` (``mmsg_batch.h``). A ``SendBatch`` override that only returns its
   count, as any built with a 1.1 header, keeps working: the datagrams counted are then the first ones, as many as it
   returned. The number is right; for a batch it accepted partly, their kind and connection are a guess.
+* For a connected system, ``RakPeerInterface::GetStatistics(address)`` and ``GetStatisticsList()`` no longer race with
+  the network thread, which the adaptive tier scale made frequent: the connection is found in the published list of
+  connected systems, and its counters are stored atomically by the one thread that writes them, at the cost of the
+  plain variables they were. ``RakNetStatistics`` is unchanged. Each field is a value the network thread stored; two of
+  them may be from either side of one update. A call that overlaps ``Shutdown`` finds nothing: ``Shutdown`` waits for it
+  before it frees the connections. The ThreadSanitizer suppression that hid the counters' race is gone.
+  ``GetStatistics(address)`` for a system still connecting or closing, the sum over ``UNASSIGNED_SYSTEM_ADDRESS`` and
+  ``GetStatistics(index)`` find the connection in a published list of every active slot in the same way: a slot freed
+  and given to another connection while being read is not reported as the old one's.
 
 **Tests**
 
