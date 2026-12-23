@@ -154,20 +154,26 @@ bool HTTPConnection2::HasResponse(void) const
 {
 	return !completedRequests.empty();
 }
-int ReadChunkSize(char *txtStart, char **txtEnd)
+// The response is whatever the server sent, in segments cut anywhere: nothing here reads past a
+// segment's terminator, and a size no response has is not a reason to stop.
+static size_t ReadChunkSize(char *txtStart, char **txtEnd)
 {
-	// 	char lengthStr[32];
-	// 	memset(lengthStr, 0, 32);
-	// 	memcpy(lengthStr, txtStart, txtEnd - txtStart);
 	return strtoul(txtStart, txtEnd, 16);
-	// return atoi(lengthStr);
 }
-void ReadChunkBlock(size_t &currentChunkSize, size_t &bytesReadSoFar, char *txtIn, std::string &txtOut)
+// Skips the line end after a chunk size. False when the segment ends before it.
+static bool SkipLineEnd(char *&txt)
+{
+	if (txt[0] != '\r' || txt[1] != '\n')
+		return false;
+	txt += 2;
+	return true;
+}
+void MafiaNet::detail::ReadChunkBlock(size_t &currentChunkSize, size_t &bytesReadSoFar, char *txtIn, std::string &txtOut)
 {
 	size_t bytesToRead;
 	size_t sLen;
 
-	do
+	for (;;)
 	{
 		bytesToRead = currentChunkSize - bytesReadSoFar;
 		sLen = strlen(txtIn);
@@ -177,23 +183,31 @@ void ReadChunkBlock(size_t &currentChunkSize, size_t &bytesReadSoFar, char *txtI
 		txtIn += bytesToRead;
 		bytesReadSoFar += bytesToRead;
 		if (*txtIn == 0)
-		{
-			//	currentChunkSize=0;
 			return;
-		}
-		// char *newLine = strstr(txtIn, "\r\n");
-		if (txtIn[0] && txtIn[0] == '\r' && txtIn[1] && txtIn[1] == '\n')
-			txtIn += 2; // Newline
-		char *newLine;
-		currentChunkSize = ReadChunkSize(txtIn, &newLine);
-		RakAssert(currentChunkSize < 50000); // Sanity check
-		if (currentChunkSize == 0)
-			return;
-		if (newLine == 0)
-			return;
+		SkipLineEnd(txtIn); // the one that ends the chunk's data
+		char *sizeEnd;
+		currentChunkSize = ReadChunkSize(txtIn, &sizeEnd);
 		bytesReadSoFar = 0;
-		txtIn = newLine + 2;
-	} while (txtIn);
+		if (currentChunkSize == 0 || !SkipLineEnd(sizeEnd))
+			return;
+		txtIn = sizeEnd;
+	}
+}
+bool MafiaNet::detail::ReadFirstChunkBlock(size_t &chunkSize, size_t &bytesReadSoFar, char *segment, std::string &txtOut)
+{
+	chunkSize = 0;
+	bytesReadSoFar = 0;
+	char *chunkStrStart = strstr(segment, "\r\n\r\n");
+	if (chunkStrStart == nullptr)
+		return false;
+
+	chunkStrStart += 4; // strlen("\r\n\r\n");
+	char *sizeEnd;
+	chunkSize = ReadChunkSize(chunkStrStart, &sizeEnd);
+	if (chunkSize == 0 || !SkipLineEnd(sizeEnd))
+		return true;
+	ReadChunkBlock(chunkSize, bytesReadSoFar, sizeEnd, txtOut);
+	return true;
 }
 PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 {
@@ -245,18 +259,10 @@ PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 			{
 				//printf((char*) packet->data);
 
-				locked = false;
-				sentRequestsMutex.Unlock();
-
+				// sentRequestsMutex was released when the request was taken from the list.
 				sentRequest->chunked = true;
-				char *chunkStrStart = strstr((char *) packet->data, "\r\n\r\n");
-				RakAssert(chunkStrStart);
-
-				chunkStrStart += 4; // strlen("\r\n\r\n");
-				char *body_header;  // = strstr(chunkStrStart, "\r\n");
-				sentRequest->thisChunkSize = ReadChunkSize(chunkStrStart, &body_header);
-				sentRequest->bytesReadForThisChunk = 0;
 				sentRequest->contentOffset = 0;
+				detail::ReadFirstChunkBlock(sentRequest->thisChunkSize, sentRequest->bytesReadForThisChunk, (char *) packet->data, sentRequest->stringReceived);
 
 				if (sentRequest->thisChunkSize == 0)
 				{
@@ -270,34 +276,15 @@ PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 				}
 				else
 				{
-
-					// char *offset = strstr((char*) packet->data+1, "2000");
-
-					body_header += 2;
-					ReadChunkBlock(sentRequest->thisChunkSize, sentRequest->bytesReadForThisChunk, body_header, sentRequest->stringReceived);
-
-					if (sentRequest->thisChunkSize == 0)
-					{
-						// Done
-						completedRequestsMutex.Lock();
-						completedRequests.push_back(sentRequest);
-						completedRequestsMutex.Unlock();
-
-						// If there is another command waiting for this server, send it
-						SendPendingRequestToConnectedSystem(packet->systemAddress);
-					}
-					else
-					{
-						// Not done
-						sentRequestsMutex.Lock();
-						sentRequests.push_back(sentRequest);
-						sentRequestsMutex.Unlock();
-					}
+					// Not done
+					sentRequestsMutex.Lock();
+					sentRequests.push_back(sentRequest);
+					sentRequestsMutex.Unlock();
 				}
 			}
 			else if (sentRequest->chunked)
 			{
-				ReadChunkBlock(sentRequest->thisChunkSize, sentRequest->bytesReadForThisChunk, (char *) packet->data, sentRequest->stringReceived);
+				detail::ReadChunkBlock(sentRequest->thisChunkSize, sentRequest->bytesReadForThisChunk, (char *) packet->data, sentRequest->stringReceived);
 
 				if (sentRequest->thisChunkSize == 0)
 				{

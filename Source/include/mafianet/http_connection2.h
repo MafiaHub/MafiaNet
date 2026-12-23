@@ -129,6 +129,16 @@ protected:
 	SimpleMutex pendingRequestsMutex, sentRequestsMutex, completedRequestsMutex;
 };
 
+namespace detail
+{
+/// \internal Appends to \a txtOut the chunks of a chunked HTTP body that \a txtIn, a terminated segment, holds.
+/// \a currentChunkSize and \a bytesReadSoFar carry the chunk in progress from one segment to the next; a chunk size of 0 ends the body.
+RAK_DLL_EXPORT void ReadChunkBlock(size_t &currentChunkSize, size_t &bytesReadSoFar, char *txtIn, std::string &txtOut);
+/// \internal The same for the first segment of a chunked response, which starts with the header.
+/// \return false, with a chunk size of 0, when the segment does not hold the end of the header
+RAK_DLL_EXPORT bool ReadFirstChunkBlock(size_t &chunkSize, size_t &bytesReadSoFar, char *segment, std::string &txtOut);
+} // namespace detail
+
 } // namespace MafiaNet
 
 #endif
