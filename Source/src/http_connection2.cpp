@@ -14,6 +14,8 @@
  */
 
 #include "mafianet/native_feature_includes.h"
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #if _RAKNET_SUPPORT_HTTPConnection2 == 1 && _RAKNET_SUPPORT_TCPInterface == 1
 
@@ -154,60 +156,75 @@ bool HTTPConnection2::HasResponse(void) const
 {
 	return !completedRequests.empty();
 }
-// The response is whatever the server sent, in segments cut anywhere: nothing here reads past a
-// segment's terminator, and a size no response has is not a reason to stop.
-static size_t ReadChunkSize(char *txtStart, char **txtEnd)
+// Whether the response header, as far as it has arrived, says the body is chunked. Only the header
+// says so: the same words further on are part of a body.
+static bool HeaderSaysChunked(const std::string &received)
 {
-	return strtoul(txtStart, txtEnd, 16);
+	const size_t at = received.find("Transfer-Encoding: chunked");
+	return at != std::string::npos && at < received.find("\r\n\r\n");
 }
-// Skips the line end after a chunk size. False when the segment ends before it.
-static bool SkipLineEnd(char *&txt)
+bool MafiaNet::detail::ReadChunkedBody(ChunkedBody &state, const char *segment, size_t length, std::string &body)
 {
-	if (txt[0] != '\r' || txt[1] != '\n')
-		return false;
-	txt += 2;
-	return true;
-}
-void MafiaNet::detail::ReadChunkBlock(size_t &currentChunkSize, size_t &bytesReadSoFar, char *txtIn, std::string &txtOut)
-{
-	size_t bytesToRead;
-	size_t sLen;
-
-	for (;;)
+	const char *at = segment;
+	const char *const end = segment + length;
+	if (state.phase == ChunkedBody::Header)
 	{
-		bytesToRead = currentChunkSize - bytesReadSoFar;
-		sLen = strlen(txtIn);
-		if (sLen < bytesToRead)
-			bytesToRead = sLen;
-		txtOut.append(txtIn, bytesToRead);
-		txtIn += bytesToRead;
-		bytesReadSoFar += bytesToRead;
-		if (*txtIn == 0)
-			return;
-		SkipLineEnd(txtIn); // the one that ends the chunk's data
-		char *sizeEnd;
-		currentChunkSize = ReadChunkSize(txtIn, &sizeEnd);
-		bytesReadSoFar = 0;
-		if (currentChunkSize == 0 || !SkipLineEnd(sizeEnd))
-			return;
-		txtIn = sizeEnd;
+		// The header ends at the first empty line, which may be cut between segments.
+		state.pending.append(at, end);
+		const size_t headerEnd = state.pending.find("\r\n\r\n");
+		if (headerEnd == std::string::npos)
+			return false;
+		const std::string rest = state.pending.substr(headerEnd + 4);
+		state.pending.clear();
+		state.phase = ChunkedBody::Size;
+		return ReadChunkedBody(state, rest.data(), rest.size(), body);
 	}
-}
-bool MafiaNet::detail::ReadFirstChunkBlock(size_t &chunkSize, size_t &bytesReadSoFar, char *segment, std::string &txtOut)
-{
-	chunkSize = 0;
-	bytesReadSoFar = 0;
-	char *chunkStrStart = strstr(segment, "\r\n\r\n");
-	if (chunkStrStart == nullptr)
-		return false;
-
-	chunkStrStart += 4; // strlen("\r\n\r\n");
-	char *sizeEnd;
-	chunkSize = ReadChunkSize(chunkStrStart, &sizeEnd);
-	if (chunkSize == 0 || !SkipLineEnd(sizeEnd))
-		return true;
-	ReadChunkBlock(chunkSize, bytesReadSoFar, sizeEnd, txtOut);
-	return true;
+	while (at != end && state.phase != ChunkedBody::Done)
+	{
+		if (state.phase == ChunkedBody::Size)
+		{
+			const char *const lineEnd = static_cast<const char *>(memchr(at, '\n', static_cast<size_t>(end - at)));
+			if (lineEnd == nullptr)
+			{
+				state.pending.append(at, end);
+				return false;
+			}
+			state.pending.append(at, lineEnd);
+			at = lineEnd + 1;
+			char *sizeEnd;
+			const unsigned long long size = strtoull(state.pending.c_str(), &sizeEnd, 16);
+			const bool isSize = sizeEnd != state.pending.c_str();
+			state.pending.clear();
+			if (!isSize || size == 0)
+				state.phase = ChunkedBody::Done;
+			else
+			{
+				state.remaining = size > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(size);
+				state.phase = ChunkedBody::Data;
+			}
+		}
+		else if (state.phase == ChunkedBody::Data)
+		{
+			const size_t held = static_cast<size_t>(end - at) < state.remaining ? static_cast<size_t>(end - at) : state.remaining;
+			body.append(at, held);
+			at += held;
+			state.remaining -= held;
+			if (state.remaining == 0)
+				state.phase = ChunkedBody::DataEnd;
+		}
+		else // ChunkedBody::DataEnd
+		{
+			if (*at == '\r')
+				++at;
+			else
+			{
+				if (*at == '\n')
+					++at;
+				state.phase = ChunkedBody::Size; // a server that left the line end out is read all the same
+			}
+		}
+	}
+	return state.phase == ChunkedBody::Done;
 }
 PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 {
@@ -254,39 +271,28 @@ PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 			*/
 
 
-			const char *isFirstChunk = strstr((char *) packet->data, "Transfer-Encoding: chunked");
-			if (isFirstChunk)
+			// sentRequestsMutex was released when the request was taken from the list.
+			// The response comes in segments cut anywhere, through its header and its chunk sizes too.
+			bool chunkedBodyEnded = false;
+			if (sentRequest->chunked)
+				chunkedBodyEnded = detail::ReadChunkedBody(sentRequest->chunkedBody, reinterpret_cast<const char *>(packet->data), packet->length, sentRequest->stringReceived);
+			else
 			{
-				//printf((char*) packet->data);
-
-				// sentRequestsMutex was released when the request was taken from the list.
-				sentRequest->chunked = true;
-				sentRequest->contentOffset = 0;
-				detail::ReadFirstChunkBlock(sentRequest->thisChunkSize, sentRequest->bytesReadForThisChunk, (char *) packet->data, sentRequest->stringReceived);
-
-				if (sentRequest->thisChunkSize == 0)
+				sentRequest->stringReceived.append(reinterpret_cast<const char *>(packet->data), packet->length);
+				if (HeaderSaysChunked(sentRequest->stringReceived))
 				{
-					// Done
-					completedRequestsMutex.Lock();
-					completedRequests.push_back(sentRequest);
-					completedRequestsMutex.Unlock();
-
-					// If there is another command waiting for this server, send it
-					SendPendingRequestToConnectedSystem(packet->systemAddress);
-				}
-				else
-				{
-					// Not done
-					sentRequestsMutex.Lock();
-					sentRequests.push_back(sentRequest);
-					sentRequestsMutex.Unlock();
+					// What was received so far is the header and the start of the body: only the chunk data is kept.
+					const std::string received = std::move(sentRequest->stringReceived);
+					sentRequest->stringReceived.clear();
+					sentRequest->chunked = true;
+					sentRequest->contentOffset = 0;
+					chunkedBodyEnded = detail::ReadChunkedBody(sentRequest->chunkedBody, received.data(), received.size(), sentRequest->stringReceived);
 				}
 			}
-			else if (sentRequest->chunked)
-			{
-				detail::ReadChunkBlock(sentRequest->thisChunkSize, sentRequest->bytesReadForThisChunk, (char *) packet->data, sentRequest->stringReceived);
 
-				if (sentRequest->thisChunkSize == 0)
+			if (sentRequest->chunked)
+			{
+				if (chunkedBodyEnded)
 				{
 					// Done
 					completedRequestsMutex.Lock();
@@ -306,7 +312,6 @@ PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 			}
 			else
 			{
-				sentRequest->stringReceived.append(reinterpret_cast<const char *>(packet->data), packet->length);
 
 				if (sentRequest->contentLength == -1)
 				{
