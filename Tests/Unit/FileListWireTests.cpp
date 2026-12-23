@@ -85,3 +85,33 @@ TEST(FileListWire, ListThatEndsEarlyIsRefused)
 	EXPECT_FALSE(read.Deserialize(&bs));
 	EXPECT_TRUE(read.fileList.empty());
 }
+
+// A download request names a remote directory and the files in it. The directory's length was added
+// to every file name without looking at how long the name was. Run under ASan to see the read.
+TEST(FileListWire, RemoteNameShorterThanTheRemoteDirectoryDoesNotMatch)
+{
+	FileList local;
+	local.AddFile("dir/a.bin", "dir/a.bin", "hash", 4, 4, FileListNodeContext(0, 0, 0, 0));
+	FileList remote;
+	remote.AddFile("x", "x", "hash", 4, 4, FileListNodeContext(0, 0, 0, 0));
+	const std::string remoteDirectory(200, 'r');
+
+	FileList delta;
+	local.GetDeltaToCurrent(&remote, &delta, "dir", remoteDirectory.c_str());
+
+	ASSERT_EQ(delta.fileList.size(), 1u);
+	EXPECT_EQ(delta.fileList[0].filename, "dir/a.bin");
+}
+
+TEST(FileListWire, RemoteNameBelowTheRemoteDirectoryMatches)
+{
+	FileList local;
+	local.AddFile("dir/a.bin", "dir/a.bin", "hash", 4, 4, FileListNodeContext(0, 0, 0, 0));
+	FileList remote;
+	remote.AddFile("there/a.bin", "there/a.bin", "hash", 4, 4, FileListNodeContext(0, 0, 0, 0));
+
+	FileList delta;
+	local.GetDeltaToCurrent(&remote, &delta, "dir", "there");
+
+	EXPECT_TRUE(delta.fileList.empty());
+}

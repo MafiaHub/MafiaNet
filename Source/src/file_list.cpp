@@ -415,7 +415,9 @@ void FileList::GetDeltaToCurrent(FileList *input, FileList *output, const char *
 		for (inputIndex = 0; inputIndex < input->fileList.size(); inputIndex++)
 		{
 			// If the filenames, hashes, and lengths match then skip this element in fileList.  Otherwise write it to output
-			if (_stricmp(input->fileList[inputIndex].filename.c_str() + remoteSubdirLen, fileList[thisIndex].filename.c_str() + dirSubsetLen) == 0)
+			// The remote names and directory are what a peer sent: a name shorter than the directory is not in it.
+			if (input->fileList[inputIndex].filename.size() >= remoteSubdirLen &&
+			    _stricmp(input->fileList[inputIndex].filename.c_str() + remoteSubdirLen, fileList[thisIndex].filename.c_str() + dirSubsetLen) == 0)
 			{
 				match = true;
 				if (input->fileList[inputIndex].fileLengthBytes == fileList[thisIndex].fileLengthBytes &&
