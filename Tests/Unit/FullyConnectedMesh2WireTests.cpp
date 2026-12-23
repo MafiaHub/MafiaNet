@@ -1,0 +1,112 @@
+/*
+ *  Copyright (c) 2026, MafiaHub
+ *
+ *  This source code is licensed under the MIT-style license found in the
+ *  license.txt file in the root directory of this source tree.
+ */
+
+// FullyConnectedMesh2 against a connected peer that does not follow the protocol, on the simulated
+// network.
+
+#include <gtest/gtest.h>
+#include <cstdint>
+#include <vector>
+
+#include "SimulatedNetwork.h"
+
+#include "mafianet/bit_stream.h"
+#include "mafianet/fully_connected_mesh2.h"
+#include "mafianet/message_identifiers.h"
+
+using namespace MafiaNet;
+
+namespace fully_connected_mesh2_wire_tests_detail
+{
+class FullyConnectedMesh2Wire : public ::testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		victim = net.AddPeer(8, 8);
+		attacker = net.AddPeer(8, 8);
+		ASSERT_NE(victim, nullptr);
+		ASSERT_NE(attacker, nullptr);
+		victim->AttachPlugin(&mesh);
+		ASSERT_TRUE(net.Connect(attacker, victim));
+	}
+	void TearDown() override
+	{
+		if (victim)
+			victim->DetachPlugin(&mesh);
+	}
+
+	void Send(const BitStream &bs)
+	{
+		ASSERT_NE(attacker->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(victim), false), 0u);
+	}
+
+	// Runs until the victim has processed everything sent so far.
+	void Settle()
+	{
+		BitStream marker;
+		marker.Write(static_cast<MessageID>(ID_USER_PACKET_ENUM));
+		Send(marker);
+		const int wanted = ++markers;
+		ASSERT_TRUE(net.RunUntil([&]
+		                         {
+			                         int seen = 0;
+			                         for (const SimulatedNetwork::Message &m : net.Inbox(victim))
+				                         if (m.id == ID_USER_PACKET_ENUM)
+					                         ++seen;
+			                         return seen >= wanted; },
+		                         5000));
+	}
+
+	// One member of ID_FCM2_VERIFIED_JOIN_START, with 32 bits of user data.
+	static void WriteMember(BitStream &bs, uint64_t guid)
+	{
+		SystemAddress address;
+		ASSERT_TRUE(address.FromString("10.0.0.9|1000"));
+		bs.Write(RakNetGUID(guid));
+		bs.Write(address);
+		bs.Write(static_cast<BitSize_t>(32));
+		bs.Write(static_cast<uint32_t>(0xC0FFEE));
+		bs.AlignWriteToByteBoundary();
+	}
+
+	size_t MembersToProcess()
+	{
+		std::vector<SystemAddress> addresses;
+		std::vector<RakNetGUID> guids;
+		std::vector<BitStream *> userData;
+		mesh.GetVerifiedJoinRequiredProcessingList(victim->GetGuidFromSystemAddress(net.AddressOf(attacker)), addresses, guids, userData);
+		return guids.size();
+	}
+
+	SimulatedNetwork net;
+	RakPeer *victim = nullptr;
+	RakPeer *attacker = nullptr;
+	FullyConnectedMesh2 mesh;
+	int markers = 0;
+};
+}
+using namespace fully_connected_mesh2_wire_tests_detail;
+
+// A join whose member carries user data, then its failure: the user data was deleted twice.
+TEST_F(FullyConnectedMesh2Wire, FailedJoinFreesMemberUserDataOnce)
+{
+	BitStream start;
+	start.Write(static_cast<MessageID>(ID_FCM2_VERIFIED_JOIN_START));
+	start.Write(static_cast<unsigned short>(1));
+	WriteMember(start, 777);
+	Send(start);
+	Settle();
+	ASSERT_EQ(MembersToProcess(), 1u);
+
+	BitStream failed;
+	failed.Write(static_cast<MessageID>(ID_FCM2_VERIFIED_JOIN_FAILED));
+	Send(failed);
+	Settle();
+
+	EXPECT_EQ(MembersToProcess(), 0u);
+}

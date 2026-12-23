@@ -1193,11 +1193,10 @@ void FullyConnectedMesh2::OnVerifiedJoinFailed(RakNetGUID hostGuid, bool callClo
 			{
 				rakPeerInterface->CloseConnection(vjip->vjipMembers[j].guid, true);
 			}
-
-			if (vjip->vjipMembers[j].userData != 0)
-				delete vjip->vjipMembers[j].userData;
 		}
 	}
+
+	// The members' user data is freed here, once, whether or not the connections were closed.
 
 	for (unsigned int j = 0; j < joinsInProgress[curIndex]->vjipMembers.size(); j++)
 	{
