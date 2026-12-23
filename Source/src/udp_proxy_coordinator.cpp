@@ -342,11 +342,16 @@ void UDPProxyCoordinator::OnLoginRequestFromServerToCoordinator(Packet *packet)
 }
 void UDPProxyCoordinator::OnForwardingReplyFromServerToCoordinator(Packet *packet)
 {
+	// Only a proxy server that logged in answers a forwarding request: the reply names the address
+	// both clients will relay through.
+	if (std::find(serverList.begin(), serverList.end(), packet->systemAddress) == serverList.end())
+		return;
+
 	MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
 	incomingBs.IgnoreBytes(2);
 	SenderAndTargetAddress sata;
-	incomingBs.Read(sata.senderClientAddress);
-	incomingBs.Read(sata.targetClientAddress);
+	if (!incomingBs.Read(sata.senderClientAddress) || !incomingBs.Read(sata.targetClientAddress))
+		return;
 	bool objectExists;
 	unsigned int index = FindForwardingRequest(forwardingRequestList, sata, ForwardingRequestComp, &objectExists);
 	if (objectExists == false)

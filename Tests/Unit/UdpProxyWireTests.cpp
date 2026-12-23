@@ -18,6 +18,7 @@
 
 #include "mafianet/bit_stream.h"
 #include "mafianet/message_identifiers.h"
+#include "mafianet/udp_forwarder.h"
 #include "mafianet/udp_proxy_client.h"
 #include "mafianet/udp_proxy_common.h"
 #include "mafianet/udp_proxy_coordinator.h"
@@ -209,4 +210,34 @@ TEST_F(UdpProxyCoordinatorWire, PingReplyCannotGrowARequestPastTheServersLoggedI
 	}
 
 	EXPECT_LE(largest, 4u);
+}
+
+// "Forwarding succeeded" for a client's request, from a peer that is not a proxy server: both clients
+// were told to relay through the address it named.
+TEST_F(UdpProxyCoordinatorWire, ForwardingReplyFromAPeerThatIsNotAServerIsIgnored)
+{
+	RakPeer *intruder = net.AddPeer(8, 8);
+	ASSERT_NE(intruder, nullptr);
+	ASSERT_TRUE(net.Connect(intruder, coordinatorPeer));
+
+	ASSERT_TRUE(clients[0].RequestForwarding(net.AddressOf(coordinatorPeer), UNASSIGNED_SYSTEM_ADDRESS, clientPeers[1]->GetMyGUID(), 1000));
+	ASSERT_TRUE(net.RunUntil([&]
+	                         { return coordinator.Requests() == 1; },
+	                         1000, 1));
+	BitStream bs;
+	bs.Write(static_cast<MessageID>(ID_UDP_PROXY_GENERAL));
+	bs.Write(static_cast<MessageID>(ID_UDP_PROXY_FORWARDING_REPLY_FROM_SERVER_TO_COORDINATOR));
+	bs.Write(coordinatorPeer->GetSystemAddressFromGuid(clientPeers[0]->GetMyGUID()));
+	bs.Write(coordinatorPeer->GetSystemAddressFromGuid(clientPeers[1]->GetMyGUID()));
+	bs.Write(std::string("6.6.6.6"));
+	bs.Write(static_cast<unsigned char>(UDPFORWARDER_SUCCESS));
+	bs.Write(static_cast<unsigned short>(9999));
+	ASSERT_NE(intruder->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(coordinatorPeer), false), 0u);
+	net.RunUntil([]
+	             { return false; },
+	             200);
+
+	for (const Results &result : results)
+		for (const std::string &event : result.events)
+			EXPECT_EQ(event.find("6.6.6.6"), std::string::npos) << event;
 }
