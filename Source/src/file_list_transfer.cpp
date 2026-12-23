@@ -310,26 +310,13 @@ bool FileListTransfer::DecodeSetHeader(Packet *packet)
 	inBitStream.IgnoreBits(8);
 	inBitStream.Read(setID);
 	FileListReceiver *fileListReceiver;
+	// A set nobody set up (SetupReceive), one that is another system's, a second header, a file ahead of
+	// its header: all of it is what a connected peer chose to send, so none of it is a RakAssert.
 	if (fileListReceivers.count(setID) == 0)
-	{
-		// If this assert hits you didn't call SetupReceive
-#ifdef _DEBUG
-		RakAssert(0);
-#endif
 		return false;
-	}
 	fileListReceiver = fileListReceivers.at(setID);
 	if (fileListReceiver->allowedSender != packet->systemAddress)
-	{
-#ifdef _DEBUG
-		RakAssert(0);
-#endif
 		return false;
-	}
-
-#ifdef _DEBUG
-	RakAssert(fileListReceiver->gotSetHeader == false);
-#endif
 
 	inBitStream.Read(anythingToWrite);
 
@@ -400,21 +387,12 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 	fileListReceiver = fileListReceivers.at(onFileStruct.setID);
 	if (fileListReceiver->allowedSender != packet->systemAddress)
 	{
-#ifdef _DEBUG
-		RakAssert(0);
-#endif
 		return false;
 	}
 
-#ifdef _DEBUG
-	RakAssert(fileListReceiver->gotSetHeader == true);
-#endif
 
 	if (StringCompressor::Instance()->DecodeString(onFileStruct.fileName, 512, &inBitStream) == false)
 	{
-#ifdef _DEBUG
-		RakAssert(0);
-#endif
 		return false;
 	}
 
@@ -781,21 +759,12 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 	fileListReceiver = fileListReceivers.at(onFileStruct.setID);
 	if (fileListReceiver->allowedSender != packet->systemAddress)
 	{
-#ifdef _DEBUG
-		RakAssert(0);
-#endif
 		return;
 	}
 
-#ifdef _DEBUG
-	RakAssert(fileListReceiver->gotSetHeader == true);
-#endif
 
 	if (StringCompressor::Instance()->DecodeString(onFileStruct.fileName, 512, &inBitStream) == false)
 	{
-#ifdef _DEBUG
-		RakAssert(0);
-#endif
 		return;
 	}
 

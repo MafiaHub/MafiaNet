@@ -1132,11 +1132,13 @@ void FullyConnectedMesh2::DecomposeJoinCapable(Packet *packet, VerifiedJoinInPro
 }
 PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinCapable(Packet *packet)
 {
+	// From a system that is already in the mesh there is nothing to join: AddParticipant() was called
+	// for it here, or it sends what it should not. Dropped; it is the remote's doing, not a RakAssert.
+	if (HasParticipant(packet->guid))
+		return RR_STOP_PROCESSING_AND_DEALLOCATE;
+
 	VerifiedJoinInProgress vjip;
 	DecomposeJoinCapable(packet, &vjip);
-
-	// If this assert hits, AddParticipant() was called on this system, or another system, which it should not have been.
-	RakAssert(HasParticipant(packet->guid) == false);
 
 	std::vector<RakNetGUID> participatingMembersOnClientSucceeded;
 	std::vector<RakNetGUID> participatingMembersOnClientFailed;
@@ -1278,8 +1280,8 @@ void FullyConnectedMesh2::OnVerifiedJoinAccepted(Packet *packet)
 	else
 	{
 		// Another system
+		// Named by the message: it may well not be connected.
 		ConnectionState cs = rakPeerInterface->GetConnectionState(systemToAddGuid);
-		RakAssert(cs == IS_CONNECTED);
 		if (cs == IS_CONNECTED)
 			AddParticipant(systemToAddGuid);
 	}

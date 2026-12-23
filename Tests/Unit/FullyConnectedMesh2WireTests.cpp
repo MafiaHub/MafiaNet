@@ -157,3 +157,19 @@ TEST_F(FullyConnectedMesh2Wire, JoinUpdateStopsWhereTheMessageEnds)
 
 	EXPECT_EQ(MembersToProcess(), 2u);
 }
+
+// "I can join" from a system that is already in the mesh. Not a RakAssert: it is what a peer sent.
+TEST_F(FullyConnectedMesh2Wire, JoinCapableFromAParticipantIsIgnored)
+{
+	const RakNetGUID attackerGuid = victim->GetGuidFromSystemAddress(net.AddressOf(attacker));
+	mesh.AddParticipant(attackerGuid);
+	ASSERT_TRUE(mesh.HasParticipant(attackerGuid));
+
+	BitStream bs;
+	bs.Write(static_cast<MessageID>(ID_FCM2_VERIFIED_JOIN_CAPABLE));
+	bs.Write(static_cast<unsigned short>(0));
+	Send(bs);
+	Settle();
+	EXPECT_TRUE(mesh.HasParticipant(attackerGuid));
+	EXPECT_EQ(0u, MembersToProcess());
+}

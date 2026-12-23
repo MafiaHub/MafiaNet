@@ -121,8 +121,8 @@ void NatTypeDetectionServer::Update(void)
 			MafiaNet::BitStream bsIn((unsigned char *) data, recvStruct->bytesRead, false);
 			RakNetGUID senderGuid;
 			bsIn.IgnoreBytes(sizeof(MessageID));
+			// A datagram anyone can send to this socket: one too short is ignored, not asserted on.
 			bool readSuccess = bsIn.Read(senderGuid);
-			RakAssert(readSuccess);
 			if (readSuccess)
 			{
 				unsigned int j = GetDetectionAttemptIndex(senderGuid);

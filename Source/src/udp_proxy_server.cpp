@@ -154,11 +154,11 @@ void UDPProxyServer::OnForwardingRequestFromCoordinatorToServer(Packet *packet)
 	SystemAddress sourceAddress, targetAddress;
 	MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
 	incomingBs.IgnoreBytes(2);
-	incomingBs.Read(sourceAddress);
-	incomingBs.Read(targetAddress);
-	MafiaNet::TimeMS timeoutOnNoDataMS;
-	incomingBs.Read(timeoutOnNoDataMS);
-	RakAssert(timeoutOnNoDataMS > 0 && timeoutOnNoDataMS <= UDP_FORWARDER_MAXIMUM_TIMEOUT);
+	MafiaNet::TimeMS timeoutOnNoDataMS = 0;
+	// What the coordinator sent: a request cut short is dropped, and a timeout out of range is
+	// refused by StartForwarding and reported back, not asserted on.
+	if (!incomingBs.Read(sourceAddress) || !incomingBs.Read(targetAddress) || !incomingBs.Read(timeoutOnNoDataMS))
+		return;
 
 	unsigned short forwardingPort = 0;
 	UDPForwarderResult success = udpForwarder.StartForwarding(sourceAddress, targetAddress, timeoutOnNoDataMS, 0, socketFamily, &forwardingPort, 0);

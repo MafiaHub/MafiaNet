@@ -283,6 +283,23 @@ TEST_F(Router2Sender, AnInternalMessageWithNoSubIdentifierIsIgnored)
 	EXPECT_TRUE(net.RunUntilReceived(sender, ID_USER_PACKET_ENUM, 2000));
 }
 
+// "Reply to this port" is unconnected: anyone can send it, with port 0. Not a RakAssert.
+TEST_F(Router2Sender, AReplyRequestForPortZeroIsIgnored)
+{
+	BitStream bs;
+	bs.Write(static_cast<unsigned char>(ID_ROUTER_2_REPLY_TO_SPECIFIED_PORT));
+	bs.Write(static_cast<unsigned short>(0));
+	const SystemAddress target = net.AddressOf(sender);
+	ASSERT_TRUE(relays[0]->SendOutOfBand(target.ToString(false).c_str(), target.GetPort(), reinterpret_cast<const char *>(bs.GetData()), bs.GetNumberOfBytesUsed()));
+	BitStream marker;
+	marker.Write(static_cast<MessageID>(ID_USER_PACKET_ENUM));
+	relays[0]->Send(&marker, Priority::High, Reliability::ReliableOrdered, 0, sender->GetMyGUID(), false);
+	EXPECT_TRUE(net.RunUntilReceived(sender, ID_USER_PACKET_ENUM, 2000));
+	net.RunUntil([]
+	             { return false; },
+	             200);
+}
+
 TEST(Router2Requests, EmptyPeerListLeavesNoPendingRequest)
 {
 	Router2 router;

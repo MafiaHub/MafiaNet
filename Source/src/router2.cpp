@@ -308,9 +308,10 @@ PluginReceiveResult Router2::OnReceive(Packet *packet)
 			bs.IgnoreBytes(2);
 			sa = packet->systemAddress;
 			unsigned short port;
-			bs.Read(port);
+			// Unconnected: anyone can send it. Without a port there is nowhere to reply.
+			if (!bs.Read(port) || port == 0)
+				return RR_STOP_PROCESSING_AND_DEALLOCATE;
 			sa.SetPortHostOrder(port);
-			RakAssert(sa.GetPort() != 0);
 			SendOOBFromRakNetPort(ID_ROUTER_2_MINI_PUNCH_REPLY, &bsOut, sa);
 
 			if (debugInterface)

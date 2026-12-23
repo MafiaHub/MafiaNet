@@ -241,3 +241,26 @@ TEST_F(UdpProxyCoordinatorWire, ForwardingReplyFromAPeerThatIsNotAServerIsIgnore
 		for (const std::string &event : result.events)
 			EXPECT_EQ(event.find("6.6.6.6"), std::string::npos) << event;
 }
+
+// A forwarding request whose timeout is out of range is refused by the forwarder; it was a
+// RakAssert first, on a value the coordinator sends.
+TEST_F(UdpProxyCoordinatorWire, AForwardingRequestWithNoTimeoutDoesNotStopTheServer)
+{
+	for (bool whole : {true, false})
+	{
+		BitStream bs;
+		bs.Write(static_cast<MessageID>(ID_UDP_PROXY_GENERAL));
+		bs.Write(static_cast<MessageID>(ID_UDP_PROXY_FORWARDING_REQUEST_FROM_COORDINATOR_TO_SERVER));
+		bs.Write(Address("10.9.9.9|7777"));
+		if (whole)
+		{
+			bs.Write(Address("10.8.8.8|6666"));
+			bs.Write(static_cast<MafiaNet::TimeMS>(0));
+		}
+		ASSERT_NE(coordinatorPeer->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(serverPeers[0]), false), 0u);
+	}
+	BitStream marker;
+	marker.Write(static_cast<MessageID>(ID_USER_PACKET_ENUM));
+	coordinatorPeer->Send(&marker, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(serverPeers[0]), false);
+	EXPECT_TRUE(net.RunUntilReceived(serverPeers[0], ID_USER_PACKET_ENUM, 2000));
+}

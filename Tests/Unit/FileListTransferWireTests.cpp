@@ -242,3 +242,96 @@ TEST_F(FileListTransferWire, FileLongerThanItsMessageIsDropped)
 	EXPECT_EQ(handler.files, 0);
 	EXPECT_EQ(handler.progress, 0);
 }
+
+// What follows is what a connected peer can send out of turn. None of it may stop a Debug build:
+// each of these was a RakAssert.
+TEST_F(FileListTransferWire, HeaderForASetNobodyIsReceivingIsDropped)
+{
+	BitStream bs;
+	bs.Write(static_cast<MessageID>(ID_FILE_LIST_TRANSFER_HEADER));
+	bs.Write(static_cast<unsigned short>(setId + 1));
+	bs.Write(true);
+	bs.WriteCompressed(static_cast<unsigned int>(1));
+	bs.WriteCompressed(static_cast<unsigned int>(8));
+	Deliver(bs);
+	EXPECT_EQ(0, handler.files);
+}
+
+TEST_F(FileListTransferWire, ASecondHeaderIsTakenLikeTheFirst)
+{
+	SendHeader(1, 8);
+	SendHeader(1, 8);
+	BitStream bs;
+	WriteFileFields(bs, ID_FILE_LIST_TRANSFER_FILE, 0, 8);
+	bs.AlignWriteToByteBoundary();
+	bs.Write("12345678", 8);
+	Deliver(bs);
+	EXPECT_EQ(1, handler.files);
+}
+
+TEST_F(FileListTransferWire, AFileBeforeItsHeaderDoesNotStopTheReceiver)
+{
+	BitStream bs;
+	WriteFileFields(bs, ID_FILE_LIST_TRANSFER_FILE, 0, 8);
+	bs.AlignWriteToByteBoundary();
+	bs.Write("12345678", 8);
+	Deliver(bs);
+	BitStream push;
+	WritePush(push, 0, 8, 0, 8, true, "12345678");
+	Deliver(push);
+	SUCCEED();
+}
+
+TEST_F(FileListTransferWire, AFileMessageThatEndsInItsNameIsDropped)
+{
+	for (MessageID id : {static_cast<MessageID>(ID_FILE_LIST_TRANSFER_FILE), static_cast<MessageID>(ID_FILE_LIST_REFERENCE_PUSH)})
+	{
+		FileListNodeContext context(0, 0, 0, 0);
+		BitStream bs;
+		bs.Write(id);
+		bs << context;
+		bs.Write(setId);
+		Deliver(bs);
+	}
+	EXPECT_EQ(0, handler.files);
+	EXPECT_EQ(0, handler.chunks);
+}
+
+TEST_F(FileListTransferWire, AFileMessageThatEndsInItsContextIsDropped)
+{
+	BitStream bs;
+	bs.Write(static_cast<MessageID>(ID_FILE_LIST_TRANSFER_FILE));
+	bs.Write(static_cast<unsigned char>(0));
+	Deliver(bs);
+	EXPECT_EQ(0, handler.files);
+}
+
+TEST_F(FileListTransferWire, MessagesFromASystemTheSetIsNotForAreDropped)
+{
+	RakPeer *other = net.AddPeer(8, 8);
+	ASSERT_NE(other, nullptr);
+	ASSERT_TRUE(net.Connect(other, receiver));
+	BitStream header;
+	header.Write(static_cast<MessageID>(ID_FILE_LIST_TRANSFER_HEADER));
+	header.Write(setId);
+	header.Write(true);
+	header.WriteCompressed(static_cast<unsigned int>(1));
+	header.WriteCompressed(static_cast<unsigned int>(8));
+	other->Send(&header, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(receiver), false);
+	BitStream file;
+	WriteFileFields(file, ID_FILE_LIST_TRANSFER_FILE, 0, 8);
+	file.AlignWriteToByteBoundary();
+	file.Write("12345678", 8);
+	other->Send(&file, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(receiver), false);
+	BitStream push;
+	WritePush(push, 0, 8, 0, 8, true, "12345678");
+	other->Send(&push, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(receiver), false);
+	BitStream nothing;
+	nothing.Write(static_cast<MessageID>(ID_USER_PACKET_ENUM + 1));
+	Deliver(nothing); // from the sender, behind the other system's messages in virtual time
+	net.RunUntil([]
+	             { return false; },
+	             300);
+	EXPECT_EQ(0, handler.files);
+	EXPECT_EQ(0, handler.chunks);
+}
