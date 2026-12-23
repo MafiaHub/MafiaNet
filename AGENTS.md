@@ -93,6 +93,8 @@ fetched dependencies are not affected; call it for any new target.
 `.clang-format-ignore` lists (vendored third-party code). CI runs `ci/format.sh --check`
 with clang-format **18.1.8** (`pipx install clang-format==18.1.8`); run `ci/format.sh` before
 committing. Use `// clang-format off` / `on` only around hand-aligned tables, never to dodge the style.
+Many files under `Source/` have CRLF line ends: an edit made by a script keeps them (Python
+`open(..., newline='')`), or the commit becomes a diff of the whole file.
 
 **Fuzzing:** `Tests/Fuzz/<name>_fuzz.cpp` harnesses cover code that parses what remote peers send
 (`bit_stream`, `reliability_layer`, `peer_datagram` — a whole server on the simulated network).
@@ -101,6 +103,27 @@ Each is also built as `<name>_replay`, which replays `Tests/Fuzz/corpus/<name>/`
 reproducer to that corpus directory. Code that parses network input must not `RakAssert` on
 malformed data: a Debug build would then abort on whatever a peer sends — reject and drop instead.
 The `fuzz-debug` preset (run nightly) builds the harnesses with asserts enabled to find such cases.
+
+**Parsing what peers send:** rules for any handler of a message a peer wrote, plugins included, each learned
+from a bug:
+- Read the whole message into locals, and change state only once every read succeeded: a message that fails
+  halfway changes nothing (`FullyConnectedMesh2::OnVerifiedJoinStart`, the replication input message).
+- Check every `Read` before its value is used. A count or length the peer announces is bounded by what the
+  message holds before anything loops, allocates or looks something up with it.
+- What a peer can make this side hold until something else arrives (fragments, messages out of order,
+  buffered inputs, a line whose end is awaited) is counted and has a limit
+  (`RakPeerInterface::SetReceiveBacklogLimit`), with a test that reaches it.
+- A parser of a TCP stream keeps where it is from one segment to the next: a segment ends anywhere, inside
+  a header or a length line too. Its test cuts a valid response at every byte and expects the same result
+  (`HttpChunkedResponseTests.cpp`).
+- Removing a `RakAssert` on such input still takes a test: call the handler with what tripped it (directly,
+  on a peer that is not started, when the network cannot produce it: `NatWireTests.cpp`), and watch the
+  test stop a Debug build with the assert put back.
+
+**Per-connection settings:** a setting each connection holds a copy of is given to the connections by the
+network thread, from one value the public setter stores (when the connection is made and at its updates:
+`RakPeer::SetReceiveBacklogLimit`). A setter that writes to the connections from the caller's thread can
+leave one made meanwhile with the old value.
 
 **Send queue tombstones:** a queued packet whose data is freed unsent (`data = 0`: an unreliable timeout,
 a path shrink) must leave `outgoingPacketBuffer` and `messageInSendBuffer` / `bytesInSendBuffer` in the same
@@ -156,14 +179,15 @@ logic belongs in a portable helper with a unit test, not inside the `#if`.
 When changing `Source/src/mmsg_batch.cpp`, `RakNetSocket2*.cpp`, or the send path in
 `reliability_layer.cpp`, a macOS/Windows build proves nothing about the batched paths.
 Verify on Linux, in **both** `Debug` and `Release` (`RakAssert` only fires in Debug;
-Release is what ships and exercises the backstops the asserts hide):
+Release is what ships and exercises the backstops the asserts hide). The same run, with warnings as
+errors, is the only local check of GCC's warnings, which stop CI's `linux-native` jobs:
 
 ```bash
 docker run --rm -v "$PWD":/src:ro ubuntu:24.04 bash -o pipefail -c '
   apt-get update -qq && apt-get install -y -qq build-essential cmake libsodium-dev pkg-config git ca-certificates
   cp -r /src /work && cd /work
   for cfg in Debug Release; do
-    cmake -B /b-$cfg -S . -DCMAKE_BUILD_TYPE=$cfg -DMAFIANET_BUILD_TESTS=ON
+    cmake -B /b-$cfg -S . -DCMAKE_BUILD_TYPE=$cfg -DMAFIANET_BUILD_TESTS=ON -DMAFIANET_WARNINGS_AS_ERRORS=ON
     cmake --build /b-$cfg --parallel "$(nproc)" || exit 1
     ctest --test-dir /b-$cfg --output-on-failure --timeout 600 || exit 1
   done'
@@ -322,6 +346,8 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   it with a game observer that spawns 64 predictions, run under ASan.
 - Values that cross the public API or the wire as doubles are checked with `std::isfinite`, never `x == x` (removed
   under `/fp:fast`); infinities count as malformed.
+- A value decoded only to check it is decoded into its own `Scratch`: `Codec::read` is documented to read into
+  a default-constructed value, and one left from the previous decode makes such a codec refuse valid input.
 - End-to-end tests compare what a client showed with what the server computed only once presentation settled: the
   first frames after a spawn or an owner change are placed or blended (`Presentation::snapped`, `blending`).
 - Test conditions on mirrors must not hold vacuously: `ParentOf(a) == Mirror(b).id()` is true while both are 0,
