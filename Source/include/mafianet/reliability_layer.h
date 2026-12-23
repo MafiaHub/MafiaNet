@@ -346,7 +346,8 @@ public:
 	void SetReceiveBacklogLimit(uint64_t bytes) { receiveBacklogLimit.store(bytes, std::memory_order_relaxed); }
 	uint64_t GetReceiveBacklogLimit(void) const { return receiveBacklogLimit.load(std::memory_order_relaxed); }
 	/// What the received data this layer holds and cannot deliver yet counts for: every fragment of a
-	/// message still incomplete, its bytes plus the bookkeeping it costs.
+	/// message still incomplete and every ordered or sequenced message ahead of its turn, its bytes
+	/// plus the bookkeeping it costs.
 	/// The thread that runs the layer.
 	uint64_t GetReceiveBacklogBytes(void) const { return receiveBacklogBytes; }
 	/// What a new layer starts with.
@@ -817,6 +818,7 @@ private:
 	uint64_t receiveBacklogBytes = 0;
 	// Whether \a internalPacket still fits the backlog; when it does not, the connection is dead.
 	bool AdmitToReceiveBacklog(const InternalPacket *internalPacket, uint64_t &cost);
+	static uint64_t ReceiveBacklogCost(const InternalPacket *internalPacket);
 	// GetReSplitNumbersMarkedForTesting().
 	uint64_t reSplitNumbersMarked;
 
