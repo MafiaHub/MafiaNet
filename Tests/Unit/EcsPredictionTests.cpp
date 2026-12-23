@@ -203,6 +203,50 @@ TEST_F(EcsTime, AnInputForAnotherGenerationOfTheIndexIsIgnored)
 	                     { return avatar.has<Move>() && avatar.get<Move>().dx == 99; }, 1000));
 }
 
+// An input is kept encoded, for every tick the message says it is for, until its tick is simulated.
+// One that is not an input of its type is not kept: sixty-four copies of four kilobytes of anything.
+TEST_F(EcsTime, AnInputThatDoesNotDecodeIsNotBuffered)
+{
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	AddClient(); // no driver: the only inputs are the ones written below
+	flecs::world &client = *clients[0].world;
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, avatar); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Mirror(client, avatar).has<ecs::Controlled>(); }));
+	auto state = ecs::detail::FindState(server);
+	const uint64_t rejected = ServerStats(0).rejected;
+
+	BitStream message, payload;
+	ecs::detail::BeginRecord(message, ecs::detail::Kind::Input);
+	ecs::detail::WriteVarUInt(message, 0);
+	ecs::detail::WriteNetworkId(message, ecs::GetNetworkId(server, avatar).value);
+	message.Write(static_cast<uint32_t>(state->server->tick + 70));
+	ecs::detail::WriteVarUInt(message, 64);
+	const std::vector<unsigned char> junk(4096, 0x5A);
+	payload.Write(reinterpret_cast<const char *>(junk.data()), static_cast<unsigned int>(junk.size()));
+	message.Write(false);
+	ecs::detail::WriteFramed(message, payload);
+	message.Write(false);
+	ecs::detail::WriteVarBits(message, 0);
+	for (int i = 1; i < 64; ++i)
+	{
+		message.Write(true); // the same input
+		message.Write(true); // made with the same view
+	}
+	clients[0].peer->Send(&message, Priority::High, Reliability::Reliable, 0, serverPeer->GetMyGUID(), false);
+	Frames(3);
+
+	size_t held = 0;
+	for (auto &entry : state->server->clients)
+		for (auto &buffer : entry.second.inputs)
+			held += buffer.second.ticks.size();
+	EXPECT_EQ(0u, held);
+	EXPECT_EQ(rejected + 1, ServerStats(0).rejected);
+	EXPECT_FALSE(avatar.has<Move>());
+}
+
 TEST_F(EcsTime, RedundancyCoversLostInputs)
 {
 	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});

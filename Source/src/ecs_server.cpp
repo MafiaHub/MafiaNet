@@ -673,7 +673,7 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 	client.ownerAcks.push_back(sequence);
 }
 
-void HandleInput(State &state, ClientRecord &client, BitStream &in)
+void HandleInput(flecs::world &world, State &state, ClientRecord &client, BitStream &in)
 {
 	auto &server = *state.server;
 	uint64_t index, id, count;
@@ -695,6 +695,11 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 	client.minInputLead = std::min(client.minInputLead, static_cast<int32_t>(newest - first));
 	BitStream payload;
 	Encoded current;
+	// An input is kept encoded until its tick is simulated, once per tick it is for: one that is not
+	// a value of its type is refused here, before anything is kept.
+	const ValueType &type = state.inputs[index].value;
+	ReadContext context = State::MakeReadContext(world.c_ptr(), nullptr, server.tick, &server);
+	Scratch decoded(type);
 	auto &buffer = client.inputs[{entity, static_cast<uint32_t>(index)}];
 	uint64_t viewLag = 0;
 	for (uint64_t i = 0; i < count; ++i)
@@ -707,7 +712,14 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 			return;
 		}
 		if (!same)
+		{
 			current = Encoded::From(payload);
+			if (!ReadValue(type, decoded.Get(), payload, context) || payload.GetNumberOfUnreadBits() != 0)
+			{
+				++client.stats.rejected;
+				return;
+			}
+		}
 		if (!in.Read(sameLag) || (sameLag && i == 0) || (!sameLag && (!ReadVarBits(in, viewLag) || viewLag > MaxOriginAge)))
 		{
 			++client.stats.rejected;
@@ -854,7 +866,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		HandleOwnerUpdate(world, state, client, in);
 		return;
 	case Kind::Input:
-		HandleInput(state, client, in);
+		HandleInput(world, state, client, in);
 		return;
 	default:
 		++client.stats.rejected;
