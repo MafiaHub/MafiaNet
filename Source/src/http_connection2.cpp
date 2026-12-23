@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 #if _RAKNET_SUPPORT_HTTPConnection2 == 1 && _RAKNET_SUPPORT_TCPInterface == 1
 
 #include "mafianet/http_connection2.h"
@@ -160,9 +161,12 @@ bool HTTPConnection2::HasResponse(void) const
 // says so: the same words further on are part of a body.
 static bool HeaderSaysChunked(const std::string &received)
 {
-	const size_t at = received.find("Transfer-Encoding: chunked");
-	return at != std::string::npos && at < received.find("\r\n\r\n");
+	// Called for every segment of a response that is not chunked: the body is not searched.
+	const std::string_view header = std::string_view(received).substr(0, received.find("\r\n\r\n"));
+	return header.find("Transfer-Encoding: chunked") != std::string_view::npos;
 }
+// The longest chunk-size line read, in bytes.
+static const size_t MaxChunkSizeLine = 1024;
 bool MafiaNet::detail::ReadChunkedBody(ChunkedBody &state, const char *segment, size_t length, std::string &body)
 {
 	const char *at = segment;
@@ -184,6 +188,14 @@ bool MafiaNet::detail::ReadChunkedBody(ChunkedBody &state, const char *segment, 
 		if (state.phase == ChunkedBody::Size)
 		{
 			const char *const lineEnd = static_cast<const char *>(memchr(at, '\n', static_cast<size_t>(end - at)));
+			// A size line is a few bytes, its extensions included: one longer than any is not a chunk
+			// size, and is not kept while its end is waited for.
+			if (state.pending.size() + static_cast<size_t>((lineEnd ? lineEnd : end) - at) > MaxChunkSizeLine)
+			{
+				state.pending.clear();
+				state.phase = ChunkedBody::Done;
+				break;
+			}
 			if (lineEnd == nullptr)
 			{
 				state.pending.append(at, end);

@@ -172,6 +172,33 @@ TEST(HttpChunkedResponse, LineThatIsNotAChunkSizeEndsTheBody)
 	EXPECT_EQ(body, "hello");
 }
 
+// A size line is a few bytes. One that never ends is not kept, segment after segment, while the
+// request waits for its line end: past any size a chunk-size line has, it ends the body.
+TEST(HttpChunkedResponse, ChunkSizeLineThatNeverEndsEndsTheBody)
+{
+	detail::ChunkedBody state;
+	std::string body;
+	bool done = Feed(state, std::string(kHeader) + "5\r\nhello\r\nz", body);
+	for (int i = 0; i < 64 && !done; ++i)
+		done = Feed(state, std::string(64, 'z'), body);
+
+	EXPECT_TRUE(done);
+	EXPECT_EQ(body, "hello");
+	EXPECT_LE(state.pending.capacity(), 4096u);
+}
+
+// A size line with a chunk extension, cut in two, is still below that.
+TEST(HttpChunkedResponse, ChunkSizeLineWithAnExtensionIsRead)
+{
+	detail::ChunkedBody state;
+	std::string body;
+
+	EXPECT_FALSE(Feed(state, std::string(kHeader) + "5;name=" + std::string(200, 'v'), body));
+	EXPECT_TRUE(Feed(state, std::string(200, 'v') + "\r\nhello\r\n0\r\n\r\n", body));
+
+	EXPECT_EQ(body, "hello");
+}
+
 // The same through the plugin: a response whose header was cut was completed, empty, right there.
 TEST(HttpChunkedResponse, ResponseWithItsHeaderCutIsNotCompletedEarly)
 {
