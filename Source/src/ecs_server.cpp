@@ -692,46 +692,56 @@ void HandleInput(flecs::world &world, State &state, ClientRecord &client, BitStr
 	if (record == server.entities.end() || record->second.owner != client.entity)
 		return;
 	const uint32_t first = server.tick + 1; // the tick the next frame simulates
-	client.minInputLead = std::min(client.minInputLead, static_cast<int32_t>(newest - first));
 	BitStream payload;
 	Encoded current;
 	// An input is kept encoded until its tick is simulated, once per tick it is for: one that is not
 	// a value of its type is refused here, before anything is kept.
 	const ValueType &type = state.inputs[index].value;
 	ReadContext context = State::MakeReadContext(world.c_ptr(), nullptr, server.tick, &server);
-	Scratch decoded(type);
-	auto &buffer = client.inputs[{entity, static_cast<uint32_t>(index)}];
-	uint64_t viewLag = 0;
-	for (uint64_t i = 0; i < count; ++i)
+	// Reads the entries. Without \a buffer they are only checked, each input decoded; with it they are kept.
+	auto readEntries = [&](InputBuffer *buffer)
 	{
-		// Newest first; "same" repeats the input of the newer tick.
-		bool same, sameLag;
-		if (!in.Read(same) || (same && i == 0) || (!same && !ReadFramed(in, payload)))
+		uint64_t viewLag = 0;
+		for (uint64_t i = 0; i < count; ++i)
 		{
-			++client.stats.rejected;
-			return;
-		}
-		if (!same)
-		{
-			current = Encoded::From(payload);
-			if (!ReadValue(type, decoded.Get(), payload, context) || payload.GetNumberOfUnreadBits() != 0)
+			// Newest first; "same" repeats the input of the newer tick.
+			bool same, sameLag;
+			if (!in.Read(same) || (same && i == 0) || (!same && !ReadFramed(in, payload)))
+				return false;
+			if (!same)
 			{
-				++client.stats.rejected;
-				return;
+				current = Encoded::From(payload);
+				if (!buffer)
+				{
+					Scratch decoded(type); // a codec reads into a default-constructed value
+					if (!ReadValue(type, decoded.Get(), payload, context) || payload.GetNumberOfUnreadBits() != 0)
+						return false;
+				}
 			}
+			if (!in.Read(sameLag) || (sameLag && i == 0) || (!sameLag && (!ReadVarBits(in, viewLag) || viewLag > MaxOriginAge)))
+				return false;
+			if (!buffer)
+				continue;
+			const uint32_t tick = newest - static_cast<uint32_t>(i);
+			if (i == 0)
+				buffer->viewLag = static_cast<double>(viewLag) / OriginFraction;
+			if (TickNewer(first, tick) || TickNewer(tick, first + server.config.maxInputLeadTicks))
+				continue;                                                                                       // too late, or implausibly early
+			buffer->ticks.emplace(tick, BufferedInput{current, static_cast<double>(viewLag) / OriginFraction}); // a tick already held keeps its input
 		}
-		if (!in.Read(sameLag) || (sameLag && i == 0) || (!sameLag && (!ReadVarBits(in, viewLag) || viewLag > MaxOriginAge)))
-		{
-			++client.stats.rejected;
-			return;
-		}
-		const uint32_t tick = newest - static_cast<uint32_t>(i);
-		if (i == 0)
-			buffer.viewLag = static_cast<double>(viewLag) / OriginFraction;
-		if (TickNewer(first, tick) || TickNewer(tick, first + server.config.maxInputLeadTicks))
-			continue;                                                                                      // too late, or implausibly early
-		buffer.ticks.emplace(tick, BufferedInput{current, static_cast<double>(viewLag) / OriginFraction}); // a tick already held keeps its input
+		return true;
+	};
+	// A message is rejected whole: it is read once to check it, then again to keep what it holds.
+	const BitSize_t start = in.GetReadOffset();
+	if (!readEntries(nullptr))
+	{
+		++client.stats.rejected;
+		return;
 	}
+	in.SetReadOffset(start);
+	client.minInputLead = std::min(client.minInputLead, static_cast<int32_t>(newest - first));
+	auto &buffer = client.inputs[{entity, static_cast<uint32_t>(index)}];
+	readEntries(&buffer);
 	buffer.seen = true;
 }
 
