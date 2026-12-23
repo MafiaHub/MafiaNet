@@ -14,6 +14,7 @@
  */
 
 #include "mafianet/native_feature_includes.h"
+#include <cstdint>
 #include <cstring>
 #include <cstdlib>
 #if _RAKNET_SUPPORT_FileListTransfer == 1 && _RAKNET_SUPPORT_FileOperations == 1
@@ -38,6 +39,8 @@ namespace MafiaNet
 struct FLR_MemoryBlock
 {
 	char *flrMemoryBlock;
+	// The file length its first chunk declared: what flrMemoryBlock was allocated for.
+	unsigned int length;
 };
 
 struct FileListReceiver
@@ -751,7 +754,8 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 	}
 
 	inBitStream >> onFileStruct.context;
-	inBitStream.Read(onFileStruct.setID);
+	if (!inBitStream.Read(onFileStruct.setID))
+		return;
 
 	// This is not a progress notification, it is actually the entire packet
 	if (isTheFullFile == true)
@@ -788,43 +792,50 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 		return;
 	}
 
-	inBitStream.ReadCompressed(onFileStruct.fileIndex);
-	inBitStream.ReadCompressed(onFileStruct.byteLengthOfThisFile);
-	unsigned int offset;
-	unsigned int chunkLength;
-	inBitStream.ReadCompressed(offset);
-	inBitStream.ReadCompressed(chunkLength);
-
+	// Everything below comes from the sender: a field that is missing, or a chunk that does not fit
+	// its message or its file, drops the message.
+	unsigned int offset = 0;
+	unsigned int chunkLength = 0;
 	bool lastChunk = false;
-	inBitStream.Read(lastChunk);
+	if (!inBitStream.ReadCompressed(onFileStruct.fileIndex) || !inBitStream.ReadCompressed(onFileStruct.byteLengthOfThisFile) ||
+	    !inBitStream.ReadCompressed(offset) || !inBitStream.ReadCompressed(chunkLength) || !inBitStream.Read(lastChunk))
+		return;
 	bool finished = lastChunk && isTheFullFile;
+
+	inBitStream.AlignReadToByteBoundary();
+	const unsigned int unreadBytes = BITS_TO_BYTES(inBitStream.GetNumberOfUnreadBits());
+
+	const auto pushed = fileListReceiver->pushedFiles.find(onFileStruct.fileIndex);
+	// The length the first chunk declared stands for the whole file: the block was allocated for it.
+	const unsigned int fileLength = pushed == fileListReceiver->pushedFiles.end() ? onFileStruct.byteLengthOfThisFile : pushed->second.length;
+	if (onFileStruct.byteLengthOfThisFile != fileLength)
+		return;
+	if (isTheFullFile && (chunkLength > unreadBytes || static_cast<uint64_t>(offset) + chunkLength > fileLength))
+		return;
 
 	if (isTheFullFile == false)
 		fileListReceiver->partLength = partLength;
 
 	FLR_MemoryBlock mb;
-	if (fileListReceiver->pushedFiles.count(onFileStruct.fileIndex) == 0)
+	if (pushed == fileListReceiver->pushedFiles.end())
 	{
 		if (onFileStruct.byteLengthOfThisFile <= SLNET_MAX_RETRIEVABLE_FILESIZE)
 			mb.flrMemoryBlock = (char *) std::malloc(onFileStruct.byteLengthOfThisFile);
 		else
 			mb.flrMemoryBlock = nullptr;
+		mb.length = onFileStruct.byteLengthOfThisFile;
 		fileListReceiver->pushedFiles.emplace(onFileStruct.fileIndex, mb);
 	}
 	else
 	{
-		mb = fileListReceiver->pushedFiles.at(onFileStruct.fileIndex);
+		mb = pushed->second;
 	}
 
-	unsigned int unreadBits = inBitStream.GetNumberOfUnreadBits();
-	unsigned int unreadBytes = BITS_TO_BYTES(unreadBits);
 	unsigned int amountToRead;
 	if (isTheFullFile)
 		amountToRead = chunkLength;
 	else
 		amountToRead = unreadBytes;
-
-	inBitStream.AlignReadToByteBoundary();
 
 	FileListTransferCBInterface::FileProgressStruct fps;
 
@@ -951,7 +962,6 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 				currentNotificationIndex = (offset + partCount * fileListReceiver->partLength) / fileListReceiver->partLength;
 			else
 				currentNotificationIndex = (offset + chunkLength) / fileListReceiver->partLength;
-			unreadBytes = onFileStruct.byteLengthOfThisFile - ((currentNotificationIndex + 1) * fileListReceiver->partLength);
 			fps.partCount = currentNotificationIndex;
 			fps.partTotal = totalNotifications;
 
