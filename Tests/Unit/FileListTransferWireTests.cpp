@@ -215,3 +215,30 @@ TEST_F(FileListTransferWire, ProgressWithNoPartLengthIsDropped)
 
 	EXPECT_EQ(handler.progress, 0);
 }
+
+TEST_F(FileListTransferWire, WholeFileArrives)
+{
+	SendHeader(1, 4);
+	BitStream bs;
+	WriteFileFields(bs, ID_FILE_LIST_TRANSFER_FILE, 0, 4);
+	bs.AlignWriteToByteBoundary();
+	bs.Write("abcd", 4);
+	Deliver(bs);
+
+	EXPECT_EQ(handler.files, 1);
+	EXPECT_EQ(handler.lastFileLength, 4u);
+}
+
+// The file says 4096 bytes and the message carries four.
+TEST_F(FileListTransferWire, FileLongerThanItsMessageIsDropped)
+{
+	SendHeader(1, 4096);
+	BitStream bs;
+	WriteFileFields(bs, ID_FILE_LIST_TRANSFER_FILE, 0, 4096);
+	bs.AlignWriteToByteBoundary();
+	bs.Write("abcd", 4);
+	Deliver(bs);
+
+	EXPECT_EQ(handler.files, 0);
+	EXPECT_EQ(handler.progress, 0);
+}

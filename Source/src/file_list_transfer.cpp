@@ -418,8 +418,12 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 		return false;
 	}
 
-	inBitStream.ReadCompressed(onFileStruct.fileIndex);
-	inBitStream.ReadCompressed(onFileStruct.byteLengthOfThisFile);
+	if (!inBitStream.ReadCompressed(onFileStruct.fileIndex) || !inBitStream.ReadCompressed(onFileStruct.byteLengthOfThisFile))
+		return false;
+	inBitStream.AlignReadToByteBoundary();
+	// A whole file is in its message: a length the message does not carry is not allocated.
+	if (isTheFullFile && onFileStruct.byteLengthOfThisFile > BITS_TO_BYTES(inBitStream.GetNumberOfUnreadBits()))
+		return false;
 
 	onFileStruct.numberOfFilesInThisSet = fileListReceiver->setCount;
 	onFileStruct.byteLengthOfThisSet = fileListReceiver->setTotalFinalLength;
@@ -439,9 +443,11 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 	// User callback for this file.
 	if (isTheFullFile)
 	{
-		inBitStream.AlignReadToByteBoundary();
 		onFileStruct.fileData = (char *) std::malloc((size_t) onFileStruct.byteLengthOfThisFile);
-		inBitStream.Read((char *) onFileStruct.fileData, onFileStruct.byteLengthOfThisFile);
+		if (onFileStruct.fileData == nullptr && onFileStruct.byteLengthOfThisFile != 0)
+			return false;
+		if (onFileStruct.byteLengthOfThisFile != 0)
+			inBitStream.Read((char *) onFileStruct.fileData, onFileStruct.byteLengthOfThisFile);
 
 		FileListTransferCBInterface::FileProgressStruct fps;
 		fps.onFileStruct = &onFileStruct;
@@ -493,8 +499,6 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 	}
 	else
 	{
-		inBitStream.AlignReadToByteBoundary();
-
 		char *firstDataChunk;
 		unsigned int unreadBits = inBitStream.GetNumberOfUnreadBits();
 		unsigned int unreadBytes = BITS_TO_BYTES(unreadBits);
