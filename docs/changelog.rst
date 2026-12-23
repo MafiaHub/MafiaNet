@@ -3,6 +3,73 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Version 1.2.1
+-------------
+
+Security fixes from an audit of the code that parses what remote peers send. Wire-compatible with 1.2.0: the protocol
+and ECS wire versions are unchanged. **Not ABI-compatible with 1.2.0**: ``RakPeerInterface`` has two new virtual
+functions and internal classes changed size, so rebuild every application against these headers.
+
+**Receive backlog limit (new, on by default)**
+
+* ``RakPeerInterface::SetReceiveBacklogLimit(bytes)`` / ``GetReceiveBacklogLimit()`` limit the received data a
+  connection can make the peer hold undelivered: fragments of split messages that are not complete, and ordered
+  messages waiting for one before them. Both were held without bound. The default is 64 MiB per connection, 0 is no
+  limit, and a connection that goes past it is closed (``ID_CONNECTION_LOST``).
+* It is also the largest message a connection can receive: about 53 MiB at the default MTU, since each fragment counts
+  with its bookkeeping. An application that sends larger messages in one ``Send`` must raise it.
+* Fragments of a reliable message cannot be dropped without breaking delivery, so up to the limit can stay held until
+  the connection ends.
+
+**Memory corruption and crashes a connected peer could cause**
+
+* ``FileListTransfer``: a pushed chunk was written at an offset and length taken from the message (heap overflow); a
+  whole-file message allocated a length it did not carry; a progress notification with a part length of 0 divided by
+  zero. A file that comes before its set's header is now dropped.
+* ``FileList``: ``Deserialize`` trusted the counts and lengths it read, and a remote file name was compared past its end.
+* ``DirectoryDeltaTransfer``: a downloaded file name containing ``..`` was written outside the target directory. Such
+  names are refused.
+* ``FullyConnectedMesh2``: the user data of a failed join was freed twice, and two list readers looped on counts the
+  message did not hold. A join update that is cut short is dropped whole.
+* ``ReliabilityLayer`` and ``RelayPlugin``: a priority equal to ``NUMBER_OF_PRIORITIES`` indexed one past the
+  per-priority arrays, and the relay passed send parameters from the message straight to ``Send``. That priority is
+  now refused.
+* ``RelayPlugin`` and ``Router2``: the sub-identifier of a one-byte message was read past the packet.
+* ``RakPeer``: the answers to ``ID_CONNECTION_REQUEST`` and ``ID_CONNECTION_REQUEST_ACCEPTED`` could send back eight
+  bytes of uninitialized stack as a timestamp.
+* Debug builds: the ``RakAssert`` and ``assert`` calls a peer's message could reach (file transfer, mesh, Router2, UDP
+  proxy, NAT plugins) are now drops.
+
+**ECS replication**
+
+* An owner update kept writing components after the game's own observer had deleted or disowned the entity (use after
+  free).
+* The server kept client inputs undecoded, once per tick they claimed to cover: 64 copies of up to a megabyte per
+  message. An input is now decoded when it arrives, into a default-constructed value each, and a message with one that
+  does not decode is rejected whole (counted in ``rejected``).
+
+**Peers trusted too far**
+
+* ``Router2``: any connected peer could re-point the address of any other connected system.
+  ``ID_ROUTER_2_FORWARDING_ESTABLISHED`` is now taken only from the relay this peer asked, and
+  ``ID_ROUTER_2_REROUTED`` only for a system that is not connected yet, from the relay it already goes through, or from
+  another relay once that one is gone. A reroute no longer moves a direct connection. Any connected peer can still act
+  as a relay for a system that is not connected yet: removing that takes a protocol change.
+* ``UDPProxyClient`` pinged as many servers as a message announced (65,535 from one message), and
+  ``UDPProxyCoordinator`` inserted as many entries and took "forwarding succeeded" from peers that are not proxy
+  servers. Both are bounded by what the message and the server list hold, and the coordinator ignores a reply from a
+  peer that did not log in as a server.
+* ``MessageFilter``: behind ``ID_TIMESTAMP`` it checked a byte inside the timestamp, so a chosen timestamp let any
+  message through. Timestamped messages are now filtered on their identifier; allowed ones, refused before, now pass.
+
+**MafiaNetExtras**
+
+* ``ConsoleServer`` and ``TelnetTransport``: an input line of ``REMOTE_MAX_TEXT_INPUT`` bytes or more was written past
+  its buffer. It is now dropped or cut.
+* ``HTTPConnection2``: a chunked response was read past the end of its segments. It is now read incrementally, wherever
+  TCP cuts it. ``detail::ReadChunkBlock`` and ``ReadFirstChunkBlock`` are replaced by ``detail::ReadChunkedBody``, and
+  ``Request::thisChunkSize`` and ``bytesReadForThisChunk`` by ``Request::chunkedBody``.
+
 Version 1.2.0
 -------------
 

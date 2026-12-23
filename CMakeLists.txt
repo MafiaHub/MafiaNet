@@ -7,7 +7,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(MafiaNet
-    VERSION 1.2.0
+    VERSION 1.2.1
     DESCRIPTION "Cross-platform network engine for multiplayer games"
     HOMEPAGE_URL "https://github.com/mafiahub/MafiaNet"
     LANGUAGES C CXX
