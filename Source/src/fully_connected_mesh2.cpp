@@ -30,6 +30,7 @@
 #include "mafianet/vector_util.h"
 
 #include <algorithm>
+#include <utility>
 
 using namespace MafiaNet;
 
@@ -973,8 +974,10 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
 	bsIn.IgnoreBytes(sizeof(MessageID));
 
+	// The list is what a peer sent: it ends where the message does, whatever size it announces.
 	unsigned short listSize;
-	bsIn.Read(listSize);
+	if (!bsIn.Read(listSize))
+		return RR_STOP_PROCESSING_AND_DEALLOCATE;
 
 	unsigned int curIndex = GetJoinsInProgressIndex(packet->guid);
 	if (curIndex != (unsigned int) -1)
@@ -998,7 +1001,8 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 		for (unsigned short i = 0; i < listSize; i++)
 		{
 			VerifiedJoinInProgressMember vjipm;
-			ReadVerifiedJoinInProgressMember(&bsIn, &vjipm);
+			if (!ReadVerifiedJoinInProgressMember(&bsIn, &vjipm))
+				break;
 
 			unsigned int j;
 			if (vjipm.guid != UNASSIGNED_RAKNET_GUID)
@@ -1022,6 +1026,8 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 			else
 			{
 				vjip->vjipMembers[j].workingFlag = true;
+				// The member is already listed, with its user data: this copy is not kept.
+				delete vjipm.userData;
 			}
 		}
 
@@ -1039,6 +1045,20 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 
 		// Else tell user about new list
 		return RR_CONTINUE_PROCESSING;
+	}
+
+	// Read the members before recording the join: a list that is cut short records nothing.
+	std::vector<VerifiedJoinInProgressMember> members;
+	for (unsigned short i = 0; i < listSize; i++)
+	{
+		VerifiedJoinInProgressMember vjipm;
+		if (!ReadVerifiedJoinInProgressMember(&bsIn, &vjipm))
+		{
+			for (VerifiedJoinInProgressMember &member : members)
+				delete member.userData;
+			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
+		members.push_back(vjipm);
 	}
 
 	VerifiedJoinInProgress *vjip = new VerifiedJoinInProgress;
@@ -1060,12 +1080,7 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 
 	//vjip->sentResults=false;
 
-	for (unsigned short i = 0; i < listSize; i++)
-	{
-		VerifiedJoinInProgressMember vjipm;
-		ReadVerifiedJoinInProgressMember(&bsIn, &vjipm);
-		vjip->vjipMembers.push_back(vjipm);
-	}
+	vjip->vjipMembers = std::move(members);
 
 	joinsInProgress.push_back(vjip);
 
@@ -1355,10 +1370,13 @@ void FullyConnectedMesh2::WriteVerifiedJoinCapable(MafiaNet::BitStream *bsOut, V
 	}
 }
 
-void FullyConnectedMesh2::ReadVerifiedJoinInProgressMember(MafiaNet::BitStream *bsIn, VerifiedJoinInProgressMember *vjipm)
+bool FullyConnectedMesh2::ReadVerifiedJoinInProgressMember(MafiaNet::BitStream *bsIn, VerifiedJoinInProgressMember *vjipm)
 {
-	bsIn->Read(vjipm->guid);
-	bsIn->Read(vjipm->systemAddress);
+	vjipm->userData = 0;
+	vjipm->workingFlag = false;
+	BitSize_t vjsUserDataSize;
+	if (!bsIn->Read(vjipm->guid) || !bsIn->Read(vjipm->systemAddress) || !bsIn->Read(vjsUserDataSize) || vjsUserDataSize > bsIn->GetNumberOfUnreadBits())
+		return false;
 	ConnectionState cs = rakPeerInterface->GetConnectionState(vjipm->guid);
 	if (cs == IS_CONNECTED)
 		vjipm->joinInProgressState = JIPS_CONNECTED;
@@ -1367,16 +1385,13 @@ void FullyConnectedMesh2::ReadVerifiedJoinInProgressMember(MafiaNet::BitStream *
 	else
 		vjipm->joinInProgressState = JIPS_PROCESSING;
 
-	BitSize_t vjsUserDataSize;
-	bsIn->Read(vjsUserDataSize);
 	if (vjsUserDataSize > 0)
 	{
 		vjipm->userData = new BitStream;
 		bsIn->Read(vjipm->userData, vjsUserDataSize);
 	}
-	else
-		vjipm->userData = 0;
 	bsIn->AlignReadToByteBoundary();
+	return true;
 }
 
 unsigned int FullyConnectedMesh2::GetVerifiedJoinInProgressMemberIndex(const AddressOrGUID systemIdentifier, VerifiedJoinInProgress *vjip)

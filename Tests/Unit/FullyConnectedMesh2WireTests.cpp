@@ -123,3 +123,37 @@ TEST_F(FullyConnectedMesh2Wire, RemoteConnectionListStopsWhereTheMessageEnds)
 
 	EXPECT_EQ(victim->NumberOfConnections(), 1u);
 }
+
+// A join start that announces 65535 members and lists none recorded 65535 of them.
+TEST_F(FullyConnectedMesh2Wire, JoinStartWithoutItsMembersIsDropped)
+{
+	BitStream start;
+	start.Write(static_cast<MessageID>(ID_FCM2_VERIFIED_JOIN_START));
+	start.Write(static_cast<unsigned short>(65535));
+	Send(start);
+	Settle();
+
+	EXPECT_EQ(MembersToProcess(), 0u);
+}
+
+// The same on a join already in progress: its list is updated with the members the message holds.
+TEST_F(FullyConnectedMesh2Wire, JoinUpdateStopsWhereTheMessageEnds)
+{
+	BitStream start;
+	start.Write(static_cast<MessageID>(ID_FCM2_VERIFIED_JOIN_START));
+	start.Write(static_cast<unsigned short>(1));
+	WriteMember(start, 777);
+	Send(start);
+	Settle();
+	ASSERT_EQ(MembersToProcess(), 1u);
+
+	BitStream update;
+	update.Write(static_cast<MessageID>(ID_FCM2_VERIFIED_JOIN_START));
+	update.Write(static_cast<unsigned short>(65535));
+	WriteMember(update, 777);
+	WriteMember(update, 778);
+	Send(update);
+	Settle();
+
+	EXPECT_EQ(MembersToProcess(), 2u);
+}
