@@ -411,6 +411,10 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 
 	if (isTheFullFile)
 	{
+		// The storage first: a file that cannot be allocated is not counted as downloaded.
+		onFileStruct.fileData = (char *) std::malloc((size_t) onFileStruct.byteLengthOfThisFile);
+		if (onFileStruct.fileData == nullptr && onFileStruct.byteLengthOfThisFile != 0)
+			return false;
 		onFileStruct.bytesDownloadedForThisFile = onFileStruct.byteLengthOfThisFile;
 		fileListReceiver->setTotalDownloadedLength += onFileStruct.byteLengthOfThisFile;
 		onFileStruct.bytesDownloadedForThisSet = fileListReceiver->setTotalDownloadedLength;
@@ -424,9 +428,6 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 	// User callback for this file.
 	if (isTheFullFile)
 	{
-		onFileStruct.fileData = (char *) std::malloc((size_t) onFileStruct.byteLengthOfThisFile);
-		if (onFileStruct.fileData == nullptr && onFileStruct.byteLengthOfThisFile != 0)
-			return false;
 		if (onFileStruct.byteLengthOfThisFile != 0)
 			inBitStream.Read((char *) onFileStruct.fileData, onFileStruct.byteLengthOfThisFile);
 
