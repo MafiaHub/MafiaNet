@@ -1748,7 +1748,7 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 {
 #ifdef _DEBUG
 	RakAssert(!((unsigned int) reliability >= MafiaNet::NUMBER_OF_RELIABILITIES || (int) reliability < 0));
-	RakAssert(!((int) priority > (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
+	RakAssert(!((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
 	RakAssert(!(orderingChannel >= NUMBER_OF_ORDERED_STREAMS));
 	RakAssert(numberOfBitsToSend > 0);
 #endif
@@ -1766,7 +1766,7 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 	if (reliability > MafiaNet::Reliability::ReliableOrderedWithAckReceipt || (int) reliability < 0)
 		reliability = MafiaNet::Reliability::Reliable;
 
-	if ((int) priority > (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0)
+	if ((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0)
 		priority = MafiaNet::Priority::High;
 
 	if (orderingChannel >= NUMBER_OF_ORDERED_STREAMS)

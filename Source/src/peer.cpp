@@ -1339,7 +1339,7 @@ uint32_t RakPeer::Send(const char *data, const int length, MafiaNet::Priority pr
 	RakAssert(data && length > 0);
 #endif
 	RakAssert(!((unsigned int) reliability >= MafiaNet::NUMBER_OF_RELIABILITIES || (int) reliability < 0));
-	RakAssert(!((int) priority > (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
+	RakAssert(!((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
 	RakAssert(!(orderingChannel >= NUMBER_OF_ORDERED_STREAMS));
 
 	if (data == 0 || length < 0)
@@ -1575,7 +1575,7 @@ uint32_t RakPeer::Send(const MafiaNet::BitStream *bitStream, MafiaNet::Priority 
 #endif
 
 	RakAssert(!((unsigned int) reliability >= MafiaNet::NUMBER_OF_RELIABILITIES || (int) reliability < 0));
-	RakAssert(!((int) priority > (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
+	RakAssert(!((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
 	RakAssert(!(orderingChannel >= NUMBER_OF_ORDERED_STREAMS));
 
 	if (bitStream->GetNumberOfBytesUsed() == 0)
@@ -5412,7 +5412,7 @@ bool RakPeer::SendBuffered(const char *data, BitSize_t numberOfBitsToSend, Mafia
 		return false;
 
 	RakAssert(!((unsigned int) reliability >= MafiaNet::NUMBER_OF_RELIABILITIES || (int) reliability < 0));
-	RakAssert(!((int) priority > (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
+	RakAssert(!((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
 	RakAssert(!(orderingChannel >= NUMBER_OF_ORDERED_STREAMS));
 
 	memcpy(bcs->data, data, (size_t) BITS_TO_BYTES(numberOfBitsToSend));
@@ -5473,7 +5473,7 @@ void RakPeer::SendBufferedList(const char **data, const int *lengths, const int 
 	}
 
 	RakAssert(!((unsigned int) reliability >= MafiaNet::NUMBER_OF_RELIABILITIES || (int) reliability < 0));
-	RakAssert(!((int) priority > (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
+	RakAssert(!((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
 	RakAssert(!(orderingChannel >= NUMBER_OF_ORDERED_STREAMS));
 
 	auto bcs = std::make_unique<BufferedCommandStruct>();
