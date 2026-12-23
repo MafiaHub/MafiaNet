@@ -564,7 +564,7 @@ private:
 		for (auto &client : clients)
 			for (uint32_t i = 0; i < Entities; ++i)
 			{
-				const Text &shown = Mirror(*client.world, entities[i]).get<Text>();
+				const Text shown = Mirror(*client.world, entities[i]).get<Text>(); // a copy: GCC takes a reference here for one to a temporary
 				EXPECT_EQ(TextOf(shown.frame, i).text, shown.text) << "frame " << shown.frame << " entity " << i;
 			}
 	}
