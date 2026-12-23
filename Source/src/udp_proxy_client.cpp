@@ -251,25 +251,28 @@ void UDPProxyClient::OnPingServers(Packet *packet)
 	MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
 	incomingBs.IgnoreBytes(2);
 
-	PingServerGroup *psg = new PingServerGroup;
-
-	ServerWithPing swp;
-	incomingBs.Read(psg->sata.senderClientAddress);
-	incomingBs.Read(psg->sata.targetClientAddress);
+	// The list is what a peer sent: it ends where the message does, whatever size it announces, and a
+	// message that does not hold its header starts nothing.
+	SenderAndTargetAddress sata;
 	// #med - might be possible to drop - see pull request 35 - however kept as is to ensure ABI
 	// compatibility to RakNet in MaxNet 0.x - see #39
 	RakNetGUID targetGuid;
-	incomingBs.Read(targetGuid);
+	unsigned short serverListSize;
+	if (!incomingBs.Read(sata.senderClientAddress) || !incomingBs.Read(sata.targetClientAddress) || !incomingBs.Read(targetGuid) ||
+	    !incomingBs.Read(serverListSize))
+		return;
+
+	PingServerGroup *psg = new PingServerGroup;
+	psg->sata = sata;
 	psg->startPingTime = MafiaNet::GetTimeMS();
 	psg->coordinatorAddressForPings = packet->systemAddress;
-	unsigned short serverListSize;
-	incomingBs.Read(serverListSize);
-	SystemAddress serverAddress;
+	ServerWithPing swp;
 	unsigned short serverListIndex;
 	char ipStr[64];
 	for (serverListIndex = 0; serverListIndex < serverListSize; serverListIndex++)
 	{
-		incomingBs.Read(swp.serverAddress);
+		if (!incomingBs.Read(swp.serverAddress))
+			break;
 		swp.ping = DEFAULT_UNRESPONSIVE_PING_TIME_COORDINATOR;
 		psg->serversToPing.push_back(swp);
 		swp.serverAddress.ToString(false, ipStr, static_cast<size_t>(64));
