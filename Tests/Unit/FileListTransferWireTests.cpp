@@ -198,3 +198,20 @@ TEST_F(FileListTransferWire, TruncatedPushIsDropped)
 	EXPECT_EQ(handler.progress, 0);
 	EXPECT_EQ(handler.files, 0);
 }
+
+// ID_DOWNLOAD_PROGRESS is made locally by the reliability layer, but a peer can send one too. Its
+// part length divides the file length.
+TEST_F(FileListTransferWire, ProgressWithNoPartLengthIsDropped)
+{
+	SendHeader(1, 8);
+	BitStream bs;
+	bs.Write(static_cast<MessageID>(ID_DOWNLOAD_PROGRESS));
+	const unsigned int partCount = 1, partTotal = 2, partLength = 0;
+	bs.WriteBits(reinterpret_cast<const unsigned char *>(&partCount), 32, true);
+	bs.WriteBits(reinterpret_cast<const unsigned char *>(&partTotal), 32, true);
+	bs.WriteBits(reinterpret_cast<const unsigned char *>(&partLength), 32, true);
+	WritePush(bs, 0, 8, 0, 4, false, "abcd");
+	Deliver(bs);
+
+	EXPECT_EQ(handler.progress, 0);
+}

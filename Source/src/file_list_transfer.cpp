@@ -750,6 +750,9 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 		inBitStream.ReadBits((unsigned char *) &partTotal, BYTES_TO_BITS(sizeof(partTotal)), true);
 		inBitStream.ReadBits((unsigned char *) &partLength, BYTES_TO_BITS(sizeof(partLength)), true);
 		inBitStream.IgnoreBits(8);
+		// A peer can send ID_DOWNLOAD_PROGRESS itself, and the part length divides the file length below.
+		if (partLength == 0)
+			return;
 		// The header is appended to every chunk, which we continue to read after this statement flrMemoryBlock
 	}
 
