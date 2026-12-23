@@ -41,6 +41,29 @@ namespace MafiaNet
 class TCPInterface;
 struct SystemAddress;
 
+namespace detail
+{
+/// \internal Where the reading of a chunked HTTP response is, from one segment to the next.
+struct ChunkedBody
+{
+	enum Phase
+	{
+		Header,  ///< before the end of the response header
+		Size,    ///< in a chunk-size line
+		Data,    ///< in the data of a chunk
+		DataEnd, ///< in the line end that follows the data of a chunk
+		Done     ///< after the last chunk
+	};
+	Phase phase = Header;
+	size_t remaining = 0; ///< bytes of the current chunk still to come
+	std::string pending;  ///< the start of a header or of a size line whose end has not arrived
+};
+/// \internal Reads the next \a length bytes of a chunked HTTP response, cut anywhere, and appends to \a body the chunk data they hold.
+/// Reads nothing past \a length. A chunk size of 0, or a line that is not a chunk size, ends the body.
+/// \return true once the body has ended
+RAK_DLL_EXPORT bool ReadChunkedBody(ChunkedBody &state, const char *segment, size_t length, std::string &body);
+} // namespace detail
+
 /// \brief Use HTTPConnection2 to communicate with a web server.
 /// \details Start an instance of TCPInterface via the Start() command.
 /// This class will handle connecting to transmit a request
@@ -105,8 +128,7 @@ public:
 		int ipVersion;
 		void *userData;
 		bool chunked;
-		size_t thisChunkSize;
-		size_t bytesReadForThisChunk;
+		detail::ChunkedBody chunkedBody;
 	};
 
 	/// \internal
@@ -128,6 +150,7 @@ protected:
 
 	SimpleMutex pendingRequestsMutex, sentRequestsMutex, completedRequestsMutex;
 };
+
 
 } // namespace MafiaNet
 

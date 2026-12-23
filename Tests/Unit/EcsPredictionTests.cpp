@@ -32,6 +32,12 @@ struct Move
 	uint32_t stamp = 0; // the tick the client meant it for
 };
 
+// An input with a codec that, as documented, counts on reading into a default-constructed value.
+struct Once
+{
+	int32_t value = 0;
+};
+
 // Quantized (centimetres) and predicted: the simulation moves it by steps that are not a whole
 // number of centimetres, so a restored state rounds.
 struct Glide
@@ -52,6 +58,9 @@ struct Protocol
 		world.import <ecs::Replication>();
 		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>().add<ecs::Predict>().set(ecs::Interpolate::With(&Lerp));
 		world.component<Move>().member<int32_t>("dx").member<uint32_t>("stamp").add<ecs::Input>();
+		world.component<Once>().add<ecs::Input>().set(ecs::Codec::Of<Once>([](const Once &once, BitStream &out, const ecs::WriteContext &)
+		                                                                   { out.Write(once.value); }, [](Once &once, BitStream &in, ecs::ReadContext &)
+		                                                                   { return once.value == 0 && in.Read(once.value); }, "once"));
 		world.component<Glide>().member<float>("x").range(-100000, 100000).set(ecs::Quantize{0.01}).add<ecs::Replicate>().add<ecs::Predict>();
 	}
 };
@@ -89,6 +98,8 @@ class EcsTime : public EcsNet
 protected:
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
 	void SetUp() override { StartServer(); }
+	void SendOnceInputs(flecs::entity avatar, const std::vector<int32_t> &values, size_t padded = SIZE_MAX);
+	size_t BufferedInputs();
 };
 }
 using namespace ecs_prediction_tests_detail;
@@ -201,6 +212,131 @@ TEST_F(EcsTime, AnInputForAnotherGenerationOfTheIndexIsIgnored)
 	send(id, 99);
 	EXPECT_TRUE(RunUntil([&]
 	                     { return avatar.has<Move>() && avatar.get<Move>().dx == 99; }, 1000));
+}
+
+// An input is kept encoded, for every tick the message says it is for, until its tick is simulated.
+// One that is not an input of its type is not kept: sixty-four copies of four kilobytes of anything.
+TEST_F(EcsTime, AnInputThatDoesNotDecodeIsNotBuffered)
+{
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	AddClient(); // no driver: the only inputs are the ones written below
+	flecs::world &client = *clients[0].world;
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, avatar); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Mirror(client, avatar).has<ecs::Controlled>(); }));
+	auto state = ecs::detail::FindState(server);
+	const uint64_t rejected = ServerStats(0).rejected;
+
+	BitStream message, payload;
+	ecs::detail::BeginRecord(message, ecs::detail::Kind::Input);
+	ecs::detail::WriteVarUInt(message, 0);
+	ecs::detail::WriteNetworkId(message, ecs::GetNetworkId(server, avatar).value);
+	message.Write(static_cast<uint32_t>(state->server->tick + 70));
+	ecs::detail::WriteVarUInt(message, 64);
+	const std::vector<unsigned char> junk(4096, 0x5A);
+	payload.Write(reinterpret_cast<const char *>(junk.data()), static_cast<unsigned int>(junk.size()));
+	message.Write(false);
+	ecs::detail::WriteFramed(message, payload);
+	message.Write(false);
+	ecs::detail::WriteVarBits(message, 0);
+	for (int i = 1; i < 64; ++i)
+	{
+		message.Write(true); // the same input
+		message.Write(true); // made with the same view
+	}
+	clients[0].peer->Send(&message, Priority::High, Reliability::Reliable, 0, serverPeer->GetMyGUID(), false);
+	Frames(3);
+
+	size_t held = 0;
+	for (auto &entry : state->server->clients)
+		for (auto &buffer : entry.second.inputs)
+			held += buffer.second.ticks.size();
+	EXPECT_EQ(0u, held);
+	EXPECT_EQ(rejected + 1, ServerStats(0).rejected);
+	EXPECT_FALSE(avatar.has<Move>());
+}
+
+// Sends client 0's input message for the Once input of \a avatar: one entry per value, newest
+// first, for the ticks that end eight after the server's. Entry \a padded holds more than its input.
+void EcsTime::SendOnceInputs(flecs::entity avatar, const std::vector<int32_t> &values, size_t padded)
+{
+	auto state = ecs::detail::FindState(server);
+	uint64_t index = 0;
+	while (index < state->inputs.size() && state->inputs[index].value.id != server.id<Once>())
+		++index;
+	ASSERT_LT(index, state->inputs.size());
+	BitStream message;
+	ecs::detail::BeginRecord(message, ecs::detail::Kind::Input);
+	ecs::detail::WriteVarUInt(message, index);
+	ecs::detail::WriteNetworkId(message, ecs::GetNetworkId(server, avatar).value);
+	message.Write(static_cast<uint32_t>(state->server->tick + 8));
+	ecs::detail::WriteVarUInt(message, values.size());
+	for (size_t i = 0; i < values.size(); ++i)
+	{
+		BitStream payload;
+		const Once once{values[i]};
+		ecs::detail::WriteValue(state->inputs[index].value, &once, payload, ecs::WriteContext{server.c_ptr(), state->server->tick});
+		if (i == padded)
+			payload.Write(static_cast<uint8_t>(0x5A));
+		message.Write(false);
+		ecs::detail::WriteFramed(message, payload);
+		message.Write(i != 0); // made with the same view as the newer one
+		if (i == 0)
+			ecs::detail::WriteVarBits(message, 0);
+	}
+	clients[0].peer->Send(&message, Priority::High, Reliability::Reliable, 0, serverPeer->GetMyGUID(), false);
+}
+
+size_t EcsTime::BufferedInputs()
+{
+	size_t held = 0;
+	for (auto &entry : ecs::detail::FindState(server)->server->clients)
+		for (auto &buffer : entry.second.inputs)
+			held += buffer.second.ticks.size();
+	return held;
+}
+
+// A codec reads into a default-constructed value: the second input of a message is not decoded
+// over the first.
+TEST_F(EcsTime, EachInputOfAMessageIsDecodedIntoAFreshValue)
+{
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	AddClient(); // no driver: the only inputs are the ones written below
+	flecs::world &client = *clients[0].world;
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, avatar); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Mirror(client, avatar).has<ecs::Controlled>(); }));
+	const uint64_t rejected = ServerStats(0).rejected;
+
+	SendOnceInputs(avatar, {5, 6});
+	Frames(3);
+
+	EXPECT_EQ(rejected, ServerStats(0).rejected);
+	EXPECT_EQ(2u, BufferedInputs());
+}
+
+// A message is rejected whole: the inputs before the one that does not decode are not kept.
+TEST_F(EcsTime, AMessageWithALaterInputThatDoesNotDecodeBuffersNothing)
+{
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	AddClient(); // no driver: the only inputs are the ones written below
+	flecs::world &client = *clients[0].world;
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, avatar); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Mirror(client, avatar).has<ecs::Controlled>(); }));
+	const uint64_t rejected = ServerStats(0).rejected;
+
+	SendOnceInputs(avatar, {5, 6}, 1); // the second holds more than an input
+	Frames(3);
+
+	EXPECT_EQ(rejected + 1, ServerStats(0).rejected);
+	EXPECT_EQ(0u, BufferedInputs());
 }
 
 TEST_F(EcsTime, RedundancyCoversLostInputs)

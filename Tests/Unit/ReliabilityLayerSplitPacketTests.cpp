@@ -387,3 +387,71 @@ TEST(ReliabilityLayerSplitPacket, ReassemblesInterleavedSplitsWithReorderedAndDu
 	for (size_t m = 0; m < 3; ++m)
 		EXPECT_TRUE(messages[m] == received[m]) << "message " << m;
 }
+
+// Fragments of messages that never complete are held for as long as the connection lasts, and the
+// remote decides how many there are. Past the limit the connection ends.
+TEST_F(SplitPacketFixture, FragmentsOfMessagesNeverCompletedEndTheConnectionAtTheLimit)
+{
+	layer.SetReceiveBacklogLimit(64 * 1024);
+	const std::vector<unsigned char> part = Bytes(1, 1000);
+	for (uint16_t id = 0; id < 200 && !layer.IsDeadConnection(); ++id)
+	{
+		Deliver({2, id, 0, part, 0}); // the first half, never the second
+		EXPECT_LE(layer.GetReceiveBacklogBytes(), 64u * 1024);
+	}
+	EXPECT_TRUE(layer.IsDeadConnection());
+	EXPECT_GT(layer.GetReceiveBacklogBytes(), 32u * 1024) << "ended long before the limit";
+}
+
+// A fragment of one byte is kept in far more than a byte: that is counted too, or the limit would
+// stop a megabyte of fragments at a hundred megabytes of memory.
+TEST_F(SplitPacketFixture, TheBacklogCountsWhatAFragmentIsKeptIn)
+{
+	layer.SetReceiveBacklogLimit(64 * 1024);
+	const std::vector<unsigned char> part(1, 200);
+	for (uint16_t id = 0; id < 100; ++id)
+		Deliver({2, id, 0, part, 0});
+	EXPECT_GE(layer.GetReceiveBacklogBytes(), 100u * 64);
+
+	for (uint16_t id = 100; id < 4000 && !layer.IsDeadConnection(); ++id)
+		Deliver({2, id, 0, part, 0});
+	EXPECT_TRUE(layer.IsDeadConnection());
+}
+
+TEST_F(SplitPacketFixture, MessagesThatCompleteLeaveNoBacklog)
+{
+	layer.SetReceiveBacklogLimit(64 * 1024);
+	const std::vector<unsigned char> part = Bytes(1, 1000);
+	size_t delivered = 0;
+	for (uint16_t id = 0; id < 200; ++id)
+	{
+		Deliver({2, id, 0, part, 0});
+		Deliver({2, id, 1, part, 0});
+		delivered += Drain().size();
+	}
+	EXPECT_EQ(200u, delivered);
+	EXPECT_EQ(0u, layer.GetReceiveBacklogBytes());
+	EXPECT_FALSE(layer.IsDeadConnection());
+}
+
+TEST_F(SplitPacketFixture, NoLimitHoldsWhateverArrives)
+{
+	layer.SetReceiveBacklogLimit(0);
+	const std::vector<unsigned char> part = Bytes(1, 1000);
+	for (uint16_t id = 0; id < 200; ++id)
+		Deliver({2, id, 0, part, 0});
+	EXPECT_FALSE(layer.IsDeadConnection());
+	EXPECT_GE(layer.GetReceiveBacklogBytes(), 200u * 1000);
+}
+
+TEST_F(SplitPacketFixture, AResetLayerStartsWithNoBacklogAndItsLimit)
+{
+	EXPECT_EQ(ReliabilityLayer::DEFAULT_RECEIVE_BACKLOG_LIMIT, layer.GetReceiveBacklogLimit());
+	EXPECT_EQ(64u * 1024 * 1024, layer.GetReceiveBacklogLimit());
+	layer.SetReceiveBacklogLimit(64 * 1024);
+	Deliver({2, 1, 0, Bytes(1, 1000), 0});
+	EXPECT_GT(layer.GetReceiveBacklogBytes(), 0u);
+	layer.Reset(true, MAXIMUM_MTU_SIZE);
+	EXPECT_EQ(0u, layer.GetReceiveBacklogBytes());
+	EXPECT_EQ(64u * 1024, layer.GetReceiveBacklogLimit());
+}

@@ -692,6 +692,7 @@ void ReliabilityLayer::FreeThreadSafeMemory(void)
 		delete channel;
 	}
 	splitPacketChannelList.clear();
+	receiveBacklogBytes = 0;
 
 	for (InternalPacket *queued : outputQueue)
 	{
@@ -1582,6 +1583,7 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 								if (IsOlderOrderedPacket(orderingHeaps[channel].front().packet->orderingIndex, orderedReadIndex[channel]))
 								{
 									InternalPacket *stale = HeapPop(orderingHeaps[channel]);
+									receiveBacklogBytes -= ReceiveBacklogCost(stale);
 									bpsMetrics[(int) USER_MESSAGE_BYTES_RECEIVED_IGNORED].Push1(timeRead, BITS_TO_BYTES(stale->dataBitLength));
 									FreeInternalPacketData(stale);
 									ReleaseToInternalPacketPool(stale);
@@ -1590,6 +1592,7 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 								if (orderingHeaps[channel].front().packet->orderingIndex != orderedReadIndex[channel])
 									break;
 								internalPacket = HeapPop(orderingHeaps[channel]);
+								receiveBacklogBytes -= ReceiveBacklogCost(internalPacket);
 
 #ifdef PRINT_TO_FILE_RELIABLE_ORDERED_TEST
 								BitStream bitStream2(internalPacket->data, BITS_TO_BYTES(internalPacket->dataBitLength), false);
@@ -1644,6 +1647,18 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 						// internalPacket->_orderingIndex is greater
 						// If a message has a greater ordering index, and is sequenced or ordered, buffer it
 						// Sequenced has a lower heap weight, ordered has max sequenced weight
+
+						// Held until every message before it arrived, which is the remote's to decide: it
+						// counts against the receive backlog, like the fragments of an incomplete message.
+						uint64_t backlogCost = 0;
+						if (!AdmitToReceiveBacklog(internalPacket, backlogCost))
+						{
+							bpsMetrics[(int) USER_MESSAGE_BYTES_RECEIVED_IGNORED].Push1(timeRead, BITS_TO_BYTES(internalPacket->dataBitLength));
+							FreeInternalPacketData(internalPacket);
+							ReleaseToInternalPacketPool(internalPacket);
+							goto CONTINUE_SOCKET_DATA_PARSE_LOOP;
+						}
+						receiveBacklogBytes += backlogCost;
 
 						// Keep orderedHoleCount count small
 						if (orderingHeaps[internalPacket->orderingChannel].empty())
@@ -1748,7 +1763,7 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 {
 #ifdef _DEBUG
 	RakAssert(!((unsigned int) reliability >= MafiaNet::NUMBER_OF_RELIABILITIES || (int) reliability < 0));
-	RakAssert(!((int) priority > (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
+	RakAssert(!((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0));
 	RakAssert(!(orderingChannel >= NUMBER_OF_ORDERED_STREAMS));
 	RakAssert(numberOfBitsToSend > 0);
 #endif
@@ -1766,7 +1781,7 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 	if (reliability > MafiaNet::Reliability::ReliableOrderedWithAckReceipt || (int) reliability < 0)
 		reliability = MafiaNet::Reliability::Reliable;
 
-	if ((int) priority > (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0)
+	if ((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0)
 		priority = MafiaNet::Priority::High;
 
 	if (orderingChannel >= NUMBER_OF_ORDERED_STREAMS)
@@ -3861,8 +3876,29 @@ void ReliabilityLayer::DiscardSplitPacketChannel(SplitPacketIdType id)
 		ReleaseToInternalPacketPool(channel->returnedPacket);
 	}
 #endif
+	receiveBacklogBytes -= channel->heldBytes;
 	delete channel;
 	splitPacketChannelList.erase(channelIt);
+}
+
+//-------------------------------------------------------------------------------------------------------
+uint64_t ReliabilityLayer::ReceiveBacklogCost(const InternalPacket *internalPacket)
+{
+	// A fragment of one byte costs far more than its byte to keep: count what it is kept in too.
+	return (uint64_t) BITS_TO_BYTES(internalPacket->dataBitLength) + sizeof(InternalPacket);
+}
+
+//-------------------------------------------------------------------------------------------------------
+bool ReliabilityLayer::AdmitToReceiveBacklog(const InternalPacket *internalPacket, uint64_t &cost)
+{
+	cost = ReceiveBacklogCost(internalPacket);
+	const uint64_t limit = receiveBacklogLimit.load(std::memory_order_relaxed);
+	if (limit == 0 || receiveBacklogBytes + cost <= limit)
+		return true;
+	// Most of what is held was acknowledged: dropping some of it would break the connection's
+	// guarantees silently. It ends instead, as it does when the remote stops acknowledging.
+	deadConnection = true;
+	return false;
 }
 
 //-------------------------------------------------------------------------------------------------------
@@ -3966,7 +4002,8 @@ void ReliabilityLayer::InsertIntoSplitPacketList(InternalPacket *internalPacket,
 	}
 #else
 	// Insert the packet into the SplitPacketChannel
-	if (!channel->splitPacketList.Add(internalPacket))
+	uint64_t cost = 0;
+	if (!AdmitToReceiveBacklog(internalPacket, cost) || !channel->splitPacketList.Add(internalPacket))
 	{
 		FreeInternalPacketData(internalPacket);
 		ReleaseToInternalPacketPool(internalPacket);
@@ -3979,6 +4016,8 @@ void ReliabilityLayer::InsertIntoSplitPacketList(InternalPacket *internalPacket,
 		}
 		return;
 	}
+	channel->heldBytes += cost;
+	receiveBacklogBytes += cost;
 
 	channel->lastUpdateTime = time;
 
@@ -4063,6 +4102,7 @@ InternalPacket *ReliabilityLayer::BuildPacketFromSplitPacketList(SplitPacketChan
 		FreeInternalPacketData(fragment.second);
 		ReleaseToInternalPacketPool(fragment.second);
 	}
+	receiveBacklogBytes -= splitPacketChannel->heldBytes;
 	delete splitPacketChannel;
 
 	return internalPacket;

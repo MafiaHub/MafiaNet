@@ -146,10 +146,20 @@ void ConsoleServer::Update(void)
 	while (p)
 	{
 		bool commandParsed = false;
+		// The line is what a remote user sent: one that does not fit the buffers is dropped, and it is
+		// parsed from a terminated copy, since a transport need not terminate what it hands over.
+		if (p->length >= REMOTE_MAX_TEXT_INPUT)
+		{
+			transport->DeallocatePacket(p);
+			p = transport->Receive();
+			continue;
+		}
 		char copy[REMOTE_MAX_TEXT_INPUT];
+		char parsed[REMOTE_MAX_TEXT_INPUT];
 		memcpy(copy, p->data, p->length);
 		copy[p->length] = 0;
-		MafiaNet::CommandParserInterface::ParseConsoleString((char *) p->data, COMMAND_DELINATOR, COMMAND_DELINATOR_TOGGLE, &numParameters, parameterList, 20); // Up to 20 parameters
+		memcpy(parsed, copy, p->length + 1);
+		MafiaNet::CommandParserInterface::ParseConsoleString(parsed, COMMAND_DELINATOR, COMMAND_DELINATOR_TOGGLE, &numParameters, parameterList, 20); // Up to 20 parameters
 		if (numParameters == 0)
 		{
 			transport->DeallocatePacket(p);

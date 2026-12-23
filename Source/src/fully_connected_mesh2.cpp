@@ -30,6 +30,7 @@
 #include "mafianet/vector_util.h"
 
 #include <algorithm>
+#include <utility>
 
 using namespace MafiaNet;
 
@@ -765,14 +766,16 @@ void FullyConnectedMesh2::ConnectToRemoteNewIncomingConnections(Packet *packet)
 	unsigned int count;
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
 	bsIn.IgnoreBytes(sizeof(MessageID));
-	bsIn.Read(count);
+	// The count is what a peer sent: the list ends where the message does.
+	if (!bsIn.Read(count))
+		return;
 	SystemAddress remoteAddress;
 	RakNetGUID remoteGuid;
 	char str[64];
 	for (unsigned int i = 0; i < count; i++)
 	{
-		bsIn.Read(remoteAddress);
-		bsIn.Read(remoteGuid);
+		if (!bsIn.Read(remoteAddress) || !bsIn.Read(remoteGuid))
+			return;
 		remoteAddress.ToString(false, str, static_cast<size_t>(64));
 		rakPeerInterface->Connect(str, remoteAddress.GetPort(), connectionPassword.c_str(), (int) connectionPassword.size());
 	}
@@ -971,8 +974,25 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
 	bsIn.IgnoreBytes(sizeof(MessageID));
 
+	// The list is what a peer sent: it ends where the message does, whatever size it announces.
 	unsigned short listSize;
-	bsIn.Read(listSize);
+	if (!bsIn.Read(listSize))
+		return RR_STOP_PROCESSING_AND_DEALLOCATE;
+
+	// Read the members before anything is changed: a list that is cut short records nothing, and
+	// leaves a join already in progress as it was.
+	std::vector<VerifiedJoinInProgressMember> members;
+	for (unsigned short i = 0; i < listSize; i++)
+	{
+		VerifiedJoinInProgressMember vjipm;
+		if (!ReadVerifiedJoinInProgressMember(&bsIn, &vjipm))
+		{
+			for (VerifiedJoinInProgressMember &member : members)
+				delete member.userData;
+			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
+		members.push_back(vjipm);
+	}
 
 	unsigned int curIndex = GetJoinsInProgressIndex(packet->guid);
 	if (curIndex != (unsigned int) -1)
@@ -993,11 +1013,8 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 		}
 
 		// Server has updated list of participants
-		for (unsigned short i = 0; i < listSize; i++)
+		for (VerifiedJoinInProgressMember &vjipm : members)
 		{
-			VerifiedJoinInProgressMember vjipm;
-			ReadVerifiedJoinInProgressMember(&bsIn, &vjipm);
-
 			unsigned int j;
 			if (vjipm.guid != UNASSIGNED_RAKNET_GUID)
 				j = GetVerifiedJoinInProgressMemberIndex(vjipm.guid, vjip);
@@ -1020,6 +1037,8 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 			else
 			{
 				vjip->vjipMembers[j].workingFlag = true;
+				// The member is already listed, with its user data: this copy is not kept.
+				delete vjipm.userData;
 			}
 		}
 
@@ -1058,12 +1077,7 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 
 	//vjip->sentResults=false;
 
-	for (unsigned short i = 0; i < listSize; i++)
-	{
-		VerifiedJoinInProgressMember vjipm;
-		ReadVerifiedJoinInProgressMember(&bsIn, &vjipm);
-		vjip->vjipMembers.push_back(vjipm);
-	}
+	vjip->vjipMembers = std::move(members);
 
 	joinsInProgress.push_back(vjip);
 
@@ -1115,11 +1129,13 @@ void FullyConnectedMesh2::DecomposeJoinCapable(Packet *packet, VerifiedJoinInPro
 }
 PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinCapable(Packet *packet)
 {
+	// From a system that is already in the mesh there is nothing to join: AddParticipant() was called
+	// for it here, or it sends what it should not. Dropped; it is the remote's doing, not a RakAssert.
+	if (HasParticipant(packet->guid))
+		return RR_STOP_PROCESSING_AND_DEALLOCATE;
+
 	VerifiedJoinInProgress vjip;
 	DecomposeJoinCapable(packet, &vjip);
-
-	// If this assert hits, AddParticipant() was called on this system, or another system, which it should not have been.
-	RakAssert(HasParticipant(packet->guid) == false);
 
 	std::vector<RakNetGUID> participatingMembersOnClientSucceeded;
 	std::vector<RakNetGUID> participatingMembersOnClientFailed;
@@ -1193,11 +1209,10 @@ void FullyConnectedMesh2::OnVerifiedJoinFailed(RakNetGUID hostGuid, bool callClo
 			{
 				rakPeerInterface->CloseConnection(vjip->vjipMembers[j].guid, true);
 			}
-
-			if (vjip->vjipMembers[j].userData != 0)
-				delete vjip->vjipMembers[j].userData;
 		}
 	}
+
+	// The members' user data is freed here, once, whether or not the connections were closed.
 
 	for (unsigned int j = 0; j < joinsInProgress[curIndex]->vjipMembers.size(); j++)
 	{
@@ -1262,8 +1277,8 @@ void FullyConnectedMesh2::OnVerifiedJoinAccepted(Packet *packet)
 	else
 	{
 		// Another system
+		// Named by the message: it may well not be connected.
 		ConnectionState cs = rakPeerInterface->GetConnectionState(systemToAddGuid);
-		RakAssert(cs == IS_CONNECTED);
 		if (cs == IS_CONNECTED)
 			AddParticipant(systemToAddGuid);
 	}
@@ -1354,10 +1369,13 @@ void FullyConnectedMesh2::WriteVerifiedJoinCapable(MafiaNet::BitStream *bsOut, V
 	}
 }
 
-void FullyConnectedMesh2::ReadVerifiedJoinInProgressMember(MafiaNet::BitStream *bsIn, VerifiedJoinInProgressMember *vjipm)
+bool FullyConnectedMesh2::ReadVerifiedJoinInProgressMember(MafiaNet::BitStream *bsIn, VerifiedJoinInProgressMember *vjipm)
 {
-	bsIn->Read(vjipm->guid);
-	bsIn->Read(vjipm->systemAddress);
+	vjipm->userData = 0;
+	vjipm->workingFlag = false;
+	BitSize_t vjsUserDataSize;
+	if (!bsIn->Read(vjipm->guid) || !bsIn->Read(vjipm->systemAddress) || !bsIn->Read(vjsUserDataSize) || vjsUserDataSize > bsIn->GetNumberOfUnreadBits())
+		return false;
 	ConnectionState cs = rakPeerInterface->GetConnectionState(vjipm->guid);
 	if (cs == IS_CONNECTED)
 		vjipm->joinInProgressState = JIPS_CONNECTED;
@@ -1366,16 +1384,13 @@ void FullyConnectedMesh2::ReadVerifiedJoinInProgressMember(MafiaNet::BitStream *
 	else
 		vjipm->joinInProgressState = JIPS_PROCESSING;
 
-	BitSize_t vjsUserDataSize;
-	bsIn->Read(vjsUserDataSize);
 	if (vjsUserDataSize > 0)
 	{
 		vjipm->userData = new BitStream;
 		bsIn->Read(vjipm->userData, vjsUserDataSize);
 	}
-	else
-		vjipm->userData = 0;
 	bsIn->AlignReadToByteBoundary();
+	return true;
 }
 
 unsigned int FullyConnectedMesh2::GetVerifiedJoinInProgressMemberIndex(const AddressOrGUID systemIdentifier, VerifiedJoinInProgress *vjip)

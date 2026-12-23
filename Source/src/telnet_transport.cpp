@@ -158,6 +158,7 @@ Packet *TelnetTransport::Receive(void)
 			remoteClient->cursorPosition = (unsigned int) strlen(remoteClient->textInput);
 		}
 
+		tcpInterface->DeallocatePacket(p);
 		return 0;
 	}
 
@@ -235,7 +236,6 @@ void TelnetTransport::DeallocatePacket(Packet *packet)
 }
 SystemAddress TelnetTransport::HasNewIncomingConnection(void)
 {
-	unsigned i;
 	SystemAddress newConnection;
 	newConnection = tcpInterface->HasNewIncomingConnection();
 	// 03/16/06 Can't force the stupid windows telnet to use line mode or local echo so now I have to track all the remote players and their
@@ -262,48 +262,61 @@ SystemAddress TelnetTransport::HasNewIncomingConnection(void)
 
 	*/
 
-		TelnetClient *remoteClient = 0;
-		for (i = 0; i < remoteClients.size(); i++)
-		{
-			if (remoteClients[i]->systemAddress == newConnection)
-			{
-				remoteClient = remoteClients[i];
-				remoteClient->cursorPosition = 0;
-			}
-		}
-
-		if (remoteClient == 0)
-		{
-			remoteClient = new TelnetClient;
-			remoteClient->lastSentTextInput[0] = 0;
-			remoteClient->cursorPosition = 0;
-			remoteClient->systemAddress = newConnection;
-#ifdef _PRINTF_DEBUG
-			memset(remoteClient->textInput, 0, REMOTE_MAX_TEXT_INPUT);
-#endif
-		}
-
-		remoteClients.push_back(remoteClient);
+		AddClient(newConnection);
 	}
 	return newConnection;
 }
 SystemAddress TelnetTransport::HasLostConnection(void)
 {
 	SystemAddress systemAddress;
-	unsigned i;
 	systemAddress = tcpInterface->HasLostConnection();
 	if (systemAddress != UNASSIGNED_SYSTEM_ADDRESS)
 	{
-		for (i = 0; i < remoteClients.size(); i++)
-		{
-			if (remoteClients[i]->systemAddress == systemAddress)
-			{
-				delete remoteClients[i];
-				SwapRemove(remoteClients, i);
-			}
-		}
+		RemoveClient(systemAddress);
 	}
 	return systemAddress;
+}
+void TelnetTransport::AddClient(const SystemAddress &newConnection)
+{
+	unsigned i;
+	TelnetClient *remoteClient = 0;
+	for (i = 0; i < remoteClients.size(); i++)
+	{
+		if (remoteClients[i]->systemAddress == newConnection)
+		{
+			remoteClient = remoteClients[i];
+			remoteClient->cursorPosition = 0;
+		}
+	}
+
+	if (remoteClient == 0)
+	{
+		remoteClient = new TelnetClient;
+		remoteClient->textInput[0] = 0;
+		remoteClient->lastSentTextInput[0] = 0;
+		remoteClient->cursorPosition = 0;
+		remoteClient->systemAddress = newConnection;
+		// Listed once: an address that connects again before its close was seen reuses its entry,
+		// which the close then frees.
+		remoteClients.push_back(remoteClient);
+	}
+	else
+	{
+		remoteClient->textInput[0] = 0;
+	}
+}
+void TelnetTransport::RemoveClient(const SystemAddress &systemAddress)
+{
+	unsigned i;
+	for (i = 0; i < remoteClients.size(); i++)
+	{
+		if (remoteClients[i]->systemAddress == systemAddress)
+		{
+			delete remoteClients[i];
+			SwapRemove(remoteClients, i);
+			break;
+		}
+	}
 }
 CommandParserInterface *TelnetTransport::GetCommandParser(void)
 {
@@ -363,9 +376,11 @@ bool TelnetTransport::ReassembleLine(TelnetTransport::TelnetClient *remoteClient
 	}
 	else if (c >= 32 && c < 127)
 	{
-		if (remoteClient->cursorPosition < REMOTE_MAX_TEXT_INPUT)
+		// The text stays terminated at the cursor, so one character less than the buffer fits.
+		if (remoteClient->cursorPosition < REMOTE_MAX_TEXT_INPUT - 1)
 		{
 			remoteClient->textInput[remoteClient->cursorPosition++] = c;
+			remoteClient->textInput[remoteClient->cursorPosition] = 0;
 #ifdef _PRINTF_DEBUG
 			RAKNET_DEBUG_PRINTF("[Norm] %s\n", remoteClient->textInput);
 #endif

@@ -174,7 +174,7 @@ protected:
 	void OnQueryForwarding(Packet *packet);
 	void OnQueryForwardingReply(Packet *packet);
 	void OnRequestForwarding(Packet *packet);
-	void OnRerouted(Packet *packet);
+	bool OnRerouted(Packet *packet);
 	void OnMiniPunchReply(Packet *packet);
 	void OnMiniPunchReplyBounce(Packet *packet);
 	bool OnForwardingSuccess(Packet *packet);

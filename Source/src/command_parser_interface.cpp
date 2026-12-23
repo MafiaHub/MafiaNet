@@ -89,7 +89,6 @@ void CommandParserInterface::ParseConsoleString(char *str, const char delineator
 		{
 			parameterList[parameterListIndex] = str + strIndex;
 			parameterListIndex++;
-			RakAssert(parameterListIndex < parameterListLength);
 			if (parameterListIndex >= parameterListLength)
 				break;
 
@@ -101,7 +100,9 @@ void CommandParserInterface::ParseConsoleString(char *str, const char delineator
 			strIndex++;
 	}
 
-	parameterList[parameterListIndex] = 0;
+	// A list that is full has no room for the terminator: numParameters says where it ends.
+	if (parameterListIndex < parameterListLength)
+		parameterList[parameterListIndex] = 0;
 	*numParameters = parameterListIndex;
 }
 void CommandParserInterface::SendCommandList(TransportInterface *transport, const SystemAddress &systemAddress)

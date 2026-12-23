@@ -55,16 +55,12 @@ inline MafiaNet::BitStream &operator<<(MafiaNet::BitStream &out, FileListNodeCon
 }
 inline MafiaNet::BitStream &operator>>(MafiaNet::BitStream &in, FileListNodeContext &out)
 {
+	// Read from what a peer sent: a stream that ends early leaves the rest as it was, and the next
+	// read of the caller fails too. Never an assert.
 	in.Read(out.op);
-	bool success = in.Read(out.flnc_extraData1);
-	(void) success;
-	assert(success);
-	success = in.Read(out.flnc_extraData2);
-	(void) success;
-	assert(success);
-	success = in.Read(out.flnc_extraData3);
-	(void) success;
-	assert(success);
+	in.Read(out.flnc_extraData1);
+	in.Read(out.flnc_extraData2);
+	in.Read(out.flnc_extraData3);
 	return in;
 }
 

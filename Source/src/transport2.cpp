@@ -124,8 +124,10 @@ PluginReceiveResult RakNetTransport2::OnReceive(Packet *packet)
 		*p = *packet;
 		p->bitSize -= 8;
 		p->length--;
-		p->data = (unsigned char *) std::malloc(p->length);
+		// Terminated, as TelnetTransport's lines are: the text is handed to string functions.
+		p->data = (unsigned char *) std::malloc(p->length + 1);
 		memcpy(p->data, packet->data + 1, p->length);
+		p->data[p->length] = 0;
 		packetQueue.push_back(p);
 	}
 		return RR_STOP_PROCESSING_AND_DEALLOCATE;

@@ -71,6 +71,9 @@ protected:
 	TCPInterface *tcpInterface;
 	void AutoAllocate(void);
 	bool ReassembleLine(TelnetTransport::TelnetClient *telnetClient, unsigned char c);
+	// The line state of a connection that opened, and of one that closed.
+	void AddClient(const SystemAddress &newConnection);
+	void RemoveClient(const SystemAddress &systemAddress);
 
 	// Crap this sucks but because windows telnet won't send line at a time, I have to reconstruct the lines at the server per player
 	std::vector<TelnetClient *> remoteClients;

@@ -370,9 +370,11 @@ PluginReceiveResult MessageFilter::OnReceive(Packet *packet)
 	default:
 		if (packet->data[0] == ID_TIMESTAMP)
 		{
-			if (packet->length < sizeof(MessageID) + sizeof(MafiaNet::TimeMS))
+			// The identifier follows the timestamp, a MafiaNet::Time (eight bytes, not the four of a
+			// TimeMS: that offset is inside the timestamp, which the sender chooses).
+			if (packet->length < sizeof(MessageID) + sizeof(MafiaNet::Time) + sizeof(MessageID))
 				return RR_STOP_PROCESSING_AND_DEALLOCATE; // Invalid message
-			messageId = packet->data[sizeof(MessageID) + sizeof(MafiaNet::TimeMS)];
+			messageId = packet->data[sizeof(MessageID) + sizeof(MafiaNet::Time)];
 		}
 		else
 			messageId = packet->data[0];

@@ -569,7 +569,15 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 		                        ecs_is_alive(world.c_ptr(), target);
 		// An update older than one already applied (reordered or resent) is superseded, not refused.
 		const bool superseded = authorized && record->second.lastOwnerSeq != 0 && !TickNewer(sequence, record->second.lastOwnerSeq);
-		const bool accepted = authorized && !superseded;
+		bool accepted = authorized && !superseded;
+		// Whether the entity is still there and this client's, asked again after any game code ran.
+		// The record follows (OwnedBy, client) only at the next frame, so the pair is asked too.
+		const auto stillOwned = [&]
+		{
+			const auto current = server.entities.find(target);
+			return current != server.entities.end() && current->second.owner == client.entity && current->second.epoch == epoch &&
+			       ecs_is_alive(world.c_ptr(), target) && ecs_get_target(world.c_ptr(), target, world.id<OwnedBy>(), 0) == client.entity;
+		};
 		server.applyingOwnerEntity = accepted ? target : 0;
 		// A value that does not parse ends the update; the values set before it are still dated.
 		bool wrote = false, malformed = false;
@@ -598,16 +606,27 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			if (rule.validate.accept && !rule.validate.accept(flecs::entity(world, entity), value.Get(), flecs::entity(world, client.entity)))
 			{
 				++client.stats.ownerWritesRefused;
+				accepted = stillOwned();
+				continue;
+			}
+			// The validation is the game's code too.
+			if (!(accepted = stillOwned()))
+			{
+				++client.stats.ownerWritesRefused;
 				continue;
 			}
 			SetComponent(world.c_ptr(), entity, rule.value, value.Get());
 			++client.stats.ownerWrites;
 			wrote = true;
+			// The game's observers ran: an entity they deleted or took from its owner gets none of
+			// the values that follow (they are still read, the next entity comes after them).
+			accepted = stillOwned();
 		}
+		const bool wasAccepted = authorized && !superseded;
 		server.applyingOwnerEntity = 0;
 		// The game may have deleted, disowned or corrected the entity in reaction to a value: the
 		// update no longer says when its values are from.
-		record = accepted ? server.entities.find(target) : server.entities.end();
+		record = wasAccepted ? server.entities.find(target) : server.entities.end();
 		const bool kept = record != server.entities.end() && record->second.epoch == epoch && record->second.owner == client.entity;
 		if (kept && !malformed)
 			record->second.lastOwnerSeq = sequence;
@@ -654,7 +673,7 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 	client.ownerAcks.push_back(sequence);
 }
 
-void HandleInput(State &state, ClientRecord &client, BitStream &in)
+void HandleInput(flecs::world &world, State &state, ClientRecord &client, BitStream &in)
 {
 	auto &server = *state.server;
 	uint64_t index, id, count;
@@ -673,34 +692,56 @@ void HandleInput(State &state, ClientRecord &client, BitStream &in)
 	if (record == server.entities.end() || record->second.owner != client.entity)
 		return;
 	const uint32_t first = server.tick + 1; // the tick the next frame simulates
-	client.minInputLead = std::min(client.minInputLead, static_cast<int32_t>(newest - first));
 	BitStream payload;
 	Encoded current;
-	auto &buffer = client.inputs[{entity, static_cast<uint32_t>(index)}];
-	uint64_t viewLag = 0;
-	for (uint64_t i = 0; i < count; ++i)
+	// An input is kept encoded until its tick is simulated, once per tick it is for: one that is not
+	// a value of its type is refused here, before anything is kept.
+	const ValueType &type = state.inputs[index].value;
+	ReadContext context = State::MakeReadContext(world.c_ptr(), nullptr, server.tick, &server);
+	// Reads the entries. Without \a buffer they are only checked, each input decoded; with it they are kept.
+	auto readEntries = [&](InputBuffer *buffer)
 	{
-		// Newest first; "same" repeats the input of the newer tick.
-		bool same, sameLag;
-		if (!in.Read(same) || (same && i == 0) || (!same && !ReadFramed(in, payload)))
+		uint64_t viewLag = 0;
+		for (uint64_t i = 0; i < count; ++i)
 		{
-			++client.stats.rejected;
-			return;
+			// Newest first; "same" repeats the input of the newer tick.
+			bool same, sameLag;
+			if (!in.Read(same) || (same && i == 0) || (!same && !ReadFramed(in, payload)))
+				return false;
+			if (!same)
+			{
+				current = Encoded::From(payload);
+				if (!buffer)
+				{
+					Scratch decoded(type); // a codec reads into a default-constructed value
+					if (!ReadValue(type, decoded.Get(), payload, context) || payload.GetNumberOfUnreadBits() != 0)
+						return false;
+				}
+			}
+			if (!in.Read(sameLag) || (sameLag && i == 0) || (!sameLag && (!ReadVarBits(in, viewLag) || viewLag > MaxOriginAge)))
+				return false;
+			if (!buffer)
+				continue;
+			const uint32_t tick = newest - static_cast<uint32_t>(i);
+			if (i == 0)
+				buffer->viewLag = static_cast<double>(viewLag) / OriginFraction;
+			if (TickNewer(first, tick) || TickNewer(tick, first + server.config.maxInputLeadTicks))
+				continue;                                                                                       // too late, or implausibly early
+			buffer->ticks.emplace(tick, BufferedInput{current, static_cast<double>(viewLag) / OriginFraction}); // a tick already held keeps its input
 		}
-		if (!same)
-			current = Encoded::From(payload);
-		if (!in.Read(sameLag) || (sameLag && i == 0) || (!sameLag && (!ReadVarBits(in, viewLag) || viewLag > MaxOriginAge)))
-		{
-			++client.stats.rejected;
-			return;
-		}
-		const uint32_t tick = newest - static_cast<uint32_t>(i);
-		if (i == 0)
-			buffer.viewLag = static_cast<double>(viewLag) / OriginFraction;
-		if (TickNewer(first, tick) || TickNewer(tick, first + server.config.maxInputLeadTicks))
-			continue;                                                                                      // too late, or implausibly early
-		buffer.ticks.emplace(tick, BufferedInput{current, static_cast<double>(viewLag) / OriginFraction}); // a tick already held keeps its input
+		return true;
+	};
+	// A message is rejected whole: it is read once to check it, then again to keep what it holds.
+	const BitSize_t start = in.GetReadOffset();
+	if (!readEntries(nullptr))
+	{
+		++client.stats.rejected;
+		return;
 	}
+	in.SetReadOffset(start);
+	client.minInputLead = std::min(client.minInputLead, static_cast<int32_t>(newest - first));
+	auto &buffer = client.inputs[{entity, static_cast<uint32_t>(index)}];
+	readEntries(&buffer);
 	buffer.seen = true;
 }
 
@@ -835,7 +876,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		HandleOwnerUpdate(world, state, client, in);
 		return;
 	case Kind::Input:
-		HandleInput(state, client, in);
+		HandleInput(world, state, client, in);
 		return;
 	default:
 		++client.stats.rejected;

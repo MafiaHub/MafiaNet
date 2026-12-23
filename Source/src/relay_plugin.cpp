@@ -19,6 +19,7 @@
 #include "mafianet/relay_plugin.h"
 #include "mafianet/message_identifiers.h"
 #include "mafianet/peer_interface.h"
+#include "mafianet/reliability_layer.h"
 #include "mafianet/bit_stream.h"
 #include "mafianet/vector_util.h"
 
@@ -136,9 +137,23 @@ void RelayPlugin::GetGroupList(const RakNetGUID &relayPluginServerGuid)
 	bsOut.WriteCasted<MessageID>(RPE_GET_GROUP_LIST_REQUEST_FROM_CLIENT);
 	SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, relayPluginServerGuid, false);
 }
+// The send parameters of a message to relay are bytes its sender wrote: out of range, the message is
+// dropped, since they index the reliability layer's per-priority and per-channel state.
+static bool ReadSendParameters(BitStream &bsIn, MafiaNet::Priority &priority, MafiaNet::Reliability &reliability, char &orderingChannel)
+{
+	unsigned char priorityIn, reliabilityIn;
+	if (!bsIn.Read(priorityIn) || !bsIn.Read(reliabilityIn) || !bsIn.Read(orderingChannel))
+		return false;
+	if (priorityIn >= MafiaNet::NUMBER_OF_PRIORITIES || reliabilityIn >= MafiaNet::NUMBER_OF_RELIABILITIES ||
+	    static_cast<unsigned char>(orderingChannel) >= NUMBER_OF_ORDERED_STREAMS)
+		return false;
+	priority = (MafiaNet::Priority) priorityIn;
+	reliability = (MafiaNet::Reliability) reliabilityIn;
+	return true;
+}
 PluginReceiveResult RelayPlugin::OnReceive(Packet *packet)
 {
-	if (packet->data[0] == ID_RELAY_PLUGIN)
+	if (packet->data[0] == ID_RELAY_PLUGIN && packet->length >= sizeof(MessageID) * 2)
 	{
 		switch (packet->data[1])
 		{
@@ -149,12 +164,8 @@ PluginReceiveResult RelayPlugin::OnReceive(Packet *packet)
 			MafiaNet::Priority priority;
 			MafiaNet::Reliability reliability;
 			char orderingChannel;
-			unsigned char cIn;
-			bsIn.Read(cIn);
-			priority = (MafiaNet::Priority) cIn;
-			bsIn.Read(cIn);
-			reliability = (MafiaNet::Reliability) cIn;
-			bsIn.Read(orderingChannel);
+			if (!ReadSendParameters(bsIn, priority, reliability, orderingChannel))
+				return RR_STOP_PROCESSING_AND_DEALLOCATE;
 			std::string key;
 			bsIn.ReadCompressed(key);
 			BitStream bsData;
@@ -383,12 +394,8 @@ void RelayPlugin::OnGroupMessageFromClient(Packet *packet)
 	MafiaNet::Priority priority;
 	MafiaNet::Reliability reliability;
 	char orderingChannel;
-	unsigned char cIn;
-	bsIn.Read(cIn);
-	priority = (MafiaNet::Priority) cIn;
-	bsIn.Read(cIn);
-	reliability = (MafiaNet::Reliability) cIn;
-	bsIn.Read(orderingChannel);
+	if (!ReadSendParameters(bsIn, priority, reliability, orderingChannel))
+		return;
 	BitStream bsData;
 	bsIn.Read(&bsData);
 

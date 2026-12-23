@@ -318,7 +318,8 @@ protected:
 	unsigned int GetJoinsInProgressIndex(RakNetGUID requester) const;
 	void UpdateVerifiedJoinInProgressMember(const AddressOrGUID systemIdentifier, RakNetGUID guidToAssign, JoinInProgressState newState);
 	bool ProcessVerifiedJoinInProgressIfCompleted(VerifiedJoinInProgress *vjip);
-	void ReadVerifiedJoinInProgressMember(MafiaNet::BitStream *bsIn, VerifiedJoinInProgressMember *vjipm);
+	/// \return false, with no user data allocated, when the stream does not hold a whole member
+	bool ReadVerifiedJoinInProgressMember(MafiaNet::BitStream *bsIn, VerifiedJoinInProgressMember *vjipm);
 	unsigned int GetVerifiedJoinInProgressMemberIndex(const AddressOrGUID systemIdentifier, VerifiedJoinInProgress *vjip);
 	void DecomposeJoinCapable(Packet *packet, VerifiedJoinInProgress *vjip);
 	void WriteVerifiedJoinCapable(MafiaNet::BitStream *bsOut, VerifiedJoinInProgress *vjip);

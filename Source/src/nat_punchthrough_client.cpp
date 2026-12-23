@@ -987,8 +987,8 @@ void NatPunchthroughClient::OnGetMostRecentPort(Packet *packet)
 	outgoingBs.Write(sessionId);
 	if (mostRecentExternalPort == 0)
 	{
+		// The address the facilitator said it sees us at: its to choose, so not asserted on.
 		mostRecentExternalPort = rakPeerInterface->GetExternalID(packet->systemAddress).GetPort();
-		RakAssert(mostRecentExternalPort != 0);
 
 		if (natPunchthroughDebugInterface)
 		{
