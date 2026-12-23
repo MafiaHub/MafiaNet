@@ -71,3 +71,142 @@ TEST(UdpProxyClientWire, PingRequestListsServersOnlyAsFarAsItsMessage)
 	EXPECT_LE(pings, 4);
 	victim->DetachPlugin(&client);
 }
+
+namespace udp_proxy_wire_tests_detail
+{
+// Opens the coordinator's requests in progress to the tests.
+class OpenCoordinator : public UDPProxyCoordinator
+{
+public:
+	size_t Requests() const { return forwardingRequestList.size(); }
+	size_t LargestPingList() const
+	{
+		size_t largest = 0;
+		for (const ForwardingRequest *request : forwardingRequestList)
+			largest = std::max({largest, request->sourceServerPings.size(), request->targetServerPings.size()});
+		return largest;
+	}
+};
+
+struct Results : UDPProxyClientResultHandler
+{
+	void OnForwardingSuccess(const char *serverIp, unsigned short, SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override
+	{
+		events.push_back(std::string("success ") + serverIp);
+	}
+	void OnForwardingNotification(const char *serverIp, unsigned short, SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override
+	{
+		events.push_back(std::string("notification ") + serverIp);
+	}
+	void OnNoServersOnline(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("noservers"); }
+	void OnRecipientNotConnected(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("notconnected"); }
+	void OnAllServersBusy(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("allbusy"); }
+	void OnForwardingInProgress(const char *, unsigned short, SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("inprogress"); }
+	std::vector<std::string> events;
+};
+
+// A coordinator with two proxy servers logged in and two clients connected to it.
+class UdpProxyCoordinatorWire : public ::testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		coordinatorPeer = net.AddPeer(8, 8);
+		ASSERT_NE(coordinatorPeer, nullptr);
+		coordinator.SetRemoteLoginPassword("pw");
+		coordinatorPeer->AttachPlugin(&coordinator);
+		for (int i = 0; i < 2; i++)
+		{
+			serverPeers[i] = net.AddPeer(8, 8);
+			ASSERT_NE(serverPeers[i], nullptr);
+			serverPeers[i]->AttachPlugin(&servers[i]);
+			ASSERT_TRUE(net.Connect(serverPeers[i], coordinatorPeer));
+			ASSERT_TRUE(servers[i].LoginToCoordinator("pw", net.AddressOf(coordinatorPeer)));
+
+			clientPeers[i] = net.AddPeer(8, 8);
+			ASSERT_NE(clientPeers[i], nullptr);
+			clients[i].SetResultHandler(&results[i]);
+			clientPeers[i]->AttachPlugin(&clients[i]);
+			ASSERT_TRUE(net.Connect(clientPeers[i], coordinatorPeer));
+		}
+		net.RunUntil([]
+		             { return false; },
+		             500); // the logins
+	}
+	void TearDown() override
+	{
+		for (int i = 0; i < 2; i++)
+		{
+			if (clientPeers[i])
+				clientPeers[i]->DetachPlugin(&clients[i]);
+			if (serverPeers[i])
+				serverPeers[i]->DetachPlugin(&servers[i]);
+		}
+		if (coordinatorPeer)
+			coordinatorPeer->DetachPlugin(&coordinator);
+	}
+
+	Results results[2];
+	OpenCoordinator coordinator;
+	UDPProxyServer servers[2];
+	UDPProxyClient clients[2];
+	SimulatedNetwork net; // after the plugins: its peers are destroyed first
+	RakPeer *coordinatorPeer = nullptr;
+	RakPeer *serverPeers[2] = {nullptr, nullptr};
+	RakPeer *clientPeers[2] = {nullptr, nullptr};
+};
+}
+
+// A client answers "ping these servers" with a list that announces 65535 servers and holds none:
+// each was inserted, with whatever the last read left, at the front of the request's list.
+TEST_F(UdpProxyCoordinatorWire, PingReplyListsServersOnlyAsFarAsItsMessage)
+{
+	ASSERT_TRUE(clients[0].RequestForwarding(net.AddressOf(coordinatorPeer), UNASSIGNED_SYSTEM_ADDRESS, clientPeers[1]->GetMyGUID(), 1000));
+	BitStream bs;
+	bs.Write(static_cast<MessageID>(ID_UDP_PROXY_GENERAL));
+	bs.Write(static_cast<MessageID>(ID_UDP_PROXY_PING_SERVERS_REPLY_FROM_CLIENT_TO_COORDINATOR));
+	bs.Write(coordinatorPeer->GetSystemAddressFromGuid(clientPeers[0]->GetMyGUID()));
+	bs.Write(coordinatorPeer->GetSystemAddressFromGuid(clientPeers[1]->GetMyGUID()));
+	bs.Write(static_cast<unsigned short>(65535));
+	ASSERT_NE(clientPeers[0]->Send(&bs, Priority::Medium, Reliability::ReliableOrdered, 0, net.AddressOf(coordinatorPeer), false), 0u);
+
+	size_t largest = 0;
+	bool requested = false;
+	for (int i = 0; i < 100; i++)
+	{
+		net.Step();
+		requested = requested || coordinator.Requests() != 0;
+		largest = std::max(largest, coordinator.LargestPingList());
+	}
+
+	EXPECT_TRUE(requested);
+	EXPECT_LE(largest, 4u);
+}
+
+// The same with every announced server in the message: a request has no use for more ping entries
+// than its two clients can report for the servers logged in.
+TEST_F(UdpProxyCoordinatorWire, PingReplyCannotGrowARequestPastTheServersLoggedIn)
+{
+	ASSERT_TRUE(clients[0].RequestForwarding(net.AddressOf(coordinatorPeer), UNASSIGNED_SYSTEM_ADDRESS, clientPeers[1]->GetMyGUID(), 1000));
+	BitStream bs;
+	bs.Write(static_cast<MessageID>(ID_UDP_PROXY_GENERAL));
+	bs.Write(static_cast<MessageID>(ID_UDP_PROXY_PING_SERVERS_REPLY_FROM_CLIENT_TO_COORDINATOR));
+	bs.Write(coordinatorPeer->GetSystemAddressFromGuid(clientPeers[0]->GetMyGUID()));
+	bs.Write(coordinatorPeer->GetSystemAddressFromGuid(clientPeers[1]->GetMyGUID()));
+	bs.Write(static_cast<unsigned short>(1000));
+	for (unsigned short i = 0; i < 1000; i++)
+	{
+		bs.Write(Address("10.9.9.9|7777"));
+		bs.Write(static_cast<unsigned short>(10));
+	}
+	ASSERT_NE(clientPeers[0]->Send(&bs, Priority::Medium, Reliability::ReliableOrdered, 0, net.AddressOf(coordinatorPeer), false), 0u);
+
+	size_t largest = 0;
+	for (int i = 0; i < 100; i++)
+	{
+		net.Step();
+		largest = std::max(largest, coordinator.LargestPingList());
+	}
+
+	EXPECT_LE(largest, 4u);
+}

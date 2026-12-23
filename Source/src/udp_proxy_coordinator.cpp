@@ -445,41 +445,28 @@ void UDPProxyCoordinator::OnPingServersReplyFromClientToCoordinator(Packet *pack
 	if (fw->timeRequestedPings == 0)
 		return;
 
-	incomingBs.Read(serversToPingSize);
-	if (packet->systemAddress == sata.senderClientAddress)
+	// The list is what a client sent: it ends where the message does, whatever size it announces, and
+	// a request keeps no more entries than its two clients can report for the servers logged in.
+	if (!incomingBs.Read(serversToPingSize))
+		return;
+	const size_t mostEntries = 2 * serverList.size();
+	const bool fromSender = packet->systemAddress == sata.senderClientAddress;
+	for (idx = 0; idx < serversToPingSize; idx++)
 	{
-		for (idx = 0; idx < serversToPingSize; idx++)
+		if (!incomingBs.Read(swp.serverAddress) || !incomingBs.Read(swp.ping) || fw->sourceServerPings.size() >= mostEntries)
+			break;
+		// (Sic: the target's pings go to sourceServerPings too, at a position found in
+		// targetServerPings. Kept as it was; clamped so the position stays in range.)
+		const std::vector<ServerWithPing> &ordered = fromSender ? fw->sourceServerPings : fw->targetServerPings;
+		unsigned int index2;
+		for (index2 = 0; index2 < ordered.size(); index2++)
 		{
-			incomingBs.Read(swp.serverAddress);
-			incomingBs.Read(swp.ping);
-			unsigned int index2;
-			for (index2 = 0; index2 < fw->sourceServerPings.size(); index2++)
-			{
-				if (fw->sourceServerPings[index2].ping >= swp.ping)
-					break;
-			}
-			fw->sourceServerPings.insert(fw->sourceServerPings.begin() + index2, swp);
+			if (ordered[index2].ping >= swp.ping)
+				break;
 		}
-	}
-	else
-	{
-		for (idx = 0; idx < serversToPingSize; idx++)
-		{
-			incomingBs.Read(swp.serverAddress);
-			incomingBs.Read(swp.ping);
-
-			unsigned int index2;
-			for (index2 = 0; index2 < fw->targetServerPings.size(); index2++)
-			{
-				if (fw->targetServerPings[index2].ping >= swp.ping)
-					break;
-			}
-			// (Sic: the target's pings go to sourceServerPings, at a position found in
-			// targetServerPings. Kept as it was; clamped so the position stays in range.)
-			if (index2 > fw->sourceServerPings.size())
-				index2 = static_cast<unsigned int>(fw->sourceServerPings.size());
-			fw->sourceServerPings.insert(fw->sourceServerPings.begin() + index2, swp);
-		}
+		if (index2 > fw->sourceServerPings.size())
+			index2 = static_cast<unsigned int>(fw->sourceServerPings.size());
+		fw->sourceServerPings.insert(fw->sourceServerPings.begin() + index2, swp);
 	}
 
 	// Both systems have to give us pings to progress here. Otherwise will timeout in Update()
