@@ -979,6 +979,21 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 	if (!bsIn.Read(listSize))
 		return RR_STOP_PROCESSING_AND_DEALLOCATE;
 
+	// Read the members before anything is changed: a list that is cut short records nothing, and
+	// leaves a join already in progress as it was.
+	std::vector<VerifiedJoinInProgressMember> members;
+	for (unsigned short i = 0; i < listSize; i++)
+	{
+		VerifiedJoinInProgressMember vjipm;
+		if (!ReadVerifiedJoinInProgressMember(&bsIn, &vjipm))
+		{
+			for (VerifiedJoinInProgressMember &member : members)
+				delete member.userData;
+			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
+		members.push_back(vjipm);
+	}
+
 	unsigned int curIndex = GetJoinsInProgressIndex(packet->guid);
 	if (curIndex != (unsigned int) -1)
 	{
@@ -998,12 +1013,8 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 		}
 
 		// Server has updated list of participants
-		for (unsigned short i = 0; i < listSize; i++)
+		for (VerifiedJoinInProgressMember &vjipm : members)
 		{
-			VerifiedJoinInProgressMember vjipm;
-			if (!ReadVerifiedJoinInProgressMember(&bsIn, &vjipm))
-				break;
-
 			unsigned int j;
 			if (vjipm.guid != UNASSIGNED_RAKNET_GUID)
 				j = GetVerifiedJoinInProgressMemberIndex(vjipm.guid, vjip);
@@ -1045,20 +1056,6 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 
 		// Else tell user about new list
 		return RR_CONTINUE_PROCESSING;
-	}
-
-	// Read the members before recording the join: a list that is cut short records nothing.
-	std::vector<VerifiedJoinInProgressMember> members;
-	for (unsigned short i = 0; i < listSize; i++)
-	{
-		VerifiedJoinInProgressMember vjipm;
-		if (!ReadVerifiedJoinInProgressMember(&bsIn, &vjipm))
-		{
-			for (VerifiedJoinInProgressMember &member : members)
-				delete member.userData;
-			return RR_STOP_PROCESSING_AND_DEALLOCATE;
-		}
-		members.push_back(vjipm);
 	}
 
 	VerifiedJoinInProgress *vjip = new VerifiedJoinInProgress;

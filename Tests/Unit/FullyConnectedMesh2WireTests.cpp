@@ -136,8 +136,38 @@ TEST_F(FullyConnectedMesh2Wire, JoinStartWithoutItsMembersIsDropped)
 	EXPECT_EQ(MembersToProcess(), 0u);
 }
 
-// The same on a join already in progress: its list is updated with the members the message holds.
-TEST_F(FullyConnectedMesh2Wire, JoinUpdateStopsWhereTheMessageEnds)
+// The same on a join already in progress: an update that is cut short changes nothing. It used to
+// be applied up to the cut, which took the members after it for no longer needed and answered that
+// the join was verified.
+TEST_F(FullyConnectedMesh2Wire, JoinUpdateCutShortLeavesTheJoinAsItWas)
+{
+	BitStream start;
+	start.Write(static_cast<MessageID>(ID_FCM2_VERIFIED_JOIN_START));
+	start.Write(static_cast<unsigned short>(1));
+	WriteMember(start, 777);
+	Send(start);
+	Settle();
+	ASSERT_EQ(MembersToProcess(), 1u);
+
+	// The member again, announcing user data the message does not hold.
+	SystemAddress address;
+	ASSERT_TRUE(address.FromString("10.0.0.9|1000"));
+	BitStream update;
+	update.Write(static_cast<MessageID>(ID_FCM2_VERIFIED_JOIN_START));
+	update.Write(static_cast<unsigned short>(1));
+	update.Write(RakNetGUID(777));
+	update.Write(address);
+	update.Write(static_cast<BitSize_t>(32));
+	Send(update);
+	Settle();
+
+	EXPECT_EQ(MembersToProcess(), 1u);
+	for (const SimulatedNetwork::Message &m : net.Inbox(attacker))
+		EXPECT_NE(m.id, ID_FCM2_VERIFIED_JOIN_CAPABLE);
+}
+
+// A whole update replaces the list: members it adds are processed too.
+TEST_F(FullyConnectedMesh2Wire, JoinUpdateAddsItsNewMembers)
 {
 	BitStream start;
 	start.Write(static_cast<MessageID>(ID_FCM2_VERIFIED_JOIN_START));
@@ -149,7 +179,7 @@ TEST_F(FullyConnectedMesh2Wire, JoinUpdateStopsWhereTheMessageEnds)
 
 	BitStream update;
 	update.Write(static_cast<MessageID>(ID_FCM2_VERIFIED_JOIN_START));
-	update.Write(static_cast<unsigned short>(65535));
+	update.Write(static_cast<unsigned short>(2));
 	WriteMember(update, 777);
 	WriteMember(update, 778);
 	Send(update);
