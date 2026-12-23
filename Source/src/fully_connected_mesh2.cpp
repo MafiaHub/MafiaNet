@@ -765,14 +765,16 @@ void FullyConnectedMesh2::ConnectToRemoteNewIncomingConnections(Packet *packet)
 	unsigned int count;
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
 	bsIn.IgnoreBytes(sizeof(MessageID));
-	bsIn.Read(count);
+	// The count is what a peer sent: the list ends where the message does.
+	if (!bsIn.Read(count))
+		return;
 	SystemAddress remoteAddress;
 	RakNetGUID remoteGuid;
 	char str[64];
 	for (unsigned int i = 0; i < count; i++)
 	{
-		bsIn.Read(remoteAddress);
-		bsIn.Read(remoteGuid);
+		if (!bsIn.Read(remoteAddress) || !bsIn.Read(remoteGuid))
+			return;
 		remoteAddress.ToString(false, str, static_cast<size_t>(64));
 		rakPeerInterface->Connect(str, remoteAddress.GetPort(), connectionPassword.c_str(), (int) connectionPassword.size());
 	}

@@ -110,3 +110,16 @@ TEST_F(FullyConnectedMesh2Wire, FailedJoinFreesMemberUserDataOnce)
 
 	EXPECT_EQ(MembersToProcess(), 0u);
 }
+
+// ID_REMOTE_NEW_INCOMING_CONNECTION that announces four billion systems and lists none: the victim
+// called Connect once per announced system. Without the fix this test does not end.
+TEST_F(FullyConnectedMesh2Wire, RemoteConnectionListStopsWhereTheMessageEnds)
+{
+	BitStream bs;
+	bs.Write(static_cast<MessageID>(ID_REMOTE_NEW_INCOMING_CONNECTION));
+	bs.Write(static_cast<uint32_t>(0xFFFFFFFF));
+	Send(bs);
+	Settle();
+
+	EXPECT_EQ(victim->NumberOfConnections(), 1u);
+}
