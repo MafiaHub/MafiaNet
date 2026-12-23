@@ -269,7 +269,9 @@ TEST_F(FileListTransferWire, ASecondHeaderIsTakenLikeTheFirst)
 	EXPECT_EQ(1, handler.files);
 }
 
-TEST_F(FileListTransferWire, AFileBeforeItsHeaderDoesNotStopTheReceiver)
+// The header says how many files and bytes the set has, which every callback reports: a file that
+// comes before it is not handed over with counts nobody set.
+TEST_F(FileListTransferWire, AFileBeforeItsHeaderIsDropped)
 {
 	BitStream bs;
 	WriteFileFields(bs, ID_FILE_LIST_TRANSFER_FILE, 0, 8);
@@ -279,7 +281,9 @@ TEST_F(FileListTransferWire, AFileBeforeItsHeaderDoesNotStopTheReceiver)
 	BitStream push;
 	WritePush(push, 0, 8, 0, 8, true, "12345678");
 	Deliver(push);
-	SUCCEED();
+
+	EXPECT_EQ(0, handler.files);
+	EXPECT_EQ(0, handler.progress);
 }
 
 TEST_F(FileListTransferWire, AFileMessageThatEndsInItsNameIsDropped)

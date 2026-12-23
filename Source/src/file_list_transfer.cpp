@@ -389,7 +389,9 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 	{
 		return false;
 	}
-
+	// The header sets what the callbacks report about the set, and is sent before its files.
+	if (fileListReceiver->gotSetHeader == false)
+		return false;
 
 	if (StringCompressor::Instance()->DecodeString(onFileStruct.fileName, 512, &inBitStream) == false)
 	{
@@ -761,7 +763,9 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 	{
 		return;
 	}
-
+	// The header sets what the callbacks report about the set, and is sent before its files.
+	if (fileListReceiver->gotSetHeader == false)
+		return;
 
 	if (StringCompressor::Instance()->DecodeString(onFileStruct.fileName, 512, &inBitStream) == false)
 	{
