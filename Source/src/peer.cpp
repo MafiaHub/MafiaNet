@@ -3310,9 +3310,10 @@ void RakPeer::SetUnreliableTimeout(MafiaNet::TimeMS timeoutMS)
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::SetReceiveBacklogLimit(uint64_t bytes)
 {
+	// Only the value is set here. The network thread gives it to each connection, when the
+	// connection is made and at every update: this thread writing it to the connections as well
+	// could leave one made meanwhile with the value from before.
 	receiveBacklogLimit = bytes;
-	for (unsigned short i = 0; i < maximumNumberOfPeers; i++)
-		remoteSystemList[i].reliabilityLayer.SetReceiveBacklogLimit(bytes);
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 uint64_t RakPeer::GetReceiveBacklogLimit(void) const
@@ -7324,6 +7325,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 			}
 		}
 
+		remoteSystem->reliabilityLayer.SetReceiveBacklogLimit(receiveBacklogLimit); // see SetReceiveBacklogLimit()
 		if (endThreads)
 			// for the final call, make sure we send out any outstanding ACKs
 			remoteSystem->reliabilityLayer.UpdateAndForceACKs(remoteSystem->rakNetSocket, systemAddress, remoteSystem->MTUSize, timeNS, maxOutgoingBPS, pluginListNTS, &rnr, updateBitStream, &cycleSendBatch); // systemAddress only used for the internet simulator test
