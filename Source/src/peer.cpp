@@ -4170,19 +4170,24 @@ RakPeer::RemoteSystemStruct *RakPeer::GetRemoteSystemFromGUID(const RakNetGUID g
 	return 0;
 }
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// ID_CONNECTION_REQUEST: id | guid | timestamp | reserved byte (always 0; was libcat's HasSecurity) | password.
+// It travels inside the session cipher already, so a peer that derived different keys never gets here.
+// Leaves \a bs at the password. False when the message ends before it: the timestamp is sent back in
+// the answer, so one that was not read must never be used.
+static bool ReadConnectionRequestHeader(MafiaNet::BitStream &bs, MafiaNet::Time &incomingTimestamp)
+{
+	RakNetGUID guid;
+	unsigned char reserved;
+	bs.IgnoreBytes(sizeof(MessageID));
+	return bs.Read(guid) && bs.Read(incomingTimestamp) && bs.Read(reserved);
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::ParseConnectionRequestPacket(RakPeer::RemoteSystemStruct *remoteSystem, const SystemAddress &systemAddress, const char *data, int byteSize)
 {
 	MafiaNet::BitStream bs((unsigned char *) data, byteSize, false);
-	bs.IgnoreBytes(sizeof(MessageID));
-	RakNetGUID guid;
-	bs.Read(guid);
-	MafiaNet::Time incomingTimestamp;
-	bs.Read(incomingTimestamp);
-	// ID_CONNECTION_REQUEST: id | guid | timestamp | reserved byte (always 0; was libcat's HasSecurity) | password.
-	// It travels inside the session cipher already, so a peer that derived different keys never gets here.
-	unsigned char reserved;
-	bs.Read(reserved);
-	(void) reserved;
+	MafiaNet::Time incomingTimestamp = 0;
+	if (!ReadConnectionRequestHeader(bs, incomingTimestamp))
+		return; // Not a connection request: dropped, and the attempt times out.
 
 	unsigned char *password = bs.GetData() + BITS_TO_BYTES(bs.GetReadOffset());
 	int passwordLength = byteSize - BITS_TO_BYTES(bs.GetReadOffset());
@@ -7451,16 +7456,15 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 					else
 					{
 
+						// (This skipped an offline message id the request does not have, and read the timestamp
+						// past the end of the message.)
 						MafiaNet::BitStream bs((unsigned char *) data, byteSize, false);
-						bs.IgnoreBytes(sizeof(MessageID));
-						bs.IgnoreBytes(sizeof(OFFLINE_MESSAGE_DATA_ID));
-						bs.IgnoreBytes(RakNetGUID::size());
-						MafiaNet::Time incomingTimestamp;
-						bs.Read(incomingTimestamp);
+						MafiaNet::Time incomingTimestamp = 0;
 
 						// Got a connection request message from someone we are already connected to. Just reply normally.
 						// This can happen due to race conditions with the fully connected mesh
-						OnConnectionRequest(remoteSystem, incomingTimestamp);
+						if (ReadConnectionRequestHeader(bs, incomingTimestamp))
+							OnConnectionRequest(remoteSystem, incomingTimestamp);
 					}
 				}
 				else if ((unsigned char) data[0] == ID_NEW_INCOMING_CONNECTION && byteSize > sizeof(unsigned char) + sizeof(unsigned int) + sizeof(unsigned short) + sizeof(MafiaNet::Time) * 2)
@@ -7485,7 +7489,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 						for (unsigned int i = 0; i < MAXIMUM_NUMBER_OF_INTERNAL_IDS; i++)
 							inBitStream.Read(remoteSystem->theirInternalSystemAddress[i]);
 
-						MafiaNet::Time sendPingTime, sendPongTime;
+						MafiaNet::Time sendPingTime = 0, sendPongTime = 0;
 						inBitStream.Read(sendPingTime);
 						inBitStream.Read(sendPongTime);
 						OnConnectedPong(sendPingTime, sendPongTime, remoteSystem);
@@ -7729,23 +7733,23 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 						else
 							alreadyConnected = false;
 
-						if (allowConnection)
+						// Read whole before anything is done with it: the size check above is a lower bound, the
+						// times are sent back in the answer, and one that was not read must never be used.
+						SystemAddress externalID;
+						SystemIndex systemIndex = 0;
+						SystemAddress theirInternalSystemAddress[MAXIMUM_NUMBER_OF_INTERNAL_IDS];
+						MafiaNet::Time sendPingTime = 0, sendPongTime = 0;
+						MafiaNet::BitStream inBitStream((unsigned char *) data, byteSize, false);
+						inBitStream.IgnoreBits(8);
+						bool wellFormed = inBitStream.Read(externalID) && inBitStream.Read(systemIndex);
+						for (unsigned int i = 0; wellFormed && i < MAXIMUM_NUMBER_OF_INTERNAL_IDS; i++)
+							wellFormed = inBitStream.Read(theirInternalSystemAddress[i]);
+						wellFormed = wellFormed && inBitStream.Read(sendPingTime) && inBitStream.Read(sendPongTime);
+
+						if (allowConnection && wellFormed)
 						{
-							SystemAddress externalID;
-							SystemIndex systemIndex;
-							//								SystemAddress internalID;
-
-							MafiaNet::BitStream inBitStream((unsigned char *) data, byteSize, false);
-							inBitStream.IgnoreBits(8);
-							//	inBitStream.Read(remotePort);
-							inBitStream.Read(externalID);
-							inBitStream.Read(systemIndex);
 							for (unsigned int i = 0; i < MAXIMUM_NUMBER_OF_INTERNAL_IDS; i++)
-								inBitStream.Read(remoteSystem->theirInternalSystemAddress[i]);
-
-							MafiaNet::Time sendPingTime, sendPongTime;
-							inBitStream.Read(sendPingTime);
-							inBitStream.Read(sendPongTime);
+								remoteSystem->theirInternalSystemAddress[i] = theirInternalSystemAddress[i];
 							OnConnectedPong(sendPingTime, sendPongTime, remoteSystem);
 
 							// Find a free remote system struct to use
@@ -7816,7 +7820,7 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 						}
 						else
 						{
-							// Ignore, already connected
+							// Ignore: already connected, or cut short
 						}
 					}
 					else
