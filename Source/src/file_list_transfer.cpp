@@ -378,7 +378,8 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 	}
 	inBitStream >> onFileStruct.context;
 	// inBitStream.Read(onFileStruct.context);
-	inBitStream.Read(onFileStruct.setID);
+	if (!inBitStream.Read(onFileStruct.setID))
+		return false;
 	FileListReceiver *fileListReceiver;
 	if (fileListReceivers.count(onFileStruct.setID) == 0)
 	{
