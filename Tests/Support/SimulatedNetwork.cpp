@@ -195,6 +195,8 @@ RakPeer *SimulatedNetwork::StartPeer(RakPeer *peer, unsigned int maxConnections,
 	peer->SetSocketFactory(this);
 	peer->SetManualUpdate(true);
 	const bool modeSet = peer->SetEncryptionMode(newPeerEncryptionMode);
+	if (hasNewPeerReceiveBacklogLimit)
+		peer->SetReceiveBacklogLimit(newPeerReceiveBacklogLimit);
 	RakAssert(modeSet);
 	(void) modeSet;
 	if (hasNewPeerIdentityKey)

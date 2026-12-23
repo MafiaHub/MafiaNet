@@ -115,6 +115,13 @@ public:
 	// The encryption mode every peer added from now on starts with (RakPeer's
 	// SetEncryptionMode must be called before Startup). Default: Required.
 	void SetNewPeerEncryptionMode(EncryptionMode mode) { newPeerEncryptionMode = mode; }
+	// What every peer added from now on is given with SetReceiveBacklogLimit before it starts, when
+	// set: the way an application configures a peer it has not started yet.
+	void SetNewPeerReceiveBacklogLimit(uint64_t bytes)
+	{
+		newPeerReceiveBacklogLimit = bytes;
+		hasNewPeerReceiveBacklogLimit = true;
+	}
 	// The server identity key (RakPeer::SetIdentityKey, before Startup) every peer
 	// added from now on starts with; null (the default) for none.
 	void SetNewPeerIdentityKey(const uint8_t *secretKey)
@@ -247,6 +254,8 @@ private:
 	std::function<void(const SystemAddress &, const SystemAddress &, const char *, int)> tap;
 	unsigned short nextHost = 1;
 	EncryptionMode newPeerEncryptionMode = EncryptionMode::Required;
+	uint64_t newPeerReceiveBacklogLimit = 0;
+	bool hasNewPeerReceiveBacklogLimit = false;
 	bool hasNewPeerIdentityKey = false;
 	uint8_t newPeerIdentityKey[64] = {};
 };

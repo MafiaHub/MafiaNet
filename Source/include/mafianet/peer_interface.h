@@ -680,6 +680,19 @@ public:
 	/// \param[in] timeoutMS How many ms to wait before simply not sending an unreliable message.
 	virtual void SetUnreliableTimeout(MafiaNet::TimeMS timeoutMS) = 0;
 
+	/// Limits the received data a connection may make this peer hold without delivering it: the
+	/// fragments of messages that are still incomplete and the ordered or sequenced messages that
+	/// arrived ahead of their turn, each counted with the bookkeeping it costs. All of it is the
+	/// remote's to grow, by never sending the part that is missing. A connection that goes past the
+	/// limit is closed (ID_CONNECTION_LOST). It is also the largest single message a connection can
+	/// receive, less about a sixth for the bookkeeping at the default MTU: raise it before sending
+	/// larger ones, or send them in parts (FileListTransfer does). Applies to every connection, present and future.
+	/// \param[in] bytes The limit for each connection. 0 for none. Defaults to 64 MiB.
+	virtual void SetReceiveBacklogLimit(uint64_t bytes) = 0;
+
+	/// \return What was passed to SetReceiveBacklogLimit(). Defaults to 64 MiB.
+	virtual uint64_t GetReceiveBacklogLimit(void) const = 0;
+
 	/// Send a message to host, with the IP socket option TTL set to 3
 	/// This message will not reach the host, but will open the router.
 	/// Used for NAT-Punchthrough

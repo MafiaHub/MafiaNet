@@ -692,6 +692,7 @@ void ReliabilityLayer::FreeThreadSafeMemory(void)
 		delete channel;
 	}
 	splitPacketChannelList.clear();
+	receiveBacklogBytes = 0;
 
 	for (InternalPacket *queued : outputQueue)
 	{
@@ -3861,8 +3862,23 @@ void ReliabilityLayer::DiscardSplitPacketChannel(SplitPacketIdType id)
 		ReleaseToInternalPacketPool(channel->returnedPacket);
 	}
 #endif
+	receiveBacklogBytes -= channel->heldBytes;
 	delete channel;
 	splitPacketChannelList.erase(channelIt);
+}
+
+//-------------------------------------------------------------------------------------------------------
+bool ReliabilityLayer::AdmitToReceiveBacklog(const InternalPacket *internalPacket, uint64_t &cost)
+{
+	// A fragment of one byte costs far more than its byte to keep: count what it is kept in too.
+	cost = (uint64_t) BITS_TO_BYTES(internalPacket->dataBitLength) + sizeof(InternalPacket);
+	const uint64_t limit = receiveBacklogLimit.load(std::memory_order_relaxed);
+	if (limit == 0 || receiveBacklogBytes + cost <= limit)
+		return true;
+	// Most of what is held was acknowledged: dropping some of it would break the connection's
+	// guarantees silently. It ends instead, as it does when the remote stops acknowledging.
+	deadConnection = true;
+	return false;
 }
 
 //-------------------------------------------------------------------------------------------------------
@@ -3966,7 +3982,8 @@ void ReliabilityLayer::InsertIntoSplitPacketList(InternalPacket *internalPacket,
 	}
 #else
 	// Insert the packet into the SplitPacketChannel
-	if (!channel->splitPacketList.Add(internalPacket))
+	uint64_t cost = 0;
+	if (!AdmitToReceiveBacklog(internalPacket, cost) || !channel->splitPacketList.Add(internalPacket))
 	{
 		FreeInternalPacketData(internalPacket);
 		ReleaseToInternalPacketPool(internalPacket);
@@ -3979,6 +3996,8 @@ void ReliabilityLayer::InsertIntoSplitPacketList(InternalPacket *internalPacket,
 		}
 		return;
 	}
+	channel->heldBytes += cost;
+	receiveBacklogBytes += cost;
 
 	channel->lastUpdateTime = time;
 
@@ -4063,6 +4082,7 @@ InternalPacket *ReliabilityLayer::BuildPacketFromSplitPacketList(SplitPacketChan
 		FreeInternalPacketData(fragment.second);
 		ReleaseToInternalPacketPool(fragment.second);
 	}
+	receiveBacklogBytes -= splitPacketChannel->heldBytes;
 	delete splitPacketChannel;
 
 	return internalPacket;

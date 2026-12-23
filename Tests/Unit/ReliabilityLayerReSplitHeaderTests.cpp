@@ -142,6 +142,45 @@ protected:
 		layer.Update(&socket, remote, MAXIMUM_MTU_SIZE, now, 0, handlers, &rnr, updateBitStream);
 	}
 
+	// The first of two fragments of a reliable split message, alone in its datagram.
+	void DeliverFirstFragment(uint32_t messageNumber, uint16_t splitId, const std::vector<unsigned char> &data)
+	{
+		BitStream b;
+		b.Write(true);  // isValid
+		b.Write(false); // isACK
+		b.Write(false); // isNAK
+		b.Write(false); // isPacketPair
+		b.Write(false); // isContinuousSend
+		b.Write(false); // needsBAndAs
+		b.AlignWriteToByteBoundary();
+#if INCLUDE_TIMESTAMP_WITH_DATAGRAMS == 1
+		b.Write((MafiaNet::TimeMS) 0);
+#endif
+		b.Write(DatagramSequenceNumberType(nextDatagramNumber++));
+
+		b.AlignWriteToByteBoundary();
+		const unsigned char wireReliability = (unsigned char) Reliability::Reliable;
+		b.WriteBits(&wireReliability, 3, true);
+		b.Write(true);  // hasSplitPacket
+		b.Write(false); // resplitCopy
+		b.AlignWriteToByteBoundary();
+		const uint16_t bits = (uint16_t) (data.size() * 8);
+		b.WriteAlignedVar16((const char *) &bits);
+		b.Write(uint24_t(messageNumber));
+		b.AlignWriteToByteBoundary();
+		const uint32_t count = 2, index = 0;
+		b.WriteAlignedVar32((const char *) &count);
+		b.WriteAlignedVar16((const char *) &splitId);
+		b.WriteAlignedVar32((const char *) &index);
+		b.WriteAlignedBytes(data.data(), (unsigned int) data.size());
+
+		std::vector<char> datagram(b.GetData(), b.GetData() + b.GetNumberOfBytesUsed());
+		layer.HandleSocketReceiveFromConnectedPlayer(datagram.data(), (unsigned int) datagram.size(),
+		                                             remote, handlers, MAXIMUM_MTU_SIZE, &socket, &rnr, now, updateBitStream);
+		now += 10000;
+		layer.Update(&socket, remote, MAXIMUM_MTU_SIZE, now, 0, handlers, &rnr, updateBitStream);
+	}
+
 	void DeliverCopy(uint32_t messageNumber, const std::vector<unsigned char> &data)
 	{
 		Deliver(Reliability::Reliable, messageNumber, true, data);
@@ -218,6 +257,19 @@ TEST_F(ReSplitHeaderFixture, AnIncompleteOldCopyIsDeliveredEvenWithNothingToClos
 	const auto messages = Drain();
 	ASSERT_EQ(1u, messages.size());
 	EXPECT_EQ(Payload(1), messages[0]);
+}
+
+// The fragments of the copy a re-split replaces are freed, and leave the receive backlog with them.
+TEST_F(ReSplitHeaderFixture, TheFragmentsOfAReplacedCopyLeaveTheReceiveBacklog)
+{
+	DeliverFirstFragment(0, 7, Payload(5, 100));
+	ASSERT_GT(layer.GetReceiveBacklogBytes(), 100u);
+	// The copy replaces message 1, the fragment that never arrived, of split message 7.
+	DeliverCopy(2, Concat(Header(OLD_COPY_INCOMPLETE | HAS_OLD_SPLIT_ID, {{1, 1}}, 7), Payload(1)));
+	const auto messages = Drain();
+	ASSERT_EQ(1u, messages.size());
+	EXPECT_EQ(Payload(1), messages[0]);
+	EXPECT_EQ(0u, layer.GetReceiveBacklogBytes());
 }
 
 TEST_F(ReSplitHeaderFixture, NestedHeadersAreResolvedInTurn)

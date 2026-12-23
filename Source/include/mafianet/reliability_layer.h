@@ -107,6 +107,9 @@ struct SplitPacketChannel //<SplitPacketChannel>
 
 	SplitPacketSort splitPacketList;
 
+	// What its fragments count for in the connection's receive backlog.
+	uint64_t heldBytes = 0;
+
 #if PREALLOCATE_LARGE_MESSAGES == 1
 	InternalPacket *returnedPacket;
 	bool gotFirstPacket;
@@ -338,6 +341,16 @@ public:
 
 	void SetSplitMessageProgressInterval(int interval);
 	void SetUnreliableTimeout(MafiaNet::TimeMS timeoutMS);
+
+	/// RakPeerInterface::SetReceiveBacklogLimit(). Any thread.
+	void SetReceiveBacklogLimit(uint64_t bytes) { receiveBacklogLimit.store(bytes, std::memory_order_relaxed); }
+	uint64_t GetReceiveBacklogLimit(void) const { return receiveBacklogLimit.load(std::memory_order_relaxed); }
+	/// What the received data this layer holds and cannot deliver yet counts for: every fragment of a
+	/// message still incomplete, its bytes plus the bookkeeping it costs.
+	/// The thread that runs the layer.
+	uint64_t GetReceiveBacklogBytes(void) const { return receiveBacklogBytes; }
+	/// What a new layer starts with.
+	static constexpr uint64_t DEFAULT_RECEIVE_BACKLOG_LIMIT = 64ull * 1024 * 1024;
 	/// Has a lot of time passed since the last ack
 	bool AckTimeout(MafiaNet::Time curTime);
 	CCTimeType GetNextSendTime(void) const;
@@ -797,6 +810,13 @@ private:
 	// The reliable-message receive window: a message further than this past the
 	// lowest number not yet received is dropped as hostile. 1,000,000 outside tests.
 	uint32_t maxReceiveWindow;
+
+	// Received data that cannot be delivered yet is the remote's to grow: it stops at the limit, and
+	// the connection with it (0: no limit). Kept across Reset(), like the other settings.
+	std::atomic<uint64_t> receiveBacklogLimit{DEFAULT_RECEIVE_BACKLOG_LIMIT};
+	uint64_t receiveBacklogBytes = 0;
+	// Whether \a internalPacket still fits the backlog; when it does not, the connection is dead.
+	bool AdmitToReceiveBacklog(const InternalPacket *internalPacket, uint64_t &cost);
 	// GetReSplitNumbersMarkedForTesting().
 	uint64_t reSplitNumbersMarked;
 

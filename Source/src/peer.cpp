@@ -332,6 +332,7 @@ RakPeer::RakPeer()
 	//incomingPasswordLength=outgoingPasswordLength=0;
 	incomingPasswordLength = 0;
 	splitMessageProgressInterval = 0;
+	receiveBacklogLimit = ReliabilityLayer::DEFAULT_RECEIVE_BACKLOG_LIMIT;
 	//unreliableTimeout=0;
 	unreliableTimeout = 1000;
 	maxOutgoingBPS = 0;
@@ -3307,6 +3308,19 @@ void RakPeer::SetUnreliableTimeout(MafiaNet::TimeMS timeoutMS)
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::SetReceiveBacklogLimit(uint64_t bytes)
+{
+	receiveBacklogLimit = bytes;
+	for (unsigned short i = 0; i < maximumNumberOfPeers; i++)
+		remoteSystemList[i].reliabilityLayer.SetReceiveBacklogLimit(bytes);
+}
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+uint64_t RakPeer::GetReceiveBacklogLimit(void) const
+{
+	return receiveBacklogLimit;
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // Send a message to host, with the IP socket option TTL set to 3
 // This message will not reach the host, but will open the router.
 // Used for NAT-Punchthrough
@@ -4745,6 +4759,7 @@ RakPeer::RemoteSystemStruct *RakPeer::AssignSystemAddressToRemoteSystemList(cons
 			remoteSystem->handshakeLocalIdentity = localIdentity;
 			remoteSystem->reliabilityLayer.SetSplitMessageProgressInterval(splitMessageProgressInterval);
 			remoteSystem->reliabilityLayer.SetUnreliableTimeout(unreliableTimeout);
+			remoteSystem->reliabilityLayer.SetReceiveBacklogLimit(receiveBacklogLimit);
 			remoteSystem->reliabilityLayer.SetTimeoutTime(defaultTimeoutTime);
 			AddToActiveSystemList(assignedIndex);
 			if (incomingRakNetSocket->GetBoundAddress() == bindingAddress)
