@@ -104,3 +104,15 @@ TEST_F(RelayPluginWire, MessageWithAnOutOfRangeChannelIsDropped)
 
 	EXPECT_EQ(Relayed(), 0u);
 }
+
+// The plugin's identifier with nothing behind it: the sub-identifier was read past the message.
+TEST_F(RelayPluginWire, AMessageWithNoSubIdentifierIsIgnored)
+{
+	BitStream bs;
+	bs.Write(static_cast<MessageID>(ID_RELAY_PLUGIN));
+	ASSERT_NE(participant->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(server), false), 0u);
+	net.RunUntil([]
+	             { return false; },
+	             300);
+	EXPECT_EQ(0u, Relayed());
+}

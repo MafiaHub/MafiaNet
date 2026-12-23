@@ -245,7 +245,7 @@ PluginReceiveResult Router2::OnReceive(Packet *packet)
 {
 	SystemAddress sa;
 	MafiaNet::BitStream bs(packet->data, packet->length, false);
-	if (packet->data[0] == ID_ROUTER_2_INTERNAL)
+	if (packet->data[0] == ID_ROUTER_2_INTERNAL && packet->length >= sizeof(MessageID) * 2)
 	{
 		switch (packet->data[1])
 		{

@@ -153,7 +153,7 @@ static bool ReadSendParameters(BitStream &bsIn, MafiaNet::Priority &priority, Ma
 }
 PluginReceiveResult RelayPlugin::OnReceive(Packet *packet)
 {
-	if (packet->data[0] == ID_RELAY_PLUGIN)
+	if (packet->data[0] == ID_RELAY_PLUGIN && packet->length >= sizeof(MessageID) * 2)
 	{
 		switch (packet->data[1])
 		{

@@ -271,6 +271,18 @@ TEST_F(Router2Endpoint, AForwardedConnectionIsMovedByAnotherRelayOnceItsRelayIsG
 	EXPECT_EQ(4444, PortOf(moved));
 }
 
+// The plugin's identifier with nothing behind it: the sub-identifier was read past the message.
+TEST_F(Router2Sender, AnInternalMessageWithNoSubIdentifierIsIgnored)
+{
+	BitStream bs;
+	bs.Write(static_cast<MessageID>(ID_ROUTER_2_INTERNAL));
+	relays[0]->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, sender->GetMyGUID(), false);
+	BitStream marker;
+	marker.Write(static_cast<MessageID>(ID_USER_PACKET_ENUM));
+	relays[0]->Send(&marker, Priority::High, Reliability::ReliableOrdered, 0, sender->GetMyGUID(), false);
+	EXPECT_TRUE(net.RunUntilReceived(sender, ID_USER_PACKET_ENUM, 2000));
+}
+
 TEST(Router2Requests, EmptyPeerListLeavesNoPendingRequest)
 {
 	Router2 router;
