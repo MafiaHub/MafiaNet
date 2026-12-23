@@ -324,57 +324,43 @@ void FileList::Serialize(MafiaNet::BitStream *outBitStream)
 }
 bool FileList::Deserialize(MafiaNet::BitStream *inBitStream)
 {
-	bool b, dataLenNonZero = false, fileLenMatchesDataLen = false;
+	// The stream is what a peer sent: a field that is missing or a length the stream does not hold
+	// refuses the list, and nothing is allocated for bytes that are not there.
+	bool dataLenNonZero = false, fileLenMatchesDataLen = false;
 	char filename[512];
 	uint32_t fileListSize;
-	FileListNode n;
-	b = inBitStream->ReadCompressed(fileListSize);
-#ifdef _DEBUG
-	RakAssert(b);
-	RakAssert(fileListSize < 10000);
-#endif
-	if (b == false || fileListSize > 10000)
+	if (inBitStream->ReadCompressed(fileListSize) == false || fileListSize > 10000)
 		return false; // Sanity check
 	Clear();
 	unsigned i;
 	for (i = 0; i < fileListSize; i++)
 	{
-		inBitStream->ReadCompressed(n.context.op);
-		inBitStream->ReadCompressed(n.context.flnc_extraData1);
-		inBitStream->ReadCompressed(n.context.flnc_extraData2);
-		StringCompressor::Instance()->DecodeString((char *) filename, MAX_FILENAME_LENGTH, inBitStream);
-		inBitStream->Read(dataLenNonZero);
-		if (dataLenNonZero)
+		FileListNode n;
+		n.data = 0;
+		n.dataLengthBytes = 0;
+		bool ok = inBitStream->ReadCompressed(n.context.op) && inBitStream->ReadCompressed(n.context.flnc_extraData1) &&
+		          inBitStream->ReadCompressed(n.context.flnc_extraData2) &&
+		          StringCompressor::Instance()->DecodeString((char *) filename, MAX_FILENAME_LENGTH, inBitStream) && inBitStream->Read(dataLenNonZero);
+		if (ok && dataLenNonZero)
 		{
-			inBitStream->ReadCompressed(n.dataLengthBytes);
-			// sanity check
-			if (n.dataLengthBytes > 2000000000)
+			ok = inBitStream->ReadCompressed(n.dataLengthBytes) && n.dataLengthBytes <= BITS_TO_BYTES(inBitStream->GetNumberOfUnreadBits());
+			if (ok)
 			{
-#ifdef _DEBUG
-				RakAssert(n.dataLengthBytes <= 2000000000);
-#endif
-				return false;
+				n.data = (char *) std::malloc((size_t) n.dataLengthBytes);
+				ok = n.data != 0 && inBitStream->Read(n.data, n.dataLengthBytes);
 			}
-			n.data = (char *) std::malloc((size_t) n.dataLengthBytes);
-			RakAssert(n.data);
-			inBitStream->Read(n.data, n.dataLengthBytes);
 		}
-		else
+		ok = ok && inBitStream->Read(fileLenMatchesDataLen);
+		if (ok)
 		{
-			n.dataLengthBytes = 0;
-			n.data = 0;
+			if (fileLenMatchesDataLen)
+				n.fileLengthBytes = (unsigned) n.dataLengthBytes;
+			else
+				ok = inBitStream->ReadCompressed(n.fileLengthBytes);
 		}
-
-		b = inBitStream->Read(fileLenMatchesDataLen);
-		if (fileLenMatchesDataLen)
-			n.fileLengthBytes = (unsigned) n.dataLengthBytes;
-		else
-			b = inBitStream->ReadCompressed(n.fileLengthBytes);
-#ifdef _DEBUG
-		RakAssert(b);
-#endif
-		if (b == 0)
+		if (ok == false)
 		{
+			std::free(n.data);
 			Clear();
 			return false;
 		}

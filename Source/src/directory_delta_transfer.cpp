@@ -273,16 +273,10 @@ void DirectoryDeltaTransfer::OnDownloadRequest(Packet *packet)
 	FileList delta;
 	unsigned short setId;
 	inBitstream.IgnoreBits(8);
-	inBitstream.Read(setId);
-	StringCompressor::Instance()->DecodeString(subdir, 256, &inBitstream);
-	StringCompressor::Instance()->DecodeString(remoteSubdir, 256, &inBitstream);
-	if (remoteFileHash.Deserialize(&inBitstream) == false)
-	{
-#ifdef _DEBUG
-		RakAssert(0);
-#endif
+	// A request that does not parse is dropped: it is whatever a peer sent.
+	if (!inBitstream.Read(setId) || !StringCompressor::Instance()->DecodeString(subdir, 256, &inBitstream) ||
+	    !StringCompressor::Instance()->DecodeString(remoteSubdir, 256, &inBitstream) || remoteFileHash.Deserialize(&inBitstream) == false)
 		return;
-	}
 
 	availableUploads->GetDeltaToCurrent(&remoteFileHash, &delta, subdir, remoteSubdir);
 	if (incrementalReadInterface == 0)
