@@ -129,6 +129,15 @@ TEST_F(Router2Sender, ForwardingSuccessRemovesOnlyTheCompletedRequest)
 	router.EstablishRouting(second);
 	ASSERT_EQ(0u, router.GetConnectionRequestIndex(first));
 	ASSERT_EQ(1u, router.GetConnectionRequestIndex(second));
+	// Relay 0 is asked to forward to the first endpoint.
+	ASSERT_TRUE(net.RunUntil([this]
+	                         { return ReceivedInternal(relays[0], kQueryForwarding) && ReceivedInternal(relays[1], kQueryForwarding); },
+	                         2000));
+	ReplyCanForward(relays[0], first, 10, 0);
+	ReplyCanForward(relays[1], first, 5000, 0);
+	ASSERT_TRUE(net.RunUntil([this]
+	                         { return ReceivedInternal(relays[0], kRequestForwarding); },
+	                         2000));
 
 	BitStream reply;
 	reply.Write(static_cast<MessageID>(ID_ROUTER_2_FORWARDING_ESTABLISHED));
@@ -141,6 +150,125 @@ TEST_F(Router2Sender, ForwardingSuccessRemovesOnlyTheCompletedRequest)
 
 	router.OnRakPeerShutdown();
 	EXPECT_EQ(static_cast<unsigned int>(-1), router.GetConnectionRequestIndex(second));
+}
+
+// "Forwarding established" is the answer of the relay this peer asked: from any other system, or
+// before anything was asked, it started a forwarded connection through whoever sent it.
+TEST_F(Router2Sender, ForwardingEstablishedFromARelayThatWasNotAskedIsIgnored)
+{
+	const RakNetGUID endpoint(101);
+	router.EstablishRouting(endpoint);
+	ASSERT_EQ(0u, router.GetConnectionRequestIndex(endpoint));
+
+	BitStream reply;
+	reply.Write(static_cast<MessageID>(ID_ROUTER_2_FORWARDING_ESTABLISHED));
+	reply.Write(endpoint);
+	reply.Write(static_cast<unsigned short>(31000));
+	relays[0]->Send(&reply, Priority::High, Reliability::ReliableOrdered, 0, sender->GetMyGUID(), false);
+	BitStream marker;
+	marker.Write(static_cast<MessageID>(ID_USER_PACKET_ENUM));
+	relays[0]->Send(&marker, Priority::High, Reliability::ReliableOrdered, 0, sender->GetMyGUID(), false);
+	ASSERT_TRUE(net.RunUntilReceived(sender, ID_USER_PACKET_ENUM, 2000));
+
+	EXPECT_EQ(0u, router.GetConnectionRequestIndex(endpoint));
+	for (const SimulatedNetwork::Message &m : net.Inbox(sender))
+		EXPECT_NE(m.id, ID_ROUTER_2_FORWARDING_ESTABLISHED);
+}
+
+namespace router2_tests_detail
+{
+// The peer a reroute is sent to, with three systems that can connect to it.
+class Router2Endpoint : public ::testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		endpoint = net.AddPeer(8, 8);
+		ASSERT_NE(endpoint, nullptr);
+		endpoint->AttachPlugin(&router);
+		for (RakPeer *&peer : others)
+		{
+			peer = net.AddPeer(8, 8);
+			ASSERT_NE(peer, nullptr);
+		}
+	}
+	void TearDown() override
+	{
+		if (endpoint)
+			endpoint->DetachPlugin(&router);
+	}
+
+	// \a from tells the endpoint that \a moved is now reached through it, at \a port.
+	void Reroute(RakPeer *from, RakPeer *moved, unsigned short port)
+	{
+		BitStream bs;
+		bs.Write(static_cast<MessageID>(ID_ROUTER_2_REROUTED));
+		bs.Write(moved->GetMyGUID());
+		bs.Write(port);
+		from->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, endpoint->GetMyGUID(), false);
+		for (int i = 0; i < 40; i++)
+			net.Step();
+	}
+	unsigned short PortOf(RakPeer *peer) { return endpoint->GetSystemAddressFromGuid(peer->GetMyGUID()).GetPort(); }
+
+	Router2 router;
+	SimulatedNetwork net; // after the plugin: its peers are destroyed first
+	RakPeer *endpoint = nullptr;
+	RakPeer *others[3] = {nullptr, nullptr, nullptr};
+};
+} // namespace router2_tests_detail
+
+// "Rerouted" changes the address a connected system is reached at. Any connected peer could send it
+// for any other: the endpoint then sent that system's traffic to the sender.
+TEST_F(Router2Endpoint, RerouteDoesNotMoveADirectConnection)
+{
+	ASSERT_TRUE(net.Connect(others[0], endpoint));
+	ASSERT_TRUE(net.Connect(others[1], endpoint));
+	const SystemAddress before = endpoint->GetSystemAddressFromGuid(others[0]->GetMyGUID());
+
+	Reroute(others[1], others[0], 4444);
+
+	EXPECT_EQ(before, endpoint->GetSystemAddressFromGuid(others[0]->GetMyGUID()));
+	for (const SimulatedNetwork::Message &m : net.Inbox(endpoint))
+		EXPECT_NE(m.id, ID_ROUTER_2_REROUTED);
+}
+
+// A connection that was made through a relay is moved by that relay, and by nobody else while the
+// relay is connected.
+TEST_F(Router2Endpoint, AForwardedConnectionIsMovedOnlyByItsRelayWhileTheRelayIsConnected)
+{
+	RakPeer *relay = others[1];
+	RakPeer *moved = others[0];
+	RakPeer *third = others[2];
+	ASSERT_TRUE(net.Connect(relay, endpoint));
+	ASSERT_TRUE(net.Connect(third, endpoint));
+	Reroute(relay, moved, 4000); // before the forwarded connection arrives, as the relay sends it
+	ASSERT_TRUE(net.Connect(moved, endpoint));
+
+	Reroute(third, moved, 4444);
+	EXPECT_NE(4444, PortOf(moved));
+
+	Reroute(relay, moved, 4555);
+	EXPECT_EQ(4555, PortOf(moved));
+}
+
+// When the relay is gone, another one takes over.
+TEST_F(Router2Endpoint, AForwardedConnectionIsMovedByAnotherRelayOnceItsRelayIsGone)
+{
+	RakPeer *relay = others[1];
+	RakPeer *moved = others[0];
+	RakPeer *third = others[2];
+	ASSERT_TRUE(net.Connect(relay, endpoint));
+	ASSERT_TRUE(net.Connect(third, endpoint));
+	Reroute(relay, moved, 4000);
+	ASSERT_TRUE(net.Connect(moved, endpoint));
+	relay->CloseConnection(endpoint->GetMyGUID(), true);
+	ASSERT_TRUE(net.RunUntil([&]
+	                         { return endpoint->GetConnectionState(relay->GetMyGUID()) != IS_CONNECTED; },
+	                         2000));
+
+	Reroute(third, moved, 4444);
+	EXPECT_EQ(4444, PortOf(moved));
 }
 
 TEST(Router2Requests, EmptyPeerListLeavesNoPendingRequest)

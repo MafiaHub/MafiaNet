@@ -341,7 +341,8 @@ PluginReceiveResult Router2::OnReceive(Packet *packet)
 	}
 	else if (packet->data[0] == ID_ROUTER_2_REROUTED)
 	{
-		OnRerouted(packet);
+		if (OnRerouted(packet) == false)
+			return RR_STOP_PROCESSING_AND_DEALLOCATE;
 	}
 	else if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
 	{
@@ -1141,19 +1142,17 @@ void Router2::OnMiniPunchReply(Packet *packet)
 		debugInterface->ShowDiagnostic(FormatText("Sending ID_ROUTER_2_MINI_PUNCH_REPLY_BOUNCE (%s) at %s:%i\n", buff2, __FILE__, __LINE__).c_str());
 	}
 }
-void Router2::OnRerouted(Packet *packet)
+bool Router2::OnRerouted(Packet *packet)
 {
 	MafiaNet::BitStream bs(packet->data, packet->length, false);
 	bs.IgnoreBytes(sizeof(MessageID));
 	RakNetGUID endpointGuid;
-	bs.Read(endpointGuid);
 	unsigned short sourceToDestPort;
-	bs.Read(sourceToDestPort);
+	if (!bs.Read(endpointGuid) || !bs.Read(sourceToDestPort))
+		return false;
 
-	// Return rerouted notice
 	SystemAddress intermediaryAddress = packet->systemAddress;
 	intermediaryAddress.SetPortHostOrder(sourceToDestPort);
-	rakPeerInterface->ChangeSystemAddress(endpointGuid, intermediaryAddress);
 
 	unsigned int forwardingIndex;
 	forwardedConnectionListMutex.Lock();
@@ -1162,54 +1161,88 @@ void Router2::OnRerouted(Packet *packet)
 		if (forwardedConnectionList[forwardingIndex].endpointGuid == endpointGuid)
 			break;
 	}
+	const bool known = forwardingIndex < forwardedConnectionList.size();
 
-	if (forwardingIndex < forwardedConnectionList.size())
+	// This message changes the address a system is reached at, and any connected peer can send it.
+	// It is taken for a system that is not connected yet (the forwarded connection follows), from the
+	// relay the system is already reached through, or from another one once that relay is gone. It
+	// never moves a direct connection, or one whose relay is still there: the sender would receive
+	// what is sent to a system that did not ask for it.
+	bool allowed;
+	if (known)
 	{
-		ForwardedConnection &ref_fc = forwardedConnectionList[forwardingIndex];
+		const RakNetGUID relay = forwardedConnectionList[forwardingIndex].intermediaryGuid;
+		allowed = relay == packet->guid || rakPeerInterface->GetConnectionState(relay) != IS_CONNECTED;
+	}
+	else
+		allowed = rakPeerInterface->GetConnectionState(endpointGuid) == IS_NOT_CONNECTED;
+	if (!allowed)
+	{
 		forwardedConnectionListMutex.Unlock();
-
-		ref_fc.intermediaryAddress = packet->systemAddress;
-		ref_fc.intermediaryAddress.SetPortHostOrder(sourceToDestPort);
-		ref_fc.intermediaryGuid = packet->guid;
-
-		rakPeerInterface->ChangeSystemAddress(endpointGuid, intermediaryAddress);
-
 		if (debugInterface)
 		{
-			debugInterface->ShowDiagnostic(FormatText("FIX: Got ID_ROUTER_2_REROUTE, returning ID_ROUTER_2_REROUTED,"
-			                                          " Calling RakPeer::ChangeSystemAddress(%" PRIu64 ", %s) at %s:%i\n",
-			                                          endpointGuid.g, MafiaNet::to_string(intermediaryAddress).c_str(), __FILE__, __LINE__)
-			                                   .c_str());
+			debugInterface->ShowFailure(FormatText("Router2: ignored ID_ROUTER_2_REROUTED for %" PRIu64 " from %" PRIu64 ", which is not its relay, at %s:%i\n",
+			                                       endpointGuid.g, packet->guid.g, __FILE__, __LINE__)
+			                                .c_str());
 		}
+		return false;
+	}
+
+	if (known)
+	{
+		ForwardedConnection &ref_fc = forwardedConnectionList[forwardingIndex];
+		ref_fc.intermediaryAddress = intermediaryAddress;
+		ref_fc.intermediaryGuid = packet->guid;
 	}
 	else
 	{
 		ForwardedConnection fc;
 		fc.endpointGuid = endpointGuid;
-		fc.intermediaryAddress = packet->systemAddress;
-		fc.intermediaryAddress.SetPortHostOrder(sourceToDestPort);
+		fc.intermediaryAddress = intermediaryAddress;
 		fc.intermediaryGuid = packet->guid;
 		fc.weInitiatedForwarding = false;
 		// add to forwarding list. This is only here to avoid reporting direct connections in Router2::ReturnFailureOnCannotForward
 		forwardedConnectionList.push_back(fc);
-		forwardedConnectionListMutex.Unlock();
-
-		rakPeerInterface->ChangeSystemAddress(endpointGuid, intermediaryAddress);
-
-		if (debugInterface)
-		{
-			debugInterface->ShowDiagnostic(FormatText("Got ID_ROUTER_2_REROUTE, returning ID_ROUTER_2_REROUTED, Calling RakPeer::ChangeSystemAddress at %s:%i\n", __FILE__, __LINE__).c_str());
-		}
 	}
+	forwardedConnectionListMutex.Unlock();
+
+	rakPeerInterface->ChangeSystemAddress(endpointGuid, intermediaryAddress);
+
+	if (debugInterface)
+	{
+		debugInterface->ShowDiagnostic(FormatText("Got ID_ROUTER_2_REROUTE, returning ID_ROUTER_2_REROUTED,"
+		                                          " Calling RakPeer::ChangeSystemAddress(%" PRIu64 ", %s) at %s:%i\n",
+		                                          endpointGuid.g, MafiaNet::to_string(intermediaryAddress).c_str(), __FILE__, __LINE__)
+		                                   .c_str());
+	}
+	return true;
 }
 bool Router2::OnForwardingSuccess(Packet *packet)
 {
 	MafiaNet::BitStream bs(packet->data, packet->length, false);
 	bs.IgnoreBytes(sizeof(MessageID));
 	RakNetGUID endpointGuid;
-	bs.Read(endpointGuid);
 	unsigned short sourceToDestPort;
-	bs.Read(sourceToDestPort);
+	if (!bs.Read(endpointGuid) || !bs.Read(sourceToDestPort))
+		return false;
+
+	// The answer of the relay this peer asked to forward to that endpoint, and of nobody else: it
+	// names the address the endpoint is reached at from now on.
+	connectionRequestsMutex.Lock();
+	const unsigned int requestIndex = GetConnectionRequestIndex(endpointGuid);
+	const bool asked = requestIndex != (unsigned int) -1 && connectionRequests[requestIndex]->requestState == REQUEST_STATE_REQUEST_FORWARDING &&
+	                   connectionRequests[requestIndex]->lastRequestedForwardingSystem == packet->guid;
+	connectionRequestsMutex.Unlock();
+	if (!asked)
+	{
+		if (debugInterface)
+		{
+			debugInterface->ShowFailure(FormatText("Router2: ignored ID_ROUTER_2_FORWARDING_ESTABLISHED for %" PRIu64 " from %" PRIu64 ", which was not asked to forward, at %s:%i\n",
+			                                       endpointGuid.g, packet->guid.g, __FILE__, __LINE__)
+			                                .c_str());
+		}
+		return false;
+	}
 
 	unsigned int forwardingIndex;
 	forwardedConnectionListMutex.Lock();
