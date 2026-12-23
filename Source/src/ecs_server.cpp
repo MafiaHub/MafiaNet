@@ -569,7 +569,15 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 		                        ecs_is_alive(world.c_ptr(), target);
 		// An update older than one already applied (reordered or resent) is superseded, not refused.
 		const bool superseded = authorized && record->second.lastOwnerSeq != 0 && !TickNewer(sequence, record->second.lastOwnerSeq);
-		const bool accepted = authorized && !superseded;
+		bool accepted = authorized && !superseded;
+		// Whether the entity is still there and this client's, asked again after any game code ran.
+		// The record follows (OwnedBy, client) only at the next frame, so the pair is asked too.
+		const auto stillOwned = [&]
+		{
+			const auto current = server.entities.find(target);
+			return current != server.entities.end() && current->second.owner == client.entity && current->second.epoch == epoch &&
+			       ecs_is_alive(world.c_ptr(), target) && ecs_get_target(world.c_ptr(), target, world.id<OwnedBy>(), 0) == client.entity;
+		};
 		server.applyingOwnerEntity = accepted ? target : 0;
 		// A value that does not parse ends the update; the values set before it are still dated.
 		bool wrote = false, malformed = false;
@@ -598,16 +606,27 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			if (rule.validate.accept && !rule.validate.accept(flecs::entity(world, entity), value.Get(), flecs::entity(world, client.entity)))
 			{
 				++client.stats.ownerWritesRefused;
+				accepted = stillOwned();
+				continue;
+			}
+			// The validation is the game's code too.
+			if (!(accepted = stillOwned()))
+			{
+				++client.stats.ownerWritesRefused;
 				continue;
 			}
 			SetComponent(world.c_ptr(), entity, rule.value, value.Get());
 			++client.stats.ownerWrites;
 			wrote = true;
+			// The game's observers ran: an entity they deleted or took from its owner gets none of
+			// the values that follow (they are still read, the next entity comes after them).
+			accepted = stillOwned();
 		}
+		const bool wasAccepted = authorized && !superseded;
 		server.applyingOwnerEntity = 0;
 		// The game may have deleted, disowned or corrected the entity in reaction to a value: the
 		// update no longer says when its values are from.
-		record = accepted ? server.entities.find(target) : server.entities.end();
+		record = wasAccepted ? server.entities.find(target) : server.entities.end();
 		const bool kept = record != server.entities.end() && record->second.epoch == epoch && record->second.owner == client.entity;
 		if (kept && !malformed)
 			record->second.lastOwnerSeq = sequence;
