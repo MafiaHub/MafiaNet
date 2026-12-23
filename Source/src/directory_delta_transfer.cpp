@@ -92,6 +92,13 @@ private:
 			out[0] = 0;
 			return false;
 		}
+		// The name comes from the host. As in FileList::WriteDataToDisk, no ".." anywhere in it, so it
+		// cannot name a file outside the output directory.
+		if (strstr(fileName + subdirLen, "..") != nullptr)
+		{
+			out[0] = 0;
+			return false;
+		}
 		strcpy_s(out, 1024, outputSubdir);
 		strcat_s(out, 1024, fileName + subdirLen);
 		return true;
