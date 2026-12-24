@@ -1643,7 +1643,8 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			thread_local std::vector<flecs::entity_t> nowInView;
 			nowInView.assign(visibleIds->begin(), visibleIds->end());
 			std::sort(nowInView.begin(), nowInView.end());
-			std::set_symmetric_difference(nowInView.begin(), nowInView.end(), client.inView.begin(), client.inView.end(), std::back_inserter(recheck));
+			if (!client.fullScan)
+				std::set_symmetric_difference(nowInView.begin(), nowInView.end(), client.inView.begin(), client.inView.end(), std::back_inserter(recheck));
 			client.inView.swap(nowInView);
 		}
 		// Proximity tiers: the view is ranked by a score (the distance, stretched behind a facing
@@ -1876,18 +1877,22 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			client.inView.erase(at);
 		forget(entity, netId);
 	}
-	const std::vector<flecs::entity_t> &changedVisibility = client.fullScan ? *pass.all : pass.visibility;
-	recheck.insert(recheck.end(), changedVisibility.begin(), changedVisibility.end());
-	// What is rechecked, its children are too: they are visible with it.
-	if (!server.children.empty())
-		for (std::size_t i = 0; i < recheck.size(); ++i)
-			if (auto children = server.children.find(recheck[i]); children != server.children.end())
-				for (flecs::entity_t child : children->second)
-					recheck.push_back(child);
+	// A full scan already includes every replicated descendant and every live view change.
+	// Only incremental passes need to expand the changed roots.
+	if (!client.fullScan)
+	{
+		recheck.insert(recheck.end(), pass.visibility.begin(), pass.visibility.end());
+		if (!server.children.empty())
+			for (std::size_t i = 0; i < recheck.size(); ++i)
+				if (auto children = server.children.find(recheck[i]); children != server.children.end())
+					for (flecs::entity_t child : children->second)
+						recheck.push_back(child);
+	}
+	const auto &toCheck = client.fullScan ? *pass.all : recheck;
 	client.fullScan = false;
 	const flecs::id_t retain = world.id<RetainOnClients>();
 	std::vector<flecs::entity_t> resumed; // back in view this pass
-	for (flecs::entity_t entity : recheck)
+	for (flecs::entity_t entity : toCheck)
 	{
 		auto record = server.entities.find(entity);
 		if (record == server.entities.end())
