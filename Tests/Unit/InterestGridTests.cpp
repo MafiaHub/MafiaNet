@@ -2596,3 +2596,20 @@ TEST(InterestGrid, UnorderedViewsKeepTheirMembersAndLimits)
 	EXPECT_EQ((std::vector<NetworkID>{1, 2, 3, 4, 5}), b);
 	EXPECT_EQ(a, b);
 }
+
+TEST(InterestGrid, RestoringOrderRefreshesAnUnchangedView)
+{
+	InterestGrid grid;
+	ASSERT_TRUE(grid.Configure({{0, 0}, {1000, 1000}, 50}));
+	grid.SetOrdered(false);
+	ASSERT_TRUE(grid.SetObserverRadius(PeerGuid{1}, {500, 500}, 200, 220));
+	ASSERT_TRUE(grid.Track(1, {{350, 500}}));
+	ASSERT_TRUE(grid.Track(2, {{500, 500}}));
+	ASSERT_TRUE(grid.Track(3, {{550, 500}}));
+	std::vector<NetworkID> view;
+	grid.GetVisible(PeerGuid{1}, view);
+	ASSERT_EQ(3u, view.size());
+	grid.SetOrdered(true);
+	grid.GetVisible(PeerGuid{1}, view);
+	EXPECT_EQ((std::vector<NetworkID>{2, 3, 1}), view);
+}
