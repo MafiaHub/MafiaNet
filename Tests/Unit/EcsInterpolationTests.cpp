@@ -247,6 +247,21 @@ class EcsServerHitch : public EcsPresentation, public ::testing::WithParamInterf
 }
 using namespace ecs_interpolation_tests_detail;
 
+TEST(EcsPresentTiming, TheSmallestEligibleGapExpiresWithItsFirstOrigin)
+{
+	ecs::detail::PresentTiming timing;
+	for (double origin : {0.0, 0.125, 0.375, 3.375, 6.375, 9.375, 12.375, 15.375})
+		timing.Record(origin);
+	EXPECT_DOUBLE_EQ(0.25, timing.minimumGap);
+	timing.Record(18.375);
+	EXPECT_DOUBLE_EQ(0.25, timing.minimumGap);
+	timing.Record(21.375);
+	EXPECT_DOUBLE_EQ(3.0, timing.minimumGap);
+	timing = {};
+	timing.Record(100.0);
+	EXPECT_DOUBLE_EQ(0.0, timing.minimumGap);
+}
+
 TEST(EcsSlewedClock, FollowsItsTargetWithinTheSlewAndSnapsPastTheLimit)
 {
 	ecs::detail::SlewedClock clock;

@@ -30,8 +30,6 @@ constexpr int32_t ResyncTicks = 8;
 constexpr int32_t StretchLimitTicks = 6;
 // Received ticks needed before the timeline is trusted.
 constexpr uint32_t SyncSamples = 4;
-// The values an entity's presentation delay is sized from (one per distinct origin time).
-constexpr std::size_t TimingSamples = 8;
 // The peak of an entity's lateness is forgotten by this many ticks per value received: a late
 // value keeps the entity further back for a few seconds, not for good.
 constexpr double LatePeakDecay = 1.0 / 64;
@@ -500,13 +498,11 @@ void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex,
 	const bool measured = late <= client.config.interpolationMaxDelayTicks;
 	if (measured)
 		timing.latePeak = std::max(timing.latePeak, late);
-	if (!timing.origins.empty() && origin <= timing.origins.back())
+	if (timing.count && origin <= timing.origins[timing.count - 1])
 		return; // the same update's other components, or a value older than one already here
 	if (measured)
 		timing.latePeak = std::max(late, timing.latePeak - LatePeakDecay);
-	timing.origins.push_back(origin);
-	while (timing.origins.size() > TimingSamples)
-		timing.origins.pop_front();
+	timing.Record(origin);
 }
 
 // \a origin: when the entry's owner-written values were read by their owner, in ticks (\a dated;
@@ -2022,23 +2018,6 @@ void Rollback(flecs::world &world, State &state)
 	}
 }
 
-// The update interval of a stream of values, in ticks: the smallest gap between the origin times
-// of the last ones (a lost datagram or a pause is a longer one). A gap too long to be waited for
-// is a pause, not a rate (an entity that changes now and then is not one sent seldom), and one
-// much shorter than a tick is a clock adjustment.
-double UpdateInterval(const ClientSide &client, const PresentTiming &timing)
-{
-	const double pause = client.config.interpolationMaxDelayTicks / std::max(1.0, client.config.interpolationIntervalRatio);
-	double interval = 0;
-	for (std::size_t i = 1; i < timing.origins.size(); ++i)
-	{
-		const double gap = timing.origins[i] - timing.origins[i - 1];
-		if (gap >= 0.25 && gap <= pause && (interval == 0 || gap < interval))
-			interval = gap;
-	}
-	return interval > 0 ? interval : 1.0;
-}
-
 // The value of \a sample (null when it does not decode). Decoded once and kept on the sample,
 // unless it names entities (looked up again each time) or is numbers only (cheaper to decode
 // again, into \a spare, than to keep).
@@ -2193,11 +2172,14 @@ double Present(flecs::world &world, State &state, RemoteEntity &remote, double i
 	double wanted = 0, interval = 0;
 	std::size_t values = 0;
 	for (const PresentTiming &timing : remote.timing)
-		if (!timing.origins.empty())
+		if (timing.count)
 		{
-			interval = std::max(interval, UpdateInterval(client, timing));
-			wanted = std::max(wanted, timing.latePeak + client.config.interpolationIntervalRatio * UpdateInterval(client, timing));
-			values = std::max(values, timing.origins.size());
+			// If even the smallest gap exceeds the delay budget, all gaps are pauses.
+			const double pause = client.config.interpolationMaxDelayTicks / std::max(1.0, client.config.interpolationIntervalRatio);
+			const double rate = timing.minimumGap > 0 && timing.minimumGap <= pause ? timing.minimumGap : 1.0;
+			interval = std::max(interval, rate);
+			wanted = std::max(wanted, timing.latePeak + client.config.interpolationIntervalRatio * rate);
+			values = std::max(values, timing.count);
 		}
 	if (values)
 	{

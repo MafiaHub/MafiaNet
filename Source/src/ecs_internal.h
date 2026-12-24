@@ -1022,9 +1022,28 @@ struct PresentState
 // How a stream of values arrives.
 struct PresentTiming
 {
-	// The origin times of the last values, one per distinct time: the update interval is read from
-	// their gaps.
-	std::deque<double> origins;
+	// Only a new distinct origin changes the interval. Keep the last eight in place and
+	// discard gaps below a quarter tick (clock adjustments).
+	std::array<double, 8> origins{};
+	std::size_t count = 0;
+	double minimumGap = 0;
+
+	void Record(double origin)
+	{
+		if (count == origins.size())
+		{
+			std::move(origins.begin() + 1, origins.end(), origins.begin());
+			--count;
+		}
+		origins[count++] = origin;
+		minimumGap = 0;
+		for (std::size_t i = 1; i < count; ++i)
+		{
+			const double gap = origins[i] - origins[i - 1];
+			if (gap >= 0.25 && (minimumGap == 0 || gap < minimumGap))
+				minimumGap = gap;
+		}
+	}
 	// The largest lateness seen (the server time estimated here when a value arrived, less its
 	// origin time), forgotten slowly: a jitter buffer's peak.
 	double latePeak = 0;
