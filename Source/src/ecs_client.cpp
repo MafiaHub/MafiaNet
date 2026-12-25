@@ -152,7 +152,7 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.preSpawned.clear();
 	client.preSpawnRepeats.clear();
 	client.despawnRequests.clear();
-	client.predictedDespawns.clear();
+	world.remove_all<PredictedDespawnTick>();
 	client.despawnsContradicted.clear();
 	client.frames.clear();
 	client.framesBlended = false;
@@ -620,9 +620,9 @@ bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntit
 			}
 			// A value for the tick of a despawn this client predicted, or a later one: the server
 			// still had the entity (one that is predicted is told by its rollback check).
-			if (ok && mode == ApplyMode::Mutation && !client.predictedDespawns.empty())
+			if (ok && mode == ApplyMode::Mutation)
 			{
-				if (auto despawned = client.predictedDespawns.find(local); despawned != client.predictedDespawns.end() && !TickNewer(despawned->second, tick))
+				if (const auto *despawned = flecs::entity(w, local).try_get<PredictedDespawnTick>(); despawned && !TickNewer(despawned->tick, tick))
 				{
 					client.despawnsContradicted.push_back(local);
 				}
@@ -2176,36 +2176,42 @@ static void UndoDespawn(flecs::world &world, flecs::entity_t entity)
 
 // Predicted despawns the server has not done in time are undone; those of entities gone (the
 // server's despawn came) are forgotten.
+// The entities whose predicted despawn is kept (PredictedDespawnTick), with that tick.
+static std::vector<std::pair<flecs::entity_t, uint32_t>> PredictedDespawns(flecs::world &world, const ClientSide &client)
+{
+	std::vector<std::pair<flecs::entity_t, uint32_t>> despawns;
+	ForEachMatch(world.c_ptr(), client.despawnTickQuery, [&](const ecs_iter_t &it, int32_t row)
+	             {
+		const auto *kept = static_cast<const PredictedDespawnTick *>(ecs_field_w_size(&it, sizeof(PredictedDespawnTick), 0));
+		despawns.emplace_back(it.entities[row], kept[row].tick); });
+	return despawns;
+}
+
 void ExpirePredictedDespawns(flecs::world &world, ClientSide &client)
 {
+	flecs::world_t *w = world.c_ptr();
 	std::vector<flecs::entity_t> undo;
 	for (flecs::entity_t entity : client.despawnsContradicted)
 	{
-		if (client.predictedDespawns.erase(entity))
+		if (ecs_is_alive(w, entity) && flecs::entity(w, entity).has<PredictedDespawnTick>())
 		{
 			undo.push_back(entity);
 		}
 	}
 	client.despawnsContradicted.clear();
-	flecs::world_t *w = world.c_ptr();
 	const uint32_t latest = world.get<Timeline>().latestServerTick;
-	for (auto it = client.predictedDespawns.begin(); it != client.predictedDespawns.end();)
+	for (const auto &[entity, tick] : PredictedDespawns(world, client))
 	{
-		if (!ecs_is_alive(w, it->first))
+		if (TickNewer(latest, tick + client.config.predictionTimeoutTicks) && std::find(undo.begin(), undo.end(), entity) == undo.end())
 		{
-			it = client.predictedDespawns.erase(it);
-		}
-		else if (TickNewer(latest, it->second + client.config.predictionTimeoutTicks))
-		{
-			undo.push_back(it->first);
-			it = client.predictedDespawns.erase(it);
-		}
-		else
-		{
-			++it;
+			undo.push_back(entity);
 		}
 	}
-	for (flecs::entity_t entity : undo) // runs game observers: after the map is done with
+	for (flecs::entity_t entity : undo)
+	{
+		flecs::entity(w, entity).remove<PredictedDespawnTick>();
+	}
+	for (flecs::entity_t entity : undo) // runs game observers: once the ticks are let go
 	{
 		UndoDespawn(world, entity);
 	}
@@ -2233,8 +2239,7 @@ void Rollback(flecs::world &world, State &state)
 		}
 		const RemoteEntity &remote = found->second;
 		// A value for a tick at or after a despawn this client predicted: the server still had it.
-		if (auto despawned = client.predictedDespawns.find(remote.local);
-		    despawned != client.predictedDespawns.end() && !TickNewer(despawned->second, check.tick))
+		if (const auto *despawned = flecs::entity(w, remote.local).try_get<PredictedDespawnTick>(); despawned && !TickNewer(despawned->tick, check.tick))
 		{
 			contradicted.push_back(remote.local);
 			if (!mismatch || TickNewer(from, check.tick))
@@ -2282,19 +2287,18 @@ void Rollback(flecs::world &world, State &state)
 	// Despawns predicted after the restored tick are undone when the ticks are replayed (the replay
 	// despawns again what it still despawns), and those the server contradicted in any case.
 	std::vector<flecs::entity_t> undo;
-	for (auto it = client.predictedDespawns.begin(); it != client.predictedDespawns.end();)
+	for (const auto &[entity, tick] : PredictedDespawns(world, client))
 	{
-		if ((replay && TickNewer(it->second, from)) || std::find(contradicted.begin(), contradicted.end(), it->first) != contradicted.end())
+		if ((replay && TickNewer(tick, from)) || std::find(contradicted.begin(), contradicted.end(), entity) != contradicted.end())
 		{
-			undo.push_back(it->first);
-			it = client.predictedDespawns.erase(it);
-		}
-		else
-		{
-			++it;
+			undo.push_back(entity);
 		}
 	}
-	for (flecs::entity_t entity : undo) // game observers run: after the map is done with
+	for (flecs::entity_t entity : undo)
+	{
+		flecs::entity(w, entity).remove<PredictedDespawnTick>();
+	}
+	for (flecs::entity_t entity : undo) // game observers run: once the ticks are let go
 	{
 		UndoDespawn(world, entity);
 	}
@@ -3184,6 +3188,7 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 	                                             .without(flecs::Disabled)
 	                                             .up(flecs::ChildOf)
 	                                             .order_by(0, &PipelineOrder));
+	state->client->despawnTickQuery = MakeQuery(world.query_builder<>("DespawnTickQuery").with<const PredictedDespawnTick>().query_flags(EcsQueryMatchDisabled));
 	state->client->predictedQuery = MakeQuery(world.query_builder<>("PredictedQuery").with<Predicted>().with<const Remote>().query_flags(EcsQueryMatchDisabled));
 	ecs_set_scope(world.c_ptr(), previousScope);
 }
@@ -3661,7 +3666,7 @@ void ClientTakeDespawns(flecs::world &world, State &state)
 		}
 		if (known)
 		{
-			client.predictedDespawns[entity] = tick; // kept until the server says
+			flecs::entity(w, entity).set(PredictedDespawnTick{tick}); // kept until the server says
 		}
 		else
 		{

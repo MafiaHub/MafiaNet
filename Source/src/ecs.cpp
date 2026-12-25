@@ -951,6 +951,7 @@ Replication::Replication(flecs::world &world)
 	world.component<Timeline>("Timeline").add(flecs::Singleton);
 	world.component<ReceivedPackets>("ReceivedPackets").add(flecs::Singleton);
 	world.component<detail::Runtime>("Runtime").add(flecs::Singleton);
+	world.component<detail::PredictedDespawnTick>("PredictedDespawnTick");
 	world.component<ReplicationStats>("ReplicationStats");
 	world.component<ComponentTraffic>("ComponentTraffic");
 	world.component<TokenStats>("TokenStats");

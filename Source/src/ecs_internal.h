@@ -1291,6 +1291,7 @@ struct ClientSide
 	flecs::entity_t observerScope = 0; // the parent of replication's observers
 	flecs::entity_t predictedQuery = 0; // Predicted remote entities (cached)
 	flecs::entity_t simulateQuery = 0; // the systems a rollback replays (cached, in pipeline order)
+	flecs::entity_t despawnTickQuery = 0; // PredictedDespawnTick (cached; the entities are disabled)
 
 	// Timeline: the measured tick duration, and an anchor (a server tick as received at a local
 	// time, in ms) advanced at that rate and corrected by every received tick.
@@ -1393,7 +1394,6 @@ struct ClientSide
 	// entities replication knows that this client's prediction despawned, by that tick, until the
 	// server despawns them or says otherwise.
 	std::vector<std::pair<flecs::entity_t, uint32_t>> despawnRequests;
-	std::unordered_map<flecs::entity_t, uint32_t> predictedDespawns;
 	// Of those, the ones not predicted that the server sent a value of for the despawn's tick or
 	// later (it still had them): undone after the packets are handled.
 	std::vector<flecs::entity_t> despawnsContradicted;
@@ -1523,6 +1523,13 @@ void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex,
 // tick) when there is none.
 bool ReadOrigin(BitStream &in, uint32_t tick, double &origin, bool &dated);
 } // namespace ecs_client_detail
+
+// Client, with PredictedDespawn on an entity the server knows: the tick the client despawned it
+// for, kept until the server despawns it too (or the prediction is undone).
+struct PredictedDespawnTick
+{
+	uint32_t tick = 0;
+};
 
 // Singleton holding the replication runtime of a world.
 struct Runtime
