@@ -2053,18 +2053,22 @@ static void RestoreNewestInputs(flecs::world &world, State &state)
 	}
 }
 
-// The game's SimulatePhase systems, in declaration order.
+// The order Flecs' pipeline runs the systems of a phase in: by their whole id.
+static int PipelineOrder(flecs::entity_t a, const void *, flecs::entity_t b, const void *)
+{
+	return (a > b) - (a < b);
+}
+
+// The game's SimulatePhase systems, in the order world.progress() runs them.
 std::vector<flecs::entity_t> SimulateSystems(flecs::world &world, const State &state)
 {
 	std::vector<flecs::entity_t> systems;
 	const flecs::entity_t delayInputs = state.delaySystem; // the library's own: not the game's
-	ForEachWith(world.c_ptr(), world.id<SimulatePhase>(), [&](flecs::entity_t entity)
-	            {
-		if (entity != delayInputs && ecs_has_id(world.c_ptr(), entity, EcsSystem) && !ecs_has_id(world.c_ptr(), entity, EcsDisabled)){
-			systems.push_back(entity);
+	ForEachMatch(world.c_ptr(), state.client->simulateQuery, [&](const ecs_iter_t &it, int32_t row)
+	             {
+		if (it.entities[row] != delayInputs){
+			systems.push_back(it.entities[row]);
 } });
-	std::sort(systems.begin(), systems.end(), [](flecs::entity_t a, flecs::entity_t b)
-	          { return static_cast<uint32_t>(a) < static_cast<uint32_t>(b); });
 	return systems;
 }
 
@@ -3173,6 +3177,13 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		const auto *timeline = w.try_get<Timeline>();
 		locked->client->despawnRequests.emplace_back(it.entity(row).id(), timeline ? timeline->simulationTick : 0u); });
 	// Read every frame (disabled entities too: unborn ones during a replay, predicted despawns).
+	// The systems a rollback replays: SimulatePhase's, as the pipeline matches and orders them.
+	state->client->simulateQuery = MakeQuery(world.query_builder<>("SimulateQuery")
+	                                             .with(flecs::System)
+	                                             .with<SimulatePhase>()
+	                                             .without(flecs::Disabled)
+	                                             .up(flecs::ChildOf)
+	                                             .order_by(0, &PipelineOrder));
 	state->client->predictedQuery = MakeQuery(world.query_builder<>("PredictedQuery").with<Predicted>().with<const Remote>().query_flags(EcsQueryMatchDisabled));
 	ecs_set_scope(world.c_ptr(), previousScope);
 }

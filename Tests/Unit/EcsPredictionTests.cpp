@@ -517,6 +517,35 @@ TEST_F(EcsPrediction, MispredictionRollsBackAndReplaysSimulatePhase)
 	EXPECT_EQ(settled, client.get<ecs::Timeline>().rollbacks);
 }
 
+TEST_F(EcsPrediction, AReplayRunsTheSimulationInThePipelinesOrder)
+{
+	std::string forward, replayed;
+	ecs::ClientConfig config;
+	config.predictControlled = true;
+	flecs::world &client = AddClient(config, [&](flecs::world &world)
+	                                 {
+		AddDriver(world);
+		AddSimulation(world);
+		// A freed id, which the next system recycles: the pipeline orders systems by their whole
+		// id, generation included.
+		world.entity().destruct();
+		auto record = [&world, &forward, &replayed](char name)
+		{
+			return [&world, &forward, &replayed, name](flecs::iter &)
+			{ (world.get<ecs::Timeline>().rollingBack ? replayed : forward) += name; };
+		};
+		const flecs::entity first = world.system("First").kind<ecs::SimulatePhase>().run(record('a'));
+		const flecs::entity second = world.system("Second").kind<ecs::SimulatePhase>().run(record('b'));
+		ASSERT_NE(static_cast<uint32_t>(first.id()) < static_cast<uint32_t>(second.id()), first.id() < second.id()); });
+	Control(client);
+	bump = true;
+	Frames(60);
+	ASSERT_GT(client.get<ecs::Timeline>().rollbacks, 0u);
+	ASSERT_GE(forward.size(), 2u);
+	ASSERT_GE(replayed.size(), 2u);
+	EXPECT_EQ(forward.substr(0, 2), replayed.substr(0, 2));
+}
+
 TEST_F(EcsPrediction, WithoutAMispredictionThePredictionIsPresented)
 {
 	flecs::world &client = AddPredictingClient(10);

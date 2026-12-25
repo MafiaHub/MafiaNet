@@ -1291,6 +1291,7 @@ struct ClientSide
 	std::map<uint32_t, PendingOwnerUpdate> ownerPending;
 	flecs::entity_t observerScope = 0; // the parent of replication's observers
 	flecs::entity_t predictedQuery = 0; // Predicted remote entities (cached)
+	flecs::entity_t simulateQuery = 0; // the systems a rollback replays (cached, in pipeline order)
 
 	// Timeline: the measured tick duration, and an anchor (a server tick as received at a local
 	// time, in ms) advanced at that rate and corrected by every received tick.
