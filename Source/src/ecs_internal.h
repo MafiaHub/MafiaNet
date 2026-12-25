@@ -1075,7 +1075,7 @@ struct ServerSide
 	// The entity an owner update is being applied to (its writes keep the origin time; any other
 	// write to an owner-written component drops it).
 	flecs::entity_t applyingOwnerEntity = 0;
-	std::vector<flecs::entity_t> observers;
+	flecs::entity_t observerScope = 0; // the parent of replication's observers
 	std::unique_ptr<InterestGrid> grid;
 	std::unordered_set<flecs::entity_t> interestDirty;
 	std::unordered_set<flecs::entity_t> observerDirty;
@@ -1288,7 +1288,7 @@ struct ClientSide
 	uint32_t ownerClock = 0;
 	uint32_t ownerSeq = 0;
 	std::map<uint32_t, PendingOwnerUpdate> ownerPending;
-	std::vector<flecs::entity_t> observers;
+	flecs::entity_t observerScope = 0; // the parent of replication's observers
 
 	// Timeline: the measured tick duration, and an anchor (a server tick as received at a local
 	// time, in ms) advanced at that rate and corrected by every received tick.

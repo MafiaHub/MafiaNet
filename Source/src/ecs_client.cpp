@@ -3091,6 +3091,9 @@ void SendInputs(flecs::world &world, State &state)
 void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 {
 	std::weak_ptr<State> weak = state;
+	// Every observer is a child of one entity: ClientStop deletes them with it.
+	state->client->observerScope = world.entity().id();
+	const flecs::entity_t previousScope = ecs_set_scope(world.c_ptr(), state->client->observerScope);
 	for (uint32_t ruleIndex = 0; ruleIndex < state->rules.size(); ++ruleIndex)
 	{
 		const Rule &rule = state->rules[ruleIndex];
@@ -3099,8 +3102,8 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			continue;
 		}
 		const flecs::entity_t event = rule.value.empty ? flecs::OnAdd : flecs::OnSet;
-		auto observer = world.observer().with(rule.value.id).event(event).each([weak, ruleIndex](flecs::iter &it, size_t row)
-		                                                                       {
+		world.observer().with(rule.value.id).event(event).each([weak, ruleIndex](flecs::iter &it, size_t row)
+		                                                       {
 			auto locked = weak.lock();
 			if (!locked || locked->role != Role::Client){
 				return;
@@ -3122,12 +3125,11 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 				remote->second.ownerChange.assign(locked->rules.size(), 0);
 }
 			remote->second.ownerChange[ruleIndex] = client.ownerClock + 1; });
-		state->client->observers.push_back(observer.id());
 	}
 	// What the game spawns in its prediction, keyed by the tick being simulated: a replay that
 	// spawns it again (its key already known) spawns nothing.
-	auto preSpawn = world.observer<const PreSpawned>().event(flecs::OnSet).each([weak](flecs::entity entity, const PreSpawned &preSpawned)
-	                                                                            {
+	world.observer<const PreSpawned>().event(flecs::OnSet).each([weak](flecs::entity entity, const PreSpawned &preSpawned)
+	                                                            {
 		auto locked = weak.lock();
 		if (!locked || locked->role != Role::Client){
 			return;
@@ -3161,11 +3163,10 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		entry.tick = tick;
 		entry.salt = preSpawned.salt;
 		client.preSpawned.push_back(std::move(entry)); });
-	state->client->observers.push_back(preSpawn.id());
 	// PredictedDespawn brings Disabled along: the observer must see disabled entities. It only
 	// records (the tag is taken at the end of the frame, or of each replayed tick's commands).
-	auto despawn = world.observer().with<PredictedDespawn>().event(flecs::OnAdd).query_flags(EcsQueryMatchDisabled).each([weak](flecs::iter &it, size_t row)
-	                                                                                                                     {
+	world.observer().with<PredictedDespawn>().event(flecs::OnAdd).query_flags(EcsQueryMatchDisabled).each([weak](flecs::iter &it, size_t row)
+	                                                                                                      {
 		auto locked = weak.lock();
 		if (!locked || locked->role != Role::Client){
 			return;
@@ -3173,7 +3174,7 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		flecs::world w = it.world();
 		const auto *timeline = w.try_get<Timeline>();
 		locked->client->despawnRequests.emplace_back(it.entity(row).id(), timeline ? timeline->simulationTick : 0u); });
-	state->client->observers.push_back(despawn.id());
+	ecs_set_scope(world.c_ptr(), previousScope);
 }
 } // namespace ecs_client_detail
 
@@ -3203,12 +3204,9 @@ void ClientStop(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
 	ResetSession(world, client);
-	for (flecs::entity_t observer : client.observers)
+	if (client.observerScope && ecs_is_alive(world.c_ptr(), client.observerScope))
 	{
-		if (ecs_is_alive(world.c_ptr(), observer))
-		{
-			ecs_delete(world.c_ptr(), observer);
-		}
+		ecs_delete(world.c_ptr(), client.observerScope); // and every observer in it
 	}
 	client.server = PeerGuid{};
 	SetStatus(world, client, ClientStatus::State::Disconnected);

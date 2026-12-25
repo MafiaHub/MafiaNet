@@ -27,17 +27,37 @@ namespace ecs_server_detail
 // Observers
 // -------------------------------------------------------------------------------------------
 
-template <class Fn>
-flecs::entity_t Observe(flecs::world &world, flecs::id_t id, flecs::entity_t event, const std::weak_ptr<State> &weak, Fn fn)
+// Which entities an observer is called for: those with Replicated is a filter term (it does not
+// trigger the observer), so Flecs skips the others instead of calling back for them.
+enum class Watch : uint8_t
 {
-	auto observer = world.observer().with(id).event(event).each([weak, fn](flecs::iter &it, size_t row)
-	                                                            {
+	Any,
+	Replicated
+};
+
+// An observer of \a id for \a events; \a fn(state, side, entity, event). Created in the observer
+// scope (InstallObservers), which ServerStop deletes with them.
+template <class Fn>
+void Observe(flecs::world &world, flecs::id_t id, std::initializer_list<flecs::entity_t> events, Watch watch, const std::weak_ptr<State> &weak, Fn fn,
+             bool yieldExisting = false)
+{
+	auto builder = world.observer().with(id);
+	for (flecs::entity_t event : events)
+	{
+		builder.event(event);
+	}
+	if (watch == Watch::Replicated)
+	{
+		builder.with<Replicated>().filter();
+	}
+	builder.yield_existing(yieldExisting);
+	builder.each([weak, fn](flecs::iter &it, size_t row)
+	             {
 		auto locked = weak.lock();
 		if (!locked || locked->role != Role::Server){
 			return;
 }
-		fn(*locked, *locked->server, it.entity(row).id()); });
-	return observer.id();
+		fn(*locked, *locked->server, it.entity(row).id(), it.event().id()); });
 }
 
 // A freed network id is reused only after this many ticks (late datagrams naming it are long gone).
@@ -225,75 +245,78 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 {
 	auto &server = *state->server;
 	std::weak_ptr<State> weak = state;
-	auto keep = [&](flecs::entity_t id)
-	{ server.observers.push_back(id); };
-
 	flecs::world_t *wptr = world.c_ptr();
-	auto markStructure = [](State &, ServerSide &side, flecs::entity_t entity)
-	{
-		if (side.entities.count(entity))
-		{
-			side.structureDirty.insert(entity);
-		}
-	};
+	// Every observer is a child of one entity: ServerStop deletes them with it.
+	server.observerScope = world.entity().id();
+	const flecs::entity_t previousScope = ecs_set_scope(wptr, server.observerScope);
+
 	for (uint32_t ruleIndex = 0; ruleIndex < state->rules.size(); ++ruleIndex)
 	{
 		const Rule &rule = state->rules[ruleIndex];
 		// Additions and removals change the entity's component mask (read at the next pass); an
 		// addition starts the component's value history afresh, and its rewind history with the
-		// value it is constructed with (add<T>() alone sets nothing).
-		keep(Observe(world, rule.value.id, flecs::OnAdd, weak, [ruleIndex, wptr](State &s, ServerSide &side, flecs::entity_t entity)
-		             {
-			auto record = side.entities.find(entity);
-			if (record == side.entities.end()){
-				return;
-}
-			record->second.addedSincePass |= uint64_t(1) << ruleIndex;
-			side.structureDirty.insert(entity);
-			if (s.rules[ruleIndex].rewindTicks){
-				KeepRewind(wptr, s, side, record->second, entity, ruleIndex, side.tick + 1, false);
-} }));
-		keep(Observe(world, rule.value.id, flecs::OnRemove, weak, markStructure));
-		// A removal is kept too: the entity had no value from then on (ecs::Rewind).
-		if (rule.rewindTicks)
+		// value it is constructed with (add<T>() alone sets nothing). A removal is kept too: the
+		// entity had no value from then on (ecs::Rewind). A tag has no value: no OnSet.
+		auto onRule = [ruleIndex, wptr](State &s, ServerSide &side, flecs::entity_t entity, flecs::entity_t event)
 		{
-			keep(Observe(world, rule.value.id, flecs::OnRemove, weak, [ruleIndex, wptr](State &s, ServerSide &side, flecs::entity_t entity)
-			             {
-				auto record = side.entities.find(entity);
-				if (record != side.entities.end()){
+			auto record = side.entities.find(entity);
+			if (record == side.entities.end())
+			{
+				return;
+			}
+			const bool rewind = s.rules[ruleIndex].rewindTicks != 0;
+			if (event == flecs::OnAdd)
+			{
+				record->second.addedSincePass |= uint64_t(1) << ruleIndex;
+				side.structureDirty.insert(entity);
+				if (rewind)
+				{
+					KeepRewind(wptr, s, side, record->second, entity, ruleIndex, side.tick + 1, false);
+				}
+				return;
+			}
+			if (event == flecs::OnRemove)
+			{
+				side.structureDirty.insert(entity);
+				if (rewind)
+				{
 					KeepRewind(wptr, s, side, record->second, entity, ruleIndex, side.tick + 1, false, true);
-} }));
-		}
-		// A tag has no value: only its addition matters.
-		if (rule.value.empty)
-		{
-			continue;
-		}
-		keep(Observe(world, rule.value.id, flecs::OnSet, weak, [ruleIndex, wptr](State &s, ServerSide &side, flecs::entity_t entity)
-		             {
-			auto record = side.entities.find(entity);
-			if (record == side.entities.end()){
+				}
 				return;
-}
+			}
 			const uint32_t tick = side.tick + 1;
-			if (s.rules[ruleIndex].rewindTicks){
+			if (rewind)
+			{
 				KeepRewind(wptr, s, side, record->second, entity, ruleIndex, tick, side.applyingOwnerEntity == entity);
-}
+			}
 			record->second.changeTick[ruleIndex] = tick;
 			record->second.lastChange = tick;
 			// Written by the server (not by its owner's update): the value is dated by the server.
-			if ((side.ownerWriterMask & (uint64_t(1) << ruleIndex)) && side.applyingOwnerEntity != entity){
+			if ((side.ownerWriterMask & (uint64_t(1) << ruleIndex)) && side.applyingOwnerEntity != entity)
+			{
 				record->second.hasOrigin = false;
-}
-			side.valueDirty.insert(entity); }));
+			}
+			side.valueDirty.insert(entity);
+		};
+		if (rule.value.empty)
+		{
+			Observe(world, rule.value.id, {flecs::OnAdd, flecs::OnRemove}, Watch::Replicated, weak, onRule);
+		}
+		else
+		{
+			Observe(world, rule.value.id, {flecs::OnAdd, flecs::OnRemove, flecs::OnSet}, Watch::Replicated, weak, onRule);
+		}
 	}
-	// Tracking starts when the tag is added; values set before count as changed then.
-	keep(Observe(world, world.id<Replicated>(), flecs::OnAdd, weak, [wptr](State &s, ServerSide &side, flecs::entity_t entity)
-	             { TrackEntity(wptr, s, side, entity, side.tick + 1); }));
+	// Tracking starts when the tag is added; values set before count as changed then. Entities
+	// tagged before the start are tracked as the observer is made (their NetworkId is set at the
+	// first pass).
+	Observe(
+	    world, world.id<Replicated>(), {flecs::OnAdd}, Watch::Any, weak, [wptr](State &s, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
+	    { TrackEntity(wptr, s, side, entity, side.tick + 1); }, true);
 	// The NetworkId stays on an entity that stops being Replicated (removing it from an OnRemove
 	// observer during a delete is not allowed); without Replicated it names nothing.
-	keep(Observe(world, world.id<Replicated>(), flecs::OnRemove, weak, [](State &, ServerSide &side, flecs::entity_t entity)
-	             {
+	Observe(world, world.id<Replicated>(), {flecs::OnRemove}, Watch::Any, weak, [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
+	        {
 		auto record = side.entities.find(entity);
 		if (record != side.entities.end())
 		{
@@ -326,17 +349,17 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		side.corrections.erase(entity);
 		if (side.grid){
 			side.grid->Remove(entity);
-} }));
+} });
 	// Set after Replicated: the key is the tick being simulated now.
-	keep(Observe(world, world.id<PreSpawned>(), flecs::OnSet, weak, [wptr](State &, ServerSide &side, flecs::entity_t entity)
-	             {
+	Observe(world, world.id<PreSpawned>(), {flecs::OnSet}, Watch::Replicated, weak, [wptr](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
+	        {
 		auto record = side.entities.find(entity);
 		if (record == side.entities.end()){
 			return;
 }
 		record->second.preSpawned = true;
 		record->second.preSpawnSalt = flecs::entity(wptr, entity).get<PreSpawned>().salt;
-		record->second.preSpawnTick = side.tick + 1; }));
+		record->second.preSpawnTick = side.tick + 1; });
 	// VisibleAmong: who shares what changed. On a replicated entity, its components are checked
 	// again; on a client's entity, those of every entity the client knows.
 	{
@@ -348,7 +371,7 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 				relationships.push_back(rule.among);
 			}
 		}
-		auto markAudience = [](State &, ServerSide &side, flecs::entity_t entity)
+		auto markAudience = [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
 		{
 			if (side.entities.count(entity))
 			{
@@ -364,37 +387,31 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		};
 		for (flecs::entity_t relationship : relationships)
 		{
-			keep(Observe(world, ecs_pair(relationship, EcsWildcard), flecs::OnAdd, weak, markAudience));
-			keep(Observe(world, ecs_pair(relationship, EcsWildcard), flecs::OnRemove, weak, markAudience));
+			Observe(world, ecs_pair(relationship, EcsWildcard), {flecs::OnAdd, flecs::OnRemove}, Watch::Any, weak, markAudience);
 		}
 	}
 	// Hierarchy: read again before the next pass. Flecs' Parent component keeps a ChildOf pair
-	// too, so these observers see it change.
-	auto markParent = [](State &, ServerSide &side, flecs::entity_t entity)
-	{
-		if (side.entities.count(entity))
-		{
+	// too, so this observer sees it change.
+	Observe(world, ecs_pair(EcsChildOf, EcsWildcard), {flecs::OnAdd, flecs::OnRemove}, Watch::Replicated, weak, [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
+	        {
+		if (side.entities.count(entity)){
 			side.parentDirty.insert(entity);
-		}
-	};
-	keep(Observe(world, ecs_pair(EcsChildOf, EcsWildcard), flecs::OnAdd, weak, markParent));
-	keep(Observe(world, ecs_pair(EcsChildOf, EcsWildcard), flecs::OnRemove, weak, markParent));
-	auto markVisibility = [](State &, ServerSide &side, flecs::entity_t entity)
+} });
+	auto markVisibility = [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
 	{
 		if (side.entities.count(entity))
 		{
 			side.visibilityDirty.insert(entity);
 		}
 	};
+	// VisibleTo and HiddenFrom are DontFragment: no filter term with them.
 	for (flecs::id_t id : {ecs_pair(world.id<VisibleTo>(), EcsWildcard), ecs_pair(world.id<HiddenFrom>(), EcsWildcard)})
 	{
-		keep(Observe(world, id, flecs::OnAdd, weak, markVisibility));
-		keep(Observe(world, id, flecs::OnRemove, weak, markVisibility));
+		Observe(world, id, {flecs::OnAdd, flecs::OnRemove}, Watch::Any, weak, markVisibility);
 	}
-	keep(Observe(world, world.id<ViewerFilter>(), flecs::OnSet, weak, markVisibility));
-	keep(Observe(world, world.id<ViewerFilter>(), flecs::OnRemove, weak, markVisibility));
+	Observe(world, world.id<ViewerFilter>(), {flecs::OnSet, flecs::OnRemove}, Watch::Replicated, weak, markVisibility);
 
-	auto markInterest = [](State &, ServerSide &side, flecs::entity_t entity)
+	auto markInterest = [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
 	{
 		if (side.grid)
 		{
@@ -403,25 +420,20 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 	};
 	for (flecs::id_t id : {world.id<Spatial>(), world.id<InterestScope>()})
 	{
-		keep(Observe(world, id, flecs::OnSet, weak, markInterest));
-		keep(Observe(world, id, flecs::OnRemove, weak, markInterest));
+		Observe(world, id, {flecs::OnSet, flecs::OnRemove}, Watch::Replicated, weak, markInterest);
 	}
 	for (flecs::id_t id : {static_cast<flecs::id_t>(world.id<AlwaysRelevant>()), ecs_pair(world.id<RelevantWith>(), EcsWildcard)})
 	{
-		keep(Observe(world, id, flecs::OnAdd, weak, markInterest));
-		keep(Observe(world, id, flecs::OnRemove, weak, markInterest));
+		Observe(world, id, {flecs::OnAdd, flecs::OnRemove}, Watch::Replicated, weak, markInterest);
 	}
 
-	auto markObserver = [](State &, ServerSide &side, flecs::entity_t entity)
-	{ side.observerDirty.insert(entity); };
-	keep(Observe(world, world.id<InterestObserver>(), flecs::OnSet, weak, markObserver));
-	keep(Observe(world, world.id<InterestObserver>(), flecs::OnRemove, weak, markObserver));
+	// On client entities.
+	Observe(world, world.id<InterestObserver>(), {flecs::OnSet, flecs::OnRemove}, Watch::Any, weak, [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
+	        { side.observerDirty.insert(entity); });
 
-	auto markOwner = [](State &, ServerSide &side, flecs::entity_t entity)
-	{ side.ownerDirty.insert(entity); };
 	// A correction starts its epoch at once, so owner writes already in flight are refused.
-	keep(Observe(world, world.id<CorrectOwner>(), flecs::OnAdd, weak, [](State &, ServerSide &side, flecs::entity_t entity)
-	             {
+	Observe(world, world.id<CorrectOwner>(), {flecs::OnAdd}, Watch::Replicated, weak, [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
+	        {
 		auto record = side.entities.find(entity);
 		if (record == side.entities.end() || !record->second.owner){
 			return;
@@ -430,23 +442,20 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		record->second.correction = true;
 		record->second.lastOwnerSeq = 0;
 		record->second.hasOrigin = record->second.hasOriginFloor = false;
-		side.corrections.insert(entity); }));
+		side.corrections.insert(entity); });
 	// Admission: the client's view is checked again in full at its next pass.
-	for (flecs::entity_t event : {flecs::OnAdd, flecs::OnRemove})
-	{
-		keep(Observe(world, world.id<Admitted>(), event, weak, [event](State &, ServerSide &side, flecs::entity_t entity)
-		             {
-			auto guid = side.clientByEntity.find(entity);
-			if (guid == side.clientByEntity.end()){
-				return;
+	Observe(world, world.id<Admitted>(), {flecs::OnAdd, flecs::OnRemove}, Watch::Any, weak, [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t event)
+	        {
+		auto guid = side.clientByEntity.find(entity);
+		if (guid == side.clientByEntity.end()){
+			return;
 }
-			ClientRecord &client = side.clients[guid->second];
-			client.admitted = event == flecs::OnAdd;
-			client.fullScan = true; }));
-	}
-	const flecs::id_t ownedBy = ecs_pair(world.id<OwnedBy>(), EcsWildcard);
-	keep(Observe(world, ownedBy, flecs::OnAdd, weak, markOwner));
-	keep(Observe(world, ownedBy, flecs::OnRemove, weak, markOwner));
+		ClientRecord &client = side.clients[guid->second];
+		client.admitted = event == flecs::OnAdd;
+		client.fullScan = true; });
+	Observe(world, ecs_pair(world.id<OwnedBy>(), EcsWildcard), {flecs::OnAdd, flecs::OnRemove}, Watch::Replicated, weak, [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
+	        { side.ownerDirty.insert(entity); });
+	ecs_set_scope(wptr, previousScope);
 }
 
 // -------------------------------------------------------------------------------------------
@@ -3071,12 +3080,6 @@ void ServerStart(flecs::world &world, const std::shared_ptr<State> &state)
 	}
 	world.set(ReplicationTick{0});
 	InstallObservers(world, state);
-	// Entities tagged before the start are tracked from now (collected first: tracking sets
-	// their NetworkId).
-	for (flecs::entity_t entity : CollectWith(world.c_ptr(), world.id<Replicated>()))
-	{
-		TrackEntity(world.c_ptr(), *state, server, entity, 1);
-	}
 }
 
 void ServerStop(flecs::world &world, State &state)
@@ -3086,12 +3089,9 @@ void ServerStop(flecs::world &world, State &state)
 	world.remove_all<NetworkId>();
 	// Ownership waiting for a connection: replication ends every connection here.
 	world.remove_all<OwnerGuid>();
-	for (flecs::entity_t observer : server->observers)
+	if (server->observerScope && ecs_is_alive(world.c_ptr(), server->observerScope))
 	{
-		if (ecs_is_alive(world.c_ptr(), observer))
-		{
-			ecs_delete(world.c_ptr(), observer);
-		}
+		ecs_delete(world.c_ptr(), server->observerScope); // and every observer in it
 	}
 	for (auto &[guid, client] : server->clients)
 	{
