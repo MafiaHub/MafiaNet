@@ -142,7 +142,7 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.originClock = SlewedClock{};
 	client.lastClockMs = 0;
 	client.frameTicks = 0;
-	client.serverOf.clear();
+	world.remove_all<Placeholder>();
 	client.buffered.clear();
 	client.acks.clear();
 	client.outgoing.clear();
@@ -791,7 +791,6 @@ bool Adopt(flecs::world &world, State &state, uint64_t networkId, uint32_t gener
 			{
 				RepointReferences(world, state, placeholder, adopted, changed);
 			}
-			client.serverOf.erase(placeholder);
 			ecs_delete(w, placeholder);
 		}
 		client.remote[networkId].local = adopted;
@@ -884,9 +883,9 @@ static void CollectKept(flecs::world_t *w, const ClientSide &client, flecs::enti
 	{
 		for (int32_t i = 0; i < it.count; ++i)
 		{
-			if (auto server = client.serverOf.find(it.entities[i]); server != client.serverOf.end())
+			if (const NetworkId server = ServerIdOf(client, it.entities[i]); server.value)
 			{
-				kept.emplace_back(it.entities[i], server->second);
+				kept.emplace_back(it.entities[i], server.Index());
 			}
 			else if (depth < MaxHierarchyDepth)
 			{
@@ -933,7 +932,6 @@ flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkI
 	// A placeholder made for an entity that had the index before, and never came: not this one.
 	if (remote.local && remote.generation != generation && ecs_is_alive(world.c_ptr(), remote.local))
 	{
-		client.serverOf.erase(remote.local);
 		ecs_delete(world.c_ptr(), remote.local);
 		remote.local = 0;
 	}
@@ -943,7 +941,7 @@ flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkI
 	}
 	remote.generation = generation;
 	const flecs::entity_t local = remote.local;
-	client.serverOf[local] = networkId;
+	flecs::entity(world, local).remove<Placeholder>();
 	flecs::entity(world, local).set<Remote>({NetworkId::Of(static_cast<uint32_t>(networkId), generation).value});
 	// The children that waited for it.
 	auto waiting = client.orphans.equal_range(networkId);
@@ -977,7 +975,6 @@ void Despawn(flecs::world &world, ClientSide &client, uint64_t networkId, uint32
 		return;
 	}
 	RemoteEntity &remote = found->second;
-	client.serverOf.erase(remote.local);
 	if (remote.hasParent)
 	{
 		ForgetOrphan(client, remote.parent, networkId);
@@ -3120,11 +3117,11 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			if (client.applyingEntity == entity && client.applyingComponent == locked->rules[ruleIndex].value.id){
 				return;
 }
-			auto server = client.serverOf.find(it.entity(row).id());
-			if (server == client.serverOf.end()){
+			const NetworkId server = ServerIdOf(client, entity);
+			if (!server.value){
 				return;
 }
-			auto remote = client.remote.find(server->second);
+			auto remote = client.remote.find(server.Index());
 			if (remote == client.remote.end() || !remote->second.controlled){
 				return;
 }
@@ -3142,7 +3139,7 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			return;
 }
 		auto &client = *locked->client;
-		if (client.serverOf.count(entity.id())){
+		if (ServerIdOf(client, entity.id()).value){
 			return; // already the server's
 }
 		flecs::world w = entity.world();
@@ -3661,7 +3658,7 @@ void ClientTakeDespawns(flecs::world &world, State &state)
 		{
 			continue; // gone, or undone since
 		}
-		bool known = authorized && client.serverOf.count(entity);
+		bool known = authorized && ServerIdOf(client, entity).value;
 		for (const ClientSide::PreSpawn &entry : client.preSpawned)
 		{
 			known = known || (authorized && !entry.adopted && entry.entity == entity);

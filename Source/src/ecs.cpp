@@ -778,13 +778,12 @@ flecs::entity_t ReadContext::MapEntity(uint64_t networkId)
 		{
 			return 0;
 		}
-		client->serverOf.erase(known->second.local);
 		ecs_delete(world, known->second.local);
 	}
 	auto &remote = client->remote[index];
 	remote.local = ecs_new(world);
 	remote.generation = generation;
-	client->serverOf[remote.local] = index;
+	flecs::entity(world, remote.local).set(detail::Placeholder{NetworkId::Of(static_cast<uint32_t>(index), generation).value});
 	return remote.local;
 }
 
@@ -832,13 +831,19 @@ uint64_t WireEntity(flecs::world_t *world, flecs::entity_t entity)
 
 NetworkId ServerIdOf(const ClientSide &client, flecs::entity_t local)
 {
-	auto index = client.serverOf.find(local);
-	if (index == client.serverOf.end())
+	flecs::world_t *w = client.world;
+	if (!local || !ecs_is_alive(w, local))
 	{
 		return {};
 	}
-	auto remote = client.remote.find(index->second);
-	return NetworkId::Of(static_cast<uint32_t>(index->second), remote == client.remote.end() ? 0 : remote->second.generation);
+	const flecs::entity entity(w, local);
+	if (const auto *placeholder = entity.try_get<Placeholder>())
+	{
+		return NetworkId{placeholder->networkId};
+	}
+	// A despawned entity kept to be presented (Despawning) names nothing any more.
+	const auto *remote = entity.try_get<Remote>();
+	return remote && !entity.has<Despawning>() ? NetworkId{remote->networkId} : NetworkId{};
 }
 
 void WriteRuleSet(BitStream &out, uint64_t mask, uint32_t ruleCount)
@@ -952,6 +957,7 @@ Replication::Replication(flecs::world &world)
 	world.component<ReceivedPackets>("ReceivedPackets").add(flecs::Singleton);
 	world.component<detail::Runtime>("Runtime").add(flecs::Singleton);
 	world.component<detail::PredictedDespawnTick>("PredictedDespawnTick");
+	world.component<detail::Placeholder>("Placeholder");
 	world.component<ReplicationStats>("ReplicationStats");
 	world.component<ComponentTraffic>("ComponentTraffic");
 	world.component<TokenStats>("TokenStats");

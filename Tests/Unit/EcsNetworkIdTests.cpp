@@ -231,6 +231,13 @@ TEST_F(NetworkIds, AValueNamingAnEntityNamesItsGenerationToo)
 	const flecs::entity_t placeholder = Mirror(client, early).get<Target>().entity;
 	ASSERT_NE(0u, placeholder);
 	EXPECT_EQ(ecs::detail::WireEntity(server.c_ptr(), later.id()), ecs::GetNetworkId(client, placeholder).value);
+	// Once it is replicated, the placeholder is its remote entity, and no placeholder any more.
+	later.add<ecs::Replicated>();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, later); }));
+	EXPECT_EQ(placeholder, Mirror(client, later).id());
+	EXPECT_FALSE(Mirror(client, later).has<ecs::detail::Placeholder>());
+	EXPECT_EQ(later.get<ecs::NetworkId>().value, ecs::GetNetworkId(client, placeholder).value);
 }
 
 TEST_F(NetworkIds, AnIdReservedForAnEntityNotYetReplicatedHasItsGeneration)

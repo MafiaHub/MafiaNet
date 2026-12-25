@@ -1270,7 +1270,6 @@ struct ClientSide
 	PeerGuid server{};
 	SystemAddress serverAddress;
 	std::unordered_map<uint64_t, RemoteEntity> remote; // by the index of their network id
-	std::unordered_map<flecs::entity_t, uint64_t> serverOf; // local -> the index of its server id (remote's key)
 	uint32_t lastUpdateTick = 0;
 	bool receivedUpdate = false;
 	std::deque<BufferedMutation> buffered;
@@ -1529,6 +1528,13 @@ bool ReadOrigin(BitStream &in, uint32_t tick, double &origin, bool &dated);
 struct PredictedDespawnTick
 {
 	uint32_t tick = 0;
+};
+
+// Client: an entity made for a server entity a value named before its spawn arrived (the spawn
+// turns it into the remote entity, with Remote). \a networkId is the whole id (with generation).
+struct Placeholder
+{
+	uint64_t networkId = 0;
 };
 
 // Singleton holding the replication runtime of a world.

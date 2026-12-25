@@ -690,6 +690,7 @@ TEST_F(EcsPresentation, ADespawnWaitsForWhatIsPresented)
 	// The server's entity is gone for the client, but what it presents has not reached that yet.
 	ASSERT_TRUE(mirror.is_alive());
 	EXPECT_TRUE(mirror.has<ecs::Despawning>());
+	EXPECT_EQ(0u, ecs::GetNetworkId(client, mirror).value); // it names no server entity any more
 	EXPECT_EQ(1u, ClientStats(client).despawns);
 	float last = mirror.get<ecs::Interpolated<Track>>().value.x;
 	EXPECT_LT(last, static_cast<float>(despawnTick) - 1.0f);
