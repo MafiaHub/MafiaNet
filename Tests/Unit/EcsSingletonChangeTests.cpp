@@ -87,7 +87,7 @@ TEST_F(SingletonChanges, AClientsTimelineIsSetEveryFrame)
 	                     { return Authorized(client) && client.get<ecs::Timeline>().synced; }));
 	const int before = sets;
 	Frames(5);
-	EXPECT_GE(sets - before, 5);
+	EXPECT_EQ(5, sets - before); // once a frame, with the frame's final values
 	EXPECT_TRUE(synced);
 }
 

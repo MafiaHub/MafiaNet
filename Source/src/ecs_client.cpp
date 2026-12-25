@@ -391,12 +391,6 @@ static void UpdateTimelineValues(flecs::world &world, State &state)
 	}
 }
 
-void UpdateTimeline(flecs::world &world, State &state)
-{
-	UpdateTimelineValues(world, state);
-	world.modified<Timeline>();
-}
-
 // -------------------------------------------------------------------------------------------
 // Applying server records
 // -------------------------------------------------------------------------------------------
@@ -3293,7 +3287,7 @@ void ClientAfterReceive(flecs::world &world, State &state)
 	{
 		return;
 	}
-	UpdateTimeline(world, state);
+	UpdateTimelineValues(world, state); // ClientSend reports the frame's Timeline, once
 	Rollback(world, state);
 	ExpirePreSpawned(world, *state.client);
 	ExpirePredictedDespawns(world, *state.client);
