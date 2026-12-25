@@ -2183,10 +2183,13 @@ void ExpirePredictedDespawns(flecs::world &world, ClientSide &client)
 {
 	flecs::world_t *w = world.c_ptr();
 	std::vector<flecs::entity_t> undo;
+	// Each undone despawn lets its tick go at once: neither a repeat in the list nor the query
+	// below sees it again.
 	for (flecs::entity_t entity : client.despawnsContradicted)
 	{
 		if (ecs_is_alive(w, entity) && flecs::entity(w, entity).has<PredictedDespawnTick>())
 		{
+			flecs::entity(w, entity).remove<PredictedDespawnTick>();
 			undo.push_back(entity);
 		}
 	}
@@ -2194,14 +2197,11 @@ void ExpirePredictedDespawns(flecs::world &world, ClientSide &client)
 	const uint32_t latest = world.get<Timeline>().latestServerTick;
 	for (const auto &[entity, tick] : PredictedDespawns(world, client))
 	{
-		if (TickNewer(latest, tick + client.config.predictionTimeoutTicks) && std::find(undo.begin(), undo.end(), entity) == undo.end())
+		if (TickNewer(latest, tick + client.config.predictionTimeoutTicks))
 		{
+			flecs::entity(w, entity).remove<PredictedDespawnTick>();
 			undo.push_back(entity);
 		}
-	}
-	for (flecs::entity_t entity : undo)
-	{
-		flecs::entity(w, entity).remove<PredictedDespawnTick>();
 	}
 	for (flecs::entity_t entity : undo) // runs game observers: once the ticks are let go
 	{
