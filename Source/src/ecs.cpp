@@ -358,6 +358,8 @@ std::shared_ptr<State> StateOf(flecs::world &world)
 	if (!runtime.state)
 	{
 		runtime.state = std::make_shared<State>();
+		runtime.state->presentSystem = world.lookup("mafianet::ecs::PresentPredicted");
+		runtime.state->delaySystem = world.lookup("mafianet::ecs::DelayInputs");
 		world.atfini(&ReleasePresentedValues);
 	}
 	return runtime.state;
@@ -565,8 +567,8 @@ void SyncPresentSystem(flecs::world &world, State &state)
 	{
 		ClientWithdrawPredicted(world, state);
 	}
-	flecs::entity system = world.lookup("mafianet::ecs::PresentPredicted");
-	if (!system)
+	flecs::entity system(world, state.presentSystem);
+	if (!state.presentSystem)
 	{
 		return;
 	}
@@ -589,8 +591,8 @@ void SyncDelaySystem(flecs::world &world, State &state)
 	{
 		return;
 	}
-	flecs::entity system = world.lookup("mafianet::ecs::DelayInputs");
-	if (!system)
+	flecs::entity system(world, state.delaySystem);
+	if (!state.delaySystem)
 	{
 		return;
 	}

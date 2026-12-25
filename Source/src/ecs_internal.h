@@ -1465,6 +1465,9 @@ struct State
 	std::unique_ptr<SharedPeerTap> tap; // sharedPeer: attached to peer while the role runs
 	bool presenting = false; // the PresentPredicted system is enabled
 	bool delaying = false; // the DelayInputs system is enabled (ClientConfig::inputDelayTicks)
+	// The module's own systems, found once when the state is made.
+	flecs::entity_t presentSystem = 0;
+	flecs::entity_t delaySystem = 0;
 	State() = default;
 	State(const State &) = delete;
 	State &operator=(const State &) = delete;

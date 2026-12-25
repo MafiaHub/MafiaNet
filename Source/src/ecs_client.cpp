@@ -2056,10 +2056,10 @@ static void RestoreNewestInputs(flecs::world &world, State &state)
 }
 
 // The game's SimulatePhase systems, in declaration order.
-std::vector<flecs::entity_t> SimulateSystems(flecs::world &world)
+std::vector<flecs::entity_t> SimulateSystems(flecs::world &world, const State &state)
 {
 	std::vector<flecs::entity_t> systems;
-	const flecs::entity_t delayInputs = world.lookup("mafianet::ecs::DelayInputs").id(); // the library's own: not the game's
+	const flecs::entity_t delayInputs = state.delaySystem; // the library's own: not the game's
 	ForEachWith(world.c_ptr(), world.id<SimulatePhase>(), [&](flecs::entity_t entity)
 	            {
 		if (entity != delayInputs && ecs_has_id(world.c_ptr(), entity, EcsSystem) && !ecs_has_id(world.c_ptr(), entity, EcsDisabled)){
@@ -2274,7 +2274,7 @@ void Rollback(flecs::world &world, State &state)
 	}
 	const auto entities = PredictedEntities(world, client);
 	const uint32_t current = timeline.simulationTick;
-	const std::vector<flecs::entity_t> systems = SimulateSystems(world);
+	const std::vector<flecs::entity_t> systems = SimulateSystems(world, state);
 	const bool replay = !systems.empty() && TickNewer(current, from) && current - from <= client.config.maxRollbackTicks;
 	const uint32_t restoreTick = replay ? from : timeline.latestServerTick;
 	// Despawns predicted after the restored tick are undone when the ticks are replayed (the replay
