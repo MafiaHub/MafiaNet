@@ -3429,9 +3429,11 @@ void ServerSend(flecs::world &world, State &state)
 			it = server.reservedNetIds.erase(it);
 		}
 	}
-	// Newly replicated entities get their NetworkId component.
-	for (flecs::entity_t entity : server.unnamed)
+	// Newly replicated entities get their NetworkId component. Indexed: setting it runs game observers,
+	// which may replicate more entities (and grow the list).
+	for (std::size_t i = 0; i < server.unnamed.size(); ++i)
 	{
+		const flecs::entity_t entity = server.unnamed[i];
 		auto found = server.entities.find(entity);
 		if (found != server.entities.end() && ecs_is_alive(w, entity))
 		{

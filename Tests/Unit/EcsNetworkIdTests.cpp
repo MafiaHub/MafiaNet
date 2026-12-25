@@ -385,3 +385,31 @@ TEST_F(NetworkIds, AnIdWithAGenerationPastTheLastIsRefused)
 	StartServer();
 	EXPECT_EQ(0u, ecs::FindByNetworkId(server, ecs::NetworkId{uint64_t(1) << 60}));
 }
+
+// A game observer of NetworkId that replicates more entities while the server names the new ones:
+// those get their NetworkId too (the list being named grows under the loop).
+TEST_F(NetworkIds, EntitiesReplicatedByANetworkIdObserverAreNamedToo)
+{
+	StartServer();
+	int spawned = 0;
+	server.observer<const ecs::NetworkId>().event(flecs::OnSet).each([&](flecs::entity, const ecs::NetworkId &)
+	                                                                 {
+		if (spawned == 0)
+		{
+			for (; spawned < 64; ++spawned)
+			{
+				server.entity().add<ecs::Replicated>().set(Health{2});
+			}
+		} });
+	Spawn();
+	Frames(3);
+	ASSERT_EQ(64, spawned);
+	int unnamed = 0;
+	server.query_builder().with<ecs::Replicated>().build().each([&](flecs::entity entity)
+	                                                            {
+		if (!entity.has<ecs::NetworkId>())
+		{
+			++unnamed;
+		} });
+	EXPECT_EQ(0, unnamed);
+}
