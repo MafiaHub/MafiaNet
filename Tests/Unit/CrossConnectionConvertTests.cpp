@@ -103,7 +103,8 @@ void RunCrossConnectRounds(unsigned short clientMaxIncoming)
 		}
 	}
 }
-}
+} // namespace cross_connection_convert_tests_detail
+
 using namespace cross_connection_convert_tests_detail;
 
 TEST(CrossConnectionConvertSim, SimultaneousConnectWhenOnlyOneSideAcceptsIncoming)
@@ -223,6 +224,7 @@ void ExpectLowerGuidHandshakeWon(SimulatedNetwork &net, const GuidOrderedPair &p
 struct Reply2Counter
 {
 	std::vector<SystemAddress> senders;
+
 	void Attach(SimulatedNetwork &net)
 	{
 		net.SetTap([this](const SystemAddress &from, const SystemAddress &, const char *data, int length)
@@ -231,6 +233,7 @@ struct Reply2Counter
 				           senders.push_back(from);
 } });
 	}
+
 	size_t From(const SystemAddress &address) const
 	{
 		size_t n = 0;
@@ -270,6 +273,7 @@ void RunSimultaneousEncryptedConnect(bool lowerStartsFirst)
 	ExpectBothDirectionsDeliver(net, p.lower, higherAddress, p.higher, lowerAddress, 50);
 }
 } // namespace cross_connection_convert_tests_detail
+
 using namespace cross_connection_convert_tests_detail;
 
 TEST(CrossConnectionConvert, SimultaneousConnectEncryptedBothDirectionsDeliver)
@@ -295,6 +299,7 @@ TEST(CrossConnectionConvert, LowerGuidHandshakeWinsUnderEveryDeliveryOrder)
 		int lossPercent;
 		uint32_t seed;
 	};
+
 	const Case cases[] = {
 	    {"symmetric", 1, 1, 0, 0, 1},
 	    {"higher's REQUEST_2 lands long before the lower's", 150, 1, 0, 0, 1},
@@ -459,6 +464,7 @@ TEST(CrossConnectionConvert, PlaintextCrossingConnectsUnderEveryDeliveryOrder)
 		int lossPercent;
 		uint32_t seed;
 	};
+
 	const Case cases[] = {
 	    {"symmetric", 1, 1, 0, 0, 1},
 	    {"slower towards the higher peer", 150, 1, 0, 0, 1},

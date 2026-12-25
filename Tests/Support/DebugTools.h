@@ -10,7 +10,6 @@
 
 #pragma once
 
-
 class DebugTools
 {
 public:

@@ -74,7 +74,9 @@ protected:
 	static constexpr int PastQuarantine = 300;
 
 	flecs::entity Spawn() { return server.entity().add<ecs::Replicated>().set(Health{1}); }
+
 	ecs::NetworkId IdOf(flecs::entity entity) { return ecs::GetNetworkId(server, entity); }
+
 	MafiaNet::ecs::detail::ServerSide &Side() { return *ecs::detail::FindState(server)->server; }
 
 	// Destroys \a first and returns the entity given its index next, with the old id in \a freed.
@@ -89,7 +91,8 @@ protected:
 		return second;
 	}
 };
-}
+} // namespace ecs_network_id_tests_detail
+
 using namespace ecs_network_id_tests_detail;
 
 TEST_F(NetworkIds, TheServerKnowsAnEntitysIdFromTheMomentItIsReplicated)

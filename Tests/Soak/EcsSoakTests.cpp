@@ -103,7 +103,7 @@ struct Protocol
 		world.component<Chat>().member<uint32_t>("sequence").set(ecs::Message{ecs::Direction::ClientToServer});
 	}
 };
-}
+} // namespace ecs_soak
 
 using namespace ecs_soak;
 
@@ -838,9 +838,13 @@ private:
 	}
 
 	flecs::entity RandomEntity() { return Int(0, 1) == 0 ? props[Index(props.size())] : spatials[Index(spatials.size())]; }
+
 	Position RandomPoint() { return {static_cast<float>(Int(0, static_cast<int>(MapSize) - 1)), static_cast<float>(Int(0, static_cast<int>(MapSize) - 1))}; }
+
 	int Int(int low, int high) { return std::uniform_int_distribution<int>(low, high)(random); }
+
 	size_t Index(size_t size) { return static_cast<size_t>(Int(0, static_cast<int>(size) - 1)); }
+
 	static bool HasFatalFailure() { return testing::Test::HasFatalFailure(); }
 
 	// Declared first: the network owns the peers, which outlive the worlds.
@@ -865,5 +869,6 @@ TEST(EcsSoak, ReplicationUnderLossChurnAndReconnects)
 	EcsSoak soak(seed, static_cast<int>(Soak::EnvUInt("MAFIANET_SOAK_ECS_CLIENTS", 64)));
 	soak.Run(static_cast<int>(Soak::EnvUInt("MAFIANET_SOAK_ECS_WAVES", 8)), Soak::EnvUInt("MAFIANET_SOAK_ECS_PHASE_SECONDS", 20));
 }
-}
+} // namespace ecs_soak_tests_detail
+
 using namespace ecs_soak_tests_detail;

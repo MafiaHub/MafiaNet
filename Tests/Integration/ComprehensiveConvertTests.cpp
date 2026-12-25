@@ -101,7 +101,6 @@ TEST_F(ComprehensiveConvert, DoesALittleBitOfEverything)
 
 	for (i = 0; i < NUM_PEERS; i++)
 	{
-
 		peers[i] = RakPeerInterface::GetInstance();
 		peers[i]->SetMaximumIncomingConnections(CONNECTIONS_PER_SYSTEM);
 		SocketDescriptor socketDescriptor(0, "127.0.0.1");
@@ -114,7 +113,6 @@ TEST_F(ComprehensiveConvert, DoesALittleBitOfEverything)
 
 	for (i = 0; i < NUM_PEERS; i++)
 	{
-
 		portAdd = randomMT() % NUM_PEERS;
 
 		currentSystem.SetBinaryAddress("127.0.0.1");
@@ -148,7 +146,6 @@ TEST_F(ComprehensiveConvert, DoesALittleBitOfEverything)
 
 			currentSystem.SetBinaryAddress("127.0.0.1");
 			currentSystem.SetPortHostOrder(ports[portAdd]);
-
 
 			if (!CommonFunctions::ConnectionStateMatchesOptions(peers[peerIndex], currentSystem, true, true, true, true)) //Are we connected or is there a pending operation ?
 			{

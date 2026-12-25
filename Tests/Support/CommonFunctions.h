@@ -10,7 +10,6 @@
 
 #pragma once
 
-
 #include "mafianet/peer_interface.h"
 #include "mafianet/message_identifiers.h"
 #include "mafianet/bit_stream.h"
@@ -22,6 +21,7 @@
 #include "RakTimer.h"
 
 using namespace MafiaNet;
+
 class CommonFunctions
 {
 public:

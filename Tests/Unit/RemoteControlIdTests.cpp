@@ -106,6 +106,7 @@ class ForgedBehindTimestamp : public ::testing::TestWithParam<int>
 {
 };
 } // namespace remote_control_id_tests_detail
+
 using namespace remote_control_id_tests_detail;
 
 TEST_P(ForgedBehindTimestamp, IsNotDeliveredAndTheConnectionCarriesOn)

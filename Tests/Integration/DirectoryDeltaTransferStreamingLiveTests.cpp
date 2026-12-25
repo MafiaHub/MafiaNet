@@ -80,10 +80,10 @@ public:
 std::vector<char> Pattern(size_t size, unsigned seed)
 {
 	std::vector<char> bytes(size);
-	unsigned value = seed * 2654435761u + 1;
+	unsigned value = seed * 2'654'435'761u + 1;
 	for (size_t i = 0; i < size; ++i)
 	{
-		value = value * 1103515245u + 12345u;
+		value = value * 1'103'515'245u + 12345u;
 		bytes[i] = (char) (value >> 16);
 	}
 	return bytes;
@@ -95,6 +95,7 @@ std::vector<char> ReadAll(const std::filesystem::path &path)
 	return std::vector<char>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 } // namespace directory_delta_transfer_streaming_live_tests_detail
+
 using namespace directory_delta_transfer_streaming_live_tests_detail;
 
 TEST(DirectoryDeltaTransferStreaming, LargeFilesAreWrittenChunkByChunk)

@@ -37,7 +37,8 @@ protected:
 
 	static int32_t RemoteCount(flecs::world &world) { return world.count<ecs::Remote>(); }
 };
-}
+} // namespace ecs_snapshot_tests_detail
+
 using namespace ecs_snapshot_tests_detail;
 
 TEST_F(Snapshot, AddedOnceEveryInitialSpawnIsApplied)

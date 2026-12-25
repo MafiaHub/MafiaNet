@@ -106,6 +106,7 @@ struct FollowingPlugin : PluginInterface2
 	bool follow = true;
 	std::vector<bool> asked;
 	std::vector<const Packet *> deallocated;
+
 	PluginReceiveResult OnReceive(Packet *packet) override
 	{
 		if (follow)
@@ -114,6 +115,7 @@ struct FollowingPlugin : PluginInterface2
 		}
 		return RR_CONTINUE_PROCESSING;
 	}
+
 	void OnPacketDeallocated(const Packet *packet) override { deallocated.push_back(packet); }
 };
 
@@ -125,7 +127,8 @@ Packet *PushAndReceive(RakPeer *peer)
 	peer->PushBackPacket(packet, false);
 	return peer->Receive();
 }
-}
+} // namespace ecs_shared_peer_tests_detail
+
 using namespace ecs_shared_peer_tests_detail;
 
 TEST_F(SharedPeer, ClientEntityLivesUntilThePollerDeallocatesTheClosure)

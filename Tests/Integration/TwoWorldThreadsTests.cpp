@@ -33,7 +33,7 @@ struct Protocol
 		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>();
 	}
 };
-}
+} // namespace two_world_threads_test
 
 using namespace two_world_threads_test;
 

@@ -21,6 +21,7 @@ namespace session_crypto_bench_detail
 const RakNetGUID kInitiatorGuid(0x1111222233334444ull);
 const RakNetGUID kResponderGuid(0x5555666677778888ull);
 } // namespace session_crypto_bench_detail
+
 using namespace session_crypto_bench_detail;
 
 // Seal one datagram on the sender, then open it on the receiver. Each iteration
@@ -58,6 +59,7 @@ static void BM_SealOpen(benchmark::State &state)
 	}
 	state.SetBytesProcessed(state.iterations() * len);
 }
+
 BENCHMARK(BM_SealOpen)->Arg(64)->Arg(512)->Arg(1200);
 
 // One side's whole handshake cost: generate an ephemeral key pair, then derive the
@@ -84,4 +86,5 @@ static void BM_DeriveSessionKeys(benchmark::State &state)
 		benchmark::DoNotOptimize(keys);
 	}
 }
+
 BENCHMARK(BM_DeriveSessionKeys);

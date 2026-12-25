@@ -17,7 +17,6 @@
 /// \brief SocketLayer class implementation
 ///
 
-
 #ifndef __SOCKET_LAYER_H
 #define __SOCKET_LAYER_H
 
@@ -53,7 +52,6 @@ public:
 // A platform independent implementation of Berkeley sockets, with settings used by RakNet
 class RAK_DLL_EXPORT SocketLayer
 {
-
 public:
 	/// Default Constructor
 	SocketLayer();
@@ -95,11 +93,9 @@ public:
 	/// \return Returns the ip dotted subnet mask if successful, otherwise returns empty string ("")
 	static std::string GetSubNetForSocketAndIp(__UDPSOCKET__ inSock, const std::string &inIpString);
 
-
 	/// Sets the socket flags to nonblocking
 	/// \param[in] listenSocket the socket to set
 	//	static void SetNonBlocking( RakNetSocket* listenSocket);
-
 
 	/// Retrieve all local IP address in a string format.
 	/// \param[in] s The socket whose port we are referring to
@@ -116,7 +112,6 @@ public:
 	/// \param[in] count Number of entries in \a addresses.
 	/// \return The number of addresses kept at the front of \a addresses.
 	static int OrderInternalIds(SystemAddress *addresses, int count);
-
 
 	/// Call sendto' (UDP obviously)
 	/// It won't reach the recipient, except on a LAN
@@ -143,7 +138,6 @@ public:
 	// 	static void SetDoNotFragment( RakNetSocket* listenSocket, int opt );
 	// 	static void SetSocketOptions( RakNetSocket* listenSocket, bool blockingSocket, bool setBroadcast);
 	static void SetSocketOptions(__UDPSOCKET__ listenSocket, bool blockingSocket, bool setBroadcast);
-
 
 	// AF_INET (default). For IPV6, use AF_INET6. To autoselect, use AF_UNSPEC.
 	static bool GetFirstBindableIP(char firstBindable[128], int ipProto);

@@ -40,6 +40,7 @@ void ExpectSame(const std::vector<SystemAddress> &actual, const std::vector<Syst
 	}
 }
 } // namespace connect_candidates_tests_detail
+
 using namespace connect_candidates_tests_detail;
 
 TEST(ConnectCandidates, InterleavesFamiliesStartingWithFirst)

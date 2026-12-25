@@ -61,6 +61,7 @@ struct RequestLog
 		SystemAddress to;
 		TimeUS at;
 	};
+
 	std::vector<Entry> secondRequests;
 	std::vector<Entry> entries;
 
@@ -102,6 +103,7 @@ struct RequestLog
 	}
 };
 } // namespace happy_eyeballs_tests_detail
+
 using namespace happy_eyeballs_tests_detail;
 
 TEST(HappyEyeballs, PrefersIpv6WhenBothWork)

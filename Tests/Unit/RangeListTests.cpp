@@ -23,7 +23,8 @@ void ExpectRange(const Ranges &list, size_t i, unsigned min, unsigned max)
 	EXPECT_EQ(list.ranges[i].minIndex, min);
 	EXPECT_EQ(list.ranges[i].maxIndex, max);
 }
-}
+} // namespace range_list_tests_detail
+
 using namespace range_list_tests_detail;
 
 TEST(RangeList, InsertMergesAdjacentIndices)

@@ -33,6 +33,7 @@ std::vector<uint8_t> ReadSeed(const char *name)
 	return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 } // namespace server_reply_seed_tests_detail
+
 using namespace server_reply_seed_tests_detail;
 
 TEST(ServerReplySeeds, PinnedOkReachesTheConnection)

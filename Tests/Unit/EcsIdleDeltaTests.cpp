@@ -29,14 +29,17 @@ struct Bag
 	std::map<std::string, std::string> values;
 	uint8_t flags = 0; // 3 bits: the encoding does not end on a byte
 };
+
 struct Entry
 {
 	std::string text;
 };
+
 struct Log
 {
 	std::vector<Entry> entries;
 };
+
 struct Raw
 {
 	std::vector<bool> bits;
@@ -101,10 +104,12 @@ Bag Filled(int keys)
 	}
 	return bag;
 }
+
 bool Same(const Bag &a, const Bag &b)
 {
 	return a.values == b.values && a.flags == b.flags;
 }
+
 bool Same(const Log &a, const Log &b)
 {
 	if (a.entries.size() != b.entries.size())
@@ -129,6 +134,7 @@ lanes::ValueType RawType(flecs::world &world)
 	EXPECT_TRUE(lanes::ResolveValueType(world.c_ptr(), world.component<Raw>().id(), type, error)) << error;
 	return type;
 }
+
 lanes::Lanes LanesOf(const lanes::ValueType &type, const Raw &raw)
 {
 	lanes::Lanes lanes;
@@ -171,7 +177,8 @@ protected:
 		return (after.mutationBits - before.mutationBits) / std::max<uint64_t>(1, after.mutations - before.mutations);
 	}
 };
-}
+} // namespace idle_delta_test
+
 using namespace idle_delta_test;
 
 TEST_F(EcsIdleDelta, OneKeyOfACodecValueIsNotTheWholeValue)
@@ -319,10 +326,10 @@ TEST(EcsCodecDelta, AnEditOfBytesTheClientLacksIsRefused)
 	};
 	EXPECT_TRUE(read(1, 1, 8));
 	EXPECT_TRUE(read(2, 0, 5));
-	EXPECT_FALSE(read(3, 0, 8));                // the third byte is not whole
-	EXPECT_FALSE(read(1, 3, 8));                // overlapping
-	EXPECT_FALSE(read(0, 4, 8));                // past the end
-	EXPECT_FALSE(read(~uint64_t(0), 1, 8));     // overflowing
+	EXPECT_FALSE(read(3, 0, 8)); // the third byte is not whole
+	EXPECT_FALSE(read(1, 3, 8)); // overlapping
+	EXPECT_FALSE(read(0, 4, 8)); // past the end
+	EXPECT_FALSE(read(~uint64_t(0), 1, 8)); // overflowing
 	EXPECT_FALSE(read(1, ~uint64_t(0) - 1, 8)); // overflowing
-	EXPECT_FALSE(read(1, 1, 5));                // a suffix that starts inside a byte
+	EXPECT_FALSE(read(1, 1, 5)); // a suffix that starts inside a byte
 }

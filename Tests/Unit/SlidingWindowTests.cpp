@@ -22,11 +22,12 @@ void Ack(MafiaNet::CCRakNetSlidingWindow &window, DatagramSequenceNumberType seq
 {
 	for (int i = 0; i < count; ++i)
 	{
-		window.OnAck(now, 0, 100000, false, 0, 0, kMtu, true, seq);
+		window.OnAck(now, 0, 100'000, false, 0, 0, kMtu, true, seq);
 		seq = seq + (DatagramSequenceNumberType) 1;
 	}
 }
 } // namespace sliding_window_tests_detail
+
 using namespace sliding_window_tests_detail;
 
 TEST(SlidingWindow, CongestionAvoidanceRestoresOneDatagramPerAcknowledgedFlight)
@@ -40,9 +41,9 @@ TEST(SlidingWindow, CongestionAvoidanceRestoresOneDatagramPerAcknowledgedFlight)
 	}
 	for (unsigned i = 0; i < 8; ++i)
 	{
-		window.OnAck(100000, 0, 100000, false, 0, 0, 0, true, i);
+		window.OnAck(100'000, 0, 100'000, false, 0, 0, 0, true, i);
 	}
-	window.OnNAK(100000, 7);
+	window.OnNAK(100'000, 7);
 	ASSERT_FALSE(window.GetIsInSlowStart());
 
 	for (unsigned flight = 0; flight < 3; ++flight)
@@ -55,7 +56,7 @@ TEST(SlidingWindow, CongestionAvoidanceRestoresOneDatagramPerAcknowledgedFlight)
 		}
 		for (auto ack = first; ack != window.GetNextDatagramSequenceNumber(); ++ack)
 		{
-			window.OnAck(200000 + flight * 100000, 0, 100000, false, 0, 0, 0, true, ack);
+			window.OnAck(200'000 + flight * 100'000, 0, 100'000, false, 0, 0, 0, true, ack);
 		}
 		EXPECT_EQ(window.GetCWNDLimit(), before + mtu);
 	}
@@ -99,7 +100,7 @@ TEST(SlidingWindow, TimeoutResendCollapsesWindowToOneDatagramAndReentersSlowStar
 	EXPECT_EQ(window.GetCWNDLimit(), kMtu);
 	EXPECT_TRUE(window.GetIsInSlowStart());
 	// The collapsed window climbs back past its pre-collapse size.
-	Ack(window, 10, 20, timeout + 100000);
+	Ack(window, 10, 20, timeout + 100'000);
 	EXPECT_GT(window.GetCWNDLimit(), 11 * kMtu);
 }
 
@@ -112,7 +113,7 @@ TEST(SlidingWindow, RepeatedTimeoutResendsRatchetTheWindowDown)
 	CCTimeType now = 0;
 	for (int round = 0; round < 8; ++round)
 	{
-		now += 100000;
+		now += 100'000;
 		Ack(window, seq, 8, now);
 		seq = seq + (DatagramSequenceNumberType) 8;
 		// The window always rebuilds above the two-datagram backoff floor...
@@ -134,11 +135,11 @@ TEST(SlidingWindow, AckWithoutRttSampleCreditsTheWindowAndKeepsTheEstimate)
 {
 	MafiaNet::CCRakNetSlidingWindow window;
 	window.Init(0, kMtu);
-	window.OnAck(100000, 0, 10000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	window.OnAck(100'000, 0, 10000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
 	const double rtt = window.GetRTT();
 	const CCTimeType rto = window.GetRTOForRetransmission(1);
 	const uint32_t cwnd = window.GetCWNDLimit();
-	window.OnAck(150000, std::nullopt, 60000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	window.OnAck(150'000, std::nullopt, 60000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
 	EXPECT_EQ(window.GetRTT(), rtt);
 	EXPECT_EQ(window.GetRTOForRetransmission(1), rto);
 	EXPECT_GT(window.GetCWNDLimit(), cwnd);
@@ -149,7 +150,7 @@ TEST(SlidingWindow, RetransmissionTimeoutAllowsForThePeersAckHold)
 {
 	MafiaNet::CCRakNetSlidingWindow window;
 	window.Init(0, kMtu);
-	window.OnAck(100000, 0, 2000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	window.OnAck(100'000, 0, 2000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
 	const CCTimeType rto = window.GetRTOForRetransmission(1);
 	window.SetPeerMaxAckDelay(20000);
 	EXPECT_EQ(window.GetRTOForRetransmission(1), rto + 20000);
@@ -163,14 +164,15 @@ TEST(SlidingWindow, ReportedAckDelayIsTakenOutDownToTheLowestRoundTrip)
 	{
 		CCTimeType roundTrip, reported, expected;
 	};
-	for (const Case &c : {Case{40000, 39000, 40000}, Case{40000, 500000, 40000}, Case{55000, 15000, 40000}, Case{340000, 300000, 290000}})
+
+	for (const Case &c : {Case{40000, 39000, 40000}, Case{40000, 500'000, 40000}, Case{55000, 15000, 40000}, Case{340'000, 300'000, 290'000}})
 	{
 		SCOPED_TRACE(testing::Message() << c.roundTrip << " less " << c.reported);
 		MafiaNet::CCRakNetSlidingWindow window;
 		window.Init(0, kMtu);
 		window.SetPeerMaxAckDelay(50000);
-		window.OnAck(100000, 0, 40000, false, 0, 0, kMtu, false, window.GetAndIncrementNextDatagramSequenceNumber());
-		window.OnAck(200000, c.reported, c.roundTrip, false, 0, 0, kMtu, false, window.GetAndIncrementNextDatagramSequenceNumber());
+		window.OnAck(100'000, 0, 40000, false, 0, 0, kMtu, false, window.GetAndIncrementNextDatagramSequenceNumber());
+		window.OnAck(200'000, c.reported, c.roundTrip, false, 0, 0, kMtu, false, window.GetAndIncrementNextDatagramSequenceNumber());
 		EXPECT_EQ(window.GetRTT(), (double) c.expected);
 	}
 }
@@ -181,13 +183,13 @@ TEST(SlidingWindow, TheLowestRoundTripExpiresWhenThePathGetsLonger)
 	MafiaNet::CCRakNetSlidingWindow window;
 	window.Init(0, kMtu);
 	window.SetPeerMaxAckDelay(50000);
-	for (CCTimeType now = 100000; now < 5000000; now += 50000)
+	for (CCTimeType now = 100'000; now < 5'000'000; now += 50000)
 	{
 		window.OnAck(now, 0, 20000, false, 0, 0, kMtu, false, window.GetAndIncrementNextDatagramSequenceNumber());
 	}
-	for (CCTimeType now = 5000000; now < 26000000; now += 50000)
+	for (CCTimeType now = 5'000'000; now < 26'000'000; now += 50000)
 	{
-		window.OnAck(now, 50000, 100000, false, 0, 0, kMtu, false, window.GetAndIncrementNextDatagramSequenceNumber());
+		window.OnAck(now, 50000, 100'000, false, 0, 0, kMtu, false, window.GetAndIncrementNextDatagramSequenceNumber());
 	}
 	EXPECT_EQ(window.GetRTT(), 100000.0);
 }
@@ -201,12 +203,12 @@ TEST(SlidingWindow, AHoldLeftInTheEstimateIsNotAStandingQueue)
 	window.SetPeerMaxAckDelay(50000);
 	for (unsigned i = 0; i < 15; ++i)
 	{
-		window.OnAck(100000, 0, 20000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
+		window.OnAck(100'000, 0, 20000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
 	}
-	window.OnNAK(110000, 3); // out of slow start
+	window.OnNAK(110'000, 3); // out of slow start
 	uint32_t lowest = window.GetCWNDLimit();
 	const uint32_t before = lowest;
-	for (CCTimeType now = 120000; now < 1000000; now += 16000)
+	for (CCTimeType now = 120'000; now < 1'000'000; now += 16000)
 	{
 		window.OnAck(now, 14000, 33000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
 		ASSERT_EQ(window.GetRTT(), 33000.0);

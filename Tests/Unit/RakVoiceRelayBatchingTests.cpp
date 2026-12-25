@@ -16,6 +16,7 @@
 #include "mafianet/voice.h"
 
 using namespace MafiaNet;
+
 namespace rak_voice_relay_batching_tests_detail
 {
 std::vector<unsigned char> Frame(RakNetGUID origin, unsigned short sequence, unsigned payloadBytes = 100)
@@ -35,6 +36,7 @@ struct Heard
 {
 	unsigned datagrams = 0, batches = 0;
 	std::map<uint64_t, std::vector<unsigned short>> byOrigin;
+
 	unsigned Frames() const
 	{
 		unsigned n = 0;
@@ -99,6 +101,7 @@ class Wire final : public PluginInterface2
 {
 public:
 	bool UsesReliabilityLayer() const override { return true; }
+
 	void OnInternalPacket(InternalPacket *p, unsigned, SystemAddress, TimeMS, int send) override
 	{
 		if (send && p->data != nullptr && p->data[0] == ID_RAKVOICE_RELAY_DATA)
@@ -106,6 +109,7 @@ public:
 			++datagrams;
 		}
 	}
+
 	unsigned datagrams = 0;
 };
 
@@ -169,6 +173,7 @@ struct Rig
 	}
 };
 } // namespace rak_voice_relay_batching_tests_detail
+
 using namespace rak_voice_relay_batching_tests_detail;
 
 TEST(RakVoiceRelayBatching, IsOffByDefault)
@@ -380,6 +385,7 @@ TEST(RakVoiceRelayBatching, TurningItOffSendsWhatWaits)
 namespace rak_voice_relay_batching_tests_detail
 {
 const unsigned kFrameSamples = 960;
+
 std::vector<short> Tone(unsigned frame, double hz)
 {
 	std::vector<short> pcm(kFrameSamples);

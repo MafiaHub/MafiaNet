@@ -136,7 +136,6 @@ int main(void)
 	// Loop for input
 	for (;;)
 	{
-
 		// This sleep keeps RakNet responsive
 		RakSleep(30);
 
@@ -220,7 +219,6 @@ int main(void)
 				continue;
 			}
 
-
 			// Message now holds what we want to broadcast
 			char message2[2048];
 			// Append Server: to the message so clients know that it ORIGINATED from the server
@@ -256,7 +254,6 @@ int main(void)
 				printf("ID_DISCONNECTION_NOTIFICATION from %s\n", MafiaNet::to_string(p->systemAddress).c_str());
 				;
 				break;
-
 
 			case ID_SESSION_CONFIG_REQUEST:
 				server->AcceptSession(p->guid, nullptr, 0);

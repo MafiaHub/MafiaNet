@@ -40,6 +40,7 @@ std::vector<std::unique_ptr<FilterSet>>::iterator LowerBoundFilterSet(std::vecto
 	                        { return FilterSetComp(id, entry.get()) > 0; });
 }
 } // namespace message_filter_detail
+
 using namespace message_filter_detail;
 
 int MafiaNet::MessageFilterStrComp(char *const &key, char *const &data)
@@ -62,6 +63,7 @@ int MafiaNet::FilterSetComp(const int &key, FilterSet *const &data)
 		return 1;
 	}
 }
+
 STATIC_FACTORY_DEFINITIONS(MessageFilter, MessageFilter);
 
 MessageFilter::MessageFilter()
@@ -69,14 +71,17 @@ MessageFilter::MessageFilter()
 	autoAddNewConnectionsToFilter = -1; // Documented default; was left uninitialized
 	whenLastTimeoutCheck = MafiaNet::GetTime();
 }
+
 MessageFilter::~MessageFilter()
 {
 	Clear();
 }
+
 void MessageFilter::SetAutoAddNewConnectionsToFilter(int filterSetID)
 {
 	autoAddNewConnectionsToFilter = filterSetID;
 }
+
 void MessageFilter::SetAllowMessageID(bool allow, int messageIDStart, int messageIDEnd, int filterSetID)
 {
 	RakAssert(messageIDStart <= messageIDEnd);
@@ -87,6 +92,7 @@ void MessageFilter::SetAllowMessageID(bool allow, int messageIDStart, int messag
 		filterSet->allowedIDs[i] = allow;
 	}
 }
+
 void MessageFilter::SetAllowRPC(bool allow, const char *uniqueID, int filterSetID)
 {
 	FilterSet *filterSet = GetFilterSetByID(filterSetID);
@@ -106,6 +112,7 @@ void MessageFilter::SetAllowRPC(bool allow, const char *uniqueID, int filterSetI
 		}
 	}
 }
+
 void MessageFilter::SetActionOnDisallowedMessage(bool kickOnDisallowed, bool banOnDisallowed, MafiaNet::TimeMS banTimeMS, int filterSetID)
 {
 	FilterSet *filterSet = GetFilterSetByID(filterSetID);
@@ -113,18 +120,21 @@ void MessageFilter::SetActionOnDisallowedMessage(bool kickOnDisallowed, bool ban
 	filterSet->disallowedMessageBanTimeMS = banTimeMS;
 	filterSet->banOnDisallowedMessage = banOnDisallowed;
 }
+
 void MessageFilter::SetDisallowedMessageCallback(int filterSetID, void *userData, void (*invalidMessageCallback)(RakPeerInterface *peer, AddressOrGUID systemAddress, int filterSetID, void *userData, unsigned char messageID))
 {
 	FilterSet *filterSet = GetFilterSetByID(filterSetID);
 	filterSet->invalidMessageCallback = invalidMessageCallback;
 	filterSet->disallowedCallbackUserData = userData;
 }
+
 void MessageFilter::SetTimeoutCallback(int filterSetID, void *userData, void (*invalidMessageCallback)(RakPeerInterface *peer, AddressOrGUID systemAddress, int filterSetID, void *userData))
 {
 	FilterSet *filterSet = GetFilterSetByID(filterSetID);
 	filterSet->timeoutCallback = invalidMessageCallback;
 	filterSet->timeoutUserData = userData;
 }
+
 void MessageFilter::SetFilterMaxTime(int allowedTimeMS, bool banOnExceed, MafiaNet::TimeMS banTimeMS, int filterSetID)
 {
 	FilterSet *filterSet = GetFilterSetByID(filterSetID);
@@ -132,6 +142,7 @@ void MessageFilter::SetFilterMaxTime(int allowedTimeMS, bool banOnExceed, MafiaN
 	filterSet->banOnFilterTimeExceed = banOnExceed;
 	filterSet->timeExceedBanTimeMS = banTimeMS;
 }
+
 int MessageFilter::GetSystemFilterSet(AddressOrGUID systemAddress)
 {
 	// 	bool objectExists;
@@ -151,6 +162,7 @@ int MessageFilter::GetSystemFilterSet(AddressOrGUID systemAddress)
 		return system->second.filter->filterSetID;
 	}
 }
+
 void MessageFilter::SetSystemFilterSet(AddressOrGUID addressOrGUID, int filterSetID)
 {
 	// Allocate this filter set if it doesn't exist.
@@ -186,6 +198,7 @@ void MessageFilter::SetSystemFilterSet(AddressOrGUID addressOrGUID, int filterSe
 		}
 	}
 }
+
 unsigned MessageFilter::GetSystemCount(int filterSetID) const
 {
 	if (filterSetID == -1)
@@ -205,14 +218,17 @@ unsigned MessageFilter::GetSystemCount(int filterSetID) const
 		return count;
 	}
 }
+
 unsigned MessageFilter::GetFilterSetCount(void) const
 {
 	return (unsigned) filterList.size();
 }
+
 int MessageFilter::GetFilterSetIDByIndex(unsigned index)
 {
 	return filterList[index]->filterSetID;
 }
+
 void MessageFilter::DeleteFilterSet(int filterSetID)
 {
 	const auto position = LowerBoundFilterSet(filterList, filterSetID);
@@ -249,6 +265,7 @@ void MessageFilter::DeleteFilterSet(int filterSetID)
 		*/
 	}
 }
+
 void MessageFilter::Clear(void)
 {
 	systemList.clear();
@@ -258,10 +275,12 @@ void MessageFilter::Clear(void)
 	}
 	filterList.clear();
 }
+
 void MessageFilter::DeallocateFilterSet(FilterSet *filterSet)
 {
 	delete filterSet;
 }
+
 FilterSet *MessageFilter::GetFilterSetByID(int filterSetID)
 {
 	RakAssert(filterSetID >= 0);
@@ -288,6 +307,7 @@ FilterSet *MessageFilter::GetFilterSetByID(int filterSetID)
 		return newFilterSet;
 	}
 }
+
 void MessageFilter::OnInvalidMessage(FilterSet *filterSet, AddressOrGUID systemAddress, unsigned char messageID)
 {
 	if (filterSet->invalidMessageCallback)
@@ -314,6 +334,7 @@ void MessageFilter::OnInvalidMessage(FilterSet *filterSet, AddressOrGUID systemA
 #endif
 	}
 }
+
 void MessageFilter::Update(void)
 {
 	// Update all timers for all systems.  If those systems' filter sets are expired, take the appropriate action.
@@ -360,6 +381,7 @@ void MessageFilter::Update(void)
 		whenLastTimeoutCheck = curTime + 1000;
 	}
 }
+
 void MessageFilter::OnNewConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, bool isIncoming)
 {
 	(void) systemAddress;
@@ -376,6 +398,7 @@ void MessageFilter::OnNewConnection(const SystemAddress &systemAddress, RakNetGU
 		SetSystemFilterSet(aog, autoAddNewConnectionsToFilter);
 	}
 }
+
 void MessageFilter::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) rakNetGUID;
@@ -388,6 +411,7 @@ void MessageFilter::OnClosedConnection(const SystemAddress &systemAddress, RakNe
 	// Lost system, remove from the list
 	systemList.erase(aog);
 }
+
 PluginReceiveResult MessageFilter::OnReceive(Packet *packet)
 {
 	unsigned char messageId;

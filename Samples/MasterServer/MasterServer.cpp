@@ -95,7 +95,6 @@ void MasterServer::Update(RakPeerInterface *peer)
 
 bool MasterServer::OnReceive(RakPeerInterface *peer, Packet *packet)
 {
-
 	RakNetStatistics *rss;
 	Time connectionTime;
 	Time time;

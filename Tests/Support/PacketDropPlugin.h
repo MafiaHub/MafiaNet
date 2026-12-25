@@ -10,7 +10,6 @@
 
 #pragma once
 
-
 #include "mafianet/types.h"
 #include "mafianet/plugin_interface2.h"
 #include "mafianet/packet_priority.h"
@@ -19,6 +18,7 @@
 #include "RakTimer.h"
 
 using namespace MafiaNet;
+
 class PacketDropPlugin : public PluginInterface2
 {
 public:

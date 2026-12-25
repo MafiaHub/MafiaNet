@@ -23,6 +23,7 @@ protected:
 		peer = RakPeerInterface::GetInstance();
 		peer->AttachPlugin(&plugin);
 	}
+
 	void TearDown() override
 	{
 		peer->DetachPlugin(&plugin);
@@ -32,7 +33,8 @@ protected:
 	RakPeerInterface *peer = nullptr;
 	StatisticsHistoryPlugin plugin;
 };
-}
+} // namespace statistics_history_sampling_tests_detail
+
 using namespace statistics_history_sampling_tests_detail;
 
 TEST_F(StatisticsHistorySampling, SamplesEveryUpdateByDefault)

@@ -15,15 +15,19 @@ namespace player_client_live_tests_detail
 struct WorldLoaded
 {
 	uint32_t revision = 0;
+
 	template <class Archive>
 	void serialize(Archive &ar) { ar & revision; }
 };
+
 struct Welcome
 {
 	uint32_t player = 0;
+
 	template <class Archive>
 	void serialize(Archive &ar) { ar & player; }
 };
+
 constexpr MessageID worldLoadedId = ID_USER_PACKET_ENUM;
 constexpr MessageID welcomeId = ID_USER_PACKET_ENUM + 1;
 
@@ -47,7 +51,8 @@ bool PollUntil(Server &server, std::vector<Client *> clients, Predicate predicat
 	}
 	return false;
 }
-}
+} // namespace player_client_live_tests_detail
+
 using namespace player_client_live_tests_detail;
 
 TEST(PlayerClientLive, SessionRunsFromTicketToTypedLeaveOnThePollThread)

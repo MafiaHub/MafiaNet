@@ -19,7 +19,6 @@
 #include "mafianet/assert.h"
 #include <stdio.h>
 
-
 #if defined(_WIN32)
 // IP_DONTFRAGMENT is different between winsock 1 and winsock 2.  Therefore, Winsock2.h must be linked againt Ws2_32.lib
 // winsock.h must be linked against WSock32.lib.  If these two are mixed up the flag won't work correctly
@@ -46,6 +45,7 @@ std::vector<RegisteredCommand>::const_iterator LowerBoundCommand(const std::vect
 	                        { return RegisteredCommandComp(key, entry) > 0; });
 }
 } // namespace command_parser_interface_detail
+
 using namespace command_parser_interface_detail;
 
 const unsigned char CommandParserInterface::VARIABLE_NUMBER_OF_PARAMETERS = 255;
@@ -56,6 +56,7 @@ int MafiaNet::RegisteredCommandComp(const char *const &key, const RegisteredComm
 }
 
 CommandParserInterface::CommandParserInterface() {}
+
 CommandParserInterface::~CommandParserInterface() {}
 
 void CommandParserInterface::ParseConsoleString(char *str, const char delineator, unsigned char delineatorToggle, unsigned *numParameters, char **parameterList, unsigned parameterListLength)
@@ -117,6 +118,7 @@ void CommandParserInterface::ParseConsoleString(char *str, const char delineator
 	}
 	*numParameters = parameterListIndex;
 }
+
 void CommandParserInterface::SendCommandList(TransportInterface *transport, const SystemAddress &systemAddress)
 {
 	if (!commandList.empty())
@@ -136,6 +138,7 @@ void CommandParserInterface::SendCommandList(TransportInterface *transport, cons
 		transport->Send(systemAddress, "No registered commands\r\n");
 	}
 }
+
 void CommandParserInterface::RegisterCommand(unsigned char parameterCount, const char *command, const char *commandHelp)
 {
 	RegisteredCommand rc;
@@ -150,6 +153,7 @@ void CommandParserInterface::RegisterCommand(unsigned char parameterCount, const
 	}
 	commandList.insert(position, rc);
 }
+
 bool CommandParserInterface::GetRegisteredCommand(const char *command, RegisteredCommand *rc)
 {
 	const auto position = LowerBoundCommand(commandList, command);
@@ -160,20 +164,24 @@ bool CommandParserInterface::GetRegisteredCommand(const char *command, Registere
 	*rc = *position;
 	return true;
 }
+
 void CommandParserInterface::OnTransportChange(TransportInterface *transport)
 {
 	(void) transport;
 }
+
 void CommandParserInterface::OnNewIncomingConnection(const SystemAddress &systemAddress, TransportInterface *transport)
 {
 	(void) systemAddress;
 	(void) transport;
 }
+
 void CommandParserInterface::OnConnectionLost(const SystemAddress &systemAddress, TransportInterface *transport)
 {
 	(void) systemAddress;
 	(void) transport;
 }
+
 void CommandParserInterface::ReturnResult(bool res, const char *command, TransportInterface *transport, const SystemAddress &systemAddress)
 {
 	if (res)
@@ -185,18 +193,22 @@ void CommandParserInterface::ReturnResult(bool res, const char *command, Transpo
 		transport->Send(systemAddress, "%s returned false.\r\n", command);
 	}
 }
+
 void CommandParserInterface::ReturnResult(int res, const char *command, TransportInterface *transport, const SystemAddress &systemAddress)
 {
 	transport->Send(systemAddress, "%s returned %i.\r\n", command, res);
 }
+
 void CommandParserInterface::ReturnResult(const char *command, TransportInterface *transport, const SystemAddress &systemAddress)
 {
 	transport->Send(systemAddress, "Successfully called %s.\r\n", command);
 }
+
 void CommandParserInterface::ReturnResult(char *res, const char *command, TransportInterface *transport, const SystemAddress &systemAddress)
 {
 	transport->Send(systemAddress, "%s returned %s.\r\n", command, res);
 }
+
 void CommandParserInterface::ReturnResult(SystemAddress res, const char *command, TransportInterface *transport, const SystemAddress &systemAddress)
 {
 	char addr[128];

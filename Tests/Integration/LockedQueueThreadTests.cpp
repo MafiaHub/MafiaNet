@@ -51,7 +51,8 @@ protected:
 	LockedQueue<int> queue;
 	std::vector<std::thread> producers;
 };
-}
+} // namespace locked_queue_thread_tests_detail
+
 using namespace locked_queue_thread_tests_detail;
 
 TEST_F(LockedQueueThreads, FourProducersOneConsumerLoseNothing)

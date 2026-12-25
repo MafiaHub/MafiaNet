@@ -17,7 +17,6 @@
 /// \brief Returns the value from QueryPerformanceCounter.  This is the function RakNet uses to represent time. This time won't match the time returned by GetTimeCount(). See http://www.jenkinssoftware.com/forum/index.php?topic=2798.0
 ///
 
-
 #ifndef __GET_TIME_H
 #define __GET_TIME_H
 
@@ -51,6 +50,6 @@ void RAK_DLL_EXPORT SetTimeSourceOverride(TimeSourceUS source);
 extern RAK_DLL_EXPORT bool GreaterThan(MafiaNet::Time a, MafiaNet::Time b);
 /// a < b?
 extern RAK_DLL_EXPORT bool LessThan(MafiaNet::Time a, MafiaNet::Time b);
-}
+} // namespace MafiaNet
 
 #endif

@@ -56,7 +56,6 @@ bool CommonFunctions::ConnectionStateMatchesOptions(RakPeerInterface *peer, Syst
 
 bool CommonFunctions::WaitAndConnect(RakPeerInterface *peer, RakPeerInterface *server, const char *ip, unsigned short int port, int millisecondsToWait)
 {
-
 	SystemAddress connectToAddress;
 
 	connectToAddress.SetBinaryAddress(ip);
@@ -65,7 +64,6 @@ bool CommonFunctions::WaitAndConnect(RakPeerInterface *peer, RakPeerInterface *s
 
 	while (!CommonFunctions::ConnectionStateMatchesOptions(peer, connectToAddress, true) && GetTimeMS() - entryTime < (TimeMS) millisecondsToWait)
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(peer, connectToAddress, true, true, true, true))
 		{
 			peer->Connect(ip, port, 0, 0);
@@ -92,14 +90,12 @@ void CommonFunctions::DisconnectAndWait(RakPeerInterface *peer, char *ip, unsign
 
 	while (CommonFunctions::ConnectionStateMatchesOptions(peer, targetAddress, true, true, true, true)) //disconnect client
 	{
-
 		peer->CloseConnection(targetAddress, true, 0, MafiaNet::Priority::Low);
 	}
 }
 
 bool CommonFunctions::WaitForMessageWithID(RakPeerInterface *reciever, int id, int millisecondsToWait)
 {
-
 	RakTimer timer(millisecondsToWait);
 
 	Packet *packet;
@@ -107,7 +103,6 @@ bool CommonFunctions::WaitForMessageWithID(RakPeerInterface *reciever, int id, i
 	{
 		for (packet = reciever->Receive(); packet; reciever->DeallocatePacket(packet), packet = reciever->Receive())
 		{
-
 			//printf("Packet %i\n",packet->data[0]);
 			if (packet->data[0] == id)
 			{
@@ -122,7 +117,6 @@ bool CommonFunctions::WaitForMessageWithID(RakPeerInterface *reciever, int id, i
 
 Packet *CommonFunctions::WaitAndReturnMessageWithID(RakPeerInterface *reciever, int id, int millisecondsToWait)
 {
-
 	RakTimer timer(millisecondsToWait);
 
 	Packet *packet;
@@ -130,7 +124,6 @@ Packet *CommonFunctions::WaitAndReturnMessageWithID(RakPeerInterface *reciever, 
 	{
 		for (packet = reciever->Receive(); packet; reciever->DeallocatePacket(packet), packet = reciever->Receive())
 		{
-
 			//	printf("Packet %i\n",packet->data[0]);
 			if (packet->data[0] == id)
 			{

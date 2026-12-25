@@ -15,18 +15,18 @@
 
 #pragma once
 
-#include <cstring>     // std::memcpy (identity keys in the builders)
-#include <optional>    // std::optional (Result storage for a move-only Peer)
-#include <string>      // std::string (owned password / bind-address in the builders)
+#include <cstring> // std::memcpy (identity keys in the builders)
+#include <optional> // std::optional (Result storage for a move-only Peer)
+#include <string> // std::string (owned password / bind-address in the builders)
 #include <string_view> // std::string_view (ClientBuilder::session)
-#include <utility>     // std::move
+#include <utility> // std::move
 
-#include "mafianet/peer_interface.h"  // RakPeerInterface, Send, Receive, DeallocatePacket, GetInstance, DestroyInstance
-#include "mafianet/types.h"           // Packet, StartupResult, ConnectionAttemptResult, SocketDescriptor, AddressOrGUID
-#include "mafianet/session_crypto.h"  // EncryptionMode, identity key sizes, SecureZero
+#include "mafianet/peer_interface.h" // RakPeerInterface, Send, Receive, DeallocatePacket, GetInstance, DestroyInstance
+#include "mafianet/types.h" // Packet, StartupResult, ConnectionAttemptResult, SocketDescriptor, AddressOrGUID
+#include "mafianet/session_crypto.h" // EncryptionMode, identity key sizes, SecureZero
 #include "mafianet/packet_priority.h" // Priority, Reliability (scoped enums with the send defaults)
-#include "mafianet/bit_stream.h"      // BitStream (the encode() scratch buffer for send/broadcast)
-#include "mafianet/export.h"          // RAK_DLL_EXPORT
+#include "mafianet/bit_stream.h" // BitStream (the encode() scratch buffer for send/broadcast)
+#include "mafianet/export.h" // RAK_DLL_EXPORT
 
 namespace MafiaNet
 {
@@ -39,7 +39,7 @@ class ClientBuilder; // Fluent Startup(+Connect) builder for a connecting Peer; 
 enum class PeerStage
 {
 	Startup, ///< RakPeerInterface::Startup() (or SetEncryptionMode) failed.
-	Connect  ///< RakPeerInterface::Connect() failed (client builder only).
+	Connect ///< RakPeerInterface::Connect() failed (client builder only).
 };
 
 /// \brief The failure carried by a non-ok \ref Result from a builder's start().
@@ -77,6 +77,7 @@ public:
 		r.value_.emplace(std::move(value));
 		return r;
 	}
+
 	/// Build a failure result carrying \a error (no value present).
 	static Result err(PeerError error)
 	{
@@ -87,15 +88,21 @@ public:
 
 	/// True when a value is present.
 	bool is_ok() const { return value_.has_value(); }
+
 	/// Same as is_ok(); enables `if (result)`.
 	explicit operator bool() const { return value_.has_value(); }
 
 	/// Access the value. Precondition: is_ok().
 	T &value() { return *value_; }
+
 	const T &value() const { return *value_; }
+
 	T &operator*() { return *value_; }
+
 	const T &operator*() const { return *value_; }
+
 	T *operator->() { return &*value_; }
+
 	const T *operator->() const { return &*value_; }
 
 	/// The failure detail. Meaningful only when !is_ok().
@@ -114,6 +121,7 @@ public:
 	/// Takes ownership of \a p, which must have been produced by \a owner.
 	PacketPtr(RakPeerInterface *owner, Packet *p)
 	    : owner_(owner), p_(p) {}
+
 	~PacketPtr();
 
 	PacketPtr(PacketPtr &&o) noexcept;
@@ -122,8 +130,11 @@ public:
 	PacketPtr &operator=(const PacketPtr &) = delete;
 
 	Packet *operator->() const { return p_; }
+
 	Packet &operator*() const { return *p_; }
+
 	Packet *get() const { return p_; }
+
 	explicit operator bool() const { return p_ != nullptr; }
 
 	/// Message identifier, accounting for an ID_TIMESTAMP prefix.
@@ -142,6 +153,7 @@ class RAK_DLL_EXPORT Peer
 public:
 	Peer()
 	    : raw_(RakPeerInterface::GetInstance()) {}
+
 	~Peer();
 
 	/// \brief Begin building a listening (server) Peer.
@@ -160,7 +172,9 @@ public:
 	Peer &operator=(const Peer &) = delete;
 
 	RakPeerInterface *operator->() const { return raw_; }
+
 	RakPeerInterface *get() const { return raw_; }
+
 	/// False only for a moved-from (and thus empty) handle.
 	explicit operator bool() const { return raw_ != nullptr; }
 
@@ -279,6 +293,7 @@ public:
 		}
 
 		bool operator!=(EndSentinel) const { return static_cast<bool>(cur_); }
+
 		bool operator==(EndSentinel) const { return !static_cast<bool>(cur_); }
 
 	private:
@@ -287,6 +302,7 @@ public:
 	};
 
 	Iterator begin() { return Iterator(peer_, peer_->receive()); }
+
 	EndSentinel end() const { return EndSentinel{}; }
 
 private:
@@ -386,6 +402,7 @@ public:
 	ServerBuilder() = default;
 	ServerBuilder(const ServerBuilder &) = default;
 	ServerBuilder &operator=(const ServerBuilder &) = default;
+
 	~ServerBuilder() { SecureZero(identityKey_, sizeof(identityKey_)); }
 
 	/// \brief Start up and begin accepting connections.
@@ -583,6 +600,7 @@ inline ServerBuilder Peer::server()
 {
 	return ServerBuilder();
 }
+
 inline ClientBuilder Peer::client()
 {
 	return ClientBuilder();

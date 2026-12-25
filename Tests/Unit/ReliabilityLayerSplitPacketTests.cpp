@@ -75,7 +75,7 @@ protected:
 		// (mode Required, no keys) would drop them all.
 		layer.SetEncryptionMode(EncryptionMode::Plaintext);
 		layer.Reset(true, MAXIMUM_MTU_SIZE);
-		layer.SetTimeoutTime(1000000);
+		layer.SetTimeoutTime(1'000'000);
 	}
 
 	// One unreliable split fragment in one datagram, in the layer's wire
@@ -83,7 +83,7 @@ protected:
 	void Deliver(const Fragment &f)
 	{
 		BitStream b;
-		b.Write(true);  // isValid
+		b.Write(true); // isValid
 		b.Write(false); // isACK
 		b.Write(false); // isNAK
 		b.Write(false); // isPacketPair
@@ -157,7 +157,8 @@ protected:
 		EXPECT_EQ(Concat(first, second), messages[0]);
 	}
 };
-}
+} // namespace reliability_layer_split_packet_tests_detail
+
 using namespace reliability_layer_split_packet_tests_detail;
 
 TEST_F(SplitPacketFixture, HonestFragmentsReassembleInAnyOrder)
@@ -186,9 +187,11 @@ public:
 		std::fill_n(static_cast<unsigned int *>(p), size / sizeof(unsigned int), 1u);
 		return p;
 	}
+
 	static void operator delete(void *p) { ::operator delete(p); }
 };
-}
+} // namespace reliability_layer_split_packet_tests_detail
+
 using namespace reliability_layer_split_packet_tests_detail;
 
 // ID_DOWNLOAD_PROGRESS is off until SetSplitMessageProgressInterval() asks for it. The interval was left
@@ -279,7 +282,7 @@ TEST(ReliabilityLayerSplitPacket, ReassemblesMessageOfTensOfThousandsOfFragments
 	                     MafiaNet::Reliability::ReliableOrdered, 0, true, MAXIMUM_MTU_SIZE, p.now, 0));
 
 	std::vector<unsigned char> received;
-	for (int tick = 0; tick < 200000 && received.empty(); ++tick)
+	for (int tick = 0; tick < 200'000 && received.empty(); ++tick)
 	{
 		p.now += 10000;
 		p.UpdateA();

@@ -8,6 +8,7 @@ namespace Login
 {
 constexpr unsigned short port = 60000;
 constexpr uint32_t worldRevision = 1;
+
 enum : unsigned char
 {
 	worldLoadedId = ID_USER_PACKET_ENUM,
@@ -26,6 +27,7 @@ enum Reason : uint32_t
 struct WorldLoaded
 {
 	uint32_t revision;
+
 	template <class Archive>
 	void serialize(Archive &archive) { archive & revision; }
 };
@@ -33,7 +35,8 @@ struct WorldLoaded
 struct Welcome
 {
 	uint32_t playerNumber;
+
 	template <class Archive>
 	void serialize(Archive &archive) { archive & playerNumber; }
 };
-}
+} // namespace Login

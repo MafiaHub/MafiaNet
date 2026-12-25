@@ -17,4 +17,4 @@ public:
 	/// returned.
 	virtual void ParallelFor(unsigned int count, void (*fn)(void *context, unsigned int index), void *context) = 0;
 };
-}
+} // namespace MafiaNet

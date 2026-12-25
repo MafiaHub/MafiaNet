@@ -15,9 +15,9 @@
 
 #include "../sample_session.h"
 #include "mafianet/peer_interface.h"
-#include "mafianet/rand.h"                // randomMT
+#include "mafianet/rand.h" // randomMT
 #include "mafianet/message_identifiers.h" // Enumerations
-#include "mafianet/types.h"               // SystemAddress
+#include "mafianet/types.h" // SystemAddress
 #include "mafianet/kbhit.h"
 #include "mafianet/gets.h"
 #include <cstdio>

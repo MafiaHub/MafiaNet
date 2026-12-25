@@ -8,13 +8,16 @@
 #include "mafianet/plugin_interface2.h"
 
 using namespace MafiaNet;
+
 namespace unfragmented_send_tests_detail
 {
 constexpr MessageID payloadId = ID_USER_PACKET_ENUM + 19;
+
 class WireObserver final : public PluginInterface2
 {
 public:
 	bool UsesReliabilityLayer() const override { return true; }
+
 	void OnInternalPacket(InternalPacket *p, unsigned, SystemAddress, TimeMS, int send) override
 	{
 		if (!send)
@@ -29,6 +32,7 @@ public:
 			++packets;
 		}
 	}
+
 	unsigned packets = 0, fragments = 0;
 	Reliability reliability = Reliability::Unreliable;
 };
@@ -53,6 +57,7 @@ TEST(UnfragmentedSend, UnreliablePayloadThatFitsKeepsItsDeliveryMode)
 }
 
 using BoundaryModes = std::tuple<EncryptionMode, Reliability>;
+
 class DatagramBoundary : public ::testing::TestWithParam<BoundaryModes>
 {
 };
@@ -108,6 +113,7 @@ TEST_P(StrictDatagramBoundary, ChecksTheLastBit)
 	EXPECT_FALSE(net.Find(receiver, payloadId));
 	EXPECT_EQ(wire.packets, before + 1);
 }
+
 TEST_P(DatagramBoundary, OrdinarySendSplitsOnlyBeyondTheReportedLimit)
 {
 	WireObserver wire;
@@ -137,6 +143,7 @@ TEST_P(DatagramBoundary, OrdinarySendSplitsOnlyBeyondTheReportedLimit)
 		}
 	}
 }
+
 const auto encryptionModes = testing::Values(EncryptionMode::Required, EncryptionMode::Plaintext);
 INSTANTIATE_TEST_SUITE_P(Transport, StrictDatagramBoundary, testing::Combine(encryptionModes, testing::Values(Reliability::Unreliable, Reliability::UnreliableSequenced, Reliability::UnreliableWithAckReceipt)), BoundaryName);
 INSTANTIATE_TEST_SUITE_P(Transport, DatagramBoundary, testing::Combine(encryptionModes, testing::Values(Reliability::Unreliable, Reliability::UnreliableSequenced, Reliability::Reliable, Reliability::ReliableOrdered, Reliability::ReliableSequenced, Reliability::UnreliableWithAckReceipt, Reliability::ReliableWithAckReceipt, Reliability::ReliableOrderedWithAckReceipt)), BoundaryName);
@@ -165,6 +172,7 @@ enum class QueuedDrop
 	MtuShrink,
 	Timeout
 };
+
 class QueuedDatagramLoss : public ::testing::TestWithParam<QueuedDrop>
 {
 };
@@ -257,5 +265,6 @@ TEST(UnfragmentedSend, PathShrinkingBetweenAdmissionAndTheNetworkThreadReportsLo
 	EXPECT_EQ(wire.packets, 1u);
 	EXPECT_EQ(wire.fragments, 0u);
 }
-}
+} // namespace unfragmented_send_tests_detail
+
 using namespace unfragmented_send_tests_detail;

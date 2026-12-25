@@ -47,7 +47,6 @@ protected:
 
 		for (int i = 0; i < clientNum; i++)
 		{
-
 			currentSystem.SetBinaryAddress("127.0.0.1");
 			currentSystem.SetPortHostOrder(serverPort);
 
@@ -131,7 +130,6 @@ TEST_F(ManyClientsOneServerBlocking, ClientsSurviveRepeatedDisconnectReconnectCy
 	//Initializations of the arrays
 	for (int i = 0; i < clientNum; i++)
 	{
-
 		clientList[i] = RakPeerInterface::GetInstance();
 		destroyList.push_back(clientList[i]);
 
@@ -149,7 +147,6 @@ TEST_F(ManyClientsOneServerBlocking, ClientsSurviveRepeatedDisconnectReconnectCy
 
 	for (int i = 0; i < clientNum; i++)
 	{
-
 		//This fails the test, don't bother going on.
 		ASSERT_EQ(clientList[i]->Connect("127.0.0.1", serverPort, 0, 0), CONNECTION_ATTEMPT_STARTED) << "The connect function failed.";
 	}
@@ -163,17 +160,14 @@ TEST_F(ManyClientsOneServerBlocking, ClientsSurviveRepeatedDisconnectReconnectCy
 
 	while (GetTimeMS() - entryTime < testDurationMs) //Run for testDurationMs
 	{
-
 		//Disconnect all clients IF connected to any from client side
 		for (int i = 0; i < clientNum; i++)
 		{
-
 			clientList[i]->GetSystemList(systemList, guidList); //Get connectionlist
 			const std::size_t len = systemList.size();
 
 			for (std::size_t j = 0; j < len; j++) //Disconnect them all
 			{
-
 				clientList[i]->CloseConnection(systemList[j], true, 0, MafiaNet::Priority::Low);
 			}
 		}
@@ -184,12 +178,10 @@ TEST_F(ManyClientsOneServerBlocking, ClientsSurviveRepeatedDisconnectReconnectCy
 
 		for (int i = 0; i < clientNum; i++)
 		{
-
 			currentSystem.SetBinaryAddress("127.0.0.1");
 			currentSystem.SetPortHostOrder(serverPort);
 			if (!CommonFunctions::ConnectionStateMatchesOptions(clientList[i], currentSystem, true, true, true, true)) //Are we connected or is there a pending operation ?
 			{
-
 				//This fails the test, don't bother going on.
 				ASSERT_EQ(clientList[i]->Connect("127.0.0.1", serverPort, 0, 0), CONNECTION_ATTEMPT_STARTED) << "The connect function failed.";
 			}
@@ -206,7 +198,6 @@ TEST_F(ManyClientsOneServerBlocking, ClientsSurviveRepeatedDisconnectReconnectCy
 
 	for (int i = 0; i < clientNum; i++)
 	{
-
 		currentSystem.SetBinaryAddress("127.0.0.1");
 		currentSystem.SetPortHostOrder(serverPort);
 
@@ -243,7 +234,6 @@ TEST_F(ManyClientsOneServerBlocking, ClientsSurviveRepeatedDisconnectReconnectCy
 
 	for (int i = 0; i < clientNum; i++)
 	{
-
 		clientList[i]->GetSystemList(systemList, guidList);
 		const std::size_t connNum = guidList.size(); //Get the number of connections for the current peer
 		//Did we connect all?

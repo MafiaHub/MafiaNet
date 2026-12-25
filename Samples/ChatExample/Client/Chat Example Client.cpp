@@ -54,7 +54,6 @@ int main(void)
 	//MafiaNet::PacketLogger packetLogger;
 	//client->AttachPlugin(&packetLogger);
 
-
 	// Holds the packet identifier
 	unsigned char packetIdentifier;
 
@@ -99,7 +98,6 @@ int main(void)
 	}
 	// strcpy_s(ip, "natpunch.slikesoft.com");
 
-
 	puts("Enter the port to connect to");
 	Gets(serverPort, sizeof(serverPort));
 	if (serverPort[0] == 0)
@@ -119,7 +117,6 @@ int main(void)
 	socketDescriptor.socketFamily = AF_INET;
 	client->Startup(8, &socketDescriptor, 1);
 	client->SetOccasionalPing(true);
-
 
 	// The connection is encrypted by default: no key to load or pass to Connect().
 	MafiaNet::ConnectionAttemptResult car = client->Connect(ip, static_cast<unsigned short>(intServerPort), "Rumpelstiltskin", (int) strlen("Rumpelstiltskin"));
@@ -147,7 +144,6 @@ int main(void)
 		usleep(30 * 1000);
 #endif
 
-
 		if (_kbhit())
 		{
 			// Notice what is not here: something to keep our network running.  It's
@@ -163,7 +159,6 @@ int main(void)
 
 			if (strcmp(message, "stat") == 0)
 			{
-
 				rss = client->GetStatistics(client->GetSystemAddressFromIndex(0));
 				StatisticsToString(rss, message, 2048, 2);
 				printf("%s", message);
@@ -207,7 +202,6 @@ int main(void)
 				}
 				continue;
 			}
-
 
 			if (strcmp(message, "connect") == 0)
 			{

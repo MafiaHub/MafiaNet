@@ -47,7 +47,7 @@ namespace ecs
 /// Who receives a replicated component.
 enum class Audience : uint8_t
 {
-	All,  ///< every client that sees the entity
+	All, ///< every client that sees the entity
 	Owner ///< only the client that owns the entity
 };
 
@@ -67,7 +67,7 @@ struct VisibleAmong
 enum class Writer : uint8_t
 {
 	Server, ///< the server; clients only receive it
-	Owner   ///< the owning client; it is replicated upstream, validated, then to everyone else
+	Owner ///< the owning client; it is replicated upstream, validated, then to everyone else
 };
 
 /// Trait, on a component entity: the component replicates. All fields are part of the protocol
@@ -295,5 +295,5 @@ struct Message
 	Direction direction = Direction::ClientToServer;
 	Channel channel = Channel::Ordered;
 };
-}
-}
+} // namespace ecs
+} // namespace MafiaNet

@@ -28,7 +28,6 @@ using namespace MafiaNet;
 StringTable *StringTable::instance = 0;
 int StringTable::referenceCount = 0;
 
-
 StringTable::StringTable() = default;
 StringTable::~StringTable() = default;
 
@@ -39,6 +38,7 @@ void StringTable::AddReference(void)
 		instance = new StringTable;
 	}
 }
+
 void StringTable::RemoveReference(void)
 {
 	RakAssert(referenceCount > 0);
@@ -75,6 +75,7 @@ void StringTable::AddString(const char *str)
 
 	orderedStringList.emplace(position, key);
 }
+
 void StringTable::EncodeString(const char *input, int maxCharsToWrite, MafiaNet::BitStream *output)
 {
 	const std::string_view key(input ? input : "");
@@ -126,6 +127,7 @@ bool StringTable::DecodeString(char *output, int maxCharsToWrite, MafiaNet::BitS
 
 	return true;
 }
+
 void StringTable::LogStringNotFound(const char *strName)
 {
 	(void) strName;

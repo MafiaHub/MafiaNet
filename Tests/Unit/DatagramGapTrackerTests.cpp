@@ -6,7 +6,7 @@ using namespace MafiaNet;
 
 namespace datagram_gap_tracker_tests_detail
 {
-constexpr TimeUS rtt = 100000;
+constexpr TimeUS rtt = 100'000;
 
 class DatagramGaps : public ::testing::Test
 {
@@ -22,7 +22,8 @@ protected:
 		tracker.Receive(1, 0, 20000, rtt, ready);
 	}
 };
-}
+} // namespace datagram_gap_tracker_tests_detail
+
 using namespace datagram_gap_tracker_tests_detail;
 
 TEST_F(DatagramGaps, MissingOriginalAndDuplicateHaveDifferentEvidence)
@@ -56,20 +57,20 @@ TEST_F(DatagramGaps, KnowledgeAgesOutAndResetDropsPendingReports)
 	tracker.Receive(4, 1, 30000, rtt, ready);
 	EXPECT_EQ(ready.Size(), 0u);
 	tracker.Clear();
-	tracker.Update(200000, ready);
+	tracker.Update(200'000, ready);
 	EXPECT_EQ(ready.Size(), 0u);
-	tracker.Receive(6, 1, 210000, rtt, ready);
+	tracker.Receive(6, 1, 210'000, rtt, ready);
 	EXPECT_TRUE(ready.IsWithinRange(5));
 	ready.Clear();
-	tracker.Receive(5, 0, 220000, rtt, ready);
-	tracker.Receive(8, 1, 10220000, rtt, ready);
+	tracker.Receive(5, 0, 220'000, rtt, ready);
+	tracker.Receive(8, 1, 10'220'000, rtt, ready);
 	EXPECT_TRUE(ready.IsWithinRange(7));
 }
 
 TEST_F(DatagramGaps, HugeRttAndBurstCannotDeferFeedbackIndefinitely)
 {
 	ObserveReorder();
-	tracker.Receive(100, 80, 30000, 10000000, ready);
+	tracker.Receive(100, 80, 30000, 10'000'000, ready);
 	for (unsigned seq = 20; seq < 100; ++seq)
 	{
 		EXPECT_EQ(ready.IsWithinRange(seq), seq >= 84);

@@ -21,11 +21,9 @@
 #ifndef __CHECKSUM_H
 #define __CHECKSUM_H
 
-
 /// Generates and validates checksums
 class CheckSum
 {
-
 public:
 	/// Default constructor
 
@@ -43,7 +41,6 @@ public:
 	}
 
 	void Add(unsigned int w);
-
 
 	void Add(unsigned short w);
 

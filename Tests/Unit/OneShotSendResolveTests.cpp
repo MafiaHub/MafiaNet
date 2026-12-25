@@ -32,6 +32,7 @@ SystemAddress Nowhere6()
 	return a;
 }
 } // namespace one_shot_send_resolve_tests_detail
+
 using namespace one_shot_send_resolve_tests_detail;
 
 TEST(OneShotSendResolve, PingPrefersIpv4AnswerOnDualStackSocket)

@@ -30,6 +30,7 @@ namespace string_table_and_sql_parser_tests_detail
 struct CompressorRef
 {
 	CompressorRef() { StringCompressor::AddReference(); }
+
 	~CompressorRef() { StringCompressor::RemoveReference(); }
 };
 
@@ -41,6 +42,7 @@ void Extract(const std::vector<VariadicSQLParser::IndexAndType> &indices, char *
 	va_end(args);
 }
 } // namespace string_table_and_sql_parser_tests_detail
+
 using namespace string_table_and_sql_parser_tests_detail;
 
 TEST(StringTable, RegisteredStringsTravelAsTheirSortedIndex)

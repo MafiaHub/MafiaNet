@@ -54,6 +54,7 @@ void UseTable(Table &t)
 	TableSerializer::SerializeTable(&t, &out);
 }
 } // namespace table_serializer_fuzz_detail
+
 using namespace table_serializer_fuzz_detail;
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)

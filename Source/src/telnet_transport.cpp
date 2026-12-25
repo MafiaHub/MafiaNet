@@ -42,6 +42,7 @@ TelnetTransport::TelnetTransport()
 	sendSuffix = 0;
 	sendPrefix = 0;
 }
+
 TelnetTransport::~TelnetTransport()
 {
 	Stop();
@@ -54,6 +55,7 @@ TelnetTransport::~TelnetTransport()
 		std::free(sendPrefix);
 	}
 }
+
 bool TelnetTransport::Start(unsigned short port, bool serverMode)
 {
 	(void) serverMode;
@@ -61,6 +63,7 @@ bool TelnetTransport::Start(unsigned short port, bool serverMode)
 	RakAssert(serverMode);
 	return tcpInterface->Start(port, 64);
 }
+
 void TelnetTransport::Stop(void)
 {
 	if (tcpInterface == 0)
@@ -77,6 +80,7 @@ void TelnetTransport::Stop(void)
 	delete tcpInterface;
 	tcpInterface = 0;
 }
+
 void TelnetTransport::Send(SystemAddress systemAddress, const char *data, ...)
 {
 	if (tcpInterface == 0)
@@ -115,10 +119,12 @@ void TelnetTransport::Send(SystemAddress systemAddress, const char *data, ...)
 
 	tcpInterface->Send(text, (unsigned int) strlen(text), systemAddress, false);
 }
+
 void TelnetTransport::CloseConnection(SystemAddress systemAddress)
 {
 	tcpInterface->CloseConnection(systemAddress);
 }
+
 Packet *TelnetTransport::Receive(void)
 {
 	if (tcpInterface == 0)
@@ -162,7 +168,6 @@ Packet *TelnetTransport::Receive(void)
 		return 0;
 	}
 
-
 	if (p->length == 3 && p->data[0] == 27 && p->data[1] == 91 && p->data[2] == 65)
 	{
 		if (remoteClient->lastSentTextInput[0])
@@ -181,7 +186,6 @@ Packet *TelnetTransport::Receive(void)
 		tcpInterface->DeallocatePacket(p);
 		return 0;
 	}
-
 
 	// 127 is delete - ignore that
 	// 9 is tab
@@ -203,7 +207,6 @@ Packet *TelnetTransport::Receive(void)
 		return 0;
 	}
 
-
 	// Echo
 #ifdef ECHO_INPUT
 	tcpInterface->Send((const char *) p->data, p->length, p->systemAddress, false);
@@ -213,7 +216,6 @@ Packet *TelnetTransport::Receive(void)
 	// Process each character in turn
 	for (i = 0; i < p->length; i++)
 	{
-
 #ifdef ECHO_INPUT
 		if (p->data[i] == 8)
 		{
@@ -227,7 +229,6 @@ Packet *TelnetTransport::Receive(void)
 		gotLine = ReassembleLine(remoteClient, p->data[i]);
 		if (gotLine && remoteClient->textInput[0])
 		{
-
 			Packet *reassembledLine = new Packet;
 			reassembledLine->length = (unsigned int) strlen(remoteClient->textInput);
 			memcpy(remoteClient->lastSentTextInput, remoteClient->textInput, reassembledLine->length + 1);
@@ -247,6 +248,7 @@ Packet *TelnetTransport::Receive(void)
 	tcpInterface->DeallocatePacket(p);
 	return 0;
 }
+
 void TelnetTransport::DeallocatePacket(Packet *packet)
 {
 	if (tcpInterface == 0)
@@ -256,6 +258,7 @@ void TelnetTransport::DeallocatePacket(Packet *packet)
 	std::free(packet->data);
 	delete packet;
 }
+
 SystemAddress TelnetTransport::HasNewIncomingConnection(void)
 {
 	SystemAddress newConnection;
@@ -270,7 +273,7 @@ SystemAddress TelnetTransport::HasNewIncomingConnection(void)
 		command[0] = 255; // IAC
 		//command[1]=253; // WON'T
 		command[1] = 251; // WILL
-		command[2] = 1;   // ECHO
+		command[2] = 1; // ECHO
 		tcpInterface->Send((const char *) command, 3, newConnection, false);
 
 		/*
@@ -288,6 +291,7 @@ SystemAddress TelnetTransport::HasNewIncomingConnection(void)
 	}
 	return newConnection;
 }
+
 SystemAddress TelnetTransport::HasLostConnection(void)
 {
 	SystemAddress systemAddress;
@@ -298,6 +302,7 @@ SystemAddress TelnetTransport::HasLostConnection(void)
 	}
 	return systemAddress;
 }
+
 void TelnetTransport::AddClient(const SystemAddress &newConnection)
 {
 	unsigned i;
@@ -327,6 +332,7 @@ void TelnetTransport::AddClient(const SystemAddress &newConnection)
 		remoteClient->textInput[0] = 0;
 	}
 }
+
 void TelnetTransport::RemoveClient(const SystemAddress &systemAddress)
 {
 	unsigned i;
@@ -340,10 +346,12 @@ void TelnetTransport::RemoveClient(const SystemAddress &systemAddress)
 		}
 	}
 }
+
 CommandParserInterface *TelnetTransport::GetCommandParser(void)
 {
 	return 0;
 }
+
 void TelnetTransport::SetSendSuffix(const char *suffix)
 {
 	if (sendSuffix)
@@ -357,6 +365,7 @@ void TelnetTransport::SetSendSuffix(const char *suffix)
 		strcpy_s(sendSuffix, strlen(suffix) + 1, suffix);
 	}
 }
+
 void TelnetTransport::SetSendPrefix(const char *prefix)
 {
 	if (sendPrefix)
@@ -370,6 +379,7 @@ void TelnetTransport::SetSendPrefix(const char *prefix)
 		strcpy_s(sendPrefix, strlen(prefix) + 1, prefix);
 	}
 }
+
 void TelnetTransport::AutoAllocate(void)
 {
 	if (tcpInterface == 0)
@@ -377,6 +387,7 @@ void TelnetTransport::AutoAllocate(void)
 		tcpInterface = new TCPInterface;
 	}
 }
+
 bool TelnetTransport::ReassembleLine(TelnetTransport::TelnetClient *remoteClient, unsigned char c)
 {
 	if (c == '\n')

@@ -83,6 +83,7 @@ static_assert(crypto_sign_ed25519_BYTES == kIdentitySignatureBytes, "Ed25519 sig
 static_assert(crypto_sign_ed25519_SEEDBYTES == 32, "Ed25519 seed size");
 
 } // namespace session_crypto_detail
+
 using namespace session_crypto_detail;
 
 // ------------------------------------------------------------------ CryptInfo

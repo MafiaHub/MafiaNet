@@ -18,7 +18,7 @@
 #include "mafianet/peer_interface.h"
 #include "mafianet/bit_stream.h"
 #include <stdlib.h> // For atoi
-#include <cstring>  // For strlen
+#include <cstring> // For strlen
 #include "mafianet/statistics.h"
 #include "mafianet/get_time.h"
 #include "mafianet/message_identifiers.h"
@@ -33,7 +33,7 @@
 bool quit;
 bool sentPacket = false;
 
-#define BIG_PACKET_SIZE 83296256
+#define BIG_PACKET_SIZE 83'296'256
 
 using namespace MafiaNet;
 
@@ -139,7 +139,6 @@ int main(void)
 		printf("%u. %s\n", i + 1, rakPeer->GetLocalIP(i));
 	}
 
-
 	// Always apply the network simulator on two systems, never just one, with half the values on each.
 	// Otherwise the flow control gets confused.
 	// 	if (client)
@@ -163,7 +162,7 @@ int main(void)
 					printf("Starting send\n");
 					start = MafiaNet::GetTimeMS();
 					// #med - replace BIG_PACKET_SIZE macro with static const
-#if BIG_PACKET_SIZE <= 100000
+#if BIG_PACKET_SIZE <= 100'000
 					for (int i = 0; i < BIG_PACKET_SIZE; i++)
 					{
 						text[i] = 255 - (i & 255);
@@ -242,7 +241,7 @@ int main(void)
 						break;
 					}
 					// #med - replace BIG_PACKET_SIZE macro with static const
-#if BIG_PACKET_SIZE <= 100000
+#if BIG_PACKET_SIZE <= 100'000
 					for (int i = 0; i < BIG_PACKET_SIZE; i++)
 					{
 						if (packet->data[i] != 255 - (i & 255))

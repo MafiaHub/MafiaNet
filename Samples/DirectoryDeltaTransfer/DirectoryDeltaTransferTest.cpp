@@ -80,7 +80,6 @@ public:
 
 } transferCallback;
 
-
 int main(void)
 {
 	int ch;
@@ -97,7 +96,7 @@ int main(void)
 	MafiaNet::FileListTransfer fileListTransfer;
 	// Read files in parts, rather than the whole file from disk at once
 	MafiaNet::IncrementalReadInterface iri;
-	directoryDeltaTransfer.SetDownloadRequestIncrementalReadInterface(&iri, 1000000);
+	directoryDeltaTransfer.SetDownloadRequestIncrementalReadInterface(&iri, 1'000'000);
 
 #ifdef USE_TCP
 	tcp1.AttachPlugin(&directoryDeltaTransfer);
@@ -210,7 +209,6 @@ int main(void)
 
 		while (p)
 		{
-
 #ifdef USE_TCP
 			tcp1.DeallocatePacket(p);
 			tcp1.Receive();

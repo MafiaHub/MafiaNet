@@ -19,9 +19,9 @@ namespace socket_buffer_tests_detail
 
 struct FakeKernel
 {
-	int reported;     // what getsockopt returns
-	int max;          // the largest request granted
-	int scale;        // 2 on Linux
+	int reported; // what getsockopt returns
+	int max; // the largest request granted
+	int scale; // 2 on Linux
 	bool refuseAbove; // BSD: refuse a request above max instead of clamping it
 	bool readable = true;
 	std::vector<int> requests;
@@ -70,13 +70,13 @@ static const int MiB = 1024 * 1024;
 
 TEST(SocketBuffer, StockLinuxIsRaisedToTheDoubledMaximum)
 {
-	FakeKernel k = Linux(212992, 212992);
-	EXPECT_EQ(k.Raise(212992), 425984);
+	FakeKernel k = Linux(212'992, 212'992);
+	EXPECT_EQ(k.Raise(212'992), 425'984);
 }
 
 TEST(SocketBuffer, TunedLinuxGetsTheTarget)
 {
-	FakeKernel k = Linux(212992, 64 * MiB);
+	FakeKernel k = Linux(212'992, 64 * MiB);
 	EXPECT_EQ(k.Raise(64 * MiB), 8 * MiB); // 4 MiB doubled
 }
 
@@ -91,15 +91,15 @@ TEST(SocketBuffer, LargerLinuxDefaultIsLeftAlone)
 // wmem_default above wmem_max: a 4 MiB request "succeeds" and is clamped to wmem_max, below the default.
 TEST(SocketBuffer, DefaultAboveTheLinuxMaximumIsNotClampedDown)
 {
-	FakeKernel k = Linux(1 * MiB, 212992);
-	EXPECT_EQ(k.Raise(212992), 1 * MiB);
+	FakeKernel k = Linux(1 * MiB, 212'992);
+	EXPECT_EQ(k.Raise(212'992), 1 * MiB);
 	EXPECT_TRUE(k.requests.empty());
 }
 
 // A limit below the target caps the request, so the BSD-style halving is not needed to reach it.
 TEST(SocketBuffer, LinuxRequestIsCappedAtTheKnownLimit)
 {
-	FakeKernel k = Linux(212992, 1 * MiB);
+	FakeKernel k = Linux(212'992, 1 * MiB);
 	EXPECT_EQ(k.Raise(1 * MiB), 2 * MiB);
 	EXPECT_EQ(k.requests, (std::vector<int>{1 * MiB}));
 }
@@ -120,8 +120,8 @@ TEST(SocketBuffer, NothingAcceptedKeepsTheOsDefault)
 
 TEST(SocketBuffer, HalvingStopsBeforeRequestsNoLargerThanTheDefault)
 {
-	FakeKernel k = Kernel(786896, 512 * 1024, 1, true); // refuses 4, 2 and 1 MiB; 512 KiB is below the 768 KiB default
-	EXPECT_EQ(k.Raise(0), 786896);
+	FakeKernel k = Kernel(786'896, 512 * 1024, 1, true); // refuses 4, 2 and 1 MiB; 512 KiB is below the 768 KiB default
+	EXPECT_EQ(k.Raise(0), 786'896);
 	EXPECT_EQ(k.requests, (std::vector<int>{4 * MiB, 2 * MiB, 1 * MiB}));
 }
 

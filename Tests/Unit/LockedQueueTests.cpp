@@ -21,12 +21,15 @@ struct Tracked
 {
 	explicit Tracked(int *counter)
 	    : destroyed(counter) {}
+
 	~Tracked() { ++*destroyed; }
+
 	Tracked(const Tracked &) = delete;
 	Tracked &operator=(const Tracked &) = delete;
 	int *destroyed;
 };
-}
+} // namespace locked_queue_tests_detail
+
 using namespace locked_queue_tests_detail;
 
 TEST(LockedQueue, PopsInFifoOrder)

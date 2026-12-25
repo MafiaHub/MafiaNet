@@ -73,6 +73,7 @@ unsigned SortedIndex(const std::vector<D> &list, const K &key, int (*cmp)(const 
 	return (unsigned) (it - list.begin());
 }
 } // namespace ready_event_detail
+
 using namespace ready_event_detail;
 
 unsigned ReadyEvent::FindEventIndex(int eventId, bool *objectExists) const
@@ -95,7 +96,6 @@ ReadyEvent::~ReadyEvent()
 	Clear();
 }
 
-
 bool ReadyEvent::SetEvent(int eventId, bool isReady)
 {
 	bool objectExists;
@@ -111,6 +111,7 @@ bool ReadyEvent::SetEvent(int eventId, bool isReady)
 	}
 	return true;
 }
+
 void ReadyEvent::ForceCompletion(int eventId)
 {
 	bool objectExists;
@@ -126,6 +127,7 @@ void ReadyEvent::ForceCompletion(int eventId)
 	ren->eventStatus = ID_READY_EVENT_FORCE_ALL_SET;
 	UpdateReadyStatus(eventIndex);
 }
+
 bool ReadyEvent::DeleteEvent(int eventId)
 {
 	bool objectExists;
@@ -138,6 +140,7 @@ bool ReadyEvent::DeleteEvent(int eventId)
 	}
 	return false;
 }
+
 bool ReadyEvent::IsEventSet(int eventId)
 {
 	bool objectExists;
@@ -148,6 +151,7 @@ bool ReadyEvent::IsEventSet(int eventId)
 	}
 	return false;
 }
+
 bool ReadyEvent::IsEventCompletionProcessing(int eventId) const
 {
 	bool objectExists;
@@ -176,6 +180,7 @@ bool ReadyEvent::IsEventCompletionProcessing(int eventId) const
 	}
 	return false;
 }
+
 bool ReadyEvent::IsEventCompleted(int eventId) const
 {
 	bool objectExists;
@@ -241,6 +246,7 @@ bool ReadyEvent::AddToWaitList(int eventId, RakNetGUID guid)
 	}
 	return numAdded > 0;
 }
+
 bool ReadyEvent::RemoveFromWaitList(int eventId, RakNetGUID guid)
 {
 	bool eventExists;
@@ -276,6 +282,7 @@ bool ReadyEvent::RemoveFromWaitList(int eventId, RakNetGUID guid)
 
 	return false;
 }
+
 bool ReadyEvent::IsInWaitList(int eventId, RakNetGUID guid)
 {
 	bool objectExists;
@@ -310,6 +317,7 @@ RakNetGUID ReadyEvent::GetFromWaitListAtIndex(int eventId, unsigned index) const
 	}
 	return UNASSIGNED_RAKNET_GUID;
 }
+
 ReadyEventSystemStatus ReadyEvent::GetReadyStatus(int eventId, RakNetGUID guid)
 {
 	bool objectExists;
@@ -338,10 +346,12 @@ ReadyEventSystemStatus ReadyEvent::GetReadyStatus(int eventId, RakNetGUID guid)
 
 	return RES_UNKNOWN_EVENT;
 }
+
 void ReadyEvent::SetSendChannel(unsigned char newChannel)
 {
 	channel = newChannel;
 }
+
 PluginReceiveResult ReadyEvent::OnReceive(Packet *packet)
 {
 	unsigned char packetIdentifier;
@@ -368,6 +378,7 @@ PluginReceiveResult ReadyEvent::OnReceive(Packet *packet)
 
 	return RR_CONTINUE_PROCESSING;
 }
+
 bool ReadyEvent::AddToWaitListInternal(unsigned eventIndex, RakNetGUID guid)
 {
 	ReadyEventNode *ren = readyEventNodeList[eventIndex];
@@ -386,6 +397,7 @@ bool ReadyEvent::AddToWaitListInternal(unsigned eventIndex, RakNetGUID guid)
 	}
 	return false;
 }
+
 void ReadyEvent::OnReadyEventForceAllSet(Packet *packet)
 {
 	MafiaNet::BitStream incomingBitStream(packet->data, packet->length, false);
@@ -404,6 +416,7 @@ void ReadyEvent::OnReadyEventForceAllSet(Packet *packet)
 		}
 	}
 }
+
 void ReadyEvent::OnReadyEventPacketUpdate(Packet *packet)
 {
 	MafiaNet::BitStream incomingBitStream(packet->data, packet->length, false);
@@ -440,6 +453,7 @@ void ReadyEvent::OnReadyEventPacketUpdate(Packet *packet)
 		}
 	}
 }
+
 void ReadyEvent::OnReadyEventQuery(Packet *packet)
 {
 	MafiaNet::BitStream incomingBitStream(packet->data, packet->length, false);
@@ -458,6 +472,7 @@ void ReadyEvent::OnReadyEventQuery(Packet *packet)
 		}
 	}
 }
+
 void ReadyEvent::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) systemAddress;
@@ -466,6 +481,7 @@ void ReadyEvent::OnClosedConnection(const SystemAddress &systemAddress, RakNetGU
 
 	RemoveFromAllLists(rakNetGUID);
 }
+
 void ReadyEvent::OnRakPeerShutdown(void)
 {
 	Clear();
@@ -558,6 +574,7 @@ unsigned ReadyEvent::CreateNewEvent(int eventId, bool isReady)
 	readyEventNodeList.insert(readyEventNodeList.begin() + eventIndex, ren);
 	return eventIndex;
 }
+
 void ReadyEvent::UpdateReadyStatus(unsigned eventIndex)
 {
 	ReadyEventNode *ren = readyEventNodeList[eventIndex];
@@ -599,6 +616,7 @@ void ReadyEvent::UpdateReadyStatus(unsigned eventIndex)
 	}
 	BroadcastReadyUpdate(eventIndex, false);
 }
+
 void ReadyEvent::SendReadyUpdate(unsigned eventIndex, unsigned systemIndex, bool forceIfNotDefault)
 {
 	ReadyEventNode *ren = readyEventNodeList[eventIndex];
@@ -614,6 +632,7 @@ void ReadyEvent::SendReadyUpdate(unsigned eventIndex, unsigned systemIndex, bool
 		ren->systemList[systemIndex].lastSentStatus = ren->eventStatus;
 	}
 }
+
 void ReadyEvent::BroadcastReadyUpdate(unsigned eventIndex, bool forceIfNotDefault)
 {
 	ReadyEventNode *ren = readyEventNodeList[eventIndex];
@@ -623,6 +642,7 @@ void ReadyEvent::BroadcastReadyUpdate(unsigned eventIndex, bool forceIfNotDefaul
 		SendReadyUpdate(eventIndex, systemIndex, forceIfNotDefault);
 	}
 }
+
 void ReadyEvent::SendReadyStateQuery(unsigned eventId, RakNetGUID guid)
 {
 	MafiaNet::BitStream bs;
@@ -630,6 +650,7 @@ void ReadyEvent::SendReadyStateQuery(unsigned eventId, RakNetGUID guid)
 	bs.Write(eventId);
 	SendUnified(&bs, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, channel, guid, false);
 }
+
 void ReadyEvent::RemoveFromAllLists(RakNetGUID guid)
 {
 	unsigned eventIndex;
@@ -653,6 +674,7 @@ void ReadyEvent::RemoveFromAllLists(RakNetGUID guid)
 		}
 	}
 }
+
 void ReadyEvent::PushCompletionPacket(unsigned eventId)
 {
 	(void) eventId;

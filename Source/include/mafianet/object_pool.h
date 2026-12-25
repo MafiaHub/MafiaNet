@@ -15,9 +15,9 @@
 #pragma once
 
 #include <cstddef> // std::size_t
-#include <memory>  // std::unique_ptr
+#include <memory> // std::unique_ptr
 #include <utility> // std::move
-#include <vector>  // std::vector
+#include <vector> // std::vector
 
 namespace MafiaNet
 {

@@ -54,11 +54,13 @@ NatPunchthroughClient::NatPunchthroughClient()
 	portStride = 0;
 	hasPortStride = UNKNOWN_PORT_STRIDE;
 }
+
 NatPunchthroughClient::~NatPunchthroughClient()
 {
 	rakPeerInterface = 0;
 	Clear();
 }
+
 void NatPunchthroughClient::FindRouterPortStride(const SystemAddress &facilitator)
 {
 	ConnectionState cs = rakPeerInterface->GetConnectionState(facilitator);
@@ -83,6 +85,7 @@ void NatPunchthroughClient::FindRouterPortStride(const SystemAddress &facilitato
 	outgoingBs.Write((MessageID) ID_NAT_REQUEST_BOUND_ADDRESSES);
 	rakPeerInterface->Send(&outgoingBs, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, facilitator, false);
 }
+
 bool NatPunchthroughClient::OpenNAT(RakNetGUID destination, const SystemAddress &facilitator)
 {
 	ConnectionState cs = rakPeerInterface->GetConnectionState(facilitator);
@@ -106,6 +109,7 @@ bool NatPunchthroughClient::OpenNAT(RakNetGUID destination, const SystemAddress 
 
 	return true;
 }
+
 /*
 bool NatPunchthroughClient::OpenNATGroup(const std::vector<RakNetGUID> &destinationSystems, const SystemAddress &facilitator)
 {
@@ -131,6 +135,7 @@ void NatPunchthroughClient::SetDebugInterface(NatPunchthroughDebugInterface *i)
 {
 	natPunchthroughDebugInterface = i;
 }
+
 void NatPunchthroughClient::Update(void)
 {
 	MafiaNet::Time time = MafiaNet::GetTime();
@@ -358,6 +363,7 @@ void NatPunchthroughClient::Update(void)
 	}
 	*/
 }
+
 void NatPunchthroughClient::PushFailure(void)
 {
 	Packet *p = AllocatePacketUnified(sizeof(MessageID) + sizeof(unsigned char));
@@ -376,6 +382,7 @@ void NatPunchthroughClient::PushFailure(void)
 	p->wasGeneratedLocally = true;
 	rakPeerInterface->PushBackPacket(p, true);
 }
+
 void NatPunchthroughClient::OnPunchthroughFailure(void)
 {
 	if (pc.retryOnFailure == false)
@@ -458,6 +465,7 @@ void NatPunchthroughClient::OnPunchthroughFailure(void)
 		SendPunchthrough(sp.targetGuid, sp.facilitator);
 	}
 }
+
 PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 {
 	switch (packet->data[0])
@@ -546,7 +554,6 @@ PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 			// sp.targetGuid==packet->guid is because the internal IP addresses reported may include loopbacks not reported by RakPeer::IsLocalIP()
 			if (packet->data[1] == ID_NAT_ESTABLISH_UNIDIRECTIONAL && sp.targetGuid == packet->guid)
 			{
-
 				if (sp.testMode != SendPing::PUNCHING_FIXED_PORT)
 				{
 					sp.testMode = SendPing::PUNCHING_FIXED_PORT;
@@ -676,7 +683,6 @@ PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 			reason = (char *) "ID_NAT_TARGET_UNRESPONSIVE";
 		}
 
-
 		MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
 		incomingBs.IgnoreBytes(sizeof(MessageID));
 
@@ -771,6 +777,7 @@ PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 	}
 	return RR_CONTINUE_PROCESSING;
 }
+
 /*
 void NatPunchthroughClient::ProcessNextPunchthroughQueue(void)
 {
@@ -832,6 +839,7 @@ void NatPunchthroughClient::OnConnectAtTime(Packet *packet)
 	bs.Read(sp.targetGuid);
 	bs.Read(sp.weAreSender);
 }
+
 void NatPunchthroughClient::SendTTL(const SystemAddress &sa)
 {
 	if (sa == UNASSIGNED_SYSTEM_ADDRESS)
@@ -883,6 +891,7 @@ const char *TestModeToString(NatPunchthroughClient::SendPing::TestMode tm)
 	}
 	return "";
 }
+
 void NatPunchthroughClient::SendOutOfBand(SystemAddress sa, MessageID oobId)
 {
 	if (sa == UNASSIGNED_SYSTEM_ADDRESS)
@@ -927,6 +936,7 @@ void NatPunchthroughClient::SendOutOfBand(SystemAddress sa, MessageID oobId)
 		}
 	}
 }
+
 void NatPunchthroughClient::OnNewConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, bool isIncoming)
 {
 	(void) rakNetGUID;
@@ -1002,6 +1012,7 @@ void NatPunchthroughClient::OnClosedConnection(const SystemAddress &systemAddres
 	}
 	*/
 }
+
 void NatPunchthroughClient::GetUPNPPortMappings(char *externalPort, char *internalPort, const SystemAddress &natPunchthroughServerAddress)
 {
 	std::vector<MafiaNet::RakNetSocket2 *> sockets;
@@ -1013,6 +1024,7 @@ void NatPunchthroughClient::GetUPNPPortMappings(char *externalPort, char *intern
 	}
 	Itoa(mostRecentExternalPort, externalPort, 10);
 }
+
 void NatPunchthroughClient::OnFailureNotification(Packet *packet)
 {
 	MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
@@ -1037,6 +1049,7 @@ void NatPunchthroughClient::OnFailureNotification(Packet *packet)
 	}
 	*/
 }
+
 void NatPunchthroughClient::OnGetMostRecentPort(Packet *packet)
 {
 	MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
@@ -1072,6 +1085,7 @@ void NatPunchthroughClient::OnGetMostRecentPort(Packet *packet)
 	rakPeerInterface->Send(&outgoingBs, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, packet->systemAddress, false);
 	sp.facilitator = packet->systemAddress;
 }
+
 /*
 unsigned int NatPunchthroughClient::GetPendingOpenNATIndex(RakNetGUID destination, const SystemAddress &facilitator)
 {
@@ -1091,6 +1105,7 @@ void NatPunchthroughClient::QueueOpenNAT(RakNetGUID destination, const SystemAdd
 	daf.facilitator = facilitator;
 	queuedOpenNat.push_back(daf);
 }
+
 void NatPunchthroughClient::SendQueuedOpenNAT(void)
 {
 	while (!queuedOpenNat.empty())
@@ -1100,6 +1115,7 @@ void NatPunchthroughClient::SendQueuedOpenNAT(void)
 		SendPunchthrough(daf.destination, daf.facilitator);
 	}
 }
+
 void NatPunchthroughClient::SendPunchthrough(RakNetGUID destination, const SystemAddress &facilitator)
 {
 	MafiaNet::BitStream outgoingBs;
@@ -1116,18 +1132,22 @@ void NatPunchthroughClient::SendPunchthrough(RakNetGUID destination, const Syste
 		natPunchthroughDebugInterface->OnClientMessage(MafiaNet::FormatText("Starting ID_NAT_PUNCHTHROUGH_REQUEST to guid %s.", guidString).c_str());
 	}
 }
+
 void NatPunchthroughClient::OnAttach(void)
 {
 	Clear();
 }
+
 void NatPunchthroughClient::OnDetach(void)
 {
 	Clear();
 }
+
 void NatPunchthroughClient::OnRakPeerShutdown(void)
 {
 	Clear();
 }
+
 void NatPunchthroughClient::Clear(void)
 {
 	OnReadyForNextPunchthrough();
@@ -1145,10 +1165,12 @@ void NatPunchthroughClient::Clear(void)
 	groupPunchRequests.clear();
 	*/
 }
+
 PunchthroughConfiguration *NatPunchthroughClient::GetPunchthroughConfiguration(void)
 {
 	return &pc;
 }
+
 void NatPunchthroughClient::OnReadyForNextPunchthrough(void)
 {
 	if (rakPeerInterface == 0)
@@ -1181,6 +1203,7 @@ void NatPunchthroughClient::PushSuccess(void)
 	p->wasGeneratedLocally = true;
 	rakPeerInterface->PushBackPacket(p, true);
 }
+
 bool NatPunchthroughClient::RemoveFromFailureQueue(void)
 {
 	unsigned int i;
@@ -1210,6 +1233,7 @@ void NatPunchthroughClient::IncrementExternalAttemptCount(MafiaNet::Time time, M
 		sp.nextActionTime = time + pc.TIME_BETWEEN_PUNCH_ATTEMPTS_EXTERNAL - delta;
 	}
 }
+
 /*
 // 0=failed, 1=success, 2=ignore
 void NatPunchthroughClient::UpdateGroupPunchOnNatResult(SystemAddress facilitator, RakNetGUID targetSystem, SystemAddress targetSystemAddress, int result)

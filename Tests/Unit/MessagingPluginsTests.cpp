@@ -54,6 +54,7 @@ void CountingFunction(BitStream *, Packet *, void *context)
 	++*static_cast<int *>(context);
 }
 } // namespace messaging_plugins_tests_detail
+
 using namespace messaging_plugins_tests_detail;
 
 TEST(MessageFilter, FilterSetsAreIndexedInIdOrder)
@@ -138,11 +139,13 @@ protected:
 			ASSERT_NE(nullptr, clients.back());
 		}
 	}
+
 	void Attach(RakPeer *peer, PluginInterface2 *plugin)
 	{
 		peer->AttachPlugin(plugin);
 		attached.emplace_back(peer, plugin);
 	}
+
 	void ConnectAll()
 	{
 		for (RakPeer *client : clients)
@@ -150,6 +153,7 @@ protected:
 			ASSERT_TRUE(net.Connect(client, server));
 		}
 	}
+
 	void TearDown() override
 	{
 		for (auto &entry : attached)
@@ -157,6 +161,7 @@ protected:
 			entry.first->DetachPlugin(entry.second);
 		}
 	}
+
 	size_t CountRelay(RakPeer *peer, unsigned char event)
 	{
 		size_t n = 0;
@@ -166,6 +171,7 @@ protected:
 		}
 		return n;
 	}
+
 	// Room name and member count of the last group list the peer received.
 	std::vector<std::pair<std::string, int>> LastGroupList(RakPeer *peer)
 	{

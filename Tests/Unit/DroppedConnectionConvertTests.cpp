@@ -83,7 +83,7 @@ protected:
 
 	uint32_t NextRandom()
 	{
-		lcg = lcg * 1664525u + 1013904223u;
+		lcg = lcg * 1'664'525u + 1'013'904'223u;
 		return lcg >> 8;
 	}
 
@@ -94,7 +94,8 @@ protected:
 	std::map<SystemAddress, TimeUS> lastHeardFrom;
 	uint32_t lcg = 12345;
 };
-}
+} // namespace dropped_connection_convert_tests_detail
+
 using namespace dropped_connection_convert_tests_detail;
 
 TEST_F(DroppedConnectionConvertSim, AllClientsConnect)

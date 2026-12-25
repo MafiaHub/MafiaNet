@@ -51,7 +51,6 @@ int main()
 		strcpy_s(receiver, "rakkar@rakkar.org");
 	}
 
-
 	const unsigned short hostPort = 25;
 
 	fileList.AddFile("quote.txt", "quote.txt", quote, (const unsigned int) strlen(quote), (const unsigned int) strlen(quote), FileListNodeContext(0, 0, 0, 0), false);

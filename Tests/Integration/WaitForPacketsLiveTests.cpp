@@ -118,7 +118,8 @@ struct WaitPair
 		return result;
 	}
 };
-}
+} // namespace wait_for_packets_live_tests_detail
+
 using namespace wait_for_packets_live_tests_detail;
 
 TEST(WaitForPackets, ReturnsFalseAfterTimeoutWithNothingToReceive)

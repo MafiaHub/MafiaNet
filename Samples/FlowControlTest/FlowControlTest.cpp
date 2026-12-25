@@ -207,7 +207,6 @@ int main(void)
 				printf("\n");
 			}
 
-
 			ch = 0;
 		}
 

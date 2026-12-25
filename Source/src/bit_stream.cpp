@@ -179,10 +179,12 @@ void BitStream::Write(const char *inputByteArray, const unsigned int numberOfByt
 		WriteBits((unsigned char *) inputByteArray, numberOfBytes * 8, true);
 	}
 }
+
 void BitStream::Write(BitStream *bitStream)
 {
 	Write(bitStream, bitStream->GetNumberOfBitsUsed() - bitStream->GetReadOffset());
 }
+
 void BitStream::Write(BitStream *bitStream, BitSize_t numberOfBits)
 {
 	if (numberOfBits > bitStream->GetNumberOfUnreadBits())
@@ -226,7 +228,7 @@ void BitStream::Write(BitStream *bitStream, BitSize_t numberOfBits)
 			if (bitStream->data[bitStream->readOffset >> 3] & (0x80 >> (bitStream->readOffset & 7)))
 			{
 				data[numberOfBitsUsed >> 3] |= 0x80 >> (numberOfBitsMod8); // Set the bit to 1
-				                                                           // else 0, do nothing
+				    // else 0, do nothing
 			}
 		}
 
@@ -234,14 +236,17 @@ void BitStream::Write(BitStream *bitStream, BitSize_t numberOfBits)
 		numberOfBitsUsed++;
 	}
 }
+
 void BitStream::Write(BitStream &bitStream, BitSize_t numberOfBits)
 {
 	Write(&bitStream, numberOfBits);
 }
+
 void BitStream::Write(BitStream &bitStream)
 {
 	Write(&bitStream);
 }
+
 bool BitStream::Read(BitStream *bitStream, BitSize_t numberOfBits)
 {
 	if (GetNumberOfUnreadBits() < numberOfBits)
@@ -251,11 +256,13 @@ bool BitStream::Read(BitStream *bitStream, BitSize_t numberOfBits)
 	bitStream->Write(this, numberOfBits);
 	return true;
 }
+
 bool BitStream::Read(BitStream *bitStream)
 {
 	bitStream->Write(this);
 	return true;
 }
+
 bool BitStream::Read(BitStream &bitStream, BitSize_t numberOfBits)
 {
 	if (GetNumberOfUnreadBits() < numberOfBits)
@@ -265,6 +272,7 @@ bool BitStream::Read(BitStream &bitStream, BitSize_t numberOfBits)
 	bitStream.Write(this, numberOfBits);
 	return true;
 }
+
 bool BitStream::Read(BitStream &bitStream)
 {
 	bitStream.Write(this);
@@ -284,7 +292,6 @@ bool BitStream::Read(char *outByteArray, const unsigned int numberOfBytes)
 	// Optimization:
 	if ((readOffset & 7) == 0)
 	{
-
 		// Write the data
 		memcpy(outByteArray, data + (readOffset >> 3), (size_t) numberOfBytes);
 
@@ -361,6 +368,7 @@ void BitStream::WriteAlignedBytes(const unsigned char *inByteArray, const unsign
 	AlignWriteToByteBoundary();
 	Write((const char *) inByteArray, numberOfBytesToWrite);
 }
+
 void BitStream::EndianSwapBytes(int byteOffset, int length)
 {
 	if (DoEndianSwap())
@@ -368,6 +376,7 @@ void BitStream::EndianSwapBytes(int byteOffset, int length)
 		ReverseBytesInPlace(data + byteOffset, length);
 	}
 }
+
 /// Aligns the bitstream, writes inputLength, and writes input. Won't write beyond maxBytesToWrite
 void BitStream::WriteAlignedBytesSafe(const char *inByteArray, const unsigned int inputLength, const unsigned int maxBytesToWrite)
 {
@@ -410,10 +419,12 @@ bool BitStream::ReadAlignedBytes(unsigned char *inOutByteArray, const unsigned i
 
 	return true;
 }
+
 bool BitStream::ReadAlignedBytesSafe(char *inOutByteArray, int &inputLength, const int maxBytesToRead)
 {
 	return ReadAlignedBytesSafe(inOutByteArray, (unsigned int &) inputLength, (unsigned int) maxBytesToRead);
 }
+
 bool BitStream::ReadAlignedBytesSafe(char *inOutByteArray, unsigned int &inputLength, const unsigned int maxBytesToRead)
 {
 	if (ReadCompressed(inputLength) == false)
@@ -430,10 +441,12 @@ bool BitStream::ReadAlignedBytesSafe(char *inOutByteArray, unsigned int &inputLe
 	}
 	return ReadAlignedBytes((unsigned char *) inOutByteArray, inputLength);
 }
+
 bool BitStream::ReadAlignedBytesSafeAlloc(std::unique_ptr<unsigned char[]> &outByteArray, int &inputLength, const unsigned int maxBytesToRead)
 {
 	return ReadAlignedBytesSafeAlloc(outByteArray, (unsigned int &) inputLength, maxBytesToRead);
 }
+
 bool BitStream::ReadAlignedBytesSafeAlloc(std::unique_ptr<unsigned char[]> &outByteArray, unsigned int &inputLength, const unsigned int maxBytesToRead)
 {
 	outByteArray.reset();
@@ -564,7 +577,6 @@ void BitStream::WriteCompressed(const unsigned char *inByteArray,
 			WriteBits(inByteArray, (currentByte + 1) << 3, true);
 			//  currentByte--;
 
-
 			return;
 		}
 
@@ -611,7 +623,6 @@ bool BitStream::ReadBits(unsigned char *inOutByteArray, BitSize_t numberOfBitsTo
 		return false;
 	}
 
-
 	const BitSize_t readOffsetMod8 = readOffset & 7;
 
 	// If currently aligned and numberOfBits is a multiple of 8, just memcpy for speed
@@ -621,7 +632,6 @@ bool BitStream::ReadBits(unsigned char *inOutByteArray, BitSize_t numberOfBitsTo
 		readOffset += numberOfBitsToRead;
 		return true;
 	}
-
 
 	BitSize_t offset = 0;
 
@@ -648,7 +658,6 @@ bool BitStream::ReadBits(unsigned char *inOutByteArray, BitSize_t numberOfBitsTo
 
 			if (neg < 0) // Reading a partial byte for the last byte, shift right so the data is aligned on the right
 			{
-
 				if (alignBitsToRight)
 				{
 					*(inOutByteArray + offset) >>= -neg;
@@ -675,7 +684,6 @@ bool BitStream::ReadCompressed(unsigned char *inOutByteArray,
                                const unsigned int size, const bool unsignedData)
 {
 	unsigned int currentByte = (size >> 3) - 1;
-
 
 	unsigned char byteMatch, halfByteMatch;
 
@@ -739,7 +747,6 @@ bool BitStream::ReadCompressed(unsigned char *inOutByteArray,
 
 	if (b) // Check that bit
 	{
-
 		if (ReadBits(inOutByteArray + currentByte, 4) == false)
 		{
 			return false;
@@ -775,9 +782,9 @@ void BitStream::AddBitsAndReallocate(const BitSize_t numberOfBitsToWrite)
 		// Less memory efficient but saves on news and deletes
 		/// Cap to 1 meg buffer to save on huge allocations
 		newNumberOfBitsAllocated = (numberOfBitsToWrite + numberOfBitsUsed) * 2;
-		if (newNumberOfBitsAllocated - (numberOfBitsToWrite + numberOfBitsUsed) > 1048576)
+		if (newNumberOfBitsAllocated - (numberOfBitsToWrite + numberOfBitsUsed) > 1'048'576)
 		{
-			newNumberOfBitsAllocated = numberOfBitsToWrite + numberOfBitsUsed + 1048576;
+			newNumberOfBitsAllocated = numberOfBitsToWrite + numberOfBitsUsed + 1'048'576;
 		}
 
 		//		BitSize_t newByteOffset = BITS_TO_BYTES( numberOfBitsAllocated );
@@ -810,10 +817,12 @@ void BitStream::AddBitsAndReallocate(const BitSize_t numberOfBitsToWrite)
 		numberOfBitsAllocated = newNumberOfBitsAllocated;
 	}
 }
+
 BitSize_t BitStream::GetNumberOfBitsAllocated(void) const
 {
 	return numberOfBitsAllocated;
 }
+
 void BitStream::PadWithZeroToByteLength(unsigned int bytes)
 {
 	if (GetNumberOfBytesUsed() < bytes)
@@ -855,6 +864,7 @@ int BitStream::NumberOfLeadingZeroes(int8_t x)
 {
 	return NumberOfLeadingZeroes((uint8_t) x);
 }
+
 int BitStream::NumberOfLeadingZeroes(uint8_t x)
 {
 	uint8_t y;
@@ -880,10 +890,12 @@ int BitStream::NumberOfLeadingZeroes(uint8_t x)
 	}
 	return (int) (n - x);
 }
+
 int BitStream::NumberOfLeadingZeroes(int16_t x)
 {
 	return NumberOfLeadingZeroes((uint16_t) x);
 }
+
 int BitStream::NumberOfLeadingZeroes(uint16_t x)
 {
 	uint16_t y;
@@ -915,10 +927,12 @@ int BitStream::NumberOfLeadingZeroes(uint16_t x)
 	}
 	return (int) (n - x);
 }
+
 int BitStream::NumberOfLeadingZeroes(int32_t x)
 {
 	return NumberOfLeadingZeroes((uint32_t) x);
 }
+
 int BitStream::NumberOfLeadingZeroes(uint32_t x)
 {
 	uint32_t y;
@@ -956,10 +970,12 @@ int BitStream::NumberOfLeadingZeroes(uint32_t x)
 	}
 	return (int) (n - x);
 }
+
 int BitStream::NumberOfLeadingZeroes(int64_t x)
 {
 	return NumberOfLeadingZeroes((uint64_t) x);
 }
+
 int BitStream::NumberOfLeadingZeroes(uint64_t x)
 {
 	uint64_t y;
@@ -1103,6 +1119,7 @@ void BitStream::PrintBits(char *out, size_t outLength) const
 
 	out[strIndex++] = 0;
 }
+
 void BitStream::PrintBits(void) const
 {
 	char out[2048];
@@ -1244,13 +1261,13 @@ void BitStream::AssertCopyData(void)
 		}
 	}
 }
+
 bool BitStream::IsNetworkOrderInternal(void)
 {
-
-
 	static unsigned long htonlValue = htonl(12345);
 	return htonlValue == 12345;
 }
+
 void BitStream::ReverseBytes(unsigned char *inByteArray, unsigned char *inOutByteArray, const unsigned int length)
 {
 	for (BitSize_t i = 0; i < length; i++)
@@ -1258,6 +1275,7 @@ void BitStream::ReverseBytes(unsigned char *inByteArray, unsigned char *inOutByt
 		inOutByteArray[i] = inByteArray[length - i - 1];
 	}
 }
+
 void BitStream::ReverseBytesInPlace(unsigned char *inOutData, const unsigned int length)
 {
 	unsigned char temp;
@@ -1297,6 +1315,7 @@ bool BitStream::ReadString(std::string &value, size_t maxBytes)
 	IgnoreBytes(size);
 	return true;
 }
+
 void BitStream::WriteAlignedVar8(const char *inByteArray)
 {
 	RakAssert((numberOfBitsUsed & 7) == 0);
@@ -1304,6 +1323,7 @@ void BitStream::WriteAlignedVar8(const char *inByteArray)
 	data[(numberOfBitsUsed >> 3) + 0] = inByteArray[0];
 	numberOfBitsUsed += 1 * 8;
 }
+
 bool BitStream::ReadAlignedVar8(char *inOutByteArray)
 {
 	RakAssert((readOffset & 7) == 0);
@@ -1316,6 +1336,7 @@ bool BitStream::ReadAlignedVar8(char *inOutByteArray)
 	readOffset += 1 * 8;
 	return true;
 }
+
 void BitStream::WriteAlignedVar16(const char *inByteArray)
 {
 	RakAssert((numberOfBitsUsed & 7) == 0);
@@ -1335,6 +1356,7 @@ void BitStream::WriteAlignedVar16(const char *inByteArray)
 
 	numberOfBitsUsed += 2 * 8;
 }
+
 bool BitStream::ReadAlignedVar16(char *inOutByteArray)
 {
 	RakAssert((readOffset & 7) == 0);
@@ -1358,6 +1380,7 @@ bool BitStream::ReadAlignedVar16(char *inOutByteArray)
 	readOffset += 2 * 8;
 	return true;
 }
+
 void BitStream::WriteAlignedVar32(const char *inByteArray)
 {
 	RakAssert((numberOfBitsUsed & 7) == 0);
@@ -1381,6 +1404,7 @@ void BitStream::WriteAlignedVar32(const char *inByteArray)
 
 	numberOfBitsUsed += 4 * 8;
 }
+
 bool BitStream::ReadAlignedVar32(char *inOutByteArray)
 {
 	RakAssert((readOffset & 7) == 0);
@@ -1408,6 +1432,7 @@ bool BitStream::ReadAlignedVar32(char *inOutByteArray)
 	readOffset += 4 * 8;
 	return true;
 }
+
 bool BitStream::ReadFloat16(float &outFloat, float floatMin, float floatMax)
 {
 	unsigned short percentile;
@@ -1427,6 +1452,7 @@ bool BitStream::ReadFloat16(float &outFloat, float floatMin, float floatMax)
 	}
 	return false;
 }
+
 bool BitStream::SerializeFloat16(bool writeToBitstream, float &inOutFloat, float floatMin, float floatMax)
 {
 	if (writeToBitstream)
@@ -1439,6 +1465,7 @@ bool BitStream::SerializeFloat16(bool writeToBitstream, float &inOutFloat, float
 	}
 	return true;
 }
+
 void BitStream::WriteFloat16(float inOutFloat, float floatMin, float floatMax)
 {
 	RakAssert(floatMax > floatMin);

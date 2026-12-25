@@ -119,7 +119,6 @@ int main(void)
 			}
 			else
 			{
-
 				// Get our input
 				puts("Enter IP to ping");
 				Gets(ip, sizeof(ip));
@@ -163,7 +162,6 @@ int main(void)
 		{
 			continue;
 		}
-
 
 		// Check if this is a network message packet
 		switch (p->data[0])

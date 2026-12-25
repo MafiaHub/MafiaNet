@@ -59,7 +59,7 @@ struct SendPhase
 /// Server: whether an entity starts visible to a client that has no VisibleTo / HiddenFrom pair.
 enum class VisibilityPolicy : uint8_t
 {
-	All,      ///< Every replicated entity is visible unless hidden with (HiddenFrom, client).
+	All, ///< Every replicated entity is visible unless hidden with (HiddenFrom, client).
 	Whitelist ///< Non-spatial entities are invisible unless revealed with (VisibleTo, client).
 };
 
@@ -276,8 +276,10 @@ struct ClientConfig
 struct Server
 {
 	Server() = default;
+
 	explicit Server(RakPeerInterface *serverPeer, ServerConfig serverConfig = {})
 	    : peer(serverPeer), config(serverConfig) {}
+
 	RakPeerInterface *peer = nullptr;
 	ServerConfig config;
 };
@@ -288,8 +290,10 @@ struct Server
 struct Client
 {
 	Client() = default;
+
 	explicit Client(RakPeerInterface *clientPeer, ClientConfig clientConfig = {})
 	    : peer(clientPeer), config(clientConfig) {}
+
 	RakPeerInterface *peer = nullptr;
 	ClientConfig config;
 };
@@ -328,8 +332,11 @@ struct NetworkId
 	static constexpr uint32_t MaxGeneration = (uint32_t(1) << GenerationBits) - 1;
 
 	uint32_t Index() const { return static_cast<uint32_t>(value); }
+
 	uint32_t Generation() const { return static_cast<uint32_t>(value >> IndexBits); }
+
 	static NetworkId Of(uint32_t index, uint32_t generation) { return NetworkId{(static_cast<uint64_t>(generation) << IndexBits) | index}; }
+
 	/// Whether \a value is one an id can have (what a peer sent is checked with it).
 	static bool Valid(uint64_t value) { return (value >> (IndexBits + GenerationBits)) == 0; }
 };
@@ -392,12 +399,14 @@ struct ViewerFilter
 		filter.only = std::move(guids);
 		return filter;
 	}
+
 	static ViewerFilter AllExcept(std::vector<PeerGuid> guids)
 	{
 		ViewerFilter filter;
 		filter.except = std::move(guids);
 		return filter;
 	}
+
 	bool Admits(PeerGuid guid) const
 	{
 		auto in = [guid](const std::vector<PeerGuid> &list)
@@ -472,7 +481,7 @@ struct ReceivedPackets
 struct ComponentBytes
 {
 	flecs::entity_t component = 0;
-	uint64_t mutations = 0, mutationBits = 0;   // values sent as changes
+	uint64_t mutations = 0, mutationBits = 0; // values sent as changes
 	uint64_t insertions = 0, insertionBits = 0; // values sent with spawns and insertions (and corrections)
 };
 
@@ -482,6 +491,7 @@ struct ComponentBytes
 struct ComponentTraffic
 {
 	std::vector<ComponentBytes> components;
+
 	/// The component's entry, or null when it is not replicated.
 	const ComponentBytes *Find(flecs::entity_t component) const
 	{
@@ -816,5 +826,5 @@ struct Interpolated
 {
 	T value{};
 };
-}
-}
+} // namespace ecs
+} // namespace MafiaNet

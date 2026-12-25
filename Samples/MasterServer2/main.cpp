@@ -76,6 +76,7 @@ void main_sockets(void)
 //#define MASTER_SERVER_ADDRESS "localhost"
 //#define MASTER_SERVER_PORT 8080
 using namespace MafiaNet;
+
 void main_RakNet_Post(void)
 {
 	TCPInterface *tcp = new TCPInterface;
@@ -116,6 +117,7 @@ void main_RakNet_Post(void)
 }
 
 #include "mafianet/http_connection2.h"
+
 void main_RakNet_Get(void)
 {
 	HTTPConnection2 *httpConnection2;
@@ -207,7 +209,6 @@ void main_RakNet_Get(void)
 							}
 							else if (_stricmp(firstKey, "POST") == 0)
 							{
-
 								break;
 							}
 							else
@@ -226,7 +227,6 @@ void main_RakNet_Get(void)
 		RakSleep(30);
 	}
 }
-
 
 void main(void)
 {

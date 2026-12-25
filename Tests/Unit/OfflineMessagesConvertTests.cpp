@@ -27,7 +27,8 @@ void HostOf(SimulatedNetwork &net, const RakPeer *peer, char (&host)[64])
 {
 	net.AddressOf(peer).ToString(false, host, sizeof(host));
 }
-}
+} // namespace offline_messages_convert_tests_detail
+
 using namespace offline_messages_convert_tests_detail;
 
 TEST(OfflineMessagesConvert, GetOfflinePingResponseReturnsWhatWasSet)

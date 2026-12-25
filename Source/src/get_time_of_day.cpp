@@ -22,9 +22,9 @@
 #include "mafianet/windows_includes.h"
 
 #if defined(_MSC_VER) || defined(_MSC_EXTENSIONS)
-#define DELTA_EPOCH_IN_MICROSECS 11644473600000000Ui64
+#define DELTA_EPOCH_IN_MICROSECS 11'644'473'600'000'000Ui64
 #else
-#define DELTA_EPOCH_IN_MICROSECS 11644473600000000ULL
+#define DELTA_EPOCH_IN_MICROSECS 11'644'473'600'000'000ULL
 #endif
 
 int gettimeofday(struct timeval *tv, struct timezone *tz)
@@ -44,8 +44,8 @@ int gettimeofday(struct timeval *tv, struct timezone *tz)
 		/*converting file time to unix epoch*/
 		tmpres /= 10; /*convert into microseconds*/
 		tmpres -= DELTA_EPOCH_IN_MICROSECS;
-		tv->tv_sec = (long) (tmpres / 1000000UL);
-		tv->tv_usec = (long) (tmpres % 1000000UL);
+		tv->tv_sec = (long) (tmpres / 1'000'000UL);
+		tv->tv_usec = (long) (tmpres % 1'000'000UL);
 	}
 
 	if (nullptr != tz)

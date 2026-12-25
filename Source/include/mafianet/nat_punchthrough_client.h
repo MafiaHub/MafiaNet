@@ -107,7 +107,9 @@ struct RAK_DLL_EXPORT PunchthroughConfiguration
 struct RAK_DLL_EXPORT NatPunchthroughDebugInterface
 {
 	NatPunchthroughDebugInterface() {}
+
 	virtual ~NatPunchthroughDebugInterface() {}
+
 	virtual void OnClientMessage(const char *msg) = 0;
 };
 
@@ -125,7 +127,9 @@ struct RAK_DLL_EXPORT NatPunchthroughDebugInterface_PacketLogger : public NatPun
 	PacketLogger *pl;
 
 	NatPunchthroughDebugInterface_PacketLogger() { pl = 0; }
+
 	~NatPunchthroughDebugInterface_PacketLogger() {}
+
 	virtual void OnClientMessage(const char *msg);
 };
 #endif
@@ -213,6 +217,7 @@ public:
 		int punchingFixedPortAttempts; // only used for TestMode::PUNCHING_FIXED_PORT
 		uint16_t sessionId;
 		bool sentTTL;
+
 		// Give priority to internal IP addresses because if we are on a LAN, we don't want to try to connect through the internet
 		enum TestMode
 		{
@@ -262,6 +267,7 @@ protected:
 		SystemAddress addr;
 		RakNetGUID guid;
 	};
+
 	std::vector<AddrAndGuid> failedAttemptList;
 
 	struct DSTAndFac
@@ -269,10 +275,12 @@ protected:
 		RakNetGUID destination;
 		SystemAddress facilitator;
 	};
+
 	std::deque<DSTAndFac> queuedOpenNat;
 
 	void IncrementExternalAttemptCount(MafiaNet::Time time, MafiaNet::Time delta);
 	unsigned short portStride;
+
 	enum
 	{
 		HAS_PORT_STRIDE,
@@ -280,6 +288,7 @@ protected:
 		CALCULATING_PORT_STRIDE,
 		INCAPABLE_PORT_STRIDE
 	} hasPortStride;
+
 	MafiaNet::Time portStrideCalTimeout;
 
 	/*

@@ -24,6 +24,7 @@ std::vector<unsigned char> MakeInput()
 	return input;
 }
 } // namespace data_compressor_tests_detail
+
 using namespace data_compressor_tests_detail;
 
 TEST(DataCompressor, CompressThenDecompressRoundTrips)
@@ -66,7 +67,7 @@ TEST(DataCompressor, DecompressRejectsOversizedDeclaredLength)
 		bs.WriteCompressed((unsigned int) 1);
 	}
 	bs.AlignWriteToByteBoundary();
-	bs.Write((unsigned int) 8);     // eight payload bits ...
+	bs.Write((unsigned int) 8); // eight payload bits ...
 	bs.Write((unsigned char) 0xA5); // ... cannot expand to four billion bytes
 
 	std::unique_ptr<unsigned char[]> output;

@@ -48,6 +48,7 @@ std::vector<unsigned char> AllBytes()
 	return bytes;
 }
 } // namespace huffman_encoding_tree_tests_detail
+
 using namespace huffman_encoding_tree_tests_detail;
 
 TEST(HuffmanEncodingTree, UngeneratedTreeRejectsBitsInsteadOfCrashing)
@@ -165,7 +166,7 @@ TEST(HuffmanEncodingTree, RegeneratingReplacesTheTree)
 	{
 		skewed[i] = 1;
 	}
-	skewed['a'] = 1000000;
+	skewed['a'] = 1'000'000;
 	tree.GenerateFromFrequencyTable(skewed);
 
 	unsigned char a = 'a';

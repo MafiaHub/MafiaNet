@@ -48,12 +48,14 @@ PTCPHeader ReadLengthPrefix(const unsigned char *header)
 	return length;
 }
 } // namespace packetized_tcp_detail
+
 using namespace packetized_tcp_detail;
 
 PacketizedTCP::PacketizedTCP()
     : maxMessageLength(DEFAULT_MAX_MESSAGE_LENGTH)
 {
 }
+
 PacketizedTCP::~PacketizedTCP()
 {
 	for (Packet *packet : waitingPackets)
@@ -67,6 +69,7 @@ void PacketizedTCP::SetMaxMessageLength(uint32_t bytes)
 {
 	maxMessageLength = bytes;
 }
+
 uint32_t PacketizedTCP::GetMaxMessageLength(void) const
 {
 	return maxMessageLength;
@@ -104,6 +107,7 @@ void PacketizedTCP::Send(const char *data, unsigned length, const SystemAddress 
 	lengthsArray[1] = length;
 	TCPInterface::SendList(dataArray, lengthsArray, 2, systemAddress, broadcast);
 }
+
 bool PacketizedTCP::SendList(const char **data, const unsigned int *lengths, const int numParameters, const SystemAddress &systemAddress, bool broadcast)
 {
 	if (isStarted.load() == 0)
@@ -142,7 +146,6 @@ bool PacketizedTCP::SendList(const char **data, const unsigned int *lengths, con
 	dataLength = totalLengthOfUserData;
 #endif
 
-
 	unsigned int lengthsArray[512];
 	const char *dataArray[512];
 	dataArray[0] = (char *) &dataLength;
@@ -154,6 +157,7 @@ bool PacketizedTCP::SendList(const char **data, const unsigned int *lengths, con
 	}
 	return TCPInterface::SendList(dataArray, lengthsArray, std::min(numParameters, 511) + 1, systemAddress, broadcast);
 }
+
 void PacketizedTCP::PushNotificationsToQueues(void)
 {
 	SystemAddress sa;
@@ -184,6 +188,7 @@ void PacketizedTCP::PushNotificationsToQueues(void)
 		AddToConnectionList(sa);
 	}
 }
+
 Packet *PacketizedTCP::Receive(void)
 {
 	PushNotificationsToQueues();
@@ -230,6 +235,7 @@ Packet *PacketizedTCP::Receive(void)
 
 	return ReturnOutgoingPacket();
 }
+
 void PacketizedTCP::OnBytesReceived(const SystemAddress &systemAddress, std::vector<unsigned char> &stream, const unsigned char *data, unsigned int length)
 {
 	const std::size_t oldWritten = stream.size();
@@ -327,6 +333,7 @@ void PacketizedTCP::OnBytesReceived(const SystemAddress &systemAddress, std::vec
 
 	waitingPackets.push_back(outgoingPacket);
 }
+
 Packet *PacketizedTCP::ReturnOutgoingPacket(void)
 {
 	Packet *outgoingPacket = 0;
@@ -343,7 +350,7 @@ Packet *PacketizedTCP::ReturnOutgoingPacket(void)
 			{
 				DeallocatePacket(outgoingPacket);
 				outgoingPacket = 0; // Will do the loop again and get another packet
-				break;              // break out of the enclosing for
+				break; // break out of the enclosing for
 			}
 			else if (pluginResult == RR_STOP_PROCESSING)
 			{
@@ -356,11 +363,13 @@ Packet *PacketizedTCP::ReturnOutgoingPacket(void)
 
 	return outgoingPacket;
 }
+
 void PacketizedTCP::CloseConnection(SystemAddress systemAddress)
 {
 	RemoveFromConnectionList(systemAddress);
 	TCPInterface::CloseConnection(systemAddress);
 }
+
 void PacketizedTCP::RemoveFromConnectionList(const SystemAddress &sa)
 {
 	if (sa == UNASSIGNED_SYSTEM_ADDRESS)
@@ -369,6 +378,7 @@ void PacketizedTCP::RemoveFromConnectionList(const SystemAddress &sa)
 	}
 	connections.erase(sa);
 }
+
 void PacketizedTCP::AddToConnectionList(const SystemAddress &sa)
 {
 	if (sa == UNASSIGNED_SYSTEM_ADDRESS)
@@ -378,10 +388,12 @@ void PacketizedTCP::AddToConnectionList(const SystemAddress &sa)
 	// A fresh stream: a reconnect from the same address does not inherit old bytes.
 	connections[sa].clear();
 }
+
 void PacketizedTCP::ClearAllConnections(void)
 {
 	connections.clear();
 }
+
 SystemAddress PacketizedTCP::HasCompletedConnectionAttempt(void)
 {
 	PushNotificationsToQueues();
@@ -394,6 +406,7 @@ SystemAddress PacketizedTCP::HasCompletedConnectionAttempt(void)
 	}
 	return UNASSIGNED_SYSTEM_ADDRESS;
 }
+
 SystemAddress PacketizedTCP::HasFailedConnectionAttempt(void)
 {
 	PushNotificationsToQueues();
@@ -406,6 +419,7 @@ SystemAddress PacketizedTCP::HasFailedConnectionAttempt(void)
 	}
 	return UNASSIGNED_SYSTEM_ADDRESS;
 }
+
 SystemAddress PacketizedTCP::HasNewIncomingConnection(void)
 {
 	PushNotificationsToQueues();
@@ -418,6 +432,7 @@ SystemAddress PacketizedTCP::HasNewIncomingConnection(void)
 	}
 	return UNASSIGNED_SYSTEM_ADDRESS;
 }
+
 SystemAddress PacketizedTCP::HasLostConnection(void)
 {
 	PushNotificationsToQueues();

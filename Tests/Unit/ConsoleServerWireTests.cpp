@@ -32,6 +32,7 @@ class NoteParser : public CommandParserInterface
 {
 public:
 	NoteParser() { RegisterCommand(VARIABLE_NUMBER_OF_PARAMETERS, "note", "Records its parameters"); }
+
 	bool OnCommand(const char *, unsigned numParameters, char **parameterList, TransportInterface *, const SystemAddress &, const char *originalString) override
 	{
 		parameters.clear();
@@ -43,7 +44,9 @@ public:
 		++calls;
 		return true;
 	}
+
 	const char *GetName(void) const override { return "Notes"; }
+
 	void SendHelp(TransportInterface *, const SystemAddress &) override {}
 
 	int calls = 0;
@@ -65,6 +68,7 @@ protected:
 		console.SetTransportProvider(&transport, 0);
 		ASSERT_TRUE(net.Connect(client, server));
 	}
+
 	void TearDown() override
 	{
 		if (server)
@@ -94,7 +98,8 @@ protected:
 	NoteParser parser;
 	ConsoleServer console;
 };
-}
+} // namespace console_server_wire_tests_detail
+
 using namespace console_server_wire_tests_detail;
 
 TEST_F(ConsoleServerWire, CommandReachesItsParser)

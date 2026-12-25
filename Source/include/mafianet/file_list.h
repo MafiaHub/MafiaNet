@@ -16,7 +16,6 @@
 /// \file file_list.h
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_FileOperations == 1
 
@@ -40,7 +39,6 @@ namespace MafiaNet
 /// Forward declarations
 class RakPeerInterface;
 class FileList;
-
 
 /// Represents once instance of a file
 struct FileListNode
@@ -75,6 +73,7 @@ public:
 	STATIC_FACTORY_DECLARATIONS(FileListProgress)
 
 	FileListProgress() {}
+
 	virtual ~FileListProgress() {}
 
 	/// First callback called when FileList::AddFilesFromDirectory() starts
@@ -141,6 +140,7 @@ public:
 	STATIC_FACTORY_DECLARATIONS(FLP_Printf)
 
 	FLP_Printf() {}
+
 	virtual ~FLP_Printf() {}
 
 	/// First callback called when FileList::AddFilesFromDirectory() starts

@@ -31,7 +31,8 @@ struct Udt : MafiaNet::CCRakNetUDT
 	using CCRakNetUDT::lastRtt;
 	using CCRakNetUDT::lastRttOnIncreaseSendRate;
 };
-}
+} // namespace udt_congestion_control_tests_detail
+
 using namespace udt_congestion_control_tests_detail;
 
 // An acknowledgement without a sample, as most carry none (ReliabilityLayer::ApplyIncomingAcks), leaves the
@@ -41,11 +42,11 @@ TEST(UdtCongestionControl, AcknowledgementWithoutASampleKeepsTheRoundTrip)
 	Udt udt;
 	udt.Init(0, 1000);
 	const CCTimeType initial = udt.lastRttOnIncreaseSendRate;
-	udt.OnAck(100000, std::nullopt, 40000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+	udt.OnAck(100'000, std::nullopt, 40000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
 	EXPECT_EQ(udt.lastRttOnIncreaseSendRate, initial);
 	EXPECT_FALSE(udt.lastRtt.has_value());
-	udt.OnAck(110000, 0, 30000, false, 0, 0, 2000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
-	udt.OnAck(110000, std::nullopt, 60000, false, 0, 0, 3000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+	udt.OnAck(110'000, 0, 30000, false, 0, 0, 2000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+	udt.OnAck(110'000, std::nullopt, 60000, false, 0, 0, 3000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
 	EXPECT_EQ(udt.lastRttOnIncreaseSendRate, 30000u);
 	EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(30000));
 }
@@ -57,14 +58,15 @@ TEST(UdtCongestionControl, ReportedAckDelayIsTakenOutDownToTheLowestRoundTrip)
 	{
 		CCTimeType roundTrip, reported, expected;
 	};
-	for (const Case &c : {Case{40000, 39000, 40000}, Case{40000, 500000, 40000}, Case{55000, 15000, 40000}, Case{340000, 300000, 290000}})
+
+	for (const Case &c : {Case{40000, 39000, 40000}, Case{40000, 500'000, 40000}, Case{55000, 15000, 40000}, Case{340'000, 300'000, 290'000}})
 	{
 		SCOPED_TRACE(testing::Message() << c.roundTrip << " less " << c.reported);
 		Udt udt;
 		udt.Init(0, 1000);
 		udt.SetPeerMaxAckDelay(50000);
-		udt.OnAck(100000, 0, 40000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
-		udt.OnAck(200000, c.reported, c.roundTrip, false, 0, 0, 2000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+		udt.OnAck(100'000, 0, 40000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+		udt.OnAck(200'000, c.reported, c.roundTrip, false, 0, 0, 2000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
 		EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(c.expected));
 		EXPECT_EQ(udt.lastRttOnIncreaseSendRate, c.expected);
 	}
@@ -75,11 +77,11 @@ TEST(UdtCongestionControl, TheLowestRoundTripExpiresWhenThePathGetsLonger)
 	Udt udt;
 	udt.Init(0, 1000);
 	udt.SetPeerMaxAckDelay(50000);
-	udt.OnAck(100000, 0, 20000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
-	udt.OnAck(200000, 50000, 100000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+	udt.OnAck(100'000, 0, 20000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+	udt.OnAck(200'000, 50000, 100'000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
 	EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(50000));
-	udt.OnAck(21000000, 50000, 100000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
-	EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(100000));
+	udt.OnAck(21'000'000, 50000, 100'000, false, 0, 0, 1000, true, udt.GetAndIncrementNextDatagramSequenceNumber());
+	EXPECT_EQ(udt.lastRtt, std::optional<CCTimeType>(100'000));
 }
 
 // Both ends always have more to send than their bandwidth limit lets out, in messages that leave a datagram room for
@@ -88,12 +90,14 @@ TEST(UdtCongestionControl, TheLowestRoundTripExpiresWhenThePathGetsLonger)
 TEST(UdtCongestionControl, SustainedTrafficBothWaysLeavesSlowStartOnLoss)
 {
 	MafiaNetTest::SimulatedClockPair p;
+
 	struct InFlight
 	{
 		CCTimeType due;
 		bool toB;
 		std::vector<char> bytes;
 	};
+
 	std::deque<InFlight> inFlight;
 	std::vector<char> payload(1000, (char) ID_USER_PACKET_ENUM);
 	unsigned acksAlone = 0, datagrams = 0, lost = 0;

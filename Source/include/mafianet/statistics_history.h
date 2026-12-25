@@ -16,7 +16,6 @@
 /// \file statistics_history.h
 /// \brief Input numerical values over time. Get sum, average, highest, lowest, standard deviation on recent or all-time values
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_StatisticsHistory == 1
 
@@ -253,7 +252,6 @@ protected:
 	// 	virtual bool UsesReliabilityLayer(void) const {return true;}
 	// 	virtual void OnDirectSocketSend(const char *data, const BitSize_t bitsUsed, SystemAddress remoteSystemAddress);
 	// 	virtual void OnDirectSocketReceive(const char *data, const BitSize_t bitsUsed, SystemAddress remoteSystemAddress);
-
 
 	bool addNewConnections;
 	bool removeLostConnections;

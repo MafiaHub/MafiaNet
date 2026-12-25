@@ -17,7 +17,6 @@
 /// \brief A simple TCP based server allowing sends and receives.  Can be connected by any TCP client, including telnet.
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_TCPInterface == 1
 
@@ -180,6 +179,7 @@ protected:
 			delete packet;
 		}
 	};
+
 	// Filled by the TCP thread, drained by the user thread (Receive, HasNewIncomingConnection, HasLostConnection).
 	LockedQueue<std::unique_ptr<Packet, IncomingPacketDeleter>> incomingMessages;
 	LockedQueue<SystemAddress> newIncomingConnections, lostConnections;
@@ -187,7 +187,6 @@ protected:
 	LockedQueue<SystemAddress> completedConnectionAttempts, failedConnectionAttempts;
 
 	int threadPriority;
-
 
 	friend RAK_THREAD_DECLARATION(UpdateTCPInterfaceLoop);
 	friend RAK_THREAD_DECLARATION(ConnectionAttemptLoop);
@@ -253,6 +252,7 @@ struct RemoteClient
 		isActive = false;
 		socket = 0;
 	}
+
 	__TCPSOCKET__ socket;
 	SystemAddress systemAddress;
 	// Bytes queued for the socket, oldest first; outgoingData[outgoingOffset, size) is unsent (see
@@ -268,6 +268,7 @@ struct RemoteClient
 	// \a s is the update thread's snapshot of socket, never the member itself.
 	int Send(__TCPSOCKET__ s, const char *data, unsigned int length);
 	int Recv(__TCPSOCKET__ s, char *data, const int dataSize);
+
 	void Reset(void)
 	{
 		outgoingDataMutex.Lock();
@@ -275,6 +276,7 @@ struct RemoteClient
 		outgoingOffset = 0;
 		outgoingDataMutex.Unlock();
 	}
+
 	// Requires isActiveMutex. Deactivating shuts the socket down but does not close it: see socketsToClose.
 	void SetActive(bool a);
 	// Requires isActiveMutex. Closes every socket in socketsToClose (update thread, or after it stopped).

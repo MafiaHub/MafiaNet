@@ -30,14 +30,17 @@ void RakTimer::SetTimerLength(int lengthInMilliseconds)
 {
 	timerLength = lengthInMilliseconds;
 }
+
 void RakTimer::Start()
 {
 	startTime = MafiaNet::GetTimeMS();
 }
+
 void RakTimer::Pause()
 {
 	pauseOffset = (int) (MafiaNet::GetTimeMS() - startTime);
 }
+
 void RakTimer::Resume()
 {
 	startTime = MafiaNet::GetTimeMS() - pauseOffset;
@@ -45,6 +48,5 @@ void RakTimer::Resume()
 
 bool RakTimer::IsExpired()
 {
-
-	return (MafiaNet::GetTimeMS() - startTime > (MafiaNet::TimeMS) timerLength);
+	return MafiaNet::GetTimeMS() - startTime > (MafiaNet::TimeMS) timerLength;
 }

@@ -16,7 +16,6 @@
 /// \file
 /// \brief This file is a sample for using HTTPConnection and PHPDirectoryServer2
 
-
 #include "mafianet/tcp_interface.h"
 #include "mafianet/http_connection.h"
 #include "PHPDirectoryServer2.h"
@@ -97,7 +96,6 @@ bool HaltOnUnexpectedResult(ReadResultEnum result, ReadResultEnum expected)
 
 		switch (expected)
 		{
-
 		case RR_EMPTY_TABLE:
 			printf("no results");
 			break;
@@ -132,14 +130,17 @@ void DownloadTable()
 {
 	phpDirectoryServer2->DownloadTable("a");
 }
+
 void UploadTable(std::string gameName, unsigned short gamePort)
 {
 	phpDirectoryServer2->UploadTable("a", gameName, gamePort, false);
 }
+
 void UploadAndDownloadTable(std::string gameName, unsigned short gamePort)
 {
 	phpDirectoryServer2->UploadAndDownloadTable("a", "a", gameName, gamePort, false);
 }
+
 bool PassTestOnEmptyDownloadedTable()
 {
 	const MafiaNet::Table *games = phpDirectoryServer2->GetLastDownloadedTable();
@@ -152,6 +153,7 @@ bool PassTestOnEmptyDownloadedTable()
 	printf("TEST FAILED. Empty table should have been downloaded.\n");
 	return false;
 }
+
 bool VerifyDownloadMatchesUpload(int requiredRowCount, int testRowIndex)
 {
 	const MafiaNet::Table *games = phpDirectoryServer2->GetLastDownloadedTable();
@@ -219,11 +221,13 @@ bool VerifyDownloadMatchesUpload(int requiredRowCount, int testRowIndex)
 	printf("Test passed.\n");
 	return true;
 }
+
 void PrintHttpResult(std::string httpResult)
 {
 	printf("--- Last result read ---\n");
 	printf("%s", httpResult.c_str());
 }
+
 void PrintFieldColumns(void)
 {
 	unsigned int colIndex;
@@ -235,6 +239,7 @@ void PrintFieldColumns(void)
 		printf("%i. %s\n", colIndex + 1, columnName.c_str());
 	}
 }
+
 bool RunTest()
 {
 	std::string httpResult;
@@ -435,7 +440,6 @@ bool RunTest()
 	printf("*** Waiting for 70 seconds to have elapsed...\n");
 	RakSleep(70000 - (MafiaNet::GetTimeMS() - startTime));
 
-
 	printf("*** Testing that table is now clear.\n");
 	// Table should be cleared
 	DownloadTable();
@@ -494,9 +498,7 @@ void TestPHPDirectoryServer(int argc, char **argv)
 	// 	httpConnection = new HTTPConnection;
 	// 	phpDirectoryServer2 = new PHPDirectoryServer2;
 
-
 	//	MafiaNet::TimeMS lastTouched = 0;
-
 
 	char website[256];
 	char pathToPHP[256];
@@ -591,7 +593,6 @@ int main(int argc, char **argv)
 	tcp = new TCPInterface;
 	httpConnection = new HTTPConnection;
 	phpDirectoryServer2 = new PHPDirectoryServer2;
-
 
 	//    RakNetTime lastTouched = 0;
 

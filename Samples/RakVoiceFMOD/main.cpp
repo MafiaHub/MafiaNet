@@ -41,7 +41,6 @@
 
 #include "FMODVoiceAdapter.h"
 
-
 // Reads and writes per second of the sound data
 // Opus supports: 8000, 16000, 24000, 48000
 #define SAMPLE_RATE (48000)
@@ -141,7 +140,6 @@ int main(void)
 	rakPeer->AttachPlugin(&rakVoice);
 
 	rakVoice.Init(SAMPLE_RATE, FRAMES_PER_BUFFER * sizeof(SAMPLE));
-
 
 	// Initialize our connection with FMOD
 	if (!MafiaNet::FMODVoiceAdapter::Instance()->SetupAdapter(fmodSystem, &rakVoice))

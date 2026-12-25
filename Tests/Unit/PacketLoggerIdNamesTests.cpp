@@ -42,6 +42,7 @@ class CapturingLogger : public PacketLogger
 {
 public:
 	std::string line;
+
 	void WriteLog(const char *text) override { line = text; }
 };
 
@@ -49,6 +50,7 @@ class NamedLogger : public CapturingLogger
 {
 public:
 	std::string name = "PlayerJoined";
+
 	const char *UserIDTOString(unsigned char id) override
 	{
 		return id == 255 ? name.c_str() : nullptr;
@@ -106,6 +108,7 @@ TEST(PacketLoggerIdNames, SizedTextOverrideReceivesResolvedIdAndDestination)
 		using NamedLogger::FormatLine;
 		char *destination = nullptr;
 		size_t destinationSize = 0;
+
 		void FormatLine(char *into, size_t capacity, const char *, const char *, unsigned int, unsigned int, const char *id, BitSize_t, unsigned long long, const SystemAddress &, const SystemAddress &, unsigned int, unsigned int, unsigned int, unsigned int) override
 		{
 			line = id;
@@ -209,6 +212,7 @@ TEST(PacketLoggerIdNames, EveryEnumIdReportsANonEmptyName)
 	}
 }
 } // namespace packet_logger_id_names_tests_detail
+
 using namespace packet_logger_id_names_tests_detail;
 
 #endif // _RAKNET_SUPPORT_PacketLogger

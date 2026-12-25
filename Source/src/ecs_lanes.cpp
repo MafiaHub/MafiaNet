@@ -132,6 +132,7 @@ uint64_t OriginCode(int64_t age)
 	return age < 0 ? 0 : std::min<uint64_t>(static_cast<uint64_t>(age), MaxOriginAge) + 1;
 }
 } // namespace ecs_lanes_detail
+
 using namespace ecs_lanes_detail;
 
 void WriteVarBits(BitStream &out, uint64_t value)
@@ -966,6 +967,7 @@ void WriteBlob(BitStream &out, const Lane &lane, const Encoded &blob)
 	AppendEncoded(out, blob);
 }
 } // namespace ecs_lanes_detail
+
 using namespace ecs_lanes_detail;
 
 // -------------------------------------------------------------------------------------------
@@ -975,7 +977,7 @@ using namespace ecs_lanes_detail;
 bool BuildLanes(flecs::world_t *world, ValueType &type, std::string &error)
 {
 	type.lanes.clear();
-	uint64_t hash = 1469598103934665603ull;
+	uint64_t hash = 1'469'598'103'934'665'603ull;
 	if (type.codecWrite)
 	{
 		Lane lane;
@@ -1033,7 +1035,8 @@ const std::string &EmptyString()
 	static const std::string empty;
 	return empty;
 }
-}
+} // namespace ecs_lanes_detail
+
 using namespace ecs_lanes_detail;
 
 void QuantizeValue(const ValueType &type, const void *value, Lanes &out, const WriteContext &context)
@@ -1339,6 +1342,7 @@ bool ReadLaneAbsolute(const ValueType &type, const Lane &lane, BitStream &in, ui
 	return false;
 }
 } // namespace ecs_lanes_detail
+
 using namespace ecs_lanes_detail;
 
 bool ReadAbsolute(const ValueType &type, BitStream &in, Lanes &out, ReadContext &context)
@@ -1361,18 +1365,26 @@ namespace ecs_lanes_detail
 struct StreamOut
 {
 	BitStream &s;
+
 	void Bit(bool bit) { bit ? s.Write1() : s.Write0(); }
+
 	void Value(uint64_t value, unsigned bits) { WriteBitsU(s, value, bits); }
+
 	void Var(uint64_t value) { WriteVarBits(s, value); }
+
 	void Blob(const Lane &lane, const Encoded &blob) { WriteBlob(s, lane, blob); }
+
 	void Raw(const Encoded &bits) { AppendEncoded(s, bits); }
 };
 
 struct FastOut
 {
 	FastBitWriter &w;
+
 	void Bit(bool bit) { w.Bit(bit); }
+
 	void Value(uint64_t value, unsigned bits) { w.Value(value, bits); }
+
 	void Var(uint64_t value)
 	{
 		const unsigned count = sizeof(VarWidths) / sizeof(VarWidths[0]);
@@ -1394,6 +1406,7 @@ struct FastOut
 			}
 		}
 	}
+
 	void Blob(const Lane &lane, const Encoded &blob)
 	{
 		if (lane.source == LaneSource::BlobCodec)
@@ -1402,6 +1415,7 @@ struct FastOut
 		}
 		w.Append(blob);
 	}
+
 	void Raw(const Encoded &bits) { w.Append(bits); }
 };
 
@@ -1415,10 +1429,10 @@ struct FastOut
 //   000 bits    an inserted element (cursor unchanged)
 uint64_t ElementHash(const Encoded &element)
 {
-	uint64_t hash = 1469598103934665603ull ^ element.bits;
+	uint64_t hash = 1'469'598'103'934'665'603ull ^ element.bits;
 	for (unsigned char byte : element.bytes)
 	{
-		hash = (hash ^ byte) * 1099511628211ull;
+		hash = (hash ^ byte) * 1'099'511'628'211ull;
 	}
 	return hash;
 }
@@ -1470,11 +1484,13 @@ void VectorDelta(const Encoded &value, const Encoded &base, Out &out)
 		Replace,
 		Insert
 	};
+
 	struct Step
 	{
 		Op op;
 		std::size_t k;
 	};
+
 	std::vector<Step> steps;
 	steps.reserve(now.size());
 	uint64_t deltaBits = VarBitsCost(now.size());
@@ -1682,6 +1698,7 @@ void DeltaInto(const ValueType &type, const Lanes &lanes, const Lanes &base, Out
 	}
 }
 } // namespace ecs_lanes_detail
+
 using namespace ecs_lanes_detail;
 
 void WriteDelta(const ValueType &type, const Lanes &lanes, const Lanes &base, BitStream &out)
@@ -1830,7 +1847,8 @@ bool ReadCodecDelta(const ValueType &type, BitStream &in, const Encoded *base, L
 	out.blobs.push_back(std::move(value));
 	return true;
 }
-}
+} // namespace ecs_lanes_detail
+
 using namespace ecs_lanes_detail;
 
 bool ReadDelta(const ValueType &type, BitStream &in, const Lanes *base, Lanes &out, ReadContext &context)
@@ -2063,9 +2081,9 @@ bool ReadValue(const ValueType &type, void *value, BitStream &in, ReadContext &c
 	Lanes lanes;
 	return ReadAbsolute(type, in, lanes, context) && DequantizeValue(type, lanes, value, context);
 }
-}
-}
-}
+} // namespace detail
+} // namespace ecs
+} // namespace MafiaNet
 
 namespace MafiaNet
 {
@@ -2094,6 +2112,7 @@ public:
 	    : bytes(out)
 	{
 	}
+
 	void Bit(uint16_t &prob, unsigned bit)
 	{
 		const uint32_t bound = (range >> ProbBits) * prob;
@@ -2114,6 +2133,7 @@ public:
 			ShiftLow();
 		}
 	}
+
 	void Flush()
 	{
 		for (int i = 0; i < 5; ++i)
@@ -2138,6 +2158,7 @@ private:
 		++cacheSize;
 		low = static_cast<uint32_t>(low) << 8;
 	}
+
 	std::vector<unsigned char> &bytes;
 	uint64_t low = 0;
 	uint32_t range = 0xFFFFFFFFu;
@@ -2156,6 +2177,7 @@ public:
 			code = (code << 8) | Next();
 		}
 	}
+
 	unsigned Bit(uint16_t &prob)
 	{
 		const uint32_t bound = (range >> ProbBits) * prob;
@@ -2180,6 +2202,7 @@ public:
 		}
 		return bit;
 	}
+
 	// Reading well past the end means the input was not ours.
 	bool Overran() const { return position > length + 4; }
 
@@ -2190,11 +2213,13 @@ private:
 		++position;
 		return byte;
 	}
+
 	const unsigned char *input;
 	std::size_t length, position = 0;
 	uint32_t code = 0, range = 0xFFFFFFFFu;
 };
 } // namespace ecs_lanes_detail
+
 using namespace ecs_lanes_detail;
 
 void CompressBits(const unsigned char *data, BitSize_t bits, BitStream &out)
@@ -2251,6 +2276,6 @@ bool DecompressBits(BitStream &in, BitStream &out)
 	AppendBits(out, plain.data(), static_cast<BitSize_t>(bits));
 	return true;
 }
-}
-}
-}
+} // namespace detail
+} // namespace ecs
+} // namespace MafiaNet

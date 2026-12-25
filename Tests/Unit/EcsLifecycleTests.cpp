@@ -32,7 +32,8 @@ struct Protocol
 		world.component<Health>().member<float>("value").add<ecs::Replicate>();
 	}
 };
-}
+} // namespace ecs_lifecycle_tests_detail
+
 using namespace ecs_lifecycle_tests_detail;
 
 TEST(EcsLifecycle, ServerRemovalReleasesThePeerBeforeTheWorldGoes)

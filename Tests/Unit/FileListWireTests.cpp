@@ -23,6 +23,7 @@ namespace file_list_wire_tests_detail
 struct CompressorRef
 {
 	CompressorRef() { StringCompressor::AddReference(); }
+
 	~CompressorRef() { StringCompressor::RemoveReference(); }
 };
 
@@ -36,7 +37,8 @@ static void WriteEntryWithData(BitStream &bs, const char *name, unsigned int dat
 	bs.Write(true);
 	bs.WriteCompressed(dataLength);
 }
-}
+} // namespace file_list_wire_tests_detail
+
 using namespace file_list_wire_tests_detail;
 
 TEST(FileListWire, SerializedListReadsBack)
@@ -64,7 +66,7 @@ TEST(FileListWire, DataLongerThanTheStreamIsRefused)
 	CompressorRef compressor;
 	BitStream bs;
 	bs.WriteCompressed(static_cast<uint32_t>(1));
-	WriteEntryWithData(bs, "a.bin", 1000000);
+	WriteEntryWithData(bs, "a.bin", 1'000'000);
 	bs.Write(true);
 
 	FileList read;

@@ -31,17 +31,21 @@ UDPProxyServer::UDPProxyServer()
 	resultHandler = 0;
 	socketFamily = AF_INET;
 }
+
 UDPProxyServer::~UDPProxyServer()
 {
 }
+
 void UDPProxyServer::SetSocketFamily(unsigned short _socketFamily)
 {
 	socketFamily = _socketFamily;
 }
+
 void UDPProxyServer::SetResultHandler(UDPProxyServerResultHandler *rh)
 {
 	resultHandler = rh;
 }
+
 bool UDPProxyServer::LoginToCoordinator(const std::string &password, SystemAddress coordinatorAddress)
 {
 	if (loggingInCoordinators.count(coordinatorAddress) != 0)
@@ -60,13 +64,16 @@ bool UDPProxyServer::LoginToCoordinator(const std::string &password, SystemAddre
 	loggingInCoordinators.insert(coordinatorAddress);
 	return true;
 }
+
 void UDPProxyServer::SetServerPublicIP(const std::string &ip)
 {
 	serverPublicIp = ip;
 }
+
 void UDPProxyServer::Update(void)
 {
 }
+
 PluginReceiveResult UDPProxyServer::OnReceive(Packet *packet)
 {
 	// Make sure incoming messages from from UDPProxyCoordinator
@@ -91,7 +98,6 @@ PluginReceiveResult UDPProxyServer::OnReceive(Packet *packet)
 		{
 			if (loggingInCoordinators.erase(packet->systemAddress) != 0)
 			{
-
 				MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
 				incomingBs.IgnoreBytes(2);
 				std::string password;
@@ -127,13 +133,13 @@ PluginReceiveResult UDPProxyServer::OnReceive(Packet *packet)
 				}
 			}
 
-
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
 		}
 		}
 	}
 	return RR_CONTINUE_PROCESSING;
 }
+
 void UDPProxyServer::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) lostConnectionReason;
@@ -142,16 +148,19 @@ void UDPProxyServer::OnClosedConnection(const SystemAddress &systemAddress, RakN
 	loggingInCoordinators.erase(systemAddress);
 	loggedInCoordinators.erase(systemAddress);
 }
+
 void UDPProxyServer::OnRakPeerStartup(void)
 {
 	udpForwarder.Startup();
 }
+
 void UDPProxyServer::OnRakPeerShutdown(void)
 {
 	udpForwarder.Shutdown();
 	loggingInCoordinators.clear();
 	loggedInCoordinators.clear();
 }
+
 void UDPProxyServer::OnAttach(void)
 {
 	if (rakPeerInterface->IsActive())
@@ -159,10 +168,12 @@ void UDPProxyServer::OnAttach(void)
 		OnRakPeerStartup();
 	}
 }
+
 void UDPProxyServer::OnDetach(void)
 {
 	OnRakPeerShutdown();
 }
+
 void UDPProxyServer::OnForwardingRequestFromCoordinatorToServer(Packet *packet)
 {
 	SystemAddress sourceAddress, targetAddress;

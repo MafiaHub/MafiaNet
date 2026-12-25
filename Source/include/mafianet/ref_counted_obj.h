@@ -17,18 +17,19 @@
 /// \brief \b Reference counted object. Very simple class for quick and dirty uses.
 ///
 
-
 #ifndef __REF_COUNTED_OBJ_H
 #define __REF_COUNTED_OBJ_H
-
 
 /// World's simplest class :)
 class RefCountedObj
 {
 public:
 	RefCountedObj() { refCount = 1; }
+
 	virtual ~RefCountedObj() {}
+
 	void AddRef(void) { refCount++; }
+
 	void Deref(void)
 	{
 		if (--refCount == 0)
@@ -36,6 +37,7 @@ public:
 			delete this;
 		}
 	}
+
 	int refCount;
 };
 

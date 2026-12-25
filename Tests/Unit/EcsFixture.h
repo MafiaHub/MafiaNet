@@ -43,8 +43,10 @@ protected:
 
 	// Imports the protocol module (both peers must agree).
 	virtual void Register(flecs::world &world) = 0;
+
 	// What a client imports; the same protocol by default.
 	virtual void RegisterClient(flecs::world &world) { Register(world); }
+
 	// Server-only setup before the server starts (validators, systems).
 	virtual void SetUpServer(flecs::world &) {}
 
@@ -164,5 +166,5 @@ protected:
 		return stats ? *stats : ecs::ReplicationStats{};
 	}
 };
-}
-}
+} // namespace ecstest
+} // namespace MafiaNet

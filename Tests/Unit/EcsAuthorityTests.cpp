@@ -19,11 +19,13 @@ struct Health
 {
 	int32_t value = 0;
 };
+
 // Written by the owning client.
 struct Steer
 {
 	int32_t value = 0;
 };
+
 // Only the owner receives it.
 struct Wallet
 {
@@ -41,7 +43,7 @@ struct Protocol
 		world.component<Wallet>().member<int32_t>("coins").set(ecs::Replicate{ecs::Audience::Owner, ecs::Writer::Server});
 	}
 };
-}
+} // namespace authority_test
 
 using namespace authority_test;
 
@@ -78,7 +80,8 @@ protected:
 		return Spawned(client, serverEntity) && Mirror(client, serverEntity).has<ecs::Controlled>();
 	}
 };
-}
+} // namespace ecs_authority_tests_detail
+
 using namespace ecs_authority_tests_detail;
 
 TEST_F(EcsAuthority, OwnerGetsControlledAndTransfersMoveIt)

@@ -17,7 +17,6 @@
 /// \brief This will write all incoming and outgoing network messages to a file
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_PacketLogger == 1
 

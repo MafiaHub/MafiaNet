@@ -22,10 +22,8 @@
 #include "FMODVoiceAdapter.h"
 #include "fmod_errors.h"
 
-
 /// To test sending to myself
 //#define _TEST_LOOPBACK
-
 
 // Number of RakVoice frames in the fmod sound
 #define FRAMES_IN_SOUND 4
@@ -105,7 +103,6 @@ bool FMODVoiceAdapter::SetupAdapter(FMOD::System *fmodSystem, RakVoice *rakVoice
 	return true;
 }
 
-
 void FMODVoiceAdapter::Update(void)
 {
 	RakAssert(fmodSystem);
@@ -153,12 +150,10 @@ void FMODVoiceAdapter::Release(void)
 	}
 }
 
-
 void FMODVoiceAdapter::SetMute(bool mute)
 {
 	this->mute = mute;
 }
-
 
 void FMODVoiceAdapter::UpdateSound(bool isRec)
 {
@@ -242,7 +237,6 @@ void FMODVoiceAdapter::UpdateSound(bool isRec)
 
 	lastPos = currPos;
 }
-
 
 void FMODVoiceAdapter::BroadcastFrame(void *ptr)
 {

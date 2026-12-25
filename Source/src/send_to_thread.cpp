@@ -41,12 +41,15 @@ SendToThread::SendToThreadBlock *SendToWorkerThread(SendToThread::SendToThreadBl
 	SendToThread::objectQueue.Push(std::unique_ptr<SendToThread::SendToThreadBlock>(input));
 	return 0;
 }
+
 SendToThread::SendToThread()
 {
 }
+
 SendToThread::~SendToThread()
 {
 }
+
 void SendToThread::AddRef(void)
 {
 	if (++refCount == 1)
@@ -54,6 +57,7 @@ void SendToThread::AddRef(void)
 		threadPool.StartThreads(1, 0);
 	}
 }
+
 void SendToThread::Deref(void)
 {
 	if (refCount > 0)
@@ -73,6 +77,7 @@ void SendToThread::Deref(void)
 		}
 	}
 }
+
 SendToThread::SendToThreadBlock *SendToThread::AllocateBlock(void)
 {
 	// The caller hands the block to ProcessBlock; the worker thread returns it to objectQueue once sent.
@@ -82,6 +87,7 @@ SendToThread::SendToThreadBlock *SendToThread::AllocateBlock(void)
 	}
 	return new SendToThreadBlock;
 }
+
 void SendToThread::ProcessBlock(SendToThread::SendToThreadBlock *threadedSend)
 {
 	RakAssert(threadedSend->dataWriteOffset > 0 && threadedSend->dataWriteOffset <= MAXIMUM_MTU_SIZE - UDP_HEADER_SIZE);

@@ -55,7 +55,6 @@ using namespace MafiaNet;
 //	return strcmp(key, data.filename);
 //}
 
-
 STATIC_FACTORY_DEFINITIONS(FileListProgress, FileListProgress)
 STATIC_FACTORY_DEFINITIONS(FLP_Printf, FLP_Printf)
 STATIC_FACTORY_DEFINITIONS(FileList, FileList)
@@ -73,6 +72,7 @@ void FLP_Printf::OnDirectory(FileList *fileList, char *dir, unsigned int directo
 	(void) fileList;
 	RAKNET_DEBUG_PRINTF("Adding %s. %i remaining.\n", dir, directoriesRemaining);
 }
+
 void FLP_Printf::OnFilePushesComplete(SystemAddress systemAddress, unsigned short setID)
 {
 	(void) setID;
@@ -81,19 +81,23 @@ void FLP_Printf::OnFilePushesComplete(SystemAddress systemAddress, unsigned shor
 	systemAddress.ToString(true, (char *) str, static_cast<size_t>(32));
 	RAKNET_DEBUG_PRINTF("File pushes complete to %s\n", str);
 }
+
 void FLP_Printf::OnSendAborted(SystemAddress systemAddress)
 {
 	char str[32];
 	systemAddress.ToString(true, (char *) str, static_cast<size_t>(32));
 	RAKNET_DEBUG_PRINTF("Send aborted to %s\n", str);
 }
+
 FileList::FileList()
 {
 }
+
 FileList::~FileList()
 {
 	Clear();
 }
+
 void FileList::AddFile(const char *filepath, const char *filename, FileListNodeContext context)
 {
 	if (filepath == 0 || filename == 0)
@@ -122,7 +126,6 @@ void FileList::AddFile(const char *filepath, const char *filename, FileListNodeC
 		return;
 	}
 
-
 	std::vector<char> fileData(length);
 	data = fileData.data();
 
@@ -134,6 +137,7 @@ void FileList::AddFile(const char *filepath, const char *filename, FileListNodeC
 	}
 	fclose(fp);
 }
+
 void FileList::AddFile(const char *filename, const char *fullPathToFile, const char *data, const unsigned dataLength, const unsigned fileLength, FileListNodeContext context, bool isAReference, bool takeDataPointer)
 {
 	if (filename == 0)
@@ -205,6 +209,7 @@ void FileList::AddFile(const char *filename, const char *fullPathToFile, const c
 
 	fileList.push_back(n);
 }
+
 // Keep the caller's path spelling in callbacks and in the names stored by AddFile.
 static void EnsureDirectorySeparator(std::string &path)
 {
@@ -333,6 +338,7 @@ void FileList::AddFilesFromDirectory(const char *applicationDirectory, const cha
 		}
 	}
 }
+
 void FileList::Clear(void)
 {
 	unsigned i;
@@ -342,6 +348,7 @@ void FileList::Clear(void)
 	}
 	fileList.clear();
 }
+
 void FileList::Serialize(MafiaNet::BitStream *outBitStream)
 {
 	outBitStream->WriteCompressed(static_cast<unsigned int>(fileList.size()));
@@ -368,6 +375,7 @@ void FileList::Serialize(MafiaNet::BitStream *outBitStream)
 		}
 	}
 }
+
 bool FileList::Deserialize(MafiaNet::BitStream *inBitStream)
 {
 	// The stream is what a peer sent: a field that is missing or a length the stream does not hold
@@ -423,6 +431,7 @@ bool FileList::Deserialize(MafiaNet::BitStream *inBitStream)
 
 	return true;
 }
+
 void FileList::GetDeltaToCurrent(FileList *input, FileList *output, const char *dirSubset, const char *remoteSubdir)
 {
 	// For all files in this list that do not match the input list, write them to the output list.
@@ -504,6 +513,7 @@ void FileList::GetDeltaToCurrent(FileList *input, FileList *output, const char *
 		}
 	}
 }
+
 void FileList::ListMissingOrChangedFiles(const char *applicationDirectory, FileList *missingOrChangedFiles, bool alwaysWriteHash, bool neverWriteHash)
 {
 	unsigned fileLength;
@@ -554,6 +564,7 @@ void FileList::ListMissingOrChangedFiles(const char *applicationDirectory, FileL
 		}
 	}
 }
+
 void FileList::PopulateDataFromDisk(const char *applicationDirectory, bool writeFileData, bool writeFileHash, bool removeUnknownFiles)
 {
 	FILE *fp;
@@ -654,6 +665,7 @@ void FileList::PopulateDataFromDisk(const char *applicationDirectory, bool write
 		}
 	}
 }
+
 void FileList::FlagFilesAsReferences(void)
 {
 	for (unsigned int i = 0; i < fileList.size(); i++)
@@ -662,6 +674,7 @@ void FileList::FlagFilesAsReferences(void)
 		fileList[i].dataLengthBytes = fileList[i].fileLengthBytes;
 	}
 }
+
 void FileList::WriteDataToDisk(const char *applicationDirectory)
 {
 	char fullPath[512];
@@ -692,8 +705,6 @@ void FileList::WriteDataToDisk(const char *applicationDirectory)
 
 void FileList::DeleteFiles(const char *applicationDirectory)
 {
-
-
 	char fullPath[512];
 	unsigned i, j;
 
@@ -741,6 +752,7 @@ void FileList::AddCallback(FileListProgress *cb)
 		fileListProgressCallbacks.push_back(cb);
 	}
 }
+
 void FileList::RemoveCallback(FileListProgress *cb)
 {
 	const auto it = std::find(fileListProgressCallbacks.begin(), fileListProgressCallbacks.end(), cb);
@@ -749,10 +761,12 @@ void FileList::RemoveCallback(FileListProgress *cb)
 		fileListProgressCallbacks.erase(it);
 	}
 }
+
 void FileList::ClearCallbacks(void)
 {
 	fileListProgressCallbacks.clear();
 }
+
 void FileList::GetCallbacks(std::vector<FileListProgress *> &callbacks)
 {
 	callbacks = fileListProgressCallbacks;

@@ -20,7 +20,9 @@ namespace interest_grid_detail
 // InterestGrid::SetConcurrent): those calls cannot share the grid's own flag.
 thread_local const void *concurrentAudience = nullptr;
 } // namespace interest_grid_detail
+
 using namespace interest_grid_detail;
+
 class InterestGrid::Impl
 {
 public:
@@ -37,25 +39,32 @@ public:
 		// A ranged record's cell in rangedCells is not stored (a smaller record keeps the rebuild's cache footprint down):
 		// RangedCell(scope.position) recomputes it, since the position only changes while unfiled and every cell size change refiles all.
 	};
+
 	// Inclusive cell rectangles, one per focus.
 	struct CellSpan
 	{
 		int left = 0, right = -1, low = 0, high = -1;
+
 		bool operator==(const CellSpan &other) const { return std::tie(left, right, low, high) == std::tie(other.left, other.right, other.low, other.high); }
 	};
+
 	struct CellSpans
 	{
 		CellSpan spans[3];
 		int count = 0;
+
 		bool operator==(const CellSpans &other) const { return count == other.count && std::equal(spans, spans + count, other.spans); }
 	};
+
 	// The update interval of an object an observer sees.
 	struct Interval
 	{
 		NetworkID id;
 		unsigned ticks;
+
 		bool operator<(const Interval &other) const { return id < other.id; }
 	};
+
 	struct Observer
 	{
 		bool radius = false, dirty = true;
@@ -92,19 +101,23 @@ public:
 		bool deferring = false;
 		uint64_t movesSeen = 0;
 	};
+
 	InterestGridConfig config{};
 	int width = 0, height = 0;
 	PointGridSectorizer index;
 	std::map<NetworkID, Record> objects;
 	std::vector<unsigned> freeSlots;
 	std::map<PeerGuid, Observer> observers;
+
 	struct CategoryLimit
 	{
 		unsigned limit = 0;
 		// Where a rebuild counts the category's objects: its index into Scratch::categoryUsed.
 		unsigned slot = 0;
 	};
+
 	std::map<uint16_t, CategoryLimit> categoryLimits;
+
 	void NumberCategoryLimits()
 	{
 		unsigned slot = 0;
@@ -113,6 +126,7 @@ public:
 			entry.second.slot = slot++;
 		}
 	}
+
 	float lookaheadSeconds = 0;
 	// GetVisible's order (see SetOrdered); without it, a rebuild that no limit selects from skips the sort.
 	bool ordered = true;
@@ -127,6 +141,7 @@ public:
 	std::map<std::pair<int64_t, int64_t>, std::set<Record *>> rangedCells;
 	std::multiset<float> rangedLengths;
 	float rangedCellSize = 0;
+
 	struct Subscribers
 	{
 		// The observers themselves (map nodes, which stay put until RemoveObserver() unsubscribes them first).
@@ -134,6 +149,7 @@ public:
 		// How many of them do not defer every object move: while none, a move has nobody to visit here.
 		unsigned eager = 0;
 	};
+
 	std::map<int, Subscribers> subscriptions;
 	// The stamp (moveStamp at the time) of the last object move into or out of each cell, row-major.
 	std::vector<uint64_t> cellMoves;
@@ -151,6 +167,7 @@ public:
 	uint64_t eligibilityRevision = 0;
 	InterestStatistics stats;
 	uint64_t rebuildStamp = 0;
+
 	// A rebuild's candidates, sorted uncounted first, then by descending priority, distance and id.
 	struct Ranked
 	{
@@ -160,9 +177,12 @@ public:
 		double distance;
 		NetworkID id;
 		Record *record;
+
 		bool Counted() const { return key >= kCounted / 2; }
+
 		bool operator<(const Ranked &other) const { return std::tie(key, distance, id) < std::tie(other.key, other.distance, other.id); }
 	};
+
 	// Buffers reused by every rebuild (a rebuild cannot nest: the audience predicate must not reevaluate the grid).
 	// The calling thread's rebuilds use serial; RefreshObservers gives each chunk of observers it rebuilds on an
 	// executor its own.
@@ -185,11 +205,13 @@ public:
 		InterestStatistics stats;
 		std::exception_ptr error;
 	};
+
 	Scratch serial;
 	std::vector<std::unique_ptr<Scratch>> chunks;
 	// While set, the grid is read from several threads at once (see InterestGrid::SetConcurrent): nothing changes it.
 	bool concurrent = false;
 	mutable bool queryingAudience = false;
+
 	void CheckWritable() const
 	{
 		if (queryingAudience || concurrentAudience == this)
@@ -197,6 +219,7 @@ public:
 			throw std::logic_error("InterestGrid audience predicates must not modify or reevaluate the grid");
 		}
 	}
+
 	bool AudienceAllows(PeerGuid guid, NetworkID id) const
 	{
 		if (!audience)
@@ -209,31 +232,40 @@ public:
 			struct ConcurrentScope
 			{
 				const void *previous;
+
 				~ConcurrentScope() { concurrentAudience = previous; }
 			} scope{concurrentAudience};
+
 			concurrentAudience = this;
 			return audience(guid, id);
 		}
 		queryingAudience = true;
+
 		struct Scope
 		{
 			bool &active;
+
 			~Scope() { active = false; }
 		} scope{queryingAudience};
+
 		return audience(guid, id);
 	}
+
 	bool Valid(SpatialPoint p) const
 	{
 		return width && p.x >= config.minimum.x && p.x <= config.maximum.x && p.y >= config.minimum.y && p.y <= config.maximum.y;
 	}
+
 	int Axis(double value, double origin, int count) const
 	{
 		return static_cast<int>(std::clamp(std::floor((value - origin) / config.cellSize), 0.0, static_cast<double>(count - 1)));
 	}
+
 	int Cell(SpatialPoint p) const
 	{
 		return Axis(p.y, config.minimum.y, height) * width + Axis(p.x, config.minimum.x, width);
 	}
+
 	// Takes doubles so query bounds are never narrowed to float before the clamp.
 	std::pair<int64_t, int64_t> RangedCell(double x, double y) const
 	{
@@ -244,20 +276,24 @@ public:
 		};
 		return {cellOf(x, config.minimum.x), cellOf(y, config.minimum.y)};
 	}
+
 	std::pair<int64_t, int64_t> RangedCell(SpatialPoint p) const
 	{
 		return RangedCell(static_cast<double>(p.x), static_cast<double>(p.y));
 	}
+
 	float LongestRange() const
 	{
 		return rangedLengths.empty() ? 0.0f : *rangedLengths.rbegin();
 	}
+
 	// The points an observer looks at: its position, plus one ahead of it when look-ahead moves it far enough.
 	struct Foci
 	{
 		SpatialPoint points[3];
 		int count = 1;
 	};
+
 	Foci FociOf(const Observer &observer) const
 	{
 		Foci foci;
@@ -279,6 +315,7 @@ public:
 		}
 		return foci;
 	}
+
 	static double NearestDistSq(const Foci &foci, SpatialPoint p)
 	{
 		double best = std::numeric_limits<double>::infinity();
@@ -290,6 +327,7 @@ public:
 		}
 		return best;
 	}
+
 	// The cell rectangles within the leave radius of each focus.
 	CellSpans SpansOf(const Observer &observer) const
 	{
@@ -304,6 +342,7 @@ public:
 		}
 		return spans;
 	}
+
 	std::set<int> CellsOf(const CellSpans &spans) const
 	{
 		std::set<int> cells;
@@ -320,6 +359,7 @@ public:
 		}
 		return cells;
 	}
+
 	// The distance from which an observer (holding the object or not) sees it; negative when the object is not a spatial candidate.
 	double Reach(const Observer &observer, const SpatialScope &scope, bool held) const
 	{
@@ -331,6 +371,7 @@ public:
 		}
 		return held ? base + margin : base;
 	}
+
 	// Dirties the radius observers that could see (or have seen) a ranged object at this position.
 	void DirtyRanged(const SpatialScope &scope)
 	{
@@ -348,6 +389,7 @@ public:
 			}
 		}
 	}
+
 	// The ranged cell size steps up by powers of two of the grid cell size, so a run of ever longer ranges refiles the index O(log) times.
 	// Queries scan every cell within the exact reach of LongestRange(), so any cell size is correct; a larger one only holds more objects per cell.
 	float RangedCellSizeFor(float longest) const
@@ -359,6 +401,7 @@ public:
 		}
 		return static_cast<float>((std::min)(size, static_cast<double>(std::numeric_limits<float>::max())));
 	}
+
 	void RebuildRangedCells(float cellSize)
 	{
 		rangedCells.clear();
@@ -371,6 +414,7 @@ public:
 			}
 		}
 	}
+
 	void FileRanged(Record &record)
 	{
 		if (record.scope.range <= 0)
@@ -387,6 +431,7 @@ public:
 		}
 		rangedCells[RangedCell(record.scope.position)].insert(&record);
 	}
+
 	void UnfileRanged(Record &record)
 	{
 		if (record.scope.range <= 0)
@@ -405,6 +450,7 @@ public:
 		rangedLengths.erase(rangedLengths.find(record.scope.range));
 		// The cell size is only revisited while filing (see FileRanged).
 	}
+
 	void DirtyViewersOf(NetworkID id)
 	{
 		for (auto &entry : observers)
@@ -415,6 +461,7 @@ public:
 			}
 		}
 	}
+
 	// A move of an unranged object whose other scope fields are unchanged. Only the subscribers of the old and new cells
 	// are visited, and of those only the ones whose result can change are dirtied: radius observers holding the object
 	// (its distance, so their order, changed; a radius observer holds a spatial object only within its leave radius, so
@@ -476,12 +523,14 @@ public:
 			visit(from, false);
 		}
 	}
+
 	// An observer that takes every object move near it at its next refresh slot (an uncapped radius observer under a
 	// refresh policy) is told of the moves by their cells' stamps instead of a visit per move.
 	bool Defers(const Observer &observer) const
 	{
 		return stampMoves && observer.radius && refresh.maxStaleEvaluations > 1 && !observer.capped;
 	}
+
 	// Whether an object moved into or out of one of the deferring observer's cells since it last accounted for moves.
 	bool MovedNear(const Observer &observer) const
 	{
@@ -517,6 +566,7 @@ public:
 		}
 		return false;
 	}
+
 	// What the moves since the observer last accounted for them would have done to it: marked it stale unless dirty.
 	void TakeMoves(Observer &observer)
 	{
@@ -526,6 +576,7 @@ public:
 		}
 		observer.movesSeen = moveStamp;
 	}
+
 	// Files the observer as deferring or not, after anything Defers() reads may have changed.
 	void Refile(Observer &observer)
 	{
@@ -550,6 +601,7 @@ public:
 			}
 		}
 	}
+
 	void Unlink(NetworkID child)
 	{
 		auto found = parents.find(child);
@@ -566,6 +618,7 @@ public:
 		}
 		parents.erase(found);
 	}
+
 	void DirtyAll()
 	{
 		for (auto &entry : observers)
@@ -573,6 +626,7 @@ public:
 			entry.second.dirty = true;
 		}
 	}
+
 	void Dirty(int cell)
 	{
 		auto it = subscriptions.find(cell);
@@ -584,6 +638,7 @@ public:
 			}
 		}
 	}
+
 	void Unfile(PeerGuid guid, Observer &observer)
 	{
 		if (observer.at < 0)
@@ -598,6 +653,7 @@ public:
 		}
 		observer.at = -1;
 	}
+
 	void File(PeerGuid guid, Observer &observer)
 	{
 		const int cell = Cell(observer.position);
@@ -610,6 +666,7 @@ public:
 		observer.at = cell;
 		observersAt[observer.at][guid] = observer.position;
 	}
+
 	// True when every focus is less than the refresh fraction of the leave margin from where it was at the last rebuild.
 	bool MovedWithinRefresh(const Observer &observer, const Foci &foci) const
 	{
@@ -629,6 +686,7 @@ public:
 		}
 		return true;
 	}
+
 	// Subscribes a radius observer to the cells around its foci and dirties it. The cell sets are diffed only when
 	// the rectangles changed, so a move that keeps them costs no set walk and no allocation. A deferrable update (the
 	// observer's own move, radii unchanged) that keeps the rectangles and stays within the refresh fraction only
@@ -649,6 +707,7 @@ public:
 		}
 		observer.dirty = true;
 	}
+
 	// The observer's refresh slot offset in [0, maxStaleEvaluations), from a stable hash (splitmix64) of its guid.
 	uint64_t RefreshOffset(PeerGuid guid) const
 	{
@@ -657,6 +716,7 @@ public:
 		z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
 		return (z ^ (z >> 31)) % refresh.maxStaleEvaluations;
 	}
+
 	// The ticks of the last band within reach of a squared distance from a radius observer with this enter radius.
 	unsigned IntervalAt(double distSq, float enter) const
 	{
@@ -672,6 +732,7 @@ public:
 		}
 		return ticks;
 	}
+
 	// GetVisible's rebuild decision: a dirty observer is rebuilt; a stale one only on its slot, once every
 	// maxStaleEvaluations calls, so it is never more than maxStaleEvaluations - 1 calls behind its own moves. The slot
 	// follows the call count, not the last rebuild, so observers rebuilt together by some change keep their spread.
@@ -697,6 +758,7 @@ public:
 		}
 		return true;
 	}
+
 	void Refresh(PeerGuid guid, Observer &observer)
 	{
 		if (Due(guid, observer))
@@ -705,6 +767,7 @@ public:
 			Refile(observer);
 		}
 	}
+
 	// Does for each of guids what GetVisible does before it copies the visible set out, with the rebuilds spread over
 	// executor: the same calls counted, the same observers rebuilt, from the same state, as one GetVisible each in
 	// that order would. guids are distinct. An exception a rebuild threw is rethrown, the first in guids order (chunks
@@ -736,12 +799,14 @@ public:
 		{
 			chunks.push_back(std::make_unique<Scratch>());
 		}
+
 		struct Pass
 		{
 			Impl &grid;
 			std::vector<std::pair<PeerGuid, Observer *>> &due;
 			size_t count;
 		} pass{*this, due, count};
+
 		concurrent = true;
 		executor.ParallelFor(static_cast<unsigned int>(count), [](void *context, unsigned int index)
 		                     {
@@ -790,6 +855,7 @@ public:
 			std::rethrow_exception(error);
 		}
 	}
+
 	// Subscribes an observer to exactly next and dirties it; forgets any radius rectangles.
 	void Subscribe(Observer &observer, std::set<int> next)
 	{
@@ -830,14 +896,17 @@ public:
 		}
 		observer.cells = std::move(next);
 	}
+
 	static bool Holds(const Observer &observer, NetworkID id)
 	{
 		return std::binary_search(observer.visible.begin(), observer.visible.end(), id);
 	}
+
 	bool Eligible(PeerGuid guid, const Observer &observer, const Record &record) const
 	{
 		return observer.world == record.scope.world && VirtualWorldsCanSee(observer.dimension, record.scope.dimension) && AudienceAllows(guid, record.id);
 	}
+
 	// Gathers a rebuild's candidates into ranked. kPlain is the path without ranged objects, entity-range categories, always-visible objects or a look-ahead
 	// focus: every candidate is reached once (a required record is skipped in the cells), so no stamp, one focus and the observer radius alone.
 	template <bool kPlain>
@@ -963,6 +1032,7 @@ public:
 			}
 		}
 	}
+
 	// Rebuilds one observer with scratch's buffers, counting into counters. Reads the grid and writes only the observer
 	// (and, on the calling thread, the records' considered stamps), so different observers can be rebuilt at once.
 	void Evaluate(PeerGuid guid, Observer &observer, Scratch &scratch, InterestStatistics &counters)
@@ -1147,13 +1217,15 @@ public:
 
 InterestGrid::InterestGrid()
     : impl(std::make_unique<Impl>()) {}
+
 InterestGrid::~InterestGrid() = default;
+
 bool InterestGrid::Configure(InterestGridConfig config)
 {
 	impl->CheckWritable();
 	const double w = std::ceil((static_cast<double>(config.maximum.x) - config.minimum.x) / config.cellSize);
 	const double h = std::ceil((static_cast<double>(config.maximum.y) - config.minimum.y) / config.cellSize);
-	if (!(std::isfinite(config.cellSize) && config.cellSize > 0 && w >= 1 && h >= 1 && w * h <= 1048576))
+	if (!(std::isfinite(config.cellSize) && config.cellSize > 0 && w >= 1 && h >= 1 && w * h <= 1'048'576))
 	{
 		return false;
 	}
@@ -1228,6 +1300,7 @@ bool InterestGrid::Configure(InterestGridConfig config)
 	impl.swap(replacement.impl);
 	return true;
 }
+
 bool InterestGrid::Track(NetworkID id, SpatialScope scope)
 {
 	impl->CheckWritable();
@@ -1264,6 +1337,7 @@ bool InterestGrid::Track(NetworkID id, SpatialScope scope)
 	}
 	return true;
 }
+
 bool InterestGrid::SetScope(NetworkID id, SpatialScope scope)
 {
 	impl->CheckWritable();
@@ -1324,6 +1398,7 @@ bool InterestGrid::SetScope(NetworkID id, SpatialScope scope)
 	}
 	return true;
 }
+
 bool InterestGrid::SetPosition(NetworkID id, SpatialPoint p)
 {
 	auto it = impl->objects.find(id);
@@ -1335,6 +1410,7 @@ bool InterestGrid::SetPosition(NetworkID id, SpatialPoint p)
 	scope.position = p;
 	return SetScope(id, scope);
 }
+
 void InterestGrid::Remove(NetworkID id)
 {
 	impl->CheckWritable();
@@ -1383,10 +1459,12 @@ void InterestGrid::Remove(NetworkID id)
 		impl->tracking(id, false);
 	}
 }
+
 bool InterestGrid::Contains(NetworkID id) const
 {
 	return impl->objects.count(id) != 0;
 }
+
 bool InterestGrid::SetObserverRadius(PeerGuid guid, SpatialPoint p, float enter, float leave)
 {
 	impl->CheckWritable();
@@ -1406,11 +1484,13 @@ bool InterestGrid::SetObserverRadius(PeerGuid guid, SpatialPoint p, float enter,
 	impl->Refile(o);
 	return true;
 }
+
 bool InterestGrid::SetObserverPosition(PeerGuid guid, SpatialPoint p)
 {
 	auto it = impl->observers.find(guid);
 	return it != impl->observers.end() && it->second.radius && SetObserverRadius(guid, p, it->second.enter, it->second.leave);
 }
+
 void InterestGrid::SetOrdered(bool ordered)
 {
 	impl->CheckWritable();
@@ -1420,6 +1500,7 @@ void InterestGrid::SetOrdered(bool ordered)
 	}
 	impl->ordered = ordered;
 }
+
 bool InterestGrid::SetObserverCamera(PeerGuid guid, SpatialPoint camera)
 {
 	impl->CheckWritable();
@@ -1437,6 +1518,7 @@ bool InterestGrid::SetObserverCamera(PeerGuid guid, SpatialPoint camera)
 	}
 	return true;
 }
+
 bool InterestGrid::ClearObserverCamera(PeerGuid guid)
 {
 	impl->CheckWritable();
@@ -1455,6 +1537,7 @@ bool InterestGrid::ClearObserverCamera(PeerGuid guid)
 	}
 	return true;
 }
+
 bool InterestGrid::SetObserverVelocity(PeerGuid guid, SpatialPoint velocity)
 {
 	impl->CheckWritable();
@@ -1472,6 +1555,7 @@ bool InterestGrid::SetObserverVelocity(PeerGuid guid, SpatialPoint velocity)
 	}
 	return true;
 }
+
 void InterestGrid::SetLookaheadSeconds(float seconds)
 {
 	impl->CheckWritable();
@@ -1489,6 +1573,7 @@ void InterestGrid::SetLookaheadSeconds(float seconds)
 		}
 	}
 }
+
 bool InterestGrid::SetObserverCells(PeerGuid guid, const std::vector<GridCell> &cells)
 {
 	impl->CheckWritable();
@@ -1512,6 +1597,7 @@ bool InterestGrid::SetObserverCells(PeerGuid guid, const std::vector<GridCell> &
 	impl->Refile(o);
 	return true;
 }
+
 void InterestGrid::SetObserverDimension(PeerGuid guid, VirtualWorldId dimension)
 {
 	impl->CheckWritable();
@@ -1520,6 +1606,7 @@ void InterestGrid::SetObserverDimension(PeerGuid guid, VirtualWorldId dimension)
 	observer.dirty = true;
 	++impl->eligibilityRevision;
 }
+
 void InterestGrid::SetObserverWorld(PeerGuid guid, uint8_t world, VirtualWorldId dimension)
 {
 	impl->CheckWritable();
@@ -1529,6 +1616,7 @@ void InterestGrid::SetObserverWorld(PeerGuid guid, uint8_t world, VirtualWorldId
 	o.dirty = true;
 	++impl->eligibilityRevision;
 }
+
 void InterestGrid::SetObserverLimits(PeerGuid guid, unsigned limit, unsigned budget)
 {
 	impl->CheckWritable();
@@ -1537,6 +1625,7 @@ void InterestGrid::SetObserverLimits(PeerGuid guid, unsigned limit, unsigned bud
 	o.budget = budget;
 	o.dirty = true;
 }
+
 void InterestGrid::SetObserverRefresh(unsigned maxStaleEvaluations, float moveFraction)
 {
 	impl->CheckWritable();
@@ -1557,10 +1646,12 @@ void InterestGrid::SetObserverRefresh(unsigned maxStaleEvaluations, float moveFr
 		impl->Refile(entry.second);
 	}
 }
+
 ObserverRefresh InterestGrid::GetObserverRefresh() const
 {
 	return impl->refresh;
 }
+
 bool InterestGrid::SetDistanceIntervals(std::vector<DistanceInterval> bands)
 {
 	impl->CheckWritable();
@@ -1581,10 +1672,12 @@ bool InterestGrid::SetDistanceIntervals(std::vector<DistanceInterval> bands)
 	}
 	return true;
 }
+
 const std::vector<DistanceInterval> &InterestGrid::GetDistanceIntervals() const
 {
 	return impl->bands;
 }
+
 unsigned InterestGrid::GetUpdateInterval(PeerGuid observer, NetworkID id) const
 {
 	const auto it = impl->observers.find(observer);
@@ -1596,6 +1689,7 @@ unsigned InterestGrid::GetUpdateInterval(PeerGuid observer, NetworkID id) const
 	const auto found = std::lower_bound(intervals.begin(), intervals.end(), Impl::Interval{id, 1});
 	return found != intervals.end() && found->id == id ? found->ticks : 1;
 }
+
 bool InterestGrid::SetCategoryLimit(uint16_t category, unsigned maxCount)
 {
 	impl->CheckWritable();
@@ -1615,6 +1709,7 @@ bool InterestGrid::SetCategoryLimit(uint16_t category, unsigned maxCount)
 	impl->DirtyAll();
 	return true;
 }
+
 bool InterestGrid::SetCategoryUsesEntityRange(uint16_t category, bool enabled)
 {
 	impl->CheckWritable();
@@ -1628,6 +1723,7 @@ bool InterestGrid::SetCategoryUsesEntityRange(uint16_t category, bool enabled)
 	}
 	return true;
 }
+
 bool InterestGrid::SetAlwaysVisible(NetworkID id, bool enabled)
 {
 	impl->CheckWritable();
@@ -1641,6 +1737,7 @@ bool InterestGrid::SetAlwaysVisible(NetworkID id, bool enabled)
 	}
 	return true;
 }
+
 bool InterestGrid::SetDependency(NetworkID child, NetworkID parent)
 {
 	impl->CheckWritable();
@@ -1671,11 +1768,13 @@ bool InterestGrid::SetDependency(NetworkID child, NetworkID parent)
 	impl->DirtyViewersOf(parent);
 	return true;
 }
+
 NetworkID InterestGrid::GetDependency(NetworkID child) const
 {
 	auto found = impl->parents.find(child);
 	return found == impl->parents.end() ? UNASSIGNED_NETWORK_ID : found->second;
 }
+
 void InterestGrid::SetAudience(std::function<bool(PeerGuid, NetworkID)> audience)
 {
 	impl->CheckWritable();
@@ -1683,6 +1782,7 @@ void InterestGrid::SetAudience(std::function<bool(PeerGuid, NetworkID)> audience
 	++impl->eligibilityRevision;
 	impl->DirtyAll();
 }
+
 void InterestGrid::InvalidateObserver(PeerGuid guid)
 {
 	impl->CheckWritable();
@@ -1692,6 +1792,7 @@ void InterestGrid::InvalidateObserver(PeerGuid guid)
 		it->second.dirty = true;
 	}
 }
+
 void InterestGrid::RemoveObserver(PeerGuid guid)
 {
 	impl->CheckWritable();
@@ -1709,6 +1810,7 @@ void InterestGrid::RemoveObserver(PeerGuid guid)
 	impl->observers.erase(it);
 	++impl->eligibilityRevision;
 }
+
 void InterestGrid::Clear()
 {
 	impl->CheckWritable();
@@ -1736,6 +1838,7 @@ void InterestGrid::Clear()
 	impl->stats = {};
 	++impl->eligibilityRevision;
 }
+
 void InterestGrid::GetVisible(PeerGuid guid, std::vector<NetworkID> &out)
 {
 	impl->CheckWritable();
@@ -1748,24 +1851,29 @@ void InterestGrid::GetVisible(PeerGuid guid, std::vector<NetworkID> &out)
 	impl->Refresh(guid, it->second);
 	out = it->second.ordered;
 }
+
 InterestStatistics InterestGrid::GetStatistics() const
 {
 	return impl->stats;
 }
+
 void InterestGrid::RefreshObservers(const std::vector<PeerGuid> &guids, ParallelExecutor &executor)
 {
 	impl->CheckWritable();
 	impl->RefreshObservers(guids, executor);
 }
+
 const std::vector<NetworkID> *InterestGrid::VisibleOf(PeerGuid guid) const
 {
 	const auto it = impl->observers.find(guid);
 	return it == impl->observers.end() ? nullptr : &it->second.ordered;
 }
+
 void InterestGrid::SetConcurrent(bool concurrent)
 {
 	impl->concurrent = concurrent;
 }
+
 void InterestGrid::VisitEveryMove()
 {
 	impl->stampMoves = false;
@@ -1774,14 +1882,17 @@ void InterestGrid::VisitEveryMove()
 		impl->Refile(entry.second);
 	}
 }
+
 uint64_t InterestGrid::EligibilityRevision() const
 {
 	return impl->eligibilityRevision;
 }
+
 bool InterestGrid::HasAudience() const
 {
 	return static_cast<bool>(impl->audience);
 }
+
 bool InterestGrid::Eligible(PeerGuid guid, NetworkID id) const
 {
 	auto it = impl->objects.find(id);
@@ -1793,6 +1904,7 @@ bool InterestGrid::Eligible(PeerGuid guid, NetworkID id) const
 	auto obs = impl->observers.find(guid);
 	return impl->Eligible(guid, obs == impl->observers.end() ? empty : obs->second, it->second);
 }
+
 void InterestGrid::Require(NetworkID id, PeerGuid guid)
 {
 	impl->CheckWritable();
@@ -1816,11 +1928,13 @@ void InterestGrid::Require(NetworkID id, PeerGuid guid)
 		o.dirty = true;
 	}
 }
+
 unsigned InterestGrid::GetBudget(PeerGuid guid) const
 {
 	auto it = impl->observers.find(guid);
 	return it == impl->observers.end() ? 0 : it->second.budget;
 }
+
 bool InterestGrid::ScopeOf(NetworkID id, SpatialScope &out) const
 {
 	auto it = impl->objects.find(id);
@@ -1831,10 +1945,12 @@ bool InterestGrid::ScopeOf(NetworkID id, SpatialScope &out) const
 	out = it->second.scope;
 	return true;
 }
+
 void InterestGrid::SetTrackingListener(std::function<void(NetworkID, bool)> listener)
 {
 	impl->tracking = std::move(listener);
 }
+
 void InterestGrid::RadiusObserversNear(SpatialPoint center, float range, std::vector<std::pair<PeerGuid, SpatialPoint>> &out) const
 {
 	out.clear();
@@ -1867,4 +1983,4 @@ void InterestGrid::RadiusObserversNear(SpatialPoint center, float range, std::ve
 		}
 	}
 }
-}
+} // namespace MafiaNet

@@ -85,6 +85,7 @@ std::vector<unsigned> SortedIds(Table &t, Table::SortQuery *queries, unsigned nu
 	return ids;
 }
 } // namespace table_tests_detail
+
 using namespace table_tests_detail;
 
 TEST(Table, RowsIterateInAscendingKeyOrder)
@@ -175,12 +176,14 @@ TEST(Table, SortKeepsTiedRowsInAscendingRowIdOrder)
 	Table t;
 	t.AddColumn("group", Table::NUMERIC);
 	t.AddColumn("name", Table::STRING);
+
 	const struct
 	{
 		unsigned id;
 		int group;
 		const char *name;
 	} rows[] = {{50, 1, "b"}, {10, 2, "a"}, {30, 1, "b"}, {20, 1, "a"}, {40, 2, "a"}};
+
 	for (const auto &r : rows)
 	{
 		Table::Row *row = t.AddRow(r.id);

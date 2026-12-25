@@ -51,5 +51,5 @@ inline Reason DecodeReason(const unsigned char *body, std::size_t length)
 	}
 	return {code, std::string(reinterpret_cast<const char *>(body) + kFramedReasonBytes, length - kFramedReasonBytes)};
 }
-}
-}
+} // namespace detail
+} // namespace MafiaNet

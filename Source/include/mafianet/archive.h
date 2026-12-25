@@ -158,6 +158,6 @@ public:
 private:
 	bool failed = false;
 };
-}
+} // namespace MafiaNet
 
 #endif // __MAFIANET_ARCHIVE_H

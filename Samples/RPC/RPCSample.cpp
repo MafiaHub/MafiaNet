@@ -42,7 +42,7 @@ void CFunc1(MafiaNet::BitStream *bitStream, Packet *packet, void *context)
 	std::string data;
 	SLNET_VERIFY(bitStream->ReadCompressed(data));
 	printf("%s\n", data.c_str());
-};
+}
 
 void CFunc2(MafiaNet::BitStream *bitStream, Packet *packet, void *context)
 {
@@ -54,7 +54,7 @@ void CFunc2(MafiaNet::BitStream *bitStream, Packet *packet, void *context)
 	std::string data;
 	SLNET_VERIFY(bitStream->ReadCompressed(data));
 	printf("%s\n", data.c_str());
-};
+}
 
 void CFunc3(MafiaNet::BitStream *bitStream, MafiaNet::BitStream *returnData, Packet *packet, void *context)
 {
@@ -67,7 +67,7 @@ void CFunc3(MafiaNet::BitStream *bitStream, MafiaNet::BitStream *returnData, Pac
 	SLNET_VERIFY(bitStream->ReadCompressed(data));
 	printf("%s\n", data.c_str());
 	returnData->WriteCompressed("CFunc3 returnData");
-};
+}
 
 int main(void)
 {
@@ -151,7 +151,6 @@ int main(void)
 				;
 		}
 	}
-
 
 	rakPeer->Shutdown(100, 0);
 	MafiaNet::RakPeerInterface::DestroyInstance(rakPeer);

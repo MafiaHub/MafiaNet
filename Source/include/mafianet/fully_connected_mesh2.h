@@ -18,7 +18,6 @@
 /// \details This will connect RakPeer to all connecting peers, and all peers the connecting peer knows about.
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_FullyConnectedMesh2 == 1
 
@@ -254,6 +253,7 @@ public:
 	struct FCM2Participant
 	{
 		FCM2Participant() {}
+
 		FCM2Participant(const FCM2Guid &_fcm2Guid, const RakNetGUID &_rakNetGuid)
 		    : fcm2Guid(_fcm2Guid), rakNetGuid(_rakNetGuid) {}
 

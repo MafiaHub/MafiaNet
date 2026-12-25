@@ -33,7 +33,7 @@
 
 #else
 #include <sys/socket.h> // used for getnameinfo()
-#include <netdb.h>      // used for getnameinfo()
+#include <netdb.h> // used for getnameinfo()
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #endif
@@ -63,6 +63,7 @@ unsigned long AddressOrGUID::ToInteger(const AddressOrGUID &aog)
 	}
 	return SystemAddress::ToInteger(aog.systemAddress);
 }
+
 void AddressOrGUID::ToString(bool writePort, char *dest) const
 {
 	if (rakNetGuid != UNASSIGNED_RAKNET_GUID)
@@ -71,6 +72,7 @@ void AddressOrGUID::ToString(bool writePort, char *dest) const
 	}
 	return systemAddress.ToString(writePort, dest);
 }
+
 void AddressOrGUID::ToString(bool writePort, char *dest, size_t destLength) const
 {
 	if (rakNetGuid != UNASSIGNED_RAKNET_GUID)
@@ -139,6 +141,7 @@ SocketDescriptor::SocketDescriptor()
 	socketFamily = AF_UNSPEC;
 	requireDualStack = false;
 }
+
 SocketDescriptor::SocketDescriptor(unsigned short _port, const char *_hostAddress)
 {
 	blockingSocket = true;
@@ -164,6 +167,7 @@ SocketDescriptor::SocketDescriptor(unsigned short _port, const char *_hostAddres
 //bool RAK_DLL_EXPORT NetworkID::peerToPeerMode=false;
 
 SystemAddress &SystemAddress::operator=(const SystemAddress &input) = default;
+
 bool SystemAddress::EqualsExcludingPort(const SystemAddress &right) const
 {
 	if (address.addr4.sin_family != right.address.addr4.sin_family)
@@ -180,24 +184,29 @@ bool SystemAddress::EqualsExcludingPort(const SystemAddress &right) const
 	}
 	return false;
 }
+
 unsigned short SystemAddress::GetPort(void) const
 {
 	return ntohs(address.addr4.sin_port);
 }
+
 unsigned short SystemAddress::GetPortNetworkOrder(void) const
 {
 	return address.addr4.sin_port;
 }
+
 void SystemAddress::SetPortHostOrder(unsigned short s)
 {
 	address.addr4.sin_port = htons(s);
 	debugPort = s;
 }
+
 void SystemAddress::SetPortNetworkOrder(unsigned short s)
 {
 	address.addr4.sin_port = s;
 	debugPort = ntohs(s);
 }
+
 bool SystemAddress::operator==(const SystemAddress &right) const
 {
 	return address.addr4.sin_port == right.address.addr4.sin_port && EqualsExcludingPort(right);
@@ -232,10 +241,12 @@ bool SystemAddress::operator<(const SystemAddress &right) const
 	}
 	return memcmp(address.addr6.sin6_addr.s6_addr, right.address.addr6.sin6_addr.s6_addr, sizeof(address.addr6.sin6_addr.s6_addr)) < 0;
 }
+
 int SystemAddress::size(void)
 {
 	return 1 + 16 + 2; // version byte + IPv6 address + port (IPv4 entries are shorter, see BitStream::Write)
 }
+
 unsigned long SystemAddress::ToInteger(const SystemAddress &sa)
 {
 	unsigned int lastHash = SuperFastHashIncremental((const char *) &sa.address.addr4.sin_port, sizeof(sa.address.addr4.sin_port), sizeof(sa.address.addr4.sin_port));
@@ -245,6 +256,7 @@ unsigned long SystemAddress::ToInteger(const SystemAddress &sa)
 	}
 	return SuperFastHashIncremental((const char *) &sa.address.addr6.sin6_addr.s6_addr, sizeof(sa.address.addr6.sin6_addr.s6_addr), lastHash);
 }
+
 unsigned char SystemAddress::GetIPVersion(void) const
 {
 	if (address.addr4.sin_family == AF_INET)
@@ -253,6 +265,7 @@ unsigned char SystemAddress::GetIPVersion(void) const
 	}
 	return 6;
 }
+
 unsigned int SystemAddress::GetIPPROTO(void) const
 {
 	if (address.addr4.sin_family == AF_INET)
@@ -261,10 +274,12 @@ unsigned int SystemAddress::GetIPPROTO(void) const
 	}
 	return IPPROTO_IPV6;
 }
+
 void SystemAddress::SetToLoopback(void)
 {
 	SetToLoopback(GetIPVersion());
 }
+
 void SystemAddress::SetToLoopback(unsigned char ipVersion)
 {
 	if (ipVersion == 4)
@@ -276,12 +291,13 @@ void SystemAddress::SetToLoopback(unsigned char ipVersion)
 		FromString(IPV6_LOOPBACK, 0, ipVersion);
 	}
 }
+
 bool SystemAddress::IsLoopback(void) const
 {
 	if (GetIPVersion() == 4)
 	{
 		// unsigned long l = htonl(address.addr4.sin_addr.s_addr);
-		if (htonl(address.addr4.sin_addr.s_addr) == 2130706433)
+		if (htonl(address.addr4.sin_addr.s_addr) == 2'130'706'433)
 		{
 			return true;
 		}
@@ -300,11 +316,13 @@ bool SystemAddress::IsLoopback(void) const
 	}
 	return false;
 }
+
 void SystemAddress::ToString_New(bool writePort, char *dest, char portDelineator) const
 {
 	// The unsized overload trusts the documented minimum buffer size.
 	ToString_New(writePort, dest, TO_STRING_BUFFER_SIZE, portDelineator);
 }
+
 void SystemAddress::ToString_New(bool writePort, char *dest, size_t destLength, char portDelineator) const
 {
 	if (dest == nullptr || destLength == 0)
@@ -358,14 +376,17 @@ void SystemAddress::ToString_New(bool writePort, char *dest, size_t destLength, 
 		dest[0] = '\0'; // too small: an empty string rather than a truncated address
 	}
 }
+
 void SystemAddress::ToString(bool writePort, char *dest, char portDelineator) const
 {
 	ToString_New(writePort, dest, portDelineator);
 }
+
 void SystemAddress::ToString(bool writePort, char *dest, size_t destLength, char portDelineator) const
 {
 	ToString_New(writePort, dest, destLength, portDelineator);
 }
+
 SystemAddress::SystemAddress()
 {
 	address.addr4.sin_family = AF_INET;
@@ -375,6 +396,7 @@ SystemAddress::SystemAddress()
 	systemIndex = (SystemIndex) -1;
 	debugPort = 0;
 }
+
 SystemAddress::SystemAddress(const char *str)
 {
 	address.addr4.sin_family = AF_INET;
@@ -384,12 +406,14 @@ SystemAddress::SystemAddress(const char *str)
 	FromString(str);
 	systemIndex = (SystemIndex) -1;
 }
+
 SystemAddress::SystemAddress(const char *str, unsigned short port)
 {
 	address.addr4.sin_family = AF_INET;
 	FromStringExplicitPort(str, port);
 	systemIndex = (SystemIndex) -1;
 }
+
 void SystemAddress::FixForIPVersion(const SystemAddress &boundAddressToSocket)
 {
 	char str[128];
@@ -416,6 +440,7 @@ void SystemAddress::FixForIPVersion(const SystemAddress &boundAddressToSocket)
 		// 		}
 	}
 }
+
 bool SystemAddress::IsLANAddress(void)
 {
 //	return address.addr4.sin_addr.S_un.S_un_b.s_b1==10 || address.addr4.sin_addr.S_un.s_b1==192;
@@ -425,6 +450,7 @@ bool SystemAddress::IsLANAddress(void)
 	return (address.addr4.sin_addr.s_addr >> 24) == 10 || (address.addr4.sin_addr.s_addr >> 24) == 192;
 #endif
 }
+
 bool SystemAddress::IsIPv4Mapped(void) const
 {
 	if (address.addr4.sin_family != AF_INET6)
@@ -441,6 +467,7 @@ bool SystemAddress::IsIPv4Mapped(void) const
 	}
 	return b[10] == 0xff && b[11] == 0xff;
 }
+
 void SystemAddress::UnmapIPv4(void)
 {
 	if (!IsIPv4Mapped())
@@ -455,6 +482,7 @@ void SystemAddress::UnmapIPv4(void)
 	address.addr4.sin_port = port;
 	memcpy(&address.addr4.sin_addr.s_addr, v4, 4);
 }
+
 bool SystemAddress::SetBinaryAddress(const char *str, char portDelineator)
 {
 	size_t delimiterPos = 0;
@@ -661,6 +689,7 @@ bool SystemAddress::FromString(const char *str, char portDelineator, int ipVersi
 
 	return true;
 }
+
 bool SystemAddress::FromStringExplicitPort(const char *str, unsigned short port, int ipVersion)
 {
 	bool b = FromString(str, (char) 0, ipVersion);
@@ -673,32 +702,39 @@ bool SystemAddress::FromStringExplicitPort(const char *str, unsigned short port,
 	debugPort = ntohs(address.addr4.sin_port);
 	return true;
 }
+
 void SystemAddress::CopyPort(const SystemAddress &right)
 {
 	address.addr4.sin_port = right.address.addr4.sin_port;
 	debugPort = right.debugPort;
 }
+
 RakNetGUID::RakNetGUID()
 {
 	systemIndex = (SystemIndex) -1;
 	*this = UNASSIGNED_RAKNET_GUID;
 }
+
 bool RakNetGUID::operator==(const RakNetGUID &right) const
 {
 	return g == right.g;
 }
+
 bool RakNetGUID::operator!=(const RakNetGUID &right) const
 {
 	return g != right.g;
 }
+
 bool RakNetGUID::operator>(const RakNetGUID &right) const
 {
 	return g > right.g;
 }
+
 bool RakNetGUID::operator<(const RakNetGUID &right) const
 {
 	return g < right.g;
 }
+
 void RakNetGUID::ToString(char *dest) const
 {
 	if (*this == UNASSIGNED_RAKNET_GUID)
@@ -713,6 +749,7 @@ void RakNetGUID::ToString(char *dest) const
 	}
 	// sprintf_s(dest, destLength, "%u.%u.%u.%u.%u.%u", g[0], g[1], g[2], g[3], g[4], g[5]);
 }
+
 void RakNetGUID::ToString(char *dest, size_t destLength) const
 {
 	if (*this == UNASSIGNED_RAKNET_GUID)
@@ -726,6 +763,7 @@ void RakNetGUID::ToString(char *dest, size_t destLength) const
 	}
 	// sprintf_s(dest, destLength, "%u.%u.%u.%u.%u.%u", g[0], g[1], g[2], g[3], g[4], g[5]);
 }
+
 bool RakNetGUID::FromString(const char *source)
 {
 	if (source == 0)
@@ -740,6 +778,7 @@ bool RakNetGUID::FromString(const char *source)
 #endif
 	return true;
 }
+
 unsigned long RakNetGUID::ToUint32(const RakNetGUID &g)
 {
 	return ((unsigned long) (g.g >> 32)) ^ ((unsigned long) (g.g & 0xFFFFFFFF));
@@ -752,7 +791,8 @@ namespace MafiaNet
 const SystemAddress UNASSIGNED_SYSTEM_ADDRESS;
 const RakNetGUID UNASSIGNED_RAKNET_GUID((uint64_t) -1);
 #endif
-}
+} // namespace MafiaNet
+
 std::string SystemAddress::ToString(bool writePort, char portDelineator) const
 {
 	char buffer[TO_STRING_BUFFER_SIZE];

@@ -88,7 +88,7 @@ void AddSimulation(flecs::world &world)
 	world.system<Dice>("Roll").kind<ecs::SimulatePhase>().each([](Dice &dice)
 	                                                           { ++dice.rolls; });
 }
-}
+} // namespace local_prediction_test
 
 using namespace local_prediction_test;
 
@@ -146,7 +146,8 @@ protected:
 		return frames;
 	}
 };
-}
+} // namespace ecs_local_prediction_tests_detail
+
 using namespace ecs_local_prediction_tests_detail;
 
 TEST_F(EcsLocalPrediction, ARollbackRestoresTheLocalStateOfThePrediction)
@@ -282,7 +283,7 @@ bool Refused(Setup setup)
 	world.set(ecs::Client{peer, {}});
 	return world.has<ecs::ProtocolError>();
 }
-}
+} // namespace local_prediction_test
 
 TEST(EcsLocalPredictionProtocol, AReplicatedComponentIsNotPredictLocal)
 {

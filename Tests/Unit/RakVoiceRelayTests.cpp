@@ -55,6 +55,7 @@ Packet MakePacket(std::vector<unsigned char> &bytes)
 	return p;
 }
 } // namespace rak_voice_relay_tests_detail
+
 using namespace rak_voice_relay_tests_detail;
 
 // --- Layout -----------------------------------------------------------------
@@ -233,12 +234,14 @@ public:
 	using RakVoice::OnReceive;
 	using RakVoice::DecodeIntoChannel;
 	using RakVoice::SettleHeldFrames;
+
 	unsigned OpenChannelCount() const
 	{
 		return (unsigned) voiceChannels.size();
 	}
 };
 } // namespace rak_voice_relay_tests_detail
+
 using namespace rak_voice_relay_tests_detail;
 
 TEST(RakVoiceRelayCap, StopsAllocatingPastTheSpeakerCeiling)
@@ -314,6 +317,7 @@ std::vector<unsigned char> MakeOpenChannelPacket(int32_t sampleRate, bool trunca
 	return f;
 }
 } // namespace rak_voice_relay_tests_detail
+
 using namespace rak_voice_relay_tests_detail;
 
 // RakAssert is a real assert() in debug builds, so asserting on a remotely
@@ -323,7 +327,7 @@ TEST(RakVoiceOpenChannel, RejectsOutOfRangeSampleRateWithoutAsserting)
 	RelayChannelProbe voice;
 	voice.Init(48000, 960 * sizeof(short));
 
-	for (int32_t bogus : {0, 1, -1, 44100, 96000, 2147483647})
+	for (int32_t bogus : {0, 1, -1, 44100, 96000, 2'147'483'647})
 	{
 		auto bytes = MakeOpenChannelPacket(bogus);
 		Packet p = MakePacket(bytes);
@@ -457,6 +461,7 @@ struct OrderingFixture
 	}
 };
 } // namespace rak_voice_relay_tests_detail
+
 using namespace rak_voice_relay_tests_detail;
 
 TEST(RakVoiceOrdering, DecodesInOrderFramesStraightAway)
@@ -622,11 +627,12 @@ void MakeRoomNoiseFrame(short *frame, unsigned &seed)
 {
 	for (unsigned i = 0; i < 960; i++)
 	{
-		seed = seed * 1664525u + 1013904223u;
+		seed = seed * 1'664'525u + 1'013'904'223u;
 		frame[i] = static_cast<short>(static_cast<int>((seed >> 16) % 41u) - 20);
 	}
 }
 } // namespace rak_voice_relay_tests_detail
+
 using namespace rak_voice_relay_tests_detail;
 
 TEST(RakVoiceDtx, SendsNothingOnceATalkerHasGoneQuiet)

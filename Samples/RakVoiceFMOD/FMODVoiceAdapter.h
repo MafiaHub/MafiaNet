@@ -33,7 +33,6 @@ namespace MafiaNet
 /// \brief Connects FMOD with RakVoice.
 class RAK_DLL_EXPORT FMODVoiceAdapter
 {
-
 public:
 	// --------------------------------------------------------------------------------------------
 	// User functions
@@ -79,7 +78,7 @@ private:
 	RakVoice *rakVoice;
 	FMOD::System *fmodSystem;
 	FMOD::Sound *recSound; // sound used for recording
-	FMOD::Sound *sound;    // sound used to play what we hear
+	FMOD::Sound *sound; // sound used to play what we hear
 	FMOD::Channel *channel;
 	bool mute;
 	unsigned int lastPlayPos;

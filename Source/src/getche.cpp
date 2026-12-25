@@ -21,8 +21,6 @@
 
 char _getche()
 {
-
-
 	struct termios oldt,
 	    newt;
 	char ch;

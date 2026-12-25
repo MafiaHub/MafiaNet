@@ -164,7 +164,8 @@ namespace system_address_tests_detail
 {
 // The longest IPv6 text without a scope id (39 characters) and the longest port.
 const char *const LONG_IPV6 = "2001:db8:1234:5678:9abc:def0:1234:5678";
-}
+} // namespace system_address_tests_detail
+
 using namespace system_address_tests_detail;
 
 // The longest ToString() result: a 45-character IPv6 text ("ffff:...:255.255.255.255"), '%' and a 10-digit
@@ -238,7 +239,7 @@ TEST(SystemAddressToString, UnsizedOverloadFitsTheDocumentedMinimum)
 	SystemAddress sa;
 	// A global address with a scope id set by hand: link-local ones carry the scope in the address bytes on macOS.
 	ASSERT_TRUE(sa.FromStringExplicitPort(LONG_IPV6, 65535));
-	sa.address.addr6.sin6_scope_id = 4294967295u;
+	sa.address.addr6.sin6_scope_id = 4'294'967'295u;
 
 	std::unique_ptr<char[]> exact(new char[SystemAddress::TO_STRING_BUFFER_SIZE]);
 	sa.ToString(true, exact.get());

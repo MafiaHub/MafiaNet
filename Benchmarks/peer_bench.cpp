@@ -150,7 +150,8 @@ void SendReceive(benchmark::State &state, int messageBytes, int messagesPerItera
 	state.SetItemsProcessed(delivered);
 	state.SetBytesProcessed(bytes);
 }
-}
+} // namespace peer_bench_detail
+
 using namespace peer_bench_detail;
 
 // Many small reliable-ordered messages per iteration: per-Send command and
@@ -159,6 +160,7 @@ static void RakPeer_SendReceiveSmall(benchmark::State &state)
 {
 	SendReceive(state, 64, (int) state.range(0));
 }
+
 BENCHMARK(RakPeer_SendReceiveSmall)->Arg(64)->Arg(512)->Iterations(64);
 
 // Split-size messages: splitting and reassembly through the whole peer.
@@ -166,6 +168,7 @@ static void RakPeer_SendReceiveLarge(benchmark::State &state)
 {
 	SendReceive(state, (int) state.range(0), 4);
 }
+
 BENCHMARK(RakPeer_SendReceiveLarge)->Arg(4 * 1024)->Arg(64 * 1024)->Iterations(64);
 
 // One visitor connects and disconnects while other clients stay connected. Vary
@@ -206,6 +209,7 @@ static void RakPeer_SystemListChurn(benchmark::State &state)
 		net.Step(1);
 	}
 }
+
 BENCHMARK(RakPeer_SystemListChurn)->Args({1, 0})->Args({1, 32})->Args({32, 0})->Args({32, 32});
 
 // Each iteration measures a fixed two-second stream of 100 probes. Bound the
@@ -291,4 +295,5 @@ static void RakPeer_UrgentLatency(benchmark::State &state)
 		state.counters["bulk_B_per_sim_s"] = bulkDuringWindow * bulk.size() * 1000.0 / (probes * periodMs);
 	}
 }
+
 BENCHMARK(RakPeer_UrgentLatency)->ArgName("bulk")->Arg(0)->Arg(1)->Iterations(1);

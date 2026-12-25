@@ -52,13 +52,13 @@ public:
 		       onFileStruct->byteLengthOfThisSet);
 		return true;
 	}
+
 	void OnFileProgress(FileProgressStruct *fps) override
 	{
 		// Progress callback - do nothing for this sample
 		(void) fps;
 	}
 } transferCallback;
-
 
 int main(void)
 {
@@ -126,7 +126,6 @@ int main(void)
 			rakPeer->DeallocatePacket(p);
 			p = Sample::ReceiveAndAcceptRequests(rakPeer);
 		}
-
 
 		if (_kbhit())
 		{

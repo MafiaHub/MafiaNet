@@ -13,7 +13,6 @@
  *  license found in the license.txt file in the root directory of this source tree.
  */
 
-
 #include "mafianet/plugin_interface2.h"
 #include <cstring>
 #include <cstdlib>
@@ -30,9 +29,11 @@ PluginInterface2::PluginInterface2()
 	tcpInterface = 0;
 #endif
 }
+
 PluginInterface2::~PluginInterface2()
 {
 }
+
 void PluginInterface2::SendUnified(const MafiaNet::BitStream *bitStream, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast)
 {
 	if (rakPeerInterface)
@@ -67,6 +68,7 @@ void PluginInterface2::SendUnified(const MafiaNet::BitStream *bitStream, MafiaNe
 		Update();
 	}
 }
+
 void PluginInterface2::SendUnified(const char *data, const int length, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast)
 {
 	if (rakPeerInterface)
@@ -101,6 +103,7 @@ void PluginInterface2::SendUnified(const char *data, const int length, MafiaNet:
 		Update();
 	}
 }
+
 Packet *PluginInterface2::AllocatePacketUnified(unsigned dataSize)
 {
 	if (rakPeerInterface)
@@ -123,6 +126,7 @@ Packet *PluginInterface2::AllocatePacketUnified(unsigned dataSize)
 	packet->wasGeneratedLocally = false;
 	return packet;
 }
+
 void PluginInterface2::PushBackPacketUnified(Packet *packet, bool pushAtHead)
 {
 	if (rakPeerInterface)
@@ -141,6 +145,7 @@ void PluginInterface2::PushBackPacketUnified(Packet *packet, bool pushAtHead)
 	OnReceive(packet);
 	Update();
 }
+
 void PluginInterface2::DeallocPacketUnified(Packet *packet)
 {
 	if (rakPeerInterface)
@@ -159,6 +164,7 @@ void PluginInterface2::DeallocPacketUnified(Packet *packet)
 	std::free(packet->data);
 	delete packet;
 }
+
 bool PluginInterface2::SendListUnified(const char **data, const int *lengths, const int numParameters, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast)
 {
 	if (rakPeerInterface)
@@ -174,7 +180,6 @@ bool PluginInterface2::SendListUnified(const char **data, const int *lengths, co
 
 	if (broadcast == false && systemIdentifier.rakNetGuid == GetMyGUIDUnified())
 	{
-
 		unsigned int totalLength = 0;
 		unsigned int lengthOffset;
 		int i;
@@ -212,6 +217,7 @@ bool PluginInterface2::SendListUnified(const char **data, const int *lengths, co
 
 	return false;
 }
+
 void PluginInterface2::SetRakPeerInterface(RakPeerInterface *ptr)
 {
 	rakPeerInterface = ptr;

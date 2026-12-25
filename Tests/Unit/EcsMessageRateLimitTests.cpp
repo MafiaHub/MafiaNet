@@ -81,11 +81,13 @@ void SendChats(flecs::world &client, unsigned count, uint32_t first = 0)
 struct Received
 {
 	std::vector<std::pair<flecs::entity_t, uint32_t>> chats;
+
 	void Listen(flecs::world &server)
 	{
 		server.observer<const ecs::ConnectedClient>().event<Chat>().each([this](flecs::iter &it, size_t row, const ecs::ConnectedClient &)
 		                                                                 { chats.emplace_back(it.entity(row).id(), it.param<Chat>()->number); });
 	}
+
 	size_t From(flecs::entity client) const
 	{
 		size_t count = 0;
@@ -96,7 +98,7 @@ struct Received
 		return count;
 	}
 };
-}
+} // namespace message_rate_limit_test
 
 using namespace message_rate_limit_test;
 
@@ -106,6 +108,7 @@ protected:
 	Received received;
 
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
 	void SetUpServer(flecs::world &world) override { received.Listen(world); }
 
 	// A server with \a limit and \a count authorized clients.

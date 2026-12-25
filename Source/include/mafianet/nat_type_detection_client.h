@@ -17,7 +17,6 @@
 /// \brief Contains the NAT-type detection code for the client
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_NatTypeDetectionClient == 1
 
@@ -98,9 +97,7 @@ protected:
 	SystemAddress serverAddress;
 };
 
-
-}
-
+} // namespace MafiaNet
 
 #endif
 

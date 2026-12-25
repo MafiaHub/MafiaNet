@@ -35,7 +35,8 @@ int RunFile(const std::filesystem::path &path)
 	LLVMFuzzerTestOneInput(bytes.empty() ? nullptr : bytes.data(), bytes.size());
 	return 0;
 }
-}
+} // namespace replay_main_detail
+
 using namespace replay_main_detail;
 
 int main(int argc, char **argv)

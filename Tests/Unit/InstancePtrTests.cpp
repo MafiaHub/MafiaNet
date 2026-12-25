@@ -17,17 +17,20 @@ struct CountedThing
 {
 	static int created;
 	static int destroyed;
+
 	static CountedThing *GetInstance()
 	{
 		++created;
 		return new CountedThing;
 	}
+
 	static void DestroyInstance(CountedThing *p)
 	{
 		++destroyed;
 		delete p;
 	}
 };
+
 int CountedThing::created = 0;
 int CountedThing::destroyed = 0;
 
@@ -41,6 +44,7 @@ protected:
 	}
 };
 } // namespace instance_ptr_tests_detail
+
 using namespace instance_ptr_tests_detail;
 
 TEST(InstancePtr, DestroysThroughDestroyInstance)

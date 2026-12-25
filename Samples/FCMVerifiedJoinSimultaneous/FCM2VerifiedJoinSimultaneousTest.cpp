@@ -41,6 +41,7 @@ MafiaNet::RakPeerInterface *rakPeer[NUM_PEERS];
 class FullyConnectedMesh2_UserData : public FullyConnectedMesh2
 {
 	virtual void WriteVJCUserData(MafiaNet::BitStream *bsOut) { bsOut->Write(std::string("WriteVJCUserData test")); }
+
 	virtual void WriteVJSUserData(MafiaNet::BitStream *bsOut, RakNetGUID userGuid) { bsOut->Write(MafiaNet::FormatText("WriteVJSUserData test, userGuid=%s", MafiaNet::to_string(userGuid).c_str())); }
 };
 
@@ -75,7 +76,6 @@ int main()
 	{
 		fcm2[0].StartVerifiedJoin(rakPeer[i]->GetMyGUID());
 	}
-
 
 	bool quit = false;
 	MafiaNet::Packet *packet;
@@ -178,7 +178,6 @@ int main()
 				quit = true;
 			}
 		}
-
 
 		RakSleep(30);
 	}

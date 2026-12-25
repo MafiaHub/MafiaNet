@@ -41,6 +41,7 @@ class InspectablePool : public ThreadPool<int, int>
 {
 public:
 	SimpleMutex &RunThreadsMutex() { return runThreadsMutex; }
+
 	WorkerCallback CallbackAt(unsigned index) { return inputQueue[index].first; }
 };
 
@@ -49,17 +50,20 @@ int Doubled(int input, bool *returnOutput, void *)
 	*returnOutput = true;
 	return input * 2;
 }
+
 int Negated(int input, bool *returnOutput, void *)
 {
 	*returnOutput = true;
 	return -input;
 }
+
 int Dropped(int, bool *returnOutput, void *)
 {
 	*returnOutput = false;
 	return 0;
 }
-}
+} // namespace thread_pool_tests_detail
+
 using namespace thread_pool_tests_detail;
 
 static_assert(!std::is_copy_constructible_v<ThreadPool<int, int>>, "ThreadPool owns mutexes and running threads");
@@ -203,7 +207,8 @@ void SlowPerThreadDataDestructor(void *)
 	std::this_thread::sleep_for(std::chrono::milliseconds(200));
 	perThreadDataDestroyed.fetch_add(1);
 }
-}
+} // namespace thread_pool_tests_detail
+
 using namespace thread_pool_tests_detail;
 
 // Once StopThreads() returns, no worker touches the pool again, so it can be destroyed. A worker used

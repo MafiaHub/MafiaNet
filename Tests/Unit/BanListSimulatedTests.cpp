@@ -69,7 +69,8 @@ struct BanList : ::testing::Test
 		return net.RunUntilReceived(client, ID_CONNECTION_BANNED, 5000) && client->GetConnectionState(net.AddressOf(server)) != IS_CONNECTED;
 	}
 };
-}
+} // namespace ban_list_simulated_tests_detail
+
 using namespace ban_list_simulated_tests_detail;
 
 TEST_F(BanList, EmptyListAcceptsTheConnection)

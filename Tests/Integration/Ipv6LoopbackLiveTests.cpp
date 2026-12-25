@@ -44,7 +44,8 @@ void BuildMessage(std::vector<char> &out, uint32_t sequence)
 		out[i] = (char) ((sequence + i) & 0xFF);
 	}
 }
-}
+} // namespace ipv6_loopback_live_tests_detail
+
 using namespace ipv6_loopback_live_tests_detail;
 
 class Ipv6LoopbackLive : public ::testing::Test

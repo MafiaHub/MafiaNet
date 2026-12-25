@@ -106,7 +106,6 @@ TEST_F(ConnectWithSocket, ConnectWithSocketFromGetSocketsAndGetSocket)
 	// Testing ConnectWithSocket using socket from GetSockets
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && !timer2.IsExpired())
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			client->ConnectWithSocket("127.0.0.1", serverAddress.GetPort(), 0, 0, theSocket);
@@ -132,7 +131,6 @@ TEST_F(ConnectWithSocket, ConnectWithSocketFromGetSocketsAndGetSocket)
 
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && !timer2.IsExpired())
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			client->ConnectWithSocket("127.0.0.1", serverAddress.GetPort(), 0, 0, theSocket);

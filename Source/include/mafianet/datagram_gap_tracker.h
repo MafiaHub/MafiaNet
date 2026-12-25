@@ -89,17 +89,19 @@ private:
 	static constexpr size_t maxTracked = 64;
 	static constexpr TimeUS maxDelayUs = 50000;
 	static constexpr TimeUS observationUs = 2 * maxDelayUs;
-	static constexpr TimeUS reorderMemoryUs = 10000000;
+	static constexpr TimeUS reorderMemoryUs = 10'000'000;
+
 	struct Gap
 	{
 		uint24_t sequence;
 		TimeUS detected;
 		TimeUS delay;
 	};
+
 	std::vector<Gap> gaps;
 	bool reordered = false;
 	TimeUS lastReorder = 0;
 };
-}
+} // namespace MafiaNet
 
 #endif

@@ -40,6 +40,7 @@ public:
 	RakPeerInterface *peer = 0;
 };
 } // namespace session_admission_tests_detail
+
 using namespace session_admission_tests_detail;
 
 TEST(ServerCapacity, ValidatesPhysicalSlotsAndReservedSubsetBeforeStartup)

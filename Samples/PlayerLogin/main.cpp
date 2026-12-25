@@ -40,7 +40,8 @@ void admit(const ConnectionRequest &request)
 		break;
 	}
 }
-}
+} // namespace main_detail
+
 using namespace main_detail;
 
 int main()

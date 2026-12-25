@@ -17,7 +17,6 @@
 /// \brief This will write all incoming and outgoing network messages to the local console screen.  See derived functions for other outputs
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_PacketLogger == 1
 
@@ -75,7 +74,6 @@ public:
 	// Write informational messages
 	virtual void WriteMiscellaneous(const char *type, const char *msg);
 
-
 	// Set to true to print ID_* instead of numbers
 	virtual void SetPrintID(bool print);
 	// Print or hide acks (clears up the screen not to print them but is worse for debugging)
@@ -93,6 +91,7 @@ public:
 
 protected:
 	virtual bool UsesReliabilityLayer(void) const { return true; }
+
 	// Returns nullptr when neither the built-in table nor the application supplies a name.
 	const char *IDTOString(unsigned char Id);
 	virtual void AddToLog(const char *str);

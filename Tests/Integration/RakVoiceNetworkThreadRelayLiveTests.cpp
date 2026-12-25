@@ -41,7 +41,8 @@ std::vector<unsigned char> RelayFrameFrom(RakNetGUID origin, unsigned short sequ
 	std::memcpy(f.data() + RAKVOICE_RELAY_OFFSET_SEQUENCE, &sequence, sizeof(unsigned short));
 	return f;
 }
-}
+} // namespace rak_voice_network_thread_relay_live_tests_detail
+
 using namespace rak_voice_network_thread_relay_live_tests_detail;
 
 class RakVoiceNetworkThreadRelayLive : public ::testing::Test
@@ -223,7 +224,7 @@ TEST_F(RakVoiceNetworkThreadRelayLive, TogglingTheRelayWhileFramesArriveIsSafe)
 		p.length = (unsigned int) frame.size();
 		try
 		{
-			for (int i = 0; i < 200000; ++i){
+			for (int i = 0; i < 200'000; ++i){
 				voice.OnReceiveNetworkThread(&p);
 }
 		}
@@ -263,6 +264,7 @@ class RelayLockProbe : public RakVoice
 {
 public:
 	void LockRelay() { relayFrameHandlerMutex.Lock(); }
+
 	void UnlockRelay() { relayFrameHandlerMutex.Unlock(); }
 };
 
@@ -294,7 +296,8 @@ bool FinishesWhileTheRelayLockIsHeld(RelayLockProbe &voice, std::vector<unsigned
 	caller.join();
 	return unblocked;
 }
-}
+} // namespace rak_voice_network_thread_relay_live_tests_detail
+
 using namespace rak_voice_network_thread_relay_live_tests_detail;
 
 TEST_F(RakVoiceNetworkThreadRelayLive, AClientNeverWaitsOnTheRelayLock)

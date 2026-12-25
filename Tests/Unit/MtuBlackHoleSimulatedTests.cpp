@@ -132,6 +132,7 @@ void ExpectNoStepDownUnderLoss(uint32_t seed, int lossPercent, int mtu)
 	EXPECT_EQ(mtu, server->GetMTUSize(clientAddress));
 }
 } // namespace mtu_black_hole_simulated_tests_detail
+
 using namespace mtu_black_hole_simulated_tests_detail;
 
 TEST(MtuBlackHoleSimulated, TwentyPercentLossEachWayNeverStepsDown)
@@ -185,13 +186,14 @@ unsigned int BulkTransferStepDowns(uint32_t seed, int lossPercent, unsigned int 
 	{
 		SendPayload(client, serverAddress, 1000 + burst, 400 * 1024, Reliability::Reliable);
 		net.RunUntil([&]
-		             { return net.Received(server, ID_PAYLOAD); }, 120000, 10);
+		             { return net.Received(server, ID_PAYLOAD); }, 120'000, 10);
 		*delivered += net.Received(server, ID_PAYLOAD) ? 1 : 0;
 		net.Inbox(server).clear();
 	}
 	return StepDowns(client, serverAddress);
 }
 } // namespace mtu_black_hole_simulated_tests_detail
+
 using namespace mtu_black_hole_simulated_tests_detail;
 
 TEST(MtuBlackHoleSimulated, BulkTransfersUnderLossNeverStepDown)

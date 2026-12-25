@@ -56,10 +56,10 @@ TEST(RttMinimum, IsForgottenAfterOneToTwoIntervals)
 // at 19.9 s and 29.8 s, with 10 s intervals. The 20 ms is gone by 20 s.
 TEST(RttMinimum, NeverOutlivesTwoIntervals)
 {
-	Minimum minimum(10000000);
+	Minimum minimum(10'000'000);
 	minimum.Adjust(0, 20000, 0);
-	EXPECT_EQ(minimum.Adjust(19900000, 100000, 50000), 50000u);
-	EXPECT_EQ(minimum.Adjust(29800000, 100000, 50000), 100000u);
+	EXPECT_EQ(minimum.Adjust(19'900'000, 100'000, 50000), 50000u);
+	EXPECT_EQ(minimum.Adjust(29'800'000, 100'000, 50000), 100'000u);
 }
 
 TEST(RttMinimum, ExpiresWithoutASample)

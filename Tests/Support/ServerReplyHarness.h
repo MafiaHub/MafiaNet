@@ -25,9 +25,9 @@ namespace MafiaNet
 // again before returning.
 struct ServerReplyOutcome
 {
-	bool started = false;           // the input had a control byte and Connect() started
-	bool accepted = false;          // ID_CONNECTION_REQUEST_ACCEPTED
-	bool mismatch = false;          // ID_PUBLIC_KEY_MISMATCH
+	bool started = false; // the input had a control byte and Connect() started
+	bool accepted = false; // ID_CONNECTION_REQUEST_ACCEPTED
+	bool mismatch = false; // ID_PUBLIC_KEY_MISMATCH
 	bool remoteIdentityKey = false; // GetRemoteIdentityKey() for the server
 };
 

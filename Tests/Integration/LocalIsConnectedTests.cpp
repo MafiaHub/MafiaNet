@@ -100,7 +100,6 @@ TEST_F(LocalIsConnected, ConnectionStateAndLocalAddressQueries)
 	// Testing GetConnectionState
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && GetTimeMS() - entryTime < 5000)
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			lastConnect = client->Connect("127.0.0.1", serverAddress.GetPort(), 0, 0) == CONNECTION_ATTEMPT_STARTED;
@@ -128,7 +127,6 @@ TEST_F(LocalIsConnected, ConnectionStateAndLocalAddressQueries)
 
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && GetTimeMS() - entryTime < 5000)
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			client->Connect("127.0.0.1", serverAddress.GetPort(), 0, 0);
@@ -160,13 +158,10 @@ TEST_F(LocalIsConnected, ConnectionStateAndLocalAddressQueries)
 	TimeMS stopWaiting = GetTimeMS() + 1000;
 	while (GetTimeMS() < stopWaiting)
 	{
-
 		for (packet = client->Receive(); packet; client->DeallocatePacket(packet), packet = client->Receive())
 		{
-
 			if (packet->data[0] == ID_USER_PACKET_ENUM + 1)
 			{
-
 				recievedPacket = true;
 			}
 		}

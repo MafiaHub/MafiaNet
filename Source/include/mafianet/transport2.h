@@ -17,7 +17,6 @@
 /// \brief Contains RakNetTransportCommandParser and RakNetTransport used to provide a secure console connection.
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_TelnetTransport == 1
 

@@ -36,16 +36,19 @@ STATIC_FACTORY_DEFINITIONS(RakNetTransport2, RakNetTransport2);
 RakNetTransport2::RakNetTransport2()
 {
 }
+
 RakNetTransport2::~RakNetTransport2()
 {
 	Stop();
 }
+
 bool RakNetTransport2::Start(unsigned short port, bool serverMode)
 {
 	(void) port;
 	(void) serverMode;
 	return true;
 }
+
 void RakNetTransport2::Stop(void)
 {
 	newConnections.clear();
@@ -57,6 +60,7 @@ void RakNetTransport2::Stop(void)
 	}
 	packetQueue.clear();
 }
+
 void RakNetTransport2::Send(SystemAddress systemAddress, const char *data, ...)
 {
 	if (data == 0 || data[0] == 0)
@@ -76,10 +80,12 @@ void RakNetTransport2::Send(SystemAddress systemAddress, const char *data, ...)
 	str.Write((unsigned char) 0); // Null terminate the string
 	rakPeerInterface->Send(&str, MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 0, systemAddress, (systemAddress == UNASSIGNED_SYSTEM_ADDRESS) != 0);
 }
+
 void RakNetTransport2::CloseConnection(SystemAddress systemAddress)
 {
 	rakPeerInterface->CloseConnection(systemAddress, true, 0);
 }
+
 Packet *RakNetTransport2::Receive(void)
 {
 	if (packetQueue.empty())
@@ -90,6 +96,7 @@ Packet *RakNetTransport2::Receive(void)
 	packetQueue.pop_front();
 	return packet;
 }
+
 SystemAddress RakNetTransport2::HasNewIncomingConnection(void)
 {
 	if (!newConnections.empty())
@@ -100,6 +107,7 @@ SystemAddress RakNetTransport2::HasNewIncomingConnection(void)
 	}
 	return UNASSIGNED_SYSTEM_ADDRESS;
 }
+
 SystemAddress RakNetTransport2::HasLostConnection(void)
 {
 	if (!lostConnections.empty())
@@ -110,11 +118,13 @@ SystemAddress RakNetTransport2::HasLostConnection(void)
 	}
 	return UNASSIGNED_SYSTEM_ADDRESS;
 }
+
 void RakNetTransport2::DeallocatePacket(Packet *packet)
 {
 	std::free(packet->data);
 	delete packet;
 }
+
 PluginReceiveResult RakNetTransport2::OnReceive(Packet *packet)
 {
 	switch (packet->data[0])
@@ -140,12 +150,14 @@ PluginReceiveResult RakNetTransport2::OnReceive(Packet *packet)
 	}
 	return RR_CONTINUE_PROCESSING;
 }
+
 void RakNetTransport2::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) rakNetGUID;
 	(void) lostConnectionReason;
 	lostConnections.push_back(systemAddress);
 }
+
 void RakNetTransport2::OnNewConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, bool isIncoming)
 {
 	(void) rakNetGUID;

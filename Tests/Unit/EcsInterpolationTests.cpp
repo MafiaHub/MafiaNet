@@ -61,6 +61,7 @@ struct Curve
 {
 	float x = 0, y = 0;
 };
+
 struct Straight
 {
 	float x = 0, y = 0;
@@ -154,7 +155,8 @@ struct Protocol
 		world.component<Swerve>().member<float>("x").set(ecs::Replicate{ecs::Audience::All, ecs::Writer::Owner}).set(ecs::Interpolate::With(&LerpSwerve).Smooth());
 	}
 };
-}
+} // namespace interpolation_test
+
 using namespace interpolation_test;
 
 namespace ecs_interpolation_tests_detail
@@ -163,6 +165,7 @@ class EcsPresentation : public EcsNet
 {
 protected:
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
 	void SetUp() override { StartServer(); }
 
 	static ecs::detail::ClientSide &Internal(flecs::world &client)
@@ -251,7 +254,8 @@ protected:
 class EcsServerHitch : public EcsPresentation, public ::testing::WithParamInterface<int>
 {
 };
-}
+} // namespace ecs_interpolation_tests_detail
+
 using namespace ecs_interpolation_tests_detail;
 
 TEST(EcsPresentTiming, TheSmallestEligibleGapExpiresWithItsFirstOrigin)
@@ -830,7 +834,7 @@ TEST_F(EcsPresentation, ADespawnDatedFarAheadIsNotWaitedFor)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return ecs::FindRemote(client, id) == 0; }));
 	ASSERT_EQ(1u, Internal(client).despawning.size());
-	Internal(client).despawning[0].at += 1000000;
+	Internal(client).despawning[0].at += 1'000'000;
 	Frames(2);
 	EXPECT_FALSE(mirror.is_alive());
 }
@@ -906,6 +910,7 @@ protected:
 	}
 
 	float Shown() { return Mirror(*observer, entity).get<ecs::Interpolated<Coast>>().value.x; }
+
 	ecs::Presentation How() { return Mirror(*observer, entity).get<ecs::Presentation>(); }
 };
 
@@ -1566,7 +1571,7 @@ TEST_F(EcsPresentation, ASmoothPathDoesNotCurveOutOfAQuarterTickStep)
 		ASSERT_LE(shown, now + 0.01f) << "frame " << i; // never past what the game wrote
 		previous = shown;
 	}
-	EXPECT_GE(lowest, -0.01f);       // never back
+	EXPECT_GE(lowest, -0.01f); // never back
 	EXPECT_GT(highest, now - 20.0f); // it moved on
 }
 
@@ -1679,7 +1684,7 @@ TEST_F(EcsPresentation, PresentationSaysHowAnEntityIsShown)
 TEST(EcsOriginTime, AnAgeOfAFewTicksIsOneByte)
 {
 	using namespace ecs::detail;
-	const int64_t ages[] = {-1, 0, 1, 40, 126, 127, 2046, 2047, 1048574, 1048575, static_cast<int64_t>(MaxOriginAge)};
+	const int64_t ages[] = {-1, 0, 1, 40, 126, 127, 2046, 2047, 1'048'574, 1'048'575, static_cast<int64_t>(MaxOriginAge)};
 	for (int64_t age : ages)
 	{
 		BitStream plain;
@@ -1704,7 +1709,7 @@ TEST(EcsOriginTime, AnAgeOfAFewTicksIsOneByte)
 	EXPECT_EQ(8u, OriginAgeBits(126)); // 7.9 ticks
 	EXPECT_EQ(13u, OriginAgeBits(127));
 	EXPECT_EQ(23u, OriginAgeBits(2047));
-	EXPECT_EQ(40u, OriginAgeBits(1048575));
+	EXPECT_EQ(40u, OriginAgeBits(1'048'575));
 }
 
 TEST(EcsOriginTime, AnAgeBeyondAnyTickDistanceIsRefused)

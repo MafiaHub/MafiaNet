@@ -85,7 +85,6 @@ const unsigned char kGoldenCustomTree[] = {0x84, 0x27, 0xF7, 0xED, 0xA4, 0x83, 0
                                            0x06, 0x70};
 const unsigned kGoldenCustomTreeBits = 2320;
 
-
 void ExpectBytes(const unsigned char *golden, size_t goldenSize, unsigned goldenBits, const BitStream &bs)
 {
 	ASSERT_EQ(goldenBits, (unsigned) bs.GetNumberOfBitsUsed());
@@ -97,6 +96,7 @@ void ExpectBytes(const unsigned char *golden, size_t goldenSize, unsigned golden
 struct CompressorRef
 {
 	CompressorRef() { StringCompressor::AddReference(); }
+
 	~CompressorRef() { StringCompressor::RemoveReference(); }
 };
 
@@ -133,6 +133,7 @@ const StringGolden kStringGoldens[] = {
     {kParagraph, kGoldenParagraph, sizeof(kGoldenParagraph), kGoldenParagraphBits},
 };
 } // namespace string_compressor_golden_tests_detail
+
 using namespace string_compressor_golden_tests_detail;
 
 static_assert(sizeof(kParagraph) - 1 == 300, "paragraph must be 300 characters");

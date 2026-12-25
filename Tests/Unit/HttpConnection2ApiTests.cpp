@@ -59,6 +59,7 @@ static_assert(!CanTransmit<unsigned short, bool, MafiaNet::SystemAddress>,
               "TransmitRequest(request, host, port, useSSL, address) must not compile");
 
 } // namespace http_connection2_api_tests_detail
+
 using namespace http_connection2_api_tests_detail;
 
 // The checks above run at compile time; this case only reports them under ctest.

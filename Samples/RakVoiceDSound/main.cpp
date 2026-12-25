@@ -96,15 +96,14 @@ void PrintParameters(void)
 	printf("\nNoise filter=%3s VAD=%3s VBR=%3s\n", (rakVoice.IsNoiseFilterActive()) ? "ON" : "OFF", (rakVoice.IsVADActive()) ? "ON" : "OFF", (rakVoice.IsVBRActive()) ? "ON" : "OFF");
 }
 
-
 //
 // Utility function to obtain a Console Window Handle (HWND), as explained in:
 // http://support.microsoft.com/kb/124103
 //
 HWND GetConsoleHwnd(void)
 {
-#define MY_BUFSIZE 1024                  // Buffer size for console window titles.
-	HWND hwndFound;                      // This is what is returned to the caller.
+#define MY_BUFSIZE 1024 // Buffer size for console window titles.
+	HWND hwndFound; // This is what is returned to the caller.
 	TCHAR pszNewWindowTitle[MY_BUFSIZE]; // Contains fabricated
 	// WindowTitle.
 	TCHAR pszOldWindowTitle[MY_BUFSIZE]; // Contains original
@@ -130,12 +129,11 @@ HWND GetConsoleHwnd(void)
 	// Restore original window title.
 	SetConsoleTitle(pszOldWindowTitle);
 
-	return (hwndFound);
+	return hwndFound;
 }
 
 int main(void)
 {
-
 	printf("A sample on how to use RakVoice together with DirectSound.\n");
 	printf("You need a microphone for this sample.\n");
 	printf("RakVoice uses Opus codec for voice encoding and RNNoise for noise suppression.\n");

@@ -30,6 +30,7 @@ class SingleWriter
 public:
 	SingleWriter(T initial = T())
 	    : value(initial) {}
+
 	SingleWriter(const SingleWriter &) = delete;
 	SingleWriter &operator=(const SingleWriter &) = delete;
 
@@ -41,9 +42,13 @@ public:
 		value.store(v, std::memory_order_relaxed);
 		return *this;
 	}
+
 	SingleWriter &operator+=(T v) { return *this = static_cast<T>(*this + v); }
+
 	SingleWriter &operator-=(T v) { return *this = static_cast<T>(*this - v); }
+
 	void operator++(int) { *this += T(1); }
+
 	void operator--(int) { *this -= T(1); }
 
 private:

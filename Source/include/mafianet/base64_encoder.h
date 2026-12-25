@@ -22,14 +22,14 @@ namespace MafiaNet
 enum class Base64Format
 {
 	Standard, // Padded RFC 4648, no whitespace.
-	Mime      // 76-column lines terminated by CRLF. Decoding accepts ASCII space, tab and line endings.
+	Mime // 76-column lines terminated by CRLF. Decoding accepts ASCII space, tab and line endings.
 };
 
 /// Encode arbitrary bytes, including embedded NULs.
 RAK_DLL_EXPORT std::string EncodeBase64(std::string_view bytes, Base64Format format = Base64Format::Standard);
 /// Return the decoded bytes, or std::nullopt for invalid or partially consumed input.
 RAK_DLL_EXPORT std::optional<std::string> DecodeBase64(std::string_view text, Base64Format format = Base64Format::Standard);
-}
+} // namespace MafiaNet
 
 extern "C"
 {

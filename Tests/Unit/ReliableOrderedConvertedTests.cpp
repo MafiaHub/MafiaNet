@@ -42,7 +42,7 @@ struct Sent
 // Deterministic stand-in for the original's randomMT() pad length.
 uint32_t NextPadLength(uint32_t &state)
 {
-	state = state * 1664525u + 1013904223u;
+	state = state * 1'664'525u + 1'013'904'223u;
 	return ((state >> 8) % 5000u) + 1u;
 }
 
@@ -111,7 +111,8 @@ void StreamAndVerify(SimulatedNetwork &net, RakPeer *sender, RakPeer *receiver, 
 	}
 	EXPECT_EQ(sent.size(), expected);
 }
-}
+} // namespace reliable_ordered_converted_tests_detail
+
 using namespace reliable_ordered_converted_tests_detail;
 
 // The original scenario: a clean link, every message in order and intact.

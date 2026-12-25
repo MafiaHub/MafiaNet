@@ -56,6 +56,7 @@ namespace MafiaNet
 #define CC_DEBUG_PRINTF_3(x, y, z)
 #define CC_DEBUG_PRINTF_4(x, y, z, a)
 #define CC_DEBUG_PRINTF_5(x, y, z, a, b)
+
 //#define CC_DEBUG_PRINTF_1(x) printf(x)
 //#define CC_DEBUG_PRINTF_2(x,y) printf(x,y)
 //#define CC_DEBUG_PRINTF_3(x,y,z) printf(x,y,z)
@@ -144,6 +145,7 @@ public:
 	/// says it held the acknowledgement, is given; that delay is taken out as QUIC does (RFC 9002 5.3,
 	/// RttMinimum::Adjust), no more of it than SetPeerMaxAckDelay(). Empty: the last sample stands in.
 	void OnAck(CCTimeType curTime, std::optional<CCTimeType> ackDelay, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
+
 	void OnDuplicateAck(CCTimeType, DatagramSequenceNumberType) {}
 
 	/// Call when you send an ack, to see if the ack should have the B and AS parameters transmitted
@@ -181,18 +183,22 @@ public:
 
 	/// Query for statistics
 	BytesPerMicrosecond GetLocalSendRate(void) const { return 1.0 / SND; }
+
 	BytesPerMicrosecond GetLocalReceiveRate(CCTimeType currentTime) const;
+
 	BytesPerMicrosecond GetRemoveReceiveRate(void) const { return AS; }
+
 	//BytesPerMicrosecond GetEstimatedBandwidth(void) const {return B;}
 	BytesPerMicrosecond GetEstimatedBandwidth(void) const { return GetLinkCapacityBytesPerSecond() * 1000000.0; }
-	double GetLinkCapacityBytesPerSecond(void) const { return estimatedLinkCapacityBytesPerSecond; };
+
+	double GetLinkCapacityBytesPerSecond(void) const { return estimatedLinkCapacityBytesPerSecond; }
 
 	/// Query for statistics
 	double GetRTT(void) const;
 
 	bool GetIsInSlowStart(void) const { return isInSlowStart; }
-	uint32_t GetCWNDLimit(void) const { return (uint32_t) (CWND * MAXIMUM_MTU_INCLUDING_UDP_HEADER); }
 
+	uint32_t GetCWNDLimit(void) const { return (uint32_t) (CWND * MAXIMUM_MTU_INCLUDING_UDP_HEADER); }
 
 	/// Is a > b, accounting for variable overflow?
 	static bool GreaterThan(DatagramSequenceNumberType a, DatagramSequenceNumberType b);
@@ -221,7 +227,6 @@ protected:
 	/// Normally this is nextSYNUpdate+=SYN, in order to update on a consistent schedule
 	/// However, if this would result in an immediate update yet again, it is set to SYN microseconds past the current time (in case the thread did not update for a long time)
 	CCTimeType nextSYNUpdate;
-
 
 	/// Index into packetPairRecieptHistory where we will next write
 	/// The history is always full (starting with default values) so no read index is needed
@@ -384,7 +389,6 @@ protected:
 	/// Update the corresponding variables post-slow start
 	void UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber);
 
-
 	/// Sets halveSNDOnNoDataTime to the future, and also resets ExpCount, which is used to multiple the RTO on no data arriving at all
 	void ResetOnDataArrivalHalveSNDOnNoDataTime(CCTimeType curTime);
 
@@ -412,7 +416,7 @@ protected:
 	std::deque<CCTimeType> pingsLastInterval;
 };
 
-}
+} // namespace MafiaNet
 
 #endif
 

@@ -25,6 +25,7 @@ enum class SessionDecision
 	Reject,
 	Status
 };
+
 struct PendingSession
 {
 	PeerGuid guid;
@@ -32,7 +33,8 @@ struct PendingSession
 	SystemAddress address;
 	std::string payload;
 };
-}
+} // namespace detail
+
 using PendingSessionPtr = std::shared_ptr<const detail::PendingSession>;
 
 // Network-thread connection transitions and application-thread admissions share this lock.
@@ -286,6 +288,7 @@ private:
 		Answered,
 		Connected
 	};
+
 	struct Entry
 	{
 		uint64_t generation = 0;
@@ -296,6 +299,7 @@ private:
 		std::optional<ConnectionSlot> slot;
 		std::optional<std::list<PendingSessionPtr>::iterator> waiting;
 	};
+
 	void RemoveWaiting(Entry &entry)
 	{
 		if (entry.waiting)
@@ -318,6 +322,7 @@ private:
 			}
 		}
 	}
+
 	std::list<PendingSessionPtr> waiting;
 	ServerCapacity limits{0};
 	unsigned int claimed = 0;
@@ -325,4 +330,4 @@ private:
 	std::unordered_map<PeerGuid, Entry> connections;
 	std::map<PlayerId, PeerGuid> peersById;
 };
-}
+} // namespace MafiaNet

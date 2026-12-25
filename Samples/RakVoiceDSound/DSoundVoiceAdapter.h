@@ -54,7 +54,6 @@ namespace MafiaNet
 
 class DSoundVoiceAdapter
 {
-
 public:
 	// --------------------------------------------------------------------------------------------
 	// User functions
@@ -78,7 +77,6 @@ public:
 	/// \pre IMPORTANT : Don't forget to initialized and attach rakVoice, before calling this method.
 	/// \return true on success, false if an error occurred.
 	bool SetupAdapter(RakVoice *rakVoice, IDirectSound8 *pDS);
-
 
 	/// \brief Releases any resources used
 	void Release();
@@ -105,15 +103,15 @@ private:
 	bool SetupOutgoingBuffer();
 	void BroadcastFrame(void *ptr);
 
-
 	DSoundVoiceAdapter();
+
 	DSoundVoiceAdapter(DSoundVoiceAdapter &) {}
 
 	static DSoundVoiceAdapter instance;
 	RakVoice *m_rakVoice;
-	IDirectSound8 *ds;                       // Pointer to the DirectSound Device Object
-	IDirectSoundCapture8 *dsC;               // Pointer to the DirectSound Capture Device Object
-	IDirectSoundBuffer8 *dsbIncoming;        // DirectSound buffer for incoming sound (what  you'll hear)
+	IDirectSound8 *ds; // Pointer to the DirectSound Device Object
+	IDirectSoundCapture8 *dsC; // Pointer to the DirectSound Capture Device Object
+	IDirectSoundBuffer8 *dsbIncoming; // DirectSound buffer for incoming sound (what  you'll hear)
 	IDirectSoundCaptureBuffer8 *dsbOutgoing; // DirectSound buffer used for outgoing sound (capture from your microphone and send to the other players)
 	bool m_mute;
 

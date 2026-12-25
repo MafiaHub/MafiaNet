@@ -33,11 +33,9 @@
 #include "mafianet/linux_adapter.h"
 #include "mafianet/osx_adapter.h"
 
-
 #include "mafianet/sleep.h"
 
 using namespace MafiaNet;
-
 
 STATIC_FACTORY_DEFINITIONS(EmailSender, EmailSender);
 
@@ -289,7 +287,6 @@ const char *EmailSender::Send(const char *hostAddress, unsigned short hostPort, 
 		tcpInterface.Send(query, (unsigned int) strlen(query), emailServer, false);
 	}
 
-
 	sprintf_s(query, "\r\n.\r\n");
 	tcpInterface.Send(query, (unsigned int) strlen(query), emailServer, false);
 	response = GetResponse(&tcpInterface, emailServer, doPrintf);
@@ -361,6 +358,5 @@ const char *EmailSender::GetResponse(TCPInterface *tcpInterface, const SystemAdd
 		RakSleep(100);
 	}
 }
-
 
 #endif // _RAKNET_SUPPORT_*

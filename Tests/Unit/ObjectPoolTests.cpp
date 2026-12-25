@@ -18,11 +18,15 @@ struct Tracked
 {
 	static int live;
 	int value = 0;
+
 	Tracked() { ++live; }
+
 	~Tracked() { --live; }
 };
+
 int Tracked::live = 0;
-}
+} // namespace object_pool_tests_detail
+
 using namespace object_pool_tests_detail;
 
 TEST(ObjectPool, AcquireReusesReleasedObjects)

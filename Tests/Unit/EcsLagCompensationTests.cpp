@@ -76,7 +76,7 @@ struct Protocol
 		world.component<Crouch>().member<int32_t>("on").add<ecs::Input>();
 	}
 };
-}
+} // namespace lagcomp_test
 
 using namespace lagcomp_test;
 
@@ -102,7 +102,8 @@ protected:
 
 	uint32_t Now() { return server.get<ecs::ReplicationTick>().value; }
 };
-}
+} // namespace ecs_lagcomp_tests_detail
+
 using namespace ecs_lagcomp_tests_detail;
 
 TEST_F(EcsLagCompensation, RewindGivesAValueAsItWasAtAPastTick)
@@ -276,7 +277,7 @@ struct Unshared
 	int32_t value = 0;
 	std::unique_ptr<int> resource;
 };
-}
+} // namespace lagcomp_test
 
 TEST(EcsLagCompensationProtocol, ANonCopyableComponentCannotBeLagCompensated)
 {
@@ -399,6 +400,7 @@ class InputDrop : public PluginInterface2
 {
 public:
 	uint64_t index = ~uint64_t(0);
+
 	PluginReceiveResult OnReceive(Packet *packet) override
 	{
 		if (packet->length < 3 || packet->data[0] != ID_ECS_REPLICATION || packet->data[1] != static_cast<uint8_t>(ecs::detail::Kind::Input))
@@ -415,7 +417,7 @@ public:
 		return RR_CONTINUE_PROCESSING;
 	}
 };
-}
+} // namespace ecs_lagcomp_tests_detail
 
 TEST_F(EcsLagCompensation, TheViewIsTheOneOfTheInputsThatArrived)
 {

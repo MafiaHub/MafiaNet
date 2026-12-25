@@ -67,11 +67,11 @@ Algorithm:
 
 #define MIN_MINIPUNCH_TIMEOUT 5000
 
-
 void Router2DebugInterface::ShowFailure(const char *message)
 {
 	printf("%s", message);
 }
+
 void Router2DebugInterface::ShowDiagnostic(const char *message)
 {
 	printf("%s", message);
@@ -84,9 +84,11 @@ enum Router2MessageIdentifiers
 	ID_ROUTER_2_REQUEST_FORWARDING,
 	ID_ROUTER_2_INCREASE_TIMEOUT,
 };
+
 Router2::ConnnectRequest::ConnnectRequest()
 {
 }
+
 Router2::ConnnectRequest::~ConnnectRequest()
 {
 }
@@ -100,6 +102,7 @@ Router2::Router2()
 	debugInterface = 0;
 	socketFamily = AF_INET;
 }
+
 Router2::~Router2()
 {
 	ClearAll();
@@ -110,18 +113,21 @@ Router2::~Router2()
 		delete udpForwarder;
 	}
 }
+
 void Router2::ClearMinipunches(void)
 {
 	miniPunchesInProgressMutex.Lock();
 	miniPunchesInProgress.clear();
 	miniPunchesInProgressMutex.Unlock();
 }
+
 void Router2::ClearConnectionRequests(void)
 {
 	connectionRequestsMutex.Lock();
 	connectionRequests.clear();
 	connectionRequestsMutex.Unlock();
 }
+
 bool Router2::ConnectInternal(RakNetGUID endpointGuid, bool returnConnectionLostOnFailure)
 {
 	int largestPing = GetLargestPingAmongConnectedSystems();
@@ -212,10 +218,12 @@ bool Router2::ConnectInternal(RakNetGUID endpointGuid, bool returnConnectionLost
 
 	return true;
 }
+
 void Router2::SetSocketFamily(unsigned short _socketFamily)
 {
 	socketFamily = _socketFamily;
 }
+
 void Router2::EstablishRouting(RakNetGUID endpointGuid)
 {
 	ConnectionState cs = rakPeerInterface->GetConnectionState(endpointGuid);
@@ -233,6 +241,7 @@ void Router2::EstablishRouting(RakNetGUID endpointGuid)
 
 	ConnectInternal(endpointGuid, false);
 }
+
 void Router2::SetMaximumForwardingRequests(int max)
 {
 	if (max > 0 && maximumForwardingRequests <= 0)
@@ -249,6 +258,7 @@ void Router2::SetMaximumForwardingRequests(int max)
 
 	maximumForwardingRequests = max;
 }
+
 PluginReceiveResult Router2::OnReceive(Packet *packet)
 {
 	SystemAddress sa;
@@ -269,7 +279,6 @@ PluginReceiveResult Router2::OnReceive(Packet *packet)
 		}
 		case ID_ROUTER_2_REQUEST_FORWARDING:
 		{
-
 			if (debugInterface)
 			{
 				char buff2[64];
@@ -410,6 +419,7 @@ PluginReceiveResult Router2::OnReceive(Packet *packet)
 
 	return RR_CONTINUE_PROCESSING;
 }
+
 void Router2::Update(void)
 {
 	MafiaNet::TimeMS curTime = MafiaNet::GetTimeMS();
@@ -492,11 +502,11 @@ void Router2::Update(void)
 	}
 	miniPunchesInProgressMutex.Unlock();
 }
+
 void Router2::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) lostConnectionReason;
 	(void) systemAddress;
-
 
 	unsigned int forwardedConnectionIndex = 0;
 	forwardedConnectionListMutex.Lock();
@@ -580,7 +590,6 @@ void Router2::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID 
 	}
 	connectionRequestsMutex.Unlock();
 
-
 	unsigned int i = 0;
 	miniPunchesInProgressMutex.Lock();
 	while (i < miniPunchesInProgress.size())
@@ -600,6 +609,7 @@ void Router2::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID 
 	}
 	miniPunchesInProgressMutex.Unlock();
 }
+
 void Router2::OnFailedConnectionAttempt(Packet *packet, PI2_FailedConnectionAttemptReason failedConnectionAttemptReason)
 {
 	(void) failedConnectionAttemptReason;
@@ -628,10 +638,12 @@ void Router2::OnFailedConnectionAttempt(Packet *packet, PI2_FailedConnectionAtte
 	}
 	forwardedConnectionListMutex.Unlock();
 }
+
 void Router2::OnRakPeerShutdown(void)
 {
 	ClearAll();
 }
+
 // connectionRequestsMutex should already be locked
 bool Router2::UpdateForwarding(ConnnectRequest *connectionRequest)
 {
@@ -647,9 +659,9 @@ bool Router2::UpdateForwarding(ConnnectRequest *connectionRequest)
 		if (connectionRequest->returnConnectionLostOnFailure)
 		{
 			ReturnToUser(ID_CONNECTION_LOST, connectionRequest->endpointGuid, UNASSIGNED_SYSTEM_ADDRESS, true); // This is a connection which was previously established. Rerouting is not possible.
-			                                                                                                    //             bool sendDisconnectionNotification = false;
-			                                                                                                    //             rakPeerInterface->CloseConnection(rakPeerInterface->GetSystemAddressFromGuid(connectionRequest->endpointGuid), sendDisconnectionNotification);
-			                                                                                                    //             RAKNET_DEBUG_PRINTF(__FUNCTION__": call rakPeerInterface->CloseConnection(%" PRIu64 ")" , connectionRequest->endpointGuid.g);
+			    //             bool sendDisconnectionNotification = false;
+			    //             rakPeerInterface->CloseConnection(rakPeerInterface->GetSystemAddressFromGuid(connectionRequest->endpointGuid), sendDisconnectionNotification);
+			    //             RAKNET_DEBUG_PRINTF(__FUNCTION__": call rakPeerInterface->CloseConnection(%" PRIu64 ")" , connectionRequest->endpointGuid.g);
 		}
 		else
 		{
@@ -700,11 +712,13 @@ bool Router2::UpdateForwarding(ConnnectRequest *connectionRequest)
 
 	return true;
 }
+
 // connectionRequestsMutex should already be locked
 void Router2::RemoveConnectionRequest(unsigned int connectionRequestIndex)
 {
 	SwapRemove(connectionRequests, connectionRequestIndex);
 }
+
 // Forwarding preference: lowest ping weighted by the forwarding entries already in use, then lowest guid.
 static bool ConnectionRequestSystemLess(const Router2::ConnectionRequestSystem &a, const Router2::ConnectionRequestSystem &b)
 {
@@ -718,6 +732,7 @@ static bool ConnectionRequestSystemLess(const Router2::ConnectionRequestSystem &
 	}
 	return a.guid < b.guid;
 }
+
 // connectionRequestsMutex should already be locked
 void Router2::RequestForwarding(ConnnectRequest *connectionRequest)
 {
@@ -765,6 +780,7 @@ void Router2::RequestForwarding(ConnnectRequest *connectionRequest)
 		                                   .c_str());
 	}
 }
+
 void Router2::SendFailureOnCannotForward(RakNetGUID sourceGuid, RakNetGUID endpointGuid)
 {
 	MafiaNet::BitStream bsOut;
@@ -774,6 +790,7 @@ void Router2::SendFailureOnCannotForward(RakNetGUID sourceGuid, RakNetGUID endpo
 	bsOut.Write(false);
 	rakPeerInterface->Send(&bsOut, MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 0, sourceGuid, false);
 }
+
 int Router2::ReturnFailureOnCannotForward(RakNetGUID sourceGuid, RakNetGUID endpointGuid)
 {
 	// If the number of systems we are currently forwarding>=maxForwarding, return ID_ROUTER_2_REPLY_FORWARDING,endpointGuid,false
@@ -823,6 +840,7 @@ int Router2::ReturnFailureOnCannotForward(RakNetGUID sourceGuid, RakNetGUID endp
 	}
 	return pingToEndpoint;
 }
+
 void Router2::OnQueryForwarding(Packet *packet)
 {
 	MafiaNet::BitStream bs(packet->data, packet->length, false);
@@ -856,6 +874,7 @@ void Router2::OnQueryForwarding(Packet *packet)
 		debugInterface->ShowDiagnostic(FormatText("Sending ID_ROUTER_2_REPLY_FORWARDING to the %" PRIu64 " at %s:%i\n", packet->guid.g, __FILE__, __LINE__).c_str());
 	}
 }
+
 void Router2::OnQueryForwardingReply(Packet *packet)
 {
 	MafiaNet::BitStream bs(packet->data, packet->length, false);
@@ -865,7 +884,6 @@ void Router2::OnQueryForwardingReply(Packet *packet)
 	// Find endpointGuid among stored requests
 	bool canForward = false;
 	bs.Read(canForward);
-
 
 	connectionRequestsMutex.Lock();
 	unsigned int connectionRequestIndex = GetConnectionRequestIndex(endpointGuid);
@@ -922,6 +940,7 @@ void Router2::OnQueryForwardingReply(Packet *packet)
 	}
 	connectionRequestsMutex.Unlock();
 }
+
 void Router2::SendForwardingSuccess(MessageID messageId, RakNetGUID sourceGuid, RakNetGUID endpointGuid, unsigned short sourceToDstPort)
 {
 	MafiaNet::BitStream bsOut;
@@ -942,6 +961,7 @@ void Router2::SendForwardingSuccess(MessageID messageId, RakNetGUID sourceGuid, 
 		}
 	}
 }
+
 void Router2::SendOOBFromRakNetPort(OutOfBandIdentifiers oob, BitStream *extraData, SystemAddress sa)
 {
 	MafiaNet::BitStream oobBs;
@@ -955,6 +975,7 @@ void Router2::SendOOBFromRakNetPort(OutOfBandIdentifiers oob, BitStream *extraDa
 	sa.ToString(false, ipAddressString, static_cast<size_t>(64));
 	rakPeerInterface->SendOutOfBand((const char *) ipAddressString, sa.GetPort(), (const char *) oobBs.GetData(), oobBs.GetNumberOfBytesUsed());
 }
+
 void Router2::SendOOBFromSpecifiedSocket(OutOfBandIdentifiers oob, SystemAddress sa, __UDPSOCKET__ socket)
 {
 	MafiaNet::BitStream bs;
@@ -989,6 +1010,7 @@ void Router2::SendOOBFromSpecifiedSocket(OutOfBandIdentifiers oob, SystemAddress
 	}
 	sendto__(socket, (const char *) bs.GetData(), bs.GetNumberOfBytesUsed(), 0, (const sockaddr *) &target, targetLength);
 }
+
 void Router2::SendOOBMessages(Router2::MiniPunchRequest *mpr)
 {
 	// Mini NAT punch
@@ -998,10 +1020,8 @@ void Router2::SendOOBMessages(Router2::MiniPunchRequest *mpr)
 	// Send from destToSourcePort to endpointSystemAddress (destination). If the message arrives, the remote system should reply.
 	SendOOBFromSpecifiedSocket(ID_ROUTER_2_REPLY_TO_SENDER_PORT, mpr->endpointAddress, mpr->forwardingSocket);
 
-
 	if (debugInterface)
 	{
-
 		char buff2[128];
 
 		mpr->sourceAddress.ToString(true, buff2, static_cast<size_t>(128));
@@ -1025,6 +1045,7 @@ void Router2::SendOOBMessages(Router2::MiniPunchRequest *mpr)
 	RakAssert(mpr->forwardingPort);
 	SendOOBFromRakNetPort(ID_ROUTER_2_REPLY_TO_SPECIFIED_PORT, &extraData, mpr->endpointAddress);
 }
+
 void Router2::OnRequestForwarding(Packet *packet)
 {
 	MafiaNet::BitStream bs(packet->data, packet->length, false);
@@ -1147,6 +1168,7 @@ void Router2::OnRequestForwarding(Packet *packet)
 		miniPunchesInProgressMutex.Unlock();
 	}
 }
+
 void Router2::OnMiniPunchReplyBounce(Packet *packet)
 {
 	// Find stored punch request
@@ -1197,6 +1219,7 @@ void Router2::OnMiniPunchReplyBounce(Packet *packet)
 	}
 	miniPunchesInProgressMutex.Unlock();
 }
+
 void Router2::OnMiniPunchReply(Packet *packet)
 {
 	MafiaNet::BitStream bs(packet->data, packet->length, false);
@@ -1207,7 +1230,6 @@ void Router2::OnMiniPunchReply(Packet *packet)
 
 	if (debugInterface)
 	{
-
 		char buff2[512];
 
 		rakPeerInterface->GetSystemAddressFromGuid(routerGuid).ToString(true, buff2, static_cast<size_t>(512));
@@ -1215,6 +1237,7 @@ void Router2::OnMiniPunchReply(Packet *packet)
 		debugInterface->ShowDiagnostic(FormatText("Sending ID_ROUTER_2_MINI_PUNCH_REPLY_BOUNCE (%s) at %s:%i\n", buff2, __FILE__, __LINE__).c_str());
 	}
 }
+
 bool Router2::OnRerouted(Packet *packet)
 {
 	MafiaNet::BitStream bs(packet->data, packet->length, false);
@@ -1296,6 +1319,7 @@ bool Router2::OnRerouted(Packet *packet)
 	}
 	return true;
 }
+
 bool Router2::OnForwardingSuccess(Packet *packet)
 {
 	MafiaNet::BitStream bs(packet->data, packet->length, false);
@@ -1392,6 +1416,7 @@ bool Router2::OnForwardingSuccess(Packet *packet)
 	}
 	return true; // Return packet to user
 }
+
 int Router2::GetLargestPingAmongConnectedSystems(void) const
 {
 	int avePing;
@@ -1429,6 +1454,7 @@ unsigned int Router2::GetConnectionRequestIndex(RakNetGUID endpointGuid)
 	}
 	return (unsigned int) -1;
 }
+
 unsigned int Router2::ConnnectRequest::GetGuidIndex(RakNetGUID guid)
 {
 	unsigned int i;
@@ -1441,6 +1467,7 @@ unsigned int Router2::ConnnectRequest::GetGuidIndex(RakNetGUID guid)
 	}
 	return (unsigned int) -1;
 }
+
 void Router2::ReturnToUser(MessageID messageId, RakNetGUID endpointGuid, const SystemAddress &systemAddress, bool wasGeneratedLocally)
 {
 	Packet *p = AllocatePacketUnified(sizeof(MessageID) + sizeof(unsigned char));
@@ -1451,22 +1478,26 @@ void Router2::ReturnToUser(MessageID messageId, RakNetGUID endpointGuid, const S
 	p->wasGeneratedLocally = wasGeneratedLocally;
 	rakPeerInterface->PushBackPacket(p, true);
 }
+
 void Router2::ClearForwardedConnections(void)
 {
 	forwardedConnectionListMutex.Lock();
 	forwardedConnectionList.clear();
 	forwardedConnectionListMutex.Unlock();
 }
+
 void Router2::ClearAll(void)
 {
 	ClearConnectionRequests();
 	ClearMinipunches();
 	ClearForwardedConnections();
 }
+
 void Router2::SetDebugInterface(Router2DebugInterface *_debugInterface)
 {
 	debugInterface = _debugInterface;
 }
+
 Router2DebugInterface *Router2::GetDebugInterface(void) const
 {
 	return debugInterface;

@@ -24,6 +24,7 @@
 #include "RakTimer.h"
 
 using namespace MafiaNet;
+
 class TestHelpers
 {
 public:

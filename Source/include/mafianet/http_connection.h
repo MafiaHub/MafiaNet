@@ -17,7 +17,6 @@
 /// \brief Contains HTTPConnection, used to communicate with web servers
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_HTTPConnection == 1 && _RAKNET_SUPPORT_TCPInterface == 1
 

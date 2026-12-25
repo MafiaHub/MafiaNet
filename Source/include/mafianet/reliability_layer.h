@@ -17,7 +17,6 @@
 /// \brief \b [Internal] Datagram reliable, ordered, unordered and sequenced sends.  Flow control.  Message splitting, reassembly, and coalescence.
 ///
 
-
 #ifndef __RELIABILITY_LAYER_H
 #define __RELIABILITY_LAYER_H
 
@@ -127,26 +126,31 @@ struct BPSTracker
 	BPSTracker();
 	~BPSTracker();
 	void Reset();
+
 	inline void Push1(CCTimeType time, uint64_t value1)
 	{
 		dataQueue.push_back(TimeAndValue2(time, value1));
 		total1 += value1;
 		lastSec1 += value1;
 	}
+
 	//	void Push2(MafiaNet::TimeUS time, uint64_t value1, uint64_t value2);
 	inline uint64_t GetBPS1(CCTimeType time)
 	{
 		(void) time;
 		return lastSec1;
 	}
+
 	inline uint64_t GetBPS1Threadsafe(CCTimeType time) const
 	{
 		(void) time;
 		return lastSec1;
 	}
+
 	//	uint64_t GetBPS2(RakNetTimeUS time);
 	//	void GetBPS1And2(RakNetTimeUS time, uint64_t &out1, uint64_t &out2);
 	uint64_t GetTotal1(void) const;
+
 	//	uint64_t GetTotal2(void) const;
 
 	struct TimeAndValue2
@@ -344,12 +348,15 @@ public:
 
 	/// RakPeerInterface::SetReceiveBacklogLimit(). Any thread.
 	void SetReceiveBacklogLimit(uint64_t bytes) { receiveBacklogLimit.store(bytes, std::memory_order_relaxed); }
+
 	uint64_t GetReceiveBacklogLimit(void) const { return receiveBacklogLimit.load(std::memory_order_relaxed); }
+
 	/// What the received data this layer holds and cannot deliver yet counts for: every fragment of a
 	/// message still incomplete and every ordered or sequenced message ahead of its turn, its bytes
 	/// plus the bookkeeping it costs.
 	/// The thread that runs the layer.
 	uint64_t GetReceiveBacklogBytes(void) const { return receiveBacklogBytes; }
+
 	/// What a new layer starts with.
 	static constexpr uint64_t DEFAULT_RECEIVE_BACKLOG_LIMIT = 64ull * 1024 * 1024;
 	/// Has a lot of time passed since the last ack
@@ -377,6 +384,7 @@ public:
 		std::uint64_t seq;
 		InternalPacket *packet;
 	};
+
 	/// \internal Heap comparator for std::push_heap/std::pop_heap: true when
 	/// \a a pops after \a b, which keeps the smallest (weight, seq) at front().
 	struct HeapEntryPopsLater
@@ -386,12 +394,14 @@ public:
 			return a.weight > b.weight || (a.weight == b.weight && a.seq > b.seq);
 		}
 	};
+
 	/// \internal Adds \a packet to \a heap under \a weight, stamped with nextSeq++.
 	static void HeapPush(std::vector<HeapEntry> &heap, std::uint64_t &nextSeq, reliabilityHeapWeightType weight, InternalPacket *packet)
 	{
 		heap.push_back(HeapEntry{weight, nextSeq++, packet});
 		std::push_heap(heap.begin(), heap.end(), HeapEntryPopsLater());
 	}
+
 	/// \internal Removes and returns the packet at front(). \pre !heap.empty()
 	static InternalPacket *HeapPop(std::vector<HeapEntry> &heap)
 	{
@@ -421,7 +431,6 @@ private:
 	/// \return Returns number of bits used
 	BitSize_t WriteToBitStreamFromInternalPacket(MafiaNet::BitStream *bitStream, const InternalPacket *const internalPacket, CCTimeType curTime);
 
-
 	/// Parse a bitstream and create an internal packet to represent this data
 	InternalPacket *CreateInternalPacketFromBitStream(MafiaNet::BitStream *bitStream, CCTimeType time);
 
@@ -443,7 +452,9 @@ private:
 	/// Parse an internalPacket and figure out how many header bits would be written.  Returns that number
 	BitSize_t GetMaxMessageHeaderLengthBits(void);
 	static BitSize_t GetMessageHeaderLengthBits(Reliability reliability, bool split);
+
 	static BitSize_t GetMessageHeaderLengthBits(const InternalPacket *packet) { return GetMessageHeaderLengthBits(packet->reliability, packet->splitPacketCount != 0); }
+
 	void ReportReceiptLoss(uint32_t receipt);
 
 	/// Returns true if newPacketOrderingIndex is older than the waitingForPacketOrderingIndex
@@ -486,9 +497,10 @@ private:
 	enum ReSplitVerdict
 	{
 		RESPLIT_DELIVER,
-		RESPLIT_DISCARD,  // The copy it replaces was delivered: a duplicate.
+		RESPLIT_DISCARD, // The copy it replaces was delivered: a duplicate.
 		RESPLIT_MALFORMED // The header does not parse or is out of bounds: dropped.
 	};
+
 	/// Receiver side of a reassembled resplitCopy message: mark every reliable
 	/// message number its header retires as received, discard the remains of the
 	/// old copy, and strip the header (each nested one in turn). Deliver when one
@@ -580,14 +592,17 @@ private:
 		DatagramSequenceNumberType messageNumber;
 		MessageNumberNode *next;
 	};
+
 	struct DatagramHistoryNode
 	{
 		DatagramHistoryNode()
 		    : head(0), timeSent(0), wireBytes(0) {}
+
 		DatagramHistoryNode(MessageNumberNode *_head, CCTimeType ts)
 		    : head(_head), timeSent(ts), wireBytes(0)
 		{
 		}
+
 		MessageNumberNode *head;
 		CCTimeType timeSent;
 		// The datagram's size on the wire, UDP/IP headers included, estimated
@@ -596,6 +611,7 @@ private:
 		int wireBytes;
 		bool acknowledged = false; // Unreliable-only datagrams also receive congestion feedback.
 	};
+
 	// Queue length is programmatically restricted to DATAGRAM_MESSAGE_ID_ARRAY_LENGTH
 	// This is essentially an O(1) lookup to get a DatagramHistoryNode given an index
 	// datagramHistory holds a linked list of MessageNumberNode. Each MessageNumberNode refers to one element in resendList which can be cleared on an ack.
@@ -604,14 +620,17 @@ private:
 	struct UnreliableWithAckReceiptNode
 	{
 		UnreliableWithAckReceiptNode() {}
+
 		UnreliableWithAckReceiptNode(DatagramSequenceNumberType _datagramNumber, uint32_t _sendReceiptSerial, MafiaNet::TimeUS _nextActionTime)
 		    : datagramNumber(_datagramNumber), sendReceiptSerial(_sendReceiptSerial), nextActionTime(_nextActionTime)
 		{
 		}
+
 		DatagramSequenceNumberType datagramNumber;
 		uint32_t sendReceiptSerial;
 		MafiaNet::TimeUS nextActionTime;
 	};
+
 	std::vector<UnreliableWithAckReceiptNode> unreliableWithAckReceiptHistory;
 
 	void RemoveFromDatagramHistory(DatagramSequenceNumberType index);
@@ -640,14 +659,13 @@ private:
 	//	CCTimeType timeResendQueueNonEmpty;
 	MafiaNet::TimeMS timeLastDatagramArrived;
 
-
 	// If we backoff due to packetloss, don't remeasure until all waiting resends have gone out or else we overcount
 	//	bool packetlossThisSample;
 	//	int backoffThisSample;
 	//	unsigned packetlossThisSampleResendCount;
 	//	CCTimeType lastPacketlossTime;
 
-	std::vector<HeapEntry> outgoingPacketBuffer;   // min-heap, see HeapPush/HeapPop
+	std::vector<HeapEntry> outgoingPacketBuffer; // min-heap, see HeapPush/HeapPop
 	std::uint64_t outgoingPacketBufferNextSeq = 0; // never reset: ties stay FIFO across Reset()
 	reliabilityHeapWeightType outgoingPacketBufferNextWeights[MafiaNet::NUMBER_OF_PRIORITIES];
 	void InitHeapWeights(void);
@@ -666,7 +684,6 @@ private:
 	void RemoveOutgoingTombstones();
 	//	unsigned int messageInSendBuffer[MafiaNet::NUMBER_OF_PRIORITIES];
 	//	double bytesInSendBuffer[MafiaNet::NUMBER_OF_PRIORITIES];
-
 
 	// Partially reassembled split messages, keyed by splitPacketId. Owns the channels.
 	std::map<SplitPacketIdType, SplitPacketChannel *> splitPacketChannelList;
@@ -710,14 +727,12 @@ private:
 	OrderingIndexType orderedReadIndex[NUMBER_OF_ORDERED_STREAMS];
 	// Highest value received for sequencedWriteIndex for the current value of orderedReadIndex on the same channel.
 	OrderingIndexType highestSequencedReadIndex[NUMBER_OF_ORDERED_STREAMS];
-	std::vector<HeapEntry> orderingHeaps[NUMBER_OF_ORDERED_STREAMS];   // min-heaps, see HeapPush/HeapPop
+	std::vector<HeapEntry> orderingHeaps[NUMBER_OF_ORDERED_STREAMS]; // min-heaps, see HeapPush/HeapPop
 	std::uint64_t orderingHeapNextSeq[NUMBER_OF_ORDERED_STREAMS] = {}; // never reset: ties stay FIFO across Reset()
 	OrderingIndexType heapIndexOffsets[NUMBER_OF_ORDERED_STREAMS];
 
-
 	//	CCTimeType histogramStart;
 	//	unsigned histogramBitsSent;
-
 
 	/// Memory-efficient receivedPackets algorithm:
 	/// receivedPacketsBaseIndex is the packet number we are expecting
@@ -764,6 +779,7 @@ private:
 		unsigned int extraSocketOptions;
 		DatagramKind kind;
 	};
+
 	std::deque<DataAndTime *> delayList;
 
 	// Internet simulator
@@ -784,7 +800,6 @@ private:
 	DatagramSequenceNumberType newestPendingAckNumber;
 	// The first data datagram of this update keeps room for acknowledgements (DataDatagramCapacityBits).
 	bool piggybackAckRoom = false;
-
 
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
 	MafiaNet::CCRakNetSlidingWindow congestionManager;
@@ -821,7 +836,6 @@ private:
 	static uint64_t ReceiveBacklogCost(const InternalPacket *internalPacket);
 	// GetReSplitNumbersMarkedForTesting().
 	uint64_t reSplitNumbersMarked;
-
 
 	uint32_t unacknowledgedBytes;
 

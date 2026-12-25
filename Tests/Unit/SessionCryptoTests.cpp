@@ -133,6 +133,7 @@ std::vector<uint8_t> HandSeal(const uint8_t key[32], uint64_t sequence, const st
 }
 
 } // namespace session_crypto_tests_detail
+
 using namespace session_crypto_tests_detail;
 
 TEST(SessionCrypto, SodiumIsInitializedAfterPeerStartup)

@@ -106,11 +106,14 @@ public:
 		port_ = ntohs(family == AF_INET ? reinterpret_cast<sockaddr_in *>(&ss)->sin_port
 		                                : reinterpret_cast<sockaddr_in6 *>(&ss)->sin6_port);
 	}
+
 	~TtlReceiver() { Close(); }
+
 	TtlReceiver(const TtlReceiver &) = delete;
 	TtlReceiver &operator=(const TtlReceiver &) = delete;
 
 	bool Ok() const { return fd_ >= 0 && port_ != 0; }
+
 	unsigned short Port() const { return port_; }
 
 	// Waits up to \a timeoutMs for the next datagram whose first byte is
@@ -228,6 +231,7 @@ const unsigned char SEND_TTL_FIRST_BYTE = 0;
 const int PROBE_TTL = 3;
 #endif // _WIN32
 } // namespace dual_stack_default_live_tests_detail
+
 using namespace dual_stack_default_live_tests_detail;
 
 class DualStackDefaultLive : public ::testing::Test

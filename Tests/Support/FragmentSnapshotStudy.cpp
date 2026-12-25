@@ -15,6 +15,7 @@
 namespace FragmentSnapshotStudy
 {
 using namespace MafiaNet;
+
 namespace fragment_snapshot_study_detail
 {
 using Bytes = std::vector<unsigned char>;
@@ -57,7 +58,9 @@ class SendQueueProbe : public PluginInterface2
 public:
 	explicit SendQueueProbe(unsigned hz)
 	    : hz(hz) {}
+
 	bool UsesReliabilityLayer() const override { return true; }
+
 	void OnInternalPacket(InternalPacket *packet, unsigned, SystemAddress, TimeMS, int sending) override
 	{
 		if (!sending || packet->timesSent != 1 || (packet->splitPacketCount && packet->splitPacketIndex != 0))
@@ -75,6 +78,7 @@ public:
 			delays.push_back(now - (sequence - 1) * 1000 / hz);
 		}
 	}
+
 	unsigned hz, now = 0, warmCount = 0;
 	std::vector<unsigned> delays;
 };
@@ -85,6 +89,7 @@ class NativeAssembly : public PluginInterface2
 {
 public:
 	bool UsesReliabilityLayer() const override { return true; }
+
 	void OnInternalPacket(InternalPacket *p, unsigned, SystemAddress, TimeMS, int sending) override
 	{
 		if (sending || !p->splitPacketCount)
@@ -133,17 +138,20 @@ public:
 			peak = std::max(peak, held);
 		}
 	}
+
 	unsigned firstFragmentBytes = 0;
 	bool valid = true;
 	size_t held = 0, peak = 0, peakPartial = 0;
 
 private:
 	static constexpr unsigned unseen = std::numeric_limits<unsigned>::max();
+
 	struct Assembly
 	{
 		std::array<size_t, 2> sizes{};
 		std::array<unsigned, 2> lastMessage{unseen, unseen};
 	};
+
 	std::map<SplitPacketIdType, Assembly> received;
 };
 
@@ -187,12 +195,14 @@ class Receiver
 public:
 	Receiver(Result &result, unsigned splitAt)
 	    : result(result), splitAt(splitAt) {}
+
 	void BeginMeasurement(unsigned published)
 	{
 		warmPublications = published;
 		result.applied = result.completed = 0;
 		result.peakPartialBytes = result.peakAssemblyBytes = pending.size();
 	}
+
 	void Expire(unsigned ms)
 	{
 		if (!pending.empty() && ms - began >= fragmentTimeoutMs)
@@ -200,6 +210,7 @@ public:
 			Discard();
 		}
 	}
+
 	bool Receive(SimulatedNetwork::Message &message, unsigned ms, std::size_t otherStreamsHeld = 0)
 	{
 		if (message.id < ID_USER_PACKET_ENUM)
@@ -283,17 +294,20 @@ private:
 		}
 		return true;
 	}
+
 	void Discard()
 	{
 		Bytes{}.swap(pending);
 		result.remainingPartialBytes = 0;
 	}
+
 	Result &result;
 	Bytes pending;
 	const unsigned splitAt;
 	unsigned newest = 0, began = 0, warmPublications = 0;
 };
-}
+} // namespace fragment_snapshot_study_detail
+
 using namespace fragment_snapshot_study_detail;
 
 Result Run(Policy policy, unsigned hz, unsigned lossPercent, unsigned seed, unsigned durationMs, Drop drop, unsigned deadlineMs, unsigned warmupMs)
@@ -586,4 +600,4 @@ BurstResult RunBurst(Policy policy, unsigned hz, unsigned outageMs, unsigned see
 	               result.latencySamples > 0 && (!outageMs || result.outageDrops > 0);
 	return result;
 }
-}
+} // namespace FragmentSnapshotStudy

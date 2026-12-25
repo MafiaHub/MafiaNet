@@ -19,6 +19,7 @@ struct Health
 {
 	int32_t value = 0;
 };
+
 struct Steer
 {
 	int32_t value = 0;
@@ -40,7 +41,8 @@ class EcsRoleStop : public EcsNet
 protected:
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
 };
-}
+} // namespace ecs_role_stop_tests_detail
+
 using namespace ecs_role_stop_tests_detail;
 
 TEST_F(EcsRoleStop, AClientStoppedWhileAValueIsAppliedOutlivesThePacket)

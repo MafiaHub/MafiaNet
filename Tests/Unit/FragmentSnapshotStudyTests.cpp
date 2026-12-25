@@ -20,7 +20,8 @@ void CheckSuperseded(unsigned hz, Drop drop)
 	EXPECT_GT(result.peakPartialBytes, 0u);
 	EXPECT_EQ(result.remainingPartialBytes, 0u);
 }
-}
+} // namespace fragment_snapshot_study_tests_detail
+
 using namespace fragment_snapshot_study_tests_detail;
 
 TEST(FragmentSnapshotStudy, SupersedesSnapshotMissingFirstPartAt30Hz)
@@ -79,7 +80,8 @@ void CheckBurstRecovery(Policy policy)
 	EXPECT_GT(result.reliableP99Ms, 100u);
 	EXPECT_GT(result.peakAssemblyBytes, 1800u);
 }
-}
+} // namespace fragment_snapshot_study_tests_detail
+
 using namespace fragment_snapshot_study_tests_detail;
 
 TEST(FragmentSnapshotStudy, PromotedStreamsRecoverAndOrderedControlsDrain)
@@ -108,7 +110,7 @@ TEST(FragmentSnapshotStudy, StartupAgeRequiresACompleteSnapshot)
 
 TEST(FragmentSnapshotStudy, ReusedSplitIdsContinueToCountAssemblyPayload)
 {
-	const auto result = FragmentSnapshotStudy::Run(Policy::Promoted, 60, 0, 1, 1000, Drop::None, 0, 1100000);
+	const auto result = FragmentSnapshotStudy::Run(Policy::Promoted, 60, 0, 1, 1000, Drop::None, 0, 1'100'000);
 	ASSERT_TRUE(result.valid);
 	EXPECT_GT(result.applied, 0u);
 	EXPECT_GE(result.peakAssemblyBytes, 3610u);

@@ -59,8 +59,8 @@ static std::vector<char> AckDatagram(uint16_t packedDelay, DatagramSequenceNumbe
                                      const std::vector<std::pair<uint32_t, uint32_t>> &ranges)
 {
 	BitStream bs;
-	bs.Write(true);  // isValid
-	bs.Write(true);  // isACK
+	bs.Write(true); // isValid
+	bs.Write(true); // isACK
 	bs.Write(false); // hasBAndAS
 	bs.AlignWriteToByteBoundary();
 	bs.Write(packedDelay);
@@ -148,7 +148,7 @@ static void Exchange(SimulatedClockPair &p, CCTimeType rtt, CCTimeType reported)
 // the path's round trip: the timeout stays at least twice that, its margin and the peer's hold.
 TEST(ReliabilityLayerAcks, AnOverstatedAckDelayCannotPullTheEstimateBelowThePath)
 {
-	for (const CCTimeType reported : {39000u, 41000u, 2000000u})
+	for (const CCTimeType reported : {39000u, 41000u, 2'000'000u})
 	{
 		SCOPED_TRACE(testing::Message() << "reported delay " << reported);
 		SimulatedClockPair p;
@@ -286,12 +286,14 @@ TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 		{
 			SCOPED_TRACE(testing::Message() << "receiver tick " << receiverTick << " phase " << phase);
 			SimulatedClockPair p;
+
 			struct InFlight
 			{
 				CCTimeType due;
 				bool toB;
 				std::vector<char> bytes;
 			};
+
 			std::deque<InFlight> inFlight;
 			constexpr CCTimeType transit = 1000;
 			auto collect = [&](MafiaNetTest::CapturingSocket &socket, bool toB)
@@ -411,11 +413,13 @@ TEST(ReliabilityLayerAcks, TheTimeoutCoversTheHoldAtTheDocumentedManualCadence)
 TEST(ReliabilityLayerAcks, FourFullDatagramsAreAcknowledgedAtOnce)
 {
 	const unsigned full = ReliabilityLayer::MaxUnfragmentedPayload(MAXIMUM_MTU_SIZE, EncryptionMode::Plaintext, Reliability::Reliable);
+
 	struct Case
 	{
 		unsigned datagrams, bytes;
 		size_t acks;
 	};
+
 	for (const Case &c : {Case{3, full, 0}, Case{4, full, 1}, Case{9, 400, 0}})
 	{
 		SCOPED_TRACE(testing::Message() << c.datagrams << " datagrams of " << c.bytes);
@@ -557,12 +561,14 @@ TEST(ReliabilityLayerAcks, BidirectionalGameTrafficCarriesItsAcknowledgements)
 	{
 		SCOPED_TRACE(testing::Message() << "phase " << phase);
 		SimulatedClockPair p;
+
 		struct InFlight
 		{
 			CCTimeType due;
 			bool toB;
 			std::vector<char> bytes;
 		};
+
 		std::deque<InFlight> inFlight;
 		constexpr CCTimeType transit = 1000;
 		unsigned nextUpdateA = 0, nextUpdateB = 0;

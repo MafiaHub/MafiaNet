@@ -41,7 +41,8 @@ static void SendLarge(RakPeer *from, const SystemAddress &to, size_t bytes)
 	data[0] = kLarge;
 	from->Send(reinterpret_cast<const char *>(data.data()), static_cast<int>(data.size()), Priority::High, Reliability::Reliable, 0, to, false);
 }
-}
+} // namespace receive_backlog_limit_tests_detail
+
 using namespace receive_backlog_limit_tests_detail;
 
 TEST(ReceiveBacklogLimit, DefaultsToSixtyFourMebibytes)

@@ -37,6 +37,7 @@ PointGridSectorizer::PointGridSectorizer()
 	invCellWidth = invCellHeight = 0.0f;
 	gridCellWidthCount = gridCellHeightCount = 0;
 }
+
 PointGridSectorizer::~PointGridSectorizer()
 {
 	if (grid)
@@ -48,6 +49,7 @@ PointGridSectorizer::~PointGridSectorizer()
 		delete[] records;
 	}
 }
+
 bool PointGridSectorizer::Init(const float _cellWidth, const float _cellHeight, const float minX, const float minY, const float maxX, const float maxY)
 {
 	// Tear down any previous state first; on failure the grid stays inert.
@@ -103,11 +105,13 @@ bool PointGridSectorizer::Init(const float _cellWidth, const float _cellHeight, 
 	grid = new std::vector<void *>[gridCellWidthCount * gridCellHeightCount];
 	return true;
 }
+
 bool PointGridSectorizer::AddEntry(void *entry, const float x, const float y)
 {
 	// Same upsert as MoveEntry: one record per pointer, relocate if already present.
 	return MoveEntry(entry, x, y);
 }
+
 bool PointGridSectorizer::RemoveEntry(void *entry)
 {
 	if (grid == 0 || entry == 0)
@@ -124,6 +128,7 @@ bool PointGridSectorizer::RemoveEntry(void *entry)
 	EraseRecord(record);
 	return true;
 }
+
 bool PointGridSectorizer::MoveEntry(void *entry, const float x, const float y)
 {
 	// A null entry would corrupt the record table (null marks empty slots).
@@ -149,6 +154,7 @@ bool PointGridSectorizer::MoveEntry(void *entry, const float x, const float y)
 	record->slotIndex = PushIntoCell(entry, cellIndex);
 	return true;
 }
+
 void PointGridSectorizer::GetEntries(std::vector<void *> &intersectionList, const float minX, const float minY, const float maxX, const float maxY) const
 {
 	// clear() keeps the buffer, so a reused query list keeps its
@@ -176,14 +182,17 @@ void PointGridSectorizer::GetEntries(std::vector<void *> &intersectionList, cons
 		}
 	}
 }
+
 bool PointGridSectorizer::HasEntry(void *entry) const
 {
 	return entry != 0 && FindRecord(entry) != 0;
 }
+
 unsigned int PointGridSectorizer::Size(void) const
 {
 	return recordCount;
 }
+
 void PointGridSectorizer::Clear(void)
 {
 	if (grid == 0)
@@ -201,6 +210,7 @@ void PointGridSectorizer::Clear(void)
 	}
 	recordCount = 0;
 }
+
 PointGridSectorizer::EntryRecord *PointGridSectorizer::FindRecord(void *entry) const
 {
 	if (records == 0)
@@ -219,6 +229,7 @@ PointGridSectorizer::EntryRecord *PointGridSectorizer::FindRecord(void *entry) c
 	}
 	return 0;
 }
+
 void PointGridSectorizer::InsertRecord(void *entry, const int cellIndex, const unsigned int slotIndex)
 {
 	// Grow at 75% load so linear probes stay short.
@@ -237,6 +248,7 @@ void PointGridSectorizer::InsertRecord(void *entry, const int cellIndex, const u
 	records[i].slotIndex = slotIndex;
 	recordCount++;
 }
+
 void PointGridSectorizer::EraseRecord(EntryRecord *record)
 {
 	const unsigned int mask = recordCapacity - 1;
@@ -264,6 +276,7 @@ void PointGridSectorizer::EraseRecord(EntryRecord *record)
 	}
 	recordCount--;
 }
+
 void PointGridSectorizer::GrowRecordTable(void)
 {
 	// Allocate and rehash into a temporary first: records/recordCapacity are
@@ -293,12 +306,14 @@ void PointGridSectorizer::GrowRecordTable(void)
 	records = newRecords;
 	recordCapacity = newCapacity;
 }
+
 unsigned int PointGridSectorizer::PushIntoCell(void *entry, const int cellIndex)
 {
 	std::vector<void *> &cell = grid[cellIndex];
 	cell.push_back(entry);
 	return (unsigned int) (cell.size() - 1);
 }
+
 void PointGridSectorizer::RemoveFromCell(const EntryRecord &record)
 {
 	std::vector<void *> &cell = grid[record.cellIndex];
@@ -310,6 +325,7 @@ void PointGridSectorizer::RemoveFromCell(const EntryRecord &record)
 	}
 	SwapRemove(cell, record.slotIndex);
 }
+
 int PointGridSectorizer::WorldToCellXClamped(const float input) const
 {
 	// Clamp in float space BEFORE the int cast: casting NaN or a value beyond
@@ -327,6 +343,7 @@ int PointGridSectorizer::WorldToCellXClamped(const float input) const
 	const int asInt = (int) cell;
 	return asInt < gridCellWidthCount ? asInt : gridCellWidthCount - 1;
 }
+
 int PointGridSectorizer::WorldToCellYClamped(const float input) const
 {
 	const float cell = (input - cellOriginY) * invCellHeight;
@@ -341,6 +358,7 @@ int PointGridSectorizer::WorldToCellYClamped(const float input) const
 	const int asInt = (int) cell;
 	return asInt < gridCellHeightCount ? asInt : gridCellHeightCount - 1;
 }
+
 int PointGridSectorizer::WorldToCellIndexClamped(const float x, const float y) const
 {
 	return WorldToCellYClamped(y) * gridCellWidthCount + WorldToCellXClamped(x);

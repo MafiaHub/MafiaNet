@@ -58,6 +58,7 @@ protected:
 			ASSERT_TRUE(net.Connect(clients[i], server)) << "client " << i;
 		}
 	}
+
 	void TearDown() override
 	{
 		for (int i = 0; i < 2; i++)
@@ -80,6 +81,7 @@ protected:
 	RakPeer *clients[2] = {nullptr, nullptr};
 };
 } // namespace nat_proxy_tests_detail
+
 using namespace nat_proxy_tests_detail;
 
 TEST_F(NatPunchthrough, UnknownTargetIsReportedNotConnected)
@@ -165,20 +167,30 @@ namespace nat_proxy_tests_detail
 struct ServerResults : UDPProxyServerResultHandler
 {
 	void OnLoginSuccess(const std::string &, UDPProxyServer *) override { events.push_back("success"); }
+
 	void OnAlreadyLoggedIn(const std::string &, UDPProxyServer *) override { events.push_back("already"); }
+
 	void OnNoPasswordSet(const std::string &, UDPProxyServer *) override { events.push_back("nopassword"); }
+
 	void OnWrongPassword(const std::string &, UDPProxyServer *) override { events.push_back("wrong"); }
+
 	std::vector<std::string> events;
 };
 
 struct ClientResults : UDPProxyClientResultHandler
 {
 	void OnForwardingSuccess(const char *, unsigned short, SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("success"); }
+
 	void OnForwardingNotification(const char *, unsigned short, SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("notification"); }
+
 	void OnNoServersOnline(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("noservers"); }
+
 	void OnRecipientNotConnected(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("notconnected"); }
+
 	void OnAllServersBusy(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("allbusy"); }
+
 	void OnForwardingInProgress(const char *, unsigned short, SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("inprogress"); }
+
 	std::vector<std::string> events;
 };
 
@@ -206,6 +218,7 @@ protected:
 			ASSERT_TRUE(net.Connect(clientPeers[i], coordinatorPeer)) << "client " << i;
 		}
 	}
+
 	void TearDown() override
 	{
 		for (int i = 0; i < 2; i++)
@@ -247,6 +260,7 @@ protected:
 	RakPeer *clientPeers[2] = {nullptr, nullptr};
 };
 } // namespace nat_proxy_tests_detail
+
 using namespace nat_proxy_tests_detail;
 
 TEST_F(UdpProxy, ServerLogsInOnceWithTheRightPassword)

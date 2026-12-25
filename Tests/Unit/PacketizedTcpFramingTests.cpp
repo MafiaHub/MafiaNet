@@ -43,6 +43,7 @@ public:
 		++isStarted; // Receive() returns nothing on a stopped interface
 		AddToConnectionList(peer);
 	}
+
 	~FramingHarness() override
 	{
 		// Back to "never started" (unless a test called Stop()), so ~TCPInterface's Stop() has no
@@ -122,11 +123,13 @@ Bytes Payload(size_t size, unsigned char seed)
 struct Lcg
 {
 	uint64_t state;
+
 	uint32_t Next()
 	{
-		state = state * 6364136223846793005ull + 1442695040888963407ull;
+		state = state * 6'364'136'223'846'793'005ull + 1'442'695'040'888'963'407ull;
 		return static_cast<uint32_t>(state >> 33);
 	}
+
 	uint32_t Below(uint32_t bound) { return bound == 0 ? 0 : Next() % bound; }
 };
 
@@ -137,6 +140,7 @@ struct Expected
 	std::vector<Bytes> messages;
 	bool dropped = false;
 };
+
 Expected ReferenceParse(const Bytes &stream, uint32_t limit)
 {
 	Expected expected;
@@ -161,6 +165,7 @@ Expected ReferenceParse(const Bytes &stream, uint32_t limit)
 	return expected;
 }
 } // namespace packetized_tcp_framing_tests_detail
+
 using namespace packetized_tcp_framing_tests_detail;
 
 TEST(PacketizedTcpFraming, RpcDispatchesCompleteFramesOnlyOnEnabledEndpoints)
@@ -296,7 +301,7 @@ TEST(PacketizedTcpFraming, DefaultLimitRejectsAFourGigabytePrefix)
 
 TEST(PacketizedTcpFraming, LargeMessageReportsDownloadProgress)
 {
-	const Bytes payload = Payload(200000, 11);
+	const Bytes payload = Payload(200'000, 11);
 	const Bytes framed = Frame(payload);
 	FramingHarness tcp(Peer());
 
@@ -323,7 +328,7 @@ TEST(PacketizedTcpFraming, LargeMessageReportsDownloadProgress)
 		std::memcpy(&totalParts, progress.data() + 1 + sizeof(unsigned int), sizeof(totalParts));
 		std::memcpy(&chunkSize, progress.data() + 1 + 2 * sizeof(unsigned int), sizeof(chunkSize));
 		EXPECT_EQ(partIndex, i + 1);
-		EXPECT_EQ(totalParts, 200000u / 65536u);
+		EXPECT_EQ(totalParts, 200'000u / 65536u);
 		EXPECT_EQ(chunkSize, 65536u);
 		EXPECT_TRUE(std::equal(payload.begin(), payload.begin() + 65536, progress.begin() + 1 + 3 * sizeof(unsigned int)));
 	}

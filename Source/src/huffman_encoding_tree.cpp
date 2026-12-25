@@ -32,6 +32,7 @@ void InsertNodeIntoSortedList(HuffmanEncodingTreeNode *node, std::vector<Huffman
 	sortedList.insert(position, node);
 }
 } // namespace huffman_encoding_tree_detail
+
 using namespace huffman_encoding_tree_detail;
 
 HuffmanEncodingTree::HuffmanEncodingTree()
@@ -102,8 +103,8 @@ void HuffmanEncodingTree::GenerateFromFrequencyTable(unsigned int frequencyTable
 		node->left = lesser;
 		node->right = greater;
 		node->weight = lesser->weight + greater->weight; // Cannot wrap: at most 256 * (2^32 - 1)
-		lesser->parent = node;                           // This is done to make generating the encryption table easier
-		greater->parent = node;                          // This is done to make generating the encryption table easier
+		lesser->parent = node; // This is done to make generating the encryption table easier
+		greater->parent = node; // This is done to make generating the encryption table easier
 
 		if (sortedList.empty())
 		{

@@ -22,6 +22,7 @@ float DistanceSq(SpatialPoint a, SpatialPoint b)
 	return dx * dx + dy * dy;
 }
 } // namespace delegation_detail
+
 using namespace delegation_detail;
 
 PeerGuid ElectSimulator(const DelegationPolicy &rawPolicy, SpatialPoint position, PeerGuid current, const std::vector<DelegationCandidate> &candidates, const std::vector<PeerGuid> &declined)

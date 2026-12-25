@@ -17,7 +17,6 @@
 /// \brief Essentially maintains a list of servers running UDPProxyServer, and some state management for UDPProxyClient to find a free server to forward datagrams
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_UDPProxyCoordinator == 1 && _RAKNET_SUPPORT_UDPForwarder == 1
 
@@ -113,7 +112,7 @@ protected:
 	std::string remoteLoginPassword;
 };
 
-} // End namespace
+} // namespace MafiaNet
 
 #endif
 

@@ -36,6 +36,7 @@ int CallVsnprintfS(char *buffer, size_t sizeOfBuffer, size_t count, const char *
 	return result;
 }
 } // namespace safe_string_shim_tests_detail
+
 using namespace safe_string_shim_tests_detail;
 
 TEST(VsnprintfSShim, TruncateKeepsTheTerminatorInsideTheBuffer)

@@ -21,7 +21,8 @@ namespace mmsg_batch_detail
 // reads a stale false simply attempts one more doomed syscall and latches it
 // again; there is no data published alongside it that needs ordering.
 std::atomic<bool> g_mmsgUnavailable(false);
-}
+} // namespace mmsg_batch_detail
+
 using namespace mmsg_batch_detail;
 
 bool MmsgUnavailable(void)
@@ -85,10 +86,13 @@ char *RNS2SendBatch::Slot(unsigned i)
 	struct Block
 	{
 		char *bytes;
+
 		Block()
 		    : bytes(new char[MMSG_BATCH_MAX * MAXIMUM_MTU_SIZE]) {}
+
 		~Block() { delete[] bytes; }
 	};
+
 	static thread_local Block block;
 	return block.bytes + (size_t) i * MAXIMUM_MTU_SIZE;
 }

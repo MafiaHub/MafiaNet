@@ -55,7 +55,7 @@ protected:
 		now = GetTimeUS();
 		layer.SetEncryptionMode(EncryptionMode::Plaintext);
 		layer.Reset(true, MAXIMUM_MTU_SIZE);
-		layer.SetTimeoutTime(1000000);
+		layer.SetTimeoutTime(1'000'000);
 	}
 
 	// One reliable ordered message on channel 0 in one datagram, in the layer's wire format
@@ -66,7 +66,7 @@ protected:
 		data[0] = 200; // clear of internal message ids
 
 		BitStream b;
-		b.Write(true);  // isValid
+		b.Write(true); // isValid
 		b.Write(false); // isACK
 		b.Write(false); // isNAK
 		b.Write(false); // isPacketPair
@@ -112,7 +112,8 @@ protected:
 		return messages;
 	}
 };
-}
+} // namespace reliability_layer_ordering_backlog_tests_detail
+
 using namespace reliability_layer_ordering_backlog_tests_detail;
 
 TEST_F(OrderingBacklogFixture, MessagesInOrderAreDeliveredAndLeaveNoBacklog)

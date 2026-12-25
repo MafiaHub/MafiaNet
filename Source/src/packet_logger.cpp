@@ -45,9 +45,11 @@ PacketLogger::PacketLogger()
 	suffix[0] = 0;
 	logDirectMessages = true;
 }
+
 PacketLogger::~PacketLogger()
 {
 }
+
 const char *PacketLogger::PacketIdText(unsigned char id, unsigned int splitPacketCount, char (&numericID)[16])
 {
 	if (printId)
@@ -99,6 +101,7 @@ void PacketLogger::FormatLine(
 
 	sprintf_s(into, intoLength, "%s,%s%s,%s,%s,%5u,%s,%u,%" PRINTF_64_BIT_MODIFIER "u,%s,%s,%i,%i,%i,%i,%s,", localtime, prefix, dir, type, str3, frame, idToPrint, bitLen, time, str1, str2, splitPacketId, splitPacketIndex, splitPacketCount, orderingIndex, suffix);
 }
+
 void PacketLogger::OnDirectSocketSend(const char *data, const BitSize_t bitsUsed, SystemAddress remoteSystemAddress)
 {
 	if (logDirectMessages == false)
@@ -116,6 +119,7 @@ void PacketLogger::LogHeader(void)
 	// Last 5 are splitpacket id, split packet index, split packet count, ordering index, suffix
 	AddToLog("Clock,S|R,Typ,Reliable#,Frm #,PktID,BitLn,Time     ,Local IP:Port   ,RemoteIP:Port,SPID,SPIN,SPCO,OI,Suffix,Miscellaneous\n");
 }
+
 void PacketLogger::OnDirectSocketReceive(const char *data, const BitSize_t bitsUsed, SystemAddress remoteSystemAddress)
 {
 	if (logDirectMessages == false)
@@ -127,6 +131,7 @@ void PacketLogger::OnDirectSocketReceive(const char *data, const BitSize_t bitsU
 	FormatLine(str, sizeof(str), "Rcv", "Raw", 0, 0, data[0], bitsUsed, MafiaNet::GetTime(), rakPeerInterface->GetInternalID(UNASSIGNED_SYSTEM_ADDRESS), remoteSystemAddress, (unsigned int) -1, (unsigned int) -1, (unsigned int) -1, (unsigned int) -1);
 	AddToLog(str);
 }
+
 void PacketLogger::OnReliabilityLayerNotification(const char *errorMessage, const BitSize_t bitsUsed, SystemAddress remoteSystemAddress, bool isError)
 {
 	char str[1024];
@@ -143,6 +148,7 @@ void PacketLogger::OnReliabilityLayerNotification(const char *errorMessage, cons
 	AddToLog(str);
 	RakAssert(isError == false);
 }
+
 void PacketLogger::OnAck(unsigned int messageNumber, SystemAddress remoteSystemAddress, MafiaNet::TimeMS time)
 {
 	char str[256];
@@ -156,6 +162,7 @@ void PacketLogger::OnAck(unsigned int messageNumber, SystemAddress remoteSystemA
 	sprintf_s(str, "%s,Rcv,Ack,%i,,,,%" PRINTF_64_BIT_MODIFIER "u,%s,%s,,,,,,", localtime, messageNumber, (unsigned long long) time, str1, str2);
 	AddToLog(str);
 }
+
 void PacketLogger::OnPushBackPacket(const char *data, const BitSize_t bitsUsed, SystemAddress remoteSystemAddress)
 {
 	char numericID[16];
@@ -170,6 +177,7 @@ void PacketLogger::OnPushBackPacket(const char *data, const BitSize_t bitsUsed, 
 	const std::string line = FormatText("%s,Lcl,PBP,,,%s,%u,%" PRINTF_64_BIT_MODIFIER "u,%s,%s,,,,,,", localtime, PacketIdText(static_cast<unsigned char>(data[0]), 0, numericID), bitsUsed, (unsigned long long) time, str1, str2);
 	AddToLog(line.c_str());
 }
+
 void PacketLogger::OnInternalPacket(InternalPacket *internalPacket, unsigned frameNumber, SystemAddress remoteSystemAddress, MafiaNet::TimeMS time, int isSend)
 {
 	char str[256];
@@ -208,14 +216,17 @@ void PacketLogger::OnInternalPacket(InternalPacket *internalPacket, unsigned fra
 
 	AddToLog(str);
 }
+
 void PacketLogger::AddToLog(const char *str)
 {
 	WriteLog(str);
 }
+
 void PacketLogger::WriteLog(const char *str)
 {
 	RAKNET_DEBUG_PRINTF("%s\n", str);
 }
+
 void PacketLogger::WriteMiscellaneous(const char *type, const char *msg)
 {
 	char str[1024];
@@ -230,14 +241,17 @@ void PacketLogger::WriteMiscellaneous(const char *type, const char *msg)
 
 	AddToLog(msg);
 }
+
 void PacketLogger::SetPrintID(bool print)
 {
 	printId = print;
 }
+
 void PacketLogger::SetPrintAcks(bool print)
 {
 	printAcks = print;
 }
+
 const char *PacketLogger::BaseIDTOString(unsigned char Id)
 {
 	if (Id >= ID_USER_PACKET_ENUM)
@@ -341,10 +355,12 @@ const char *PacketLogger::BaseIDTOString(unsigned char Id)
 
 	return (char *) IDTable[Id];
 }
+
 const char *PacketLogger::UserIDTOString(unsigned char /*id*/)
 {
 	return nullptr;
 }
+
 const char *PacketLogger::IDTOString(unsigned char Id)
 {
 	const char *out;
@@ -355,16 +371,19 @@ const char *PacketLogger::IDTOString(unsigned char Id)
 	}
 	return UserIDTOString(Id);
 }
+
 void PacketLogger::SetPrefix(const char *_prefix)
 {
 	strncpy_s(prefix, _prefix, 255);
 	prefix[255] = 0;
 }
+
 void PacketLogger::SetSuffix(const char *_suffix)
 {
 	strncpy_s(suffix, _suffix, 255);
 	suffix[255] = 0;
 }
+
 void PacketLogger::GetLocalTime(char buffer[128])
 {
 #if defined(_WIN32) && !defined(__GNUC__)
@@ -399,6 +418,7 @@ void PacketLogger::GetLocalTime(char buffer[128])
 	buffer[0] = 0;
 #endif
 }
+
 void PacketLogger::SetLogDirectMessages(bool send)
 {
 	logDirectMessages = send;

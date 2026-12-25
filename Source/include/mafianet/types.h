@@ -54,7 +54,6 @@ enum StartupResult
 	STARTUP_OTHER_FAILURE
 };
 
-
 enum ConnectionAttemptResult
 {
 	CONNECTION_ATTEMPT_STARTED,
@@ -298,11 +297,13 @@ static_assert(sizeof(SystemAddress) <= 40, "SystemAddress is copied by value eve
 struct RAK_DLL_EXPORT RakNetGUID
 {
 	RakNetGUID();
+
 	explicit RakNetGUID(uint64_t _g)
 	{
 		g = _g;
 		systemIndex = (SystemIndex) -1;
 	}
+
 	//	uint32_t g[6];
 	uint64_t g;
 
@@ -325,6 +326,7 @@ struct RAK_DLL_EXPORT RakNetGUID
 
 	// Used internally for fast lookup. Optional (use -1 to do regular lookup). Don't transmit this.
 	SystemIndex systemIndex;
+
 	static int size() { return (int) sizeof(uint64_t); }
 
 	bool operator==(const RakNetGUID &right) const;
@@ -344,6 +346,7 @@ inline PeerGuid ToPeerGuid(const RakNetGUID &guid)
 {
 	return static_cast<PeerGuid>(guid.g);
 }
+
 inline RakNetGUID ToGuid(PeerGuid guid)
 {
 	return RakNetGUID(static_cast<uint64_t>(guid));
@@ -365,7 +368,6 @@ extern MAFIANET_DATA_API const RakNetGUID UNASSIGNED_RAKNET_GUID;
 //	0xFFFFFFFFFFFFFFFF
 //};
 
-
 struct RAK_DLL_EXPORT AddressOrGUID
 {
 	RakNetGUID rakNetGuid;
@@ -382,12 +384,15 @@ struct RAK_DLL_EXPORT AddressOrGUID
 			return systemAddress.systemIndex;
 		}
 	}
+
 	bool IsUndefined(void) const { return rakNetGuid == UNASSIGNED_RAKNET_GUID && systemAddress == UNASSIGNED_SYSTEM_ADDRESS; }
+
 	void SetUndefined(void)
 	{
 		rakNetGuid = UNASSIGNED_RAKNET_GUID;
 		systemAddress = UNASSIGNED_SYSTEM_ADDRESS;
 	}
+
 	static unsigned long ToInteger(const AddressOrGUID &aog);
 	void ToString(bool writePort, char *dest) const;
 	void ToString(bool writePort, char *dest, size_t destLength) const;
@@ -395,22 +400,27 @@ struct RAK_DLL_EXPORT AddressOrGUID
 	std::string ToString(bool writePort = true) const;
 
 	AddressOrGUID() {}
+
 	AddressOrGUID(const AddressOrGUID &input)
 	{
 		rakNetGuid = input.rakNetGuid;
 		systemAddress = input.systemAddress;
 	}
+
 	AddressOrGUID(const SystemAddress &input)
 	{
 		rakNetGuid = UNASSIGNED_RAKNET_GUID;
 		systemAddress = input;
 	}
+
 	AddressOrGUID(Packet *packet);
+
 	AddressOrGUID(const RakNetGUID &input)
 	{
 		rakNetGuid = input;
 		systemAddress = UNASSIGNED_SYSTEM_ADDRESS;
 	}
+
 	AddressOrGUID &operator=(const AddressOrGUID &input)
 	{
 		rakNetGuid = input.rakNetGuid;
@@ -502,22 +512,27 @@ struct RAK_DLL_EXPORT uint24_t
 	uint32_t val;
 
 	uint24_t() {}
+
 	inline operator uint32_t() { return val; }
+
 	inline operator uint32_t() const { return val; }
 
 	inline uint24_t(const uint24_t &a) { val = a.val; }
+
 	inline uint24_t operator++()
 	{
 		++val;
 		val &= 0x00FFFFFF;
 		return *this;
 	}
+
 	inline uint24_t operator--()
 	{
 		--val;
 		val &= 0x00FFFFFF;
 		return *this;
 	}
+
 	inline uint24_t operator++(int)
 	{
 		uint24_t temp(val);
@@ -525,6 +540,7 @@ struct RAK_DLL_EXPORT uint24_t
 		val &= 0x00FFFFFF;
 		return temp;
 	}
+
 	inline uint24_t operator--(int)
 	{
 		uint24_t temp(val);
@@ -532,31 +548,43 @@ struct RAK_DLL_EXPORT uint24_t
 		val &= 0x00FFFFFF;
 		return temp;
 	}
+
 	inline uint24_t operator&(const uint24_t &a) { return uint24_t(val & a.val); }
+
 	inline uint24_t &operator=(const uint24_t &a)
 	{
 		val = a.val;
 		return *this;
 	}
+
 	inline uint24_t &operator+=(const uint24_t &a)
 	{
 		val += a.val;
 		val &= 0x00FFFFFF;
 		return *this;
 	}
+
 	inline uint24_t &operator-=(const uint24_t &a)
 	{
 		val -= a.val;
 		val &= 0x00FFFFFF;
 		return *this;
 	}
+
 	inline bool operator==(const uint24_t &right) const { return val == right.val; }
+
 	inline bool operator!=(const uint24_t &right) const { return val != right.val; }
+
 	inline bool operator>(const uint24_t &right) const { return val > right.val; }
+
 	inline bool operator<(const uint24_t &right) const { return val < right.val; }
+
 	inline const uint24_t operator+(const uint24_t &other) const { return uint24_t(val + other.val); }
+
 	inline const uint24_t operator-(const uint24_t &other) const { return uint24_t(val - other.val); }
+
 	inline const uint24_t operator/(const uint24_t &other) const { return uint24_t(val / other.val); }
+
 	inline const uint24_t operator*(const uint24_t &other) const { return uint24_t(val * other.val); }
 
 	inline uint24_t(const uint32_t &a)
@@ -564,32 +592,44 @@ struct RAK_DLL_EXPORT uint24_t
 		val = a;
 		val &= 0x00FFFFFF;
 	}
+
 	inline uint24_t operator&(const uint32_t &a) { return uint24_t(val & a); }
+
 	inline uint24_t &operator=(const uint32_t &a)
 	{
 		val = a;
 		val &= 0x00FFFFFF;
 		return *this;
 	}
+
 	inline uint24_t &operator+=(const uint32_t &a)
 	{
 		val += a;
 		val &= 0x00FFFFFF;
 		return *this;
 	}
+
 	inline uint24_t &operator-=(const uint32_t &a)
 	{
 		val -= a;
 		val &= 0x00FFFFFF;
 		return *this;
 	}
+
 	inline bool operator==(const uint32_t &right) const { return val == (right & 0x00FFFFFF); }
+
 	inline bool operator!=(const uint32_t &right) const { return val != (right & 0x00FFFFFF); }
+
 	inline bool operator>(const uint32_t &right) const { return val > (right & 0x00FFFFFF); }
+
 	inline bool operator<(const uint32_t &right) const { return val < (right & 0x00FFFFFF); }
+
 	inline const uint24_t operator+(const uint32_t &other) const { return uint24_t(val + other); }
+
 	inline const uint24_t operator-(const uint32_t &other) const { return uint24_t(val - other); }
+
 	inline const uint24_t operator/(const uint32_t &other) const { return uint24_t(val / other); }
+
 	inline const uint24_t operator*(const uint32_t &other) const { return uint24_t(val * other); }
 };
 

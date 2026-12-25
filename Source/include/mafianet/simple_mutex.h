@@ -17,14 +17,11 @@
 /// \brief \b [Internal] Encapsulates a mutex
 ///
 
-
 #ifndef __SIMPLE_MUTEX_H
 #define __SIMPLE_MUTEX_H
 
-
 #if defined(_WIN32)
 #include "mafianet/windows_includes.h"
-
 
 #else
 #include <pthread.h>
@@ -59,12 +56,10 @@ public:
 	// lock is re-entrant, so this succeeds for the thread already holding it.
 	bool TryLock(void);
 
-
 private:
 	void Init(void);
 #ifdef _WIN32
 	CRITICAL_SECTION criticalSection; /// Docs say this is faster than a mutex for single process access
-
 
 #else
 	pthread_mutex_t hMutex;

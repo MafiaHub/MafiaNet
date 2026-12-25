@@ -45,7 +45,7 @@ public:
 		const auto start = fifo.empty() ? now : fifo.back().departure;
 		waitUs.push_back(start - now);
 		departure = start;
-		uint64_t remaining = uint64_t(bytes) * 1000000;
+		uint64_t remaining = uint64_t(bytes) * 1'000'000;
 		for (size_t i = 0; i < rates.size(); ++i)
 		{
 			const auto speed = rates[i].bytesPerSecond;
@@ -88,8 +88,9 @@ private:
 		TimeUS departure;
 		unsigned bytes;
 	};
+
 	uint32_t limit, queued = 0;
 	std::vector<Rate> rates;
 	std::deque<Packet> fifo;
 };
-}
+} // namespace MafiaNet

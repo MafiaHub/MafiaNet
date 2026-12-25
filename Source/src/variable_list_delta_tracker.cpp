@@ -22,6 +22,7 @@ VariableListDeltaTracker::VariableListDeltaTracker()
 {
 	nextWriteIndex = 0;
 }
+
 VariableListDeltaTracker::~VariableListDeltaTracker()
 {
 	unsigned int i;
@@ -50,10 +51,12 @@ void VariableListDeltaTracker::FlagDirtyFromBitArray(unsigned char *bArray)
 		}
 	}
 }
+
 VariableListDeltaTracker::VariableLastValueNode::VariableLastValueNode()
 {
 	lastData = 0;
 }
+
 VariableListDeltaTracker::VariableLastValueNode::VariableLastValueNode(const unsigned char *data, int _byteLength)
 {
 	lastData = (char *) std::malloc(_byteLength);
@@ -61,6 +64,7 @@ VariableListDeltaTracker::VariableLastValueNode::VariableLastValueNode(const uns
 	byteLength = _byteLength;
 	isDirty = false;
 }
+
 VariableListDeltaTracker::VariableLastValueNode::~VariableLastValueNode()
 {
 }

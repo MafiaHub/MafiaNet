@@ -17,7 +17,6 @@
 /// \brief Contains the class RelayPlugin
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_RelayPlugin == 1
 
@@ -165,7 +164,7 @@ protected:
 	bool acceptAddParticipantRequests;
 };
 
-} // End namespace
+} // namespace MafiaNet
 
 #endif
 

@@ -33,7 +33,8 @@ struct Protocol
 		world.component<Noise>().member<uint32_t>("frame").member<uint32_t>("padding", 7).add<ecs::Replicate>();
 	}
 };
-}
+} // namespace mutation_lifetime_test
+
 using namespace mutation_lifetime_test;
 
 namespace ecs_mutation_lifetime_tests_detail
@@ -69,14 +70,14 @@ protected:
 		for (int f = 0; f < frames; ++f)
 		{
 			++frame;
-			uint32_t x = frame * 2654435761u;
+			uint32_t x = frame * 2'654'435'761u;
 			for (flecs::entity e : crowd)
 			{
 				Noise noise;
 				noise.frame = frame;
 				for (uint32_t &p : noise.padding)
 				{
-					p = (x = x * 1664525u + 1013904223u);
+					p = (x = x * 1'664'525u + 1'013'904'223u);
 				}
 				e.set(noise);
 			}
@@ -99,7 +100,8 @@ protected:
 		return serverPeer->GetStatistics(net.AddressOf(clients[0].peer), &stats) ? stats.expiredUnreliableMessages : 0;
 	}
 };
-}
+} // namespace ecs_mutation_lifetime_tests_detail
+
 using namespace ecs_mutation_lifetime_tests_detail;
 
 // What a congested client shows stays within the path's own delay (20 ms and 125 ms of buffer) and

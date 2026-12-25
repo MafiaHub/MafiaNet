@@ -45,18 +45,18 @@
 #ifndef __MAFIANET_DISPATCHER_H
 #define __MAFIANET_DISPATCHER_H
 
-#include <functional>    // std::function
-#include <string>        // std::string (Sender::guid_string)
-#include <typeindex>     // std::type_index (T -> id registry)
+#include <functional> // std::function
+#include <string> // std::string (Sender::guid_string)
+#include <typeindex> // std::type_index (T -> id registry)
 #include <unordered_map> // handler / id tables
 
-#include "mafianet/archive.h"             // ReadArchive / WriteArchive
-#include "mafianet/bit_stream.h"          // BitStream over the packet body
+#include "mafianet/archive.h" // ReadArchive / WriteArchive
+#include "mafianet/bit_stream.h" // BitStream over the packet body
 #include "mafianet/message_identifiers.h" // ID_TIMESTAMP, ID_USER_PACKET_ENUM
-#include "mafianet/peer_handle.h"         // PacketPtr
-#include "mafianet/guid_util.h"           // MafiaNet::to_string (owning, thread-safe)
-#include "mafianet/time.h"                // MafiaNet::Time (timestamp-prefix width)
-#include "mafianet/types.h"               // Packet, MessageID, RakNetGUID, SystemAddress, PeerGuid
+#include "mafianet/peer_handle.h" // PacketPtr
+#include "mafianet/guid_util.h" // MafiaNet::to_string (owning, thread-safe)
+#include "mafianet/time.h" // MafiaNet::Time (timestamp-prefix width)
+#include "mafianet/types.h" // Packet, MessageID, RakNetGUID, SystemAddress, PeerGuid
 
 namespace MafiaNet
 {

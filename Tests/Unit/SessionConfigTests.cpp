@@ -40,6 +40,7 @@ public:
 	RakPeerInterface *peer = 0;
 };
 } // namespace session_config_tests_detail
+
 using namespace session_config_tests_detail;
 
 // A peer with no configured payload reports an empty one rather than a stale pointer.

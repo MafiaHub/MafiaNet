@@ -177,6 +177,7 @@ void SharedBottleneck(benchmark::State &state)
 	}
 	state.counters["drain_ms"] = drain;
 }
+
 void SharedCases(benchmark::Benchmark *bench)
 {
 	for (int flows : {1, 2})
@@ -188,8 +189,10 @@ void SharedCases(benchmark::Benchmark *bench)
 		}
 	}
 }
+
 BENCHMARK_TEMPLATE(SharedBottleneck, false)->Name("RakPeer_SharedBottleneck")->Apply(SharedCases)->ArgNames({"flows", "loss_pct", "seed"})->Iterations(1);
 // One flow returns at half capacity. With two flows only the first loses its link.
 BENCHMARK_TEMPLATE(SharedBottleneck, true)->Name("RakPeer_BottleneckRecovery")->Apply(SharedCases)->ArgNames({"flows", "loss_pct", "seed"})->Iterations(1);
-}
+} // namespace shared_bottleneck_bench_detail
+
 using namespace shared_bottleneck_bench_detail;

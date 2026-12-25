@@ -16,7 +16,6 @@
 /// \file file_list_transfer_cb_interface.h
 ///
 
-
 #ifndef __FILE_LIST_TRANSFER_CALLBACK_INTERFACE_H
 #define __FILE_LIST_TRANSFER_CALLBACK_INTERFACE_H
 
@@ -117,6 +116,7 @@ public:
 	};
 
 	FileListTransferCBInterface() {}
+
 	virtual ~FileListTransferCBInterface() {}
 
 	/// \brief Got a file.

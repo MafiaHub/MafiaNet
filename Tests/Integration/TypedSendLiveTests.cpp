@@ -9,8 +9,8 @@
 
 #include "mafianet/dispatcher.h"
 #include "mafianet/peer_handle.h" // Peer, PacketPtr, send()/broadcast()
-#include "mafianet/get_time.h"    // GetTimeMS
-#include "mafianet/sleep.h"       // RakSleep
+#include "mafianet/get_time.h" // GetTimeMS
+#include "mafianet/sleep.h" // RakSleep
 
 #include <string>
 
@@ -44,7 +44,8 @@ void Pump(Peer &server, Dispatcher &serverD, Peer &client, Dispatcher &clientD)
 		clientD.dispatch(pkt);
 	}
 }
-}
+} // namespace typed_send_live_tests_detail
+
 using namespace typed_send_live_tests_detail;
 
 class TypedSendLive : public ::testing::Test

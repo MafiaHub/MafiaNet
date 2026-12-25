@@ -216,7 +216,6 @@ public:
 		return VariableListDeltaTracker::ReadVarFromBitstream(variable, context->bitStream);
 	}
 
-
 protected:
 	// For a given send receipt from RakPeer::Send() track which variables we updated
 	// That way if that send does not arrive (ID_SND_RECEIPT_LOSS) we can mark those variables as dirty to resend them with current values
@@ -237,6 +236,7 @@ protected:
 		// Keyed by send receipt
 		std::map<uint32_t, ChangedVariablesList *> updatedVariablesHistory;
 	};
+
 	/// A list of RemoteSystemVariableHistory indexed by guid, one per connection that we serialize to
 	/// List is added to when SerializeConstruction is called, and removed from when SerializeDestruction is called, or when a given connection is dropped
 	std::vector<RemoteSystemVariableHistory *> remoteSystemVariableHistoryList;
@@ -259,6 +259,6 @@ protected:
 	unsigned int GetRemoteSystemHistoryListIndex(RakNetGUID guid);
 };
 
-}
+} // namespace MafiaNet
 
 #endif

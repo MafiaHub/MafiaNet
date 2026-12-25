@@ -72,6 +72,7 @@ public:
 		nextWriteIndex++;
 		return true; // Different because dirty or memcmp was different
 	}
+
 	/// Calls WriteVar. If the variable has changed, writes true, and writes the variable. Otherwise writes false.
 	template <class VarType>
 	bool WriteVarToBitstream(const VarType &varData, MafiaNet::BitStream *bitStream)
@@ -85,6 +86,7 @@ public:
 		}
 		return false;
 	}
+
 	/// Calls WriteVarToBitstream(). Additionally, adds the boolean result of WriteVar() to boolean bit array
 	template <class VarType>
 	bool WriteVarToBitstream(const VarType &varData, MafiaNet::BitStream *bitStream, unsigned char *bArray, unsigned short writeOffset)
@@ -156,7 +158,6 @@ protected:
 	unsigned int nextWriteIndex;
 };
 
-
-}
+} // namespace MafiaNet
 
 #endif

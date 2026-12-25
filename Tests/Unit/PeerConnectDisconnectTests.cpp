@@ -87,7 +87,8 @@ protected:
 	SimulatedNetwork net;
 	RakPeer *peers[kPeerNum] = {};
 };
-}
+} // namespace peer_connect_disconnect_tests_detail
+
 using namespace peer_connect_disconnect_tests_detail;
 
 TEST_F(PeerConnectDisconnectSim, MeshReconnectsAfterRepeatedDisconnects)

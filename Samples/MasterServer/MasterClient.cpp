@@ -73,10 +73,12 @@ void MasterClient::AddQueryRule(char *ruleIdentifier)
 		StringCompressor::Instance()->EncodeString(ruleIdentifier, 256, &ruleIdentifierList);
 	}
 }
+
 void MasterClient::ClearQueryRules(void)
 {
 	ruleIdentifierList.Reset();
 }
+
 void MasterClient::QueryMasterServer(void)
 {
 	BitStream outgoingBitStream;
@@ -156,15 +158,17 @@ void MasterClient::ConnectionAttemptNotification(char *serverIP, unsigned short 
 
 	BitStream bitStream(23);
 	bitStream.Write((unsigned char) ID_RELAYED_CONNECTION_NOTIFICATION);
-	bitStream.Write(localServer.connectionIdentifier.GetPort());          // Your own game client port
-	bitStream.Write(serverPort);                                          // The game server you are connecting to port
+	bitStream.Write(localServer.connectionIdentifier.GetPort()); // Your own game client port
+	bitStream.Write(serverPort); // The game server you are connecting to port
 	StringCompressor::Instance()->EncodeString(serverIP, 22, &bitStream); // The game server IP you are connecting to
 	rakPeer->Send(&bitStream, MafiaNet::Priority::High, MafiaNet::Reliability::Reliable, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
+
 void MasterClient::ListServer(void)
 {
 	listServer = true;
 }
+
 void MasterClient::DelistServer(void)
 {
 	BitStream bitStream;
@@ -177,6 +181,7 @@ void MasterClient::DelistServer(void)
 		serverListed = false;
 	}
 }
+
 void MasterClient::HandleServerListResponse(Packet *packet, bool overwriteExisting)
 {
 	int serverIndex;
@@ -242,6 +247,7 @@ void MasterClient::HandleServerListResponse(Packet *packet, bool overwriteExisti
 
 	OnGameServerListQueryComplete();
 }
+
 void MasterClient::HandleRelayedConnectionNotification(Packet *packet)
 {
 	SystemAddress clientSystem;
@@ -258,6 +264,7 @@ void MasterClient::HandleRelayedConnectionNotification(Packet *packet)
 
 	OnConnectionRequest(MafiaNet::to_string(clientSystem, false).c_str(), clientSystem.GetPort());
 }
+
 void MasterClient::PostRule(char *ruleIdentifier, char *stringData, int intData)
 {
 	if (ruleIdentifier)
@@ -285,42 +292,49 @@ void MasterClient::OnLostConnection(void)
 	printf("Connection lost.\n");
 #endif
 }
+
 void MasterClient::OnConnectionAttemptFailed(void)
 {
 #ifdef _SHOW_MASTER_SERVER_PRINTF
 	printf("Connection attempt failed.\n");
 #endif
 }
+
 void MasterClient::OnMasterServerFull(void)
 {
 #ifdef _SHOW_MASTER_SERVER_PRINTF
 	printf("Server full.\n");
 #endif
 }
+
 void MasterClient::OnModifiedPacket(void)
 {
 #ifdef _SHOW_MASTER_SERVER_PRINTF
 	printf("Modified packet.\n");
 #endif
 }
+
 void MasterClient::OnGameServerListAddition(GameServer *newServer)
 {
 #ifdef _SHOW_MASTER_SERVER_PRINTF
 	printf("Server added.\n");
 #endif
 }
+
 void MasterClient::OnGameServerListRuleUpdate(GameServer *updatedServer)
 {
 #ifdef _SHOW_MASTER_SERVER_PRINTF
 	printf("Rules updated for a server.\n");
 #endif
 }
+
 void MasterClient::OnGameServerListQueryComplete(void)
 {
 #ifdef _SHOW_MASTER_SERVER_PRINTF
 	printf("Query complete.\n");
 #endif
 }
+
 // Event when a game client wants to connect to our server
 // You should call AdvertiseSystem to the passed IP and port from your game instance
 void MasterClient::OnConnectionRequest(const char *clientIP, unsigned short clientPort)

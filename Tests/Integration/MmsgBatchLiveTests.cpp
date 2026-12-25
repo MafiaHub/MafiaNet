@@ -142,7 +142,8 @@ bool ConnectLocally(Peer &server, Peer &client, unsigned maxConnections,
 	*serverPortOut = serverPort;
 	return true;
 }
-}
+} // namespace mmsg_batch_live_tests_detail
+
 using namespace mmsg_batch_live_tests_detail;
 
 // Reliable-ordered burst large enough to fill many batches. Verifies the batched
@@ -181,7 +182,7 @@ TEST(MmsgBatchLive, LargeReliableOrderedBurstArrivesIntactAndInOrder)
 	std::vector<bool> seen((size_t) MESSAGE_COUNT, false);
 	unsigned received = 0;
 	uint32_t nextExpected = 0;
-	const TimeMS deadline = GetTimeMS() + 120000;
+	const TimeMS deadline = GetTimeMS() + 120'000;
 
 	while (GetTimeMS() < deadline && received < MESSAGE_COUNT)
 	{
@@ -303,7 +304,7 @@ TEST(MmsgBatchLive, ConcurrentSendersAreEachAttributedToTheRightPeer)
 	const unsigned TOTAL = CLIENT_COUNT * PER_CLIENT;
 	std::vector<bool> seen((size_t) TOTAL, false);
 	unsigned received = 0;
-	deadline = GetTimeMS() + 120000;
+	deadline = GetTimeMS() + 120'000;
 
 	while (GetTimeMS() < deadline && received < TOTAL)
 	{

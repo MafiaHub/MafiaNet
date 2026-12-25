@@ -45,7 +45,8 @@ SystemAddress V4Address(const char *ip, unsigned short port)
 	EXPECT_TRUE(a.FromStringExplicitPort(ip, port, 4));
 	return a;
 }
-}
+} // namespace sockaddr_convert_tests_detail
+
 using namespace sockaddr_convert_tests_detail;
 
 TEST(SockaddrConvert, MappedSourceBecomesIpv4)
@@ -155,11 +156,13 @@ bool IsIpTtl(const HopLimitOption &option)
 {
 	return option.level == IPPROTO_IP && option.name == IP_TTL;
 }
+
 bool IsUnicastHops(const HopLimitOption &option)
 {
 	return option.level == IPPROTO_IPV6 && option.name == IPV6_UNICAST_HOPS;
 }
-}
+} // namespace sockaddr_convert_tests_detail
+
 using namespace sockaddr_convert_tests_detail;
 
 TEST(HopLimitOptions, Ipv4SocketUsesIpTtl)

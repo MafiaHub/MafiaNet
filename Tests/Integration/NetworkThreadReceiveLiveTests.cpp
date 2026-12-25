@@ -116,7 +116,8 @@ struct LivePair
 		client->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, serverAddress, false);
 	}
 };
-}
+} // namespace network_thread_receive_live_tests_detail
+
 using namespace network_thread_receive_live_tests_detail;
 
 class NetworkThreadReceiveLive : public ::testing::Test

@@ -93,7 +93,8 @@ int ForgeRequest2(SimulatedNetwork &net, RakPeer *server, uint16_t mtu, uint64_t
 	}
 	return server->GetMTUSize(forger);
 }
-}
+} // namespace mtu_negotiation_tests_detail
+
 using namespace mtu_negotiation_tests_detail;
 
 // With no ceiling the top rung passes, so the value is exact -- which also

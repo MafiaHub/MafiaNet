@@ -71,7 +71,7 @@ protected:
 		now = GetTimeUS();
 		layer.SetEncryptionMode(EncryptionMode::Plaintext);
 		layer.Reset(true, MAXIMUM_MTU_SIZE);
-		layer.SetTimeoutTime(1000000);
+		layer.SetTimeoutTime(1'000'000);
 	}
 
 	static std::vector<unsigned char> Header(uint8_t flags, const std::vector<Range> &ranges, uint16_t oldSplitId = 0)
@@ -114,7 +114,7 @@ protected:
 	void Deliver(Reliability reliability, uint32_t messageNumber, bool resplitCopy, const std::vector<unsigned char> &data)
 	{
 		BitStream b;
-		b.Write(true);  // isValid
+		b.Write(true); // isValid
 		b.Write(false); // isACK
 		b.Write(false); // isNAK
 		b.Write(false); // isPacketPair
@@ -152,7 +152,7 @@ protected:
 	void DeliverFirstFragment(uint32_t messageNumber, uint16_t splitId, const std::vector<unsigned char> &data)
 	{
 		BitStream b;
-		b.Write(true);  // isValid
+		b.Write(true); // isValid
 		b.Write(false); // isACK
 		b.Write(false); // isNAK
 		b.Write(false); // isPacketPair
@@ -167,7 +167,7 @@ protected:
 		b.AlignWriteToByteBoundary();
 		const unsigned char wireReliability = (unsigned char) Reliability::Reliable;
 		b.WriteBits(&wireReliability, 3, true);
-		b.Write(true);  // hasSplitPacket
+		b.Write(true); // hasSplitPacket
 		b.Write(false); // resplitCopy
 		b.AlignWriteToByteBoundary();
 		const uint16_t bits = (uint16_t) (data.size() * 8);
@@ -216,6 +216,7 @@ protected:
 	}
 };
 } // namespace reliability_layer_re_split_header_tests_detail
+
 using namespace reliability_layer_re_split_header_tests_detail;
 
 TEST_F(ReSplitHeaderFixture, ACopyReplacingNumbersNeverReceivedIsDeliveredWithoutItsHeader)

@@ -11,7 +11,6 @@
 /// \file file_operations.h
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_FileOperations == 1
 

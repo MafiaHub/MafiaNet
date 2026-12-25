@@ -22,7 +22,7 @@
 #include "mafianet/get_time.h"
 #include <stdio.h>
 #include <string.h> // memcpy
-#include <errno.h>  // EMSGSIZE, classified by RNS2_IsDatagramTooLargeError
+#include <errno.h> // EMSGSIZE, classified by RNS2_IsDatagramTooLargeError
 
 using namespace MafiaNet;
 
@@ -133,11 +133,14 @@ RakNetSocket2::RakNetSocket2()
       dualStack(false)
 {
 }
+
 RakNetSocket2::~RakNetSocket2() {}
+
 void RakNetSocket2::SetRecvEventHandler(RNS2EventHandler *_eventHandler)
 {
 	eventHandler = _eventHandler;
 }
+
 RNS2SendResult RakNetSocket2::SendBatch(RNS2_SendParameters *sends, unsigned count)
 {
 	// Portable default: send each datagram individually. Platforms with a real
@@ -158,27 +161,33 @@ RNS2SendResult RakNetSocket2::SendBatch(RNS2_SendParameters *sends, unsigned cou
 		                        return r >= 0 ? 1 : (int) r;
 	                        });
 }
+
 RNS2Type RakNetSocket2::GetSocketType(void) const
 {
 	return socketType;
 }
+
 void RakNetSocket2::SetSocketType(RNS2Type t)
 {
 	socketType = t;
 }
+
 bool RakNetSocket2::IsBerkleySocket(void) const
 {
 	// Every OS socket is a Berkeley socket; only factory-supplied ones are not.
 	return socketType != RNS2T_USER;
 }
+
 SystemAddress RakNetSocket2::GetBoundAddress(void) const
 {
 	return boundAddress;
 }
+
 bool RakNetSocket2::IsDualStack(void) const
 {
 	return dualStack;
 }
+
 int RakNetSocket2::SocketFamily(void) const
 {
 	return dualStack ? AF_INET6 : boundAddress.address.addr4.sin_family;
@@ -196,6 +205,7 @@ RakNetSocket2 *RakNetSocket2Allocator::AllocRNS2(void)
 #endif
 	return s2;
 }
+
 void RakNetSocket2::GetMyIP(SystemAddress addresses[MAXIMUM_NUMBER_OF_INTERNAL_IDS])
 {
 #if defined(_WIN32)
@@ -209,10 +219,12 @@ unsigned int RakNetSocket2::GetUserConnectionSocketIndex(void) const
 {
 	return userConnectionSocketIndex;
 }
+
 void RakNetSocket2::SetUserConnectionSocketIndex(unsigned int i)
 {
 	userConnectionSocketIndex = i;
 }
+
 RNS2EventHandler *RakNetSocket2::GetEventHandler(void) const
 {
 	return eventHandler;
@@ -300,6 +312,7 @@ RAK_THREAD_DECLARATION(RNS2_Berkley::RecvFromLoop)
 	b->RecvFromLoopInt();
 	return 0;
 }
+
 unsigned RNS2_Berkley::RecvFromLoopInt(void)
 {
 	++isRecvFromLoopThreadActive;
@@ -337,10 +350,12 @@ unsigned RNS2_Berkley::RecvFromLoopInt(void)
 
 	return 0;
 }
+
 RNS2_Berkley::RNS2_Berkley()
 {
 	rns2Socket = (RNS2Socket) INVALID_SOCKET;
 }
+
 RNS2_Berkley::~RNS2_Berkley()
 {
 	if (rns2Socket != INVALID_SOCKET)
@@ -354,6 +369,7 @@ RNS2_Berkley::~RNS2_Berkley()
 		closesocket__(rns2Socket);
 	}
 }
+
 int RNS2_Berkley::CreateRecvPollingThread(int threadPriority)
 {
 	endThreads = false;
@@ -361,10 +377,12 @@ int RNS2_Berkley::CreateRecvPollingThread(int threadPriority)
 	int errorCode = MafiaNet::RakThread::Create(RecvFromLoop, this, threadPriority);
 	return errorCode;
 }
+
 void RNS2_Berkley::SignalStopRecvPollingThread(void)
 {
 	endThreads = true;
 }
+
 void RNS2_Berkley::BlockOnStopRecvPollingThread(void)
 {
 	endThreads = true;
@@ -386,14 +404,17 @@ void RNS2_Berkley::BlockOnStopRecvPollingThread(void)
 		RakSleep(30);
 	}
 }
+
 const RNS2_BerkleyBindParameters *RNS2_Berkley::GetBindings(void) const
 {
 	return &binding;
 }
+
 RNS2Socket RNS2_Berkley::GetSocket(void) const
 {
 	return rns2Socket;
 }
+
 // See socket2_berkley.cpp for WriteSharedIPV4, BindSharedIPV4And6 and other implementations
 
 #if defined(_WIN32)
@@ -401,7 +422,9 @@ RNS2_Windows::RNS2_Windows()
 {
 	slo = 0;
 }
+
 RNS2_Windows::~RNS2_Windows() {}
+
 RNS2BindResult RNS2_Windows::Bind(RNS2_BerkleyBindParameters *bindParameters)
 {
 	RNS2BindResult bindResult = BindShared(bindParameters);
@@ -413,6 +436,7 @@ RNS2BindResult RNS2_Windows::Bind(RNS2_BerkleyBindParameters *bindParameters)
 	}
 	return bindResult;
 }
+
 RNS2SendResult RNS2_Windows::Send(RNS2_SendParameters *sendParameters)
 {
 	if (slo)
@@ -426,14 +450,17 @@ RNS2SendResult RNS2_Windows::Send(RNS2_SendParameters *sendParameters)
 	}
 	return Send_Windows_Linux(rns2Socket, SocketFamily(), dualStack, sendParameters);
 }
+
 void RNS2_Windows::GetMyIP(SystemAddress addresses[MAXIMUM_NUMBER_OF_INTERNAL_IDS])
 {
 	return GetMyIP_Windows_Linux(addresses);
 }
+
 void RNS2_Windows::SetSocketLayerOverride(SocketLayerOverride *_slo)
 {
 	slo = _slo;
 }
+
 SocketLayerOverride *RNS2_Windows::GetSocketLayerOverride(void)
 {
 	return slo;
@@ -443,10 +470,12 @@ RNS2BindResult RNS2_Linux::Bind(RNS2_BerkleyBindParameters *bindParameters)
 {
 	return BindShared(bindParameters);
 }
+
 RNS2SendResult RNS2_Linux::Send(RNS2_SendParameters *sendParameters)
 {
 	return Send_Windows_Linux(rns2Socket, SocketFamily(), dualStack, sendParameters);
 }
+
 // See the declaration in socket2.h for why __linux__ is required here and not
 // just the build flag.
 #if defined(__linux__)

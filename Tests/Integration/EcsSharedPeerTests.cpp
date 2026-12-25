@@ -53,9 +53,11 @@ struct Protocol
 struct Note
 {
 	uint32_t value = 0;
+
 	template <class Archive>
 	void serialize(Archive &ar) { ar & value; }
 };
+
 constexpr MessageID noteId = ID_USER_PACKET_ENUM;
 
 // The client entity replication keeps for \a guid, 0 when it has none.
@@ -84,7 +86,7 @@ struct Leave
 	const char *event;
 	ConnectionKey connection;
 	flecs::entity_t entity; // 0: replication has no client entity for the connection's GUID
-	bool authorized;        // the entity still had AuthorizedClient
+	bool authorized; // the entity still had AuthorizedClient
 	std::size_t notesBefore;
 	std::string detail;
 	LeaveReason reason;
@@ -305,7 +307,7 @@ struct HeldClosure : Rig
 		return notes.size() == 4 && leaves.empty();
 	}
 };
-}
+} // namespace shared_peer_test
 
 using namespace shared_peer_test;
 
@@ -596,9 +598,11 @@ TEST(EcsSharedPeer, FindClientMapsASessionPlayerToItsClientEntity)
 	{
 		explicit Node(unsigned short port)
 		    : session(Client::connect("127.0.0.1", port)) {}
+
 		Result<Client> session;
 		flecs::world world;
 	};
+
 	std::vector<std::unique_ptr<Node>> nodes;
 	for (int i = 0; i < 2; ++i)
 	{

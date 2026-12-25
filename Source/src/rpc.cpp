@@ -42,8 +42,8 @@ const char *IdentifierKey(const char *identifier)
 	return identifier ? identifier : "";
 }
 } // namespace rpc_detail
-using namespace rpc_detail;
 
+using namespace rpc_detail;
 
 struct GlobalRegistration
 {
@@ -54,6 +54,7 @@ struct GlobalRegistration
 	MessageID messageId;
 	int callPriority;
 };
+
 static GlobalRegistration globalRegistrationBuffer[RPC_GLOBAL_REGISTRATION_MAX_FUNCTIONS];
 static unsigned int globalRegistrationIndex = 0;
 
@@ -73,6 +74,7 @@ RPCGlobalRegistration::RPCGlobalRegistration(const char *uniqueID, void (*functi
 	globalRegistrationBuffer[globalRegistrationIndex].callPriority = 0xFFFFFFFF;
 	globalRegistrationIndex++;
 }
+
 RPCGlobalRegistration::RPCGlobalRegistration(const char *uniqueID, void (*functionPointer)(MafiaNet::BitStream *userData, Packet *packet, void *context), void *context, int callPriority)
 {
 	RakAssert(globalRegistrationIndex != RPC_GLOBAL_REGISTRATION_MAX_FUNCTIONS);
@@ -90,6 +92,7 @@ RPCGlobalRegistration::RPCGlobalRegistration(const char *uniqueID, void (*functi
 	globalRegistrationBuffer[globalRegistrationIndex].callPriority = callPriority;
 	globalRegistrationIndex++;
 }
+
 RPCGlobalRegistration::RPCGlobalRegistration(const char *uniqueID, void (*functionPointer)(MafiaNet::BitStream *userData, MafiaNet::BitStream *returnData, Packet *packet, void *context), void *context)
 {
 	RakAssert(globalRegistrationIndex != RPC_GLOBAL_REGISTRATION_MAX_FUNCTIONS);
@@ -105,6 +108,7 @@ RPCGlobalRegistration::RPCGlobalRegistration(const char *uniqueID, void (*functi
 	globalRegistrationBuffer[globalRegistrationIndex].context = context;
 	globalRegistrationIndex++;
 }
+
 RPCGlobalRegistration::RPCGlobalRegistration(const char *uniqueID, MessageID messageId)
 {
 	RakAssert(globalRegistrationIndex != RPC_GLOBAL_REGISTRATION_MAX_FUNCTIONS);
@@ -128,6 +132,7 @@ enum RPCIdentifiers
 	ID_RPC_RETURN,
 	ID_RPC_SIGNAL,
 };
+
 int RPC::LocalSlotObjectComp(const LocalSlotObject &key, const LocalSlotObject &data)
 {
 	if (key.callPriority > data.callPriority)
@@ -171,7 +176,9 @@ void RPC::Send(const BitStream *data, Priority priority, Reliability reliability
 #endif
 	rakPeerInterface->Send(data, priority, reliability, channel, target, broadcast);
 }
+
 RPC::~RPC() = default;
+
 bool RPC::RegisterFunction(const char *uniqueID, void (*functionPointer)(MafiaNet::BitStream *userData, Packet *packet, void *context), void *context)
 {
 	RegisteredNonblockingFunction rnf;
@@ -179,6 +186,7 @@ bool RPC::RegisterFunction(const char *uniqueID, void (*functionPointer)(MafiaNe
 	rnf.context = context;
 	return registeredNonblockingFunctions.emplace(IdentifierKey(uniqueID), rnf).second;
 }
+
 void RPC::RegisterSlot(const char *sharedIdentifier, void (*functionPointer)(MafiaNet::BitStream *userData, Packet *packet, void *context), void *context, int callPriority)
 {
 	LocalSlotObject lso(nextSlotRegistrationCount++, callPriority, functionPointer, context);
@@ -192,6 +200,7 @@ void RPC::RegisterSlot(const char *sharedIdentifier, void (*functionPointer)(Maf
 	                                    { return LocalSlotObjectComp(a, b) < 0; }),
 	                   lso);
 }
+
 bool RPC::RegisterBlockingFunction(const char *uniqueID, void (*functionPointer)(MafiaNet::BitStream *userData, MafiaNet::BitStream *returnData, Packet *packet, void *context), void *context)
 {
 	RegisteredBlockingFunction rbf;
@@ -199,6 +208,7 @@ bool RPC::RegisterBlockingFunction(const char *uniqueID, void (*functionPointer)
 	rbf.context = context;
 	return registeredBlockingFunctions.emplace(IdentifierKey(uniqueID), rbf).second;
 }
+
 void RPC::RegisterLocalCallback(const char *uniqueID, MessageID messageId)
 {
 	const char *name = IdentifierKey(uniqueID);
@@ -210,14 +220,17 @@ void RPC::RegisterLocalCallback(const char *uniqueID, MessageID messageId)
 		lc.functions.insert(position, name);
 	}
 }
+
 bool RPC::UnregisterFunction(const char *uniqueID)
 {
 	return registeredNonblockingFunctions.erase(IdentifierKey(uniqueID)) != 0;
 }
+
 bool RPC::UnregisterBlockingFunction(const char *uniqueID)
 {
 	return registeredBlockingFunctions.erase(IdentifierKey(uniqueID)) != 0;
 }
+
 bool RPC::UnregisterLocalCallback(const char *uniqueID, MessageID messageId)
 {
 	const char *name = IdentifierKey(uniqueID);
@@ -239,10 +252,12 @@ bool RPC::UnregisterLocalCallback(const char *uniqueID, MessageID messageId)
 	}
 	return true;
 }
+
 bool RPC::UnregisterSlot(const char *sharedIdentifier)
 {
 	return localSlots.erase(IdentifierKey(sharedIdentifier)) != 0;
 }
+
 void RPC::CallLoopback(const char *uniqueID, MafiaNet::BitStream *bitStream)
 {
 	BitStream out;
@@ -283,6 +298,7 @@ void RPC::CallLoopback(const char *uniqueID, MafiaNet::BitStream *bitStream)
 	packet->wasGeneratedLocally = true;
 	rakPeerInterface->PushBackPacket(packet, false);
 }
+
 void RPC::Call(const char *uniqueID, MafiaNet::BitStream *bitStream, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast)
 {
 	MafiaNet::BitStream out;
@@ -298,6 +314,7 @@ void RPC::Call(const char *uniqueID, MafiaNet::BitStream *bitStream, MafiaNet::P
 	}
 	Send(&out, priority, reliability, orderingChannel, systemIdentifier, broadcast);
 }
+
 bool RPC::CallBlocking(const char *uniqueID, MafiaNet::BitStream *bitStream, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, MafiaNet::BitStream *returnData)
 {
 	MafiaNet::BitStream out;
@@ -376,6 +393,7 @@ bool RPC::CallBlocking(const char *uniqueID, MafiaNet::BitStream *bitStream, Maf
 	returnData->ResetReadPointer();
 	return true;
 }
+
 void RPC::Signal(const char *sharedIdentifier, MafiaNet::BitStream *bitStream, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel, const AddressOrGUID systemIdentifier, bool broadcast, bool invokeLocal)
 {
 	MafiaNet::BitStream out;
@@ -420,6 +438,7 @@ void RPC::Signal(const char *sharedIdentifier, MafiaNet::BitStream *bitStream, M
 		InvokeSignal(localSlot, bsptr, &p);
 	}
 }
+
 void RPC::InvokeSignal(LocalSlot *localSlot, MafiaNet::BitStream *serializedParameters, Packet *packet)
 {
 	if (localSlot == nullptr)
@@ -444,10 +463,12 @@ void RPC::InvokeSignal(LocalSlot *localSlot, MafiaNet::BitStream *serializedPara
 		i++;
 	}
 }
+
 void RPC::InterruptSignal(void)
 {
 	interruptSignal = true;
 }
+
 void RPC::RegisterGlobals()
 {
 	while (appliedGlobalRegistrations < globalRegistrationIndex)
@@ -474,6 +495,7 @@ void RPC::RegisterGlobals()
 		}
 	}
 }
+
 bool RPC::ProcessPacket(Packet *packet)
 {
 	if (packet->length == 0)
@@ -588,6 +610,7 @@ bool RPC::ProcessPacket(Packet *packet)
 
 	return false;
 }
+
 RPC::LocalSlot *RPC::GetLocalSlot(const char *sharedIdentifier)
 {
 	const auto slot = localSlots.find(IdentifierKey(sharedIdentifier));

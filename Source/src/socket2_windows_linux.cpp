@@ -23,12 +23,12 @@
 
 #ifndef _WIN32
 #include <sys/types.h> // used for getifaddrs()
-#include <ifaddrs.h>   // used for getifaddrs()
-#endif                 // _WIN32
+#include <ifaddrs.h> // used for getifaddrs()
+#endif // _WIN32
 
 #include <vector> // used for std::vector
 
-#include "mafianet/socket_layer.h"     // SocketLayer::OrderInternalIds
+#include "mafianet/socket_layer.h" // SocketLayer::OrderInternalIds
 #include "mafianet/sockaddr_convert.h" // HopLimitOptionsFor, HopLimitToRestore
 
 // Teredo (2001:0::/32) addresses are tunnel endpoints, not addresses a LAN peer
@@ -249,14 +249,12 @@ RNS2SendResult RNS2_Windows_Linux::Send_Windows_Linux(RNS2Socket rns2Socket, int
 			}
 		}
 
-
 		len = sendto__(rns2Socket, sendParameters->data, sendParameters->length, 0, (const sockaddr *) &to, toLen);
 
 		if (len < 0)
 		{
 			RAKNET_DEBUG_PRINTF("sendto failed with code %i for char %i and length %i.\n", len, sendParameters->data[0], sendParameters->length);
 		}
-
 
 		if (restoreTTL)
 		{

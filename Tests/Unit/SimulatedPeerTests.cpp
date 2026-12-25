@@ -62,7 +62,8 @@ std::vector<uint32_t> NumbersReceived(SimulatedNetwork &net, const RakPeer *peer
 	}
 	return numbers;
 }
-}
+} // namespace simulated_peer_tests_detail
+
 using namespace simulated_peer_tests_detail;
 
 TEST(SimulatedPeer, ConnectHandshakeCompletes)
@@ -619,7 +620,7 @@ TEST(SimulatedPeer, OutgoingLimitCarriesSubByteCreditAndRespondsToRateChanges)
 	EXPECT_EQ(count(), 3);
 	RakNetStatistics stats;
 	ASSERT_TRUE(client->GetStatistics(address, &stats));
-	EXPECT_EQ(stats.BPSLimitByOutgoingBandwidthLimit, 536870912u);
+	EXPECT_EQ(stats.BPSLimitByOutgoingBandwidthLimit, 536'870'912u);
 }
 
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
@@ -784,11 +785,15 @@ struct DatagramStatisticsPeer : RakPeer
 {
 	using RakPeer::ReadPublishedDatagramStatistics;
 	using RakPeer::SlotReader;
+
 	bool SlotsReadable() const { return slotsReadable.load(); }
+
 	bool ShutdownHeldBySlotReader() const { return shutdownHeldBySlotReader.load(); }
+
 	ConnectedSystem Published(const RakNetGUID guid) const { return FindDatagramTarget(guid); }
 };
-}
+} // namespace simulated_peer_tests_detail
+
 using namespace simulated_peer_tests_detail;
 
 // A thread that found a connection in the published list just before it ended reads a slot that may be another

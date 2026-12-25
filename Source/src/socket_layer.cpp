@@ -78,7 +78,7 @@ namespace MafiaNet
 {
 extern void ProcessNetworkPacket(const SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, MafiaNet::TimeUS timeRead);
 //extern void ProcessNetworkPacket( const SystemAddress systemAddress, const char *data, const int length, RakPeer *rakPeer, RakNetSocket* rakNetSocket, MafiaNet::TimeUS timeRead );
-}
+} // namespace MafiaNet
 
 // http://beej.us/guide/bgnet/output/html/singlepage/bgnet.html#ip4to6
 // http://beej.us/guide/bgnet/output/html/singlepage/bgnet.html#getaddrinfo
@@ -86,8 +86,8 @@ extern void ProcessNetworkPacket(const SystemAddress systemAddress, const char *
 void PrepareAddrInfoHints(addrinfo *hints)
 {
 	memset(hints, 0, sizeof(addrinfo)); // make sure the struct is empty; ai_family AF_UNSPEC
-	hints->ai_socktype = SOCK_DGRAM;    // UDP sockets
-	hints->ai_flags = AI_PASSIVE;       // fill in my IP for me
+	hints->ai_socktype = SOCK_DGRAM; // UDP sockets
+	hints->ai_flags = AI_PASSIVE; // fill in my IP for me
 }
 
 // fe80::/10, checked on the bytes rather than with IN6_IS_ADDR_LINKLOCAL, whose
@@ -382,6 +382,7 @@ unsigned short SocketLayer::GetLocalPort(__UDPSOCKET__ s)
 	GetSystemAddress(s, &sa);
 	return sa.GetPort();
 }
+
 void SocketLayer::GetSystemAddress_Old(__UDPSOCKET__ s, SystemAddress *systemAddressOut)
 {
 	sockaddr_in sa;

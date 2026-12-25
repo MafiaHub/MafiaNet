@@ -42,7 +42,8 @@ void ExpectAddressCountMatchesList(RakPeerInterface *peer)
 		    << "count " << count << " is not the exact end of the address list";
 	}
 }
-}
+} // namespace local_address_tests_detail
+
 using namespace local_address_tests_detail;
 
 // An unstarted peer fills the address list on demand.

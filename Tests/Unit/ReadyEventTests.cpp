@@ -41,6 +41,7 @@ protected:
 	RakPeer *peer = nullptr;
 };
 } // namespace ready_event_tests_detail
+
 using namespace ready_event_tests_detail;
 
 TEST_F(ReadyEventLists, EventsAreIndexedInIdOrder)

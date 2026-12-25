@@ -54,7 +54,6 @@ public:
 		       onFileStruct->byteLengthOfThisFile,
 		       onFileStruct->byteLengthOfThisSet);
 
-
 		FILE *fp;
 		fopen_s(&fp, fileCopy.c_str(), "wb");
 		fwrite(onFileStruct->fileData, onFileStruct->byteLengthOfThisFile, 1, fp);
@@ -128,6 +127,7 @@ class TestFileListProgress : public MafiaNet::FileListProgress
 		systemAddress.ToString(true, (char *) str, static_cast<size_t>(32));
 		RAKNET_DEBUG_PRINTF("File pushes complete to %s\n", str);
 	}
+
 	virtual void OnSendAborted(MafiaNet::SystemAddress systemAddress)
 	{
 		char str[32];
@@ -268,7 +268,7 @@ int main()
 		packet2 = peer2->Receive();
 		if (packet1 && packet1->data[0] == ID_NEW_INCOMING_CONNECTION)
 		{
-			flt1.Send(&fileList, peer1, packet1->systemAddress, 0, MafiaNet::Priority::High, 0, &incrementalReadInterface, 2000000);
+			flt1.Send(&fileList, peer1, packet1->systemAddress, 0, MafiaNet::Priority::High, 0, &incrementalReadInterface, 2'000'000);
 		}
 
 		peer1->DeallocatePacket(packet1);
@@ -283,7 +283,6 @@ int main()
 	MafiaNet::RakPeerInterface::DestroyInstance(peer1);
 	MafiaNet::RakPeerInterface::DestroyInstance(peer1);
 #endif
-
 
 	return 0;
 }

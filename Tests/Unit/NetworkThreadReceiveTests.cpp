@@ -63,6 +63,7 @@ public:
 	}
 
 	size_t NetworkThreadCount(MessageID id) const { return Count(networkThreadIds, id); }
+
 	size_t UserThreadCount(MessageID id) const { return Count(userThreadIds, id); }
 
 	std::vector<Packet *> kept;
@@ -121,7 +122,8 @@ struct Pair
 
 	bool Start() { return net.Connect(client, server); }
 };
-}
+} // namespace network_thread_receive_tests_detail
+
 using namespace network_thread_receive_tests_detail;
 
 TEST(NetworkThreadReceive, ConsumedMessageIsSeenWithoutReceiveAndNeverQueued)
@@ -288,7 +290,8 @@ private:
 	std::vector<int> &order;
 	int tag;
 };
-}
+} // namespace network_thread_receive_tests_detail
+
 using namespace network_thread_receive_tests_detail;
 
 TEST(NetworkThreadReceive, PluginsAreOfferedInAttachOrderAndTheFirstToConsumeWins)
@@ -428,7 +431,8 @@ struct PacketCount : RakPeer
 {
 	static unsigned int Outstanding(const RakPeer *peer) { return peer->*(&PacketCount::packetsOutstanding); }
 };
-}
+} // namespace network_thread_receive_tests_detail
+
 using namespace network_thread_receive_tests_detail;
 
 TEST(NetworkThreadReceive, ConsumedMessagesAreFreed)
@@ -523,7 +527,9 @@ TEST(NetworkThreadReceive, FirstStartupOffersMessagesWhateverTheMemoryHeldBefore
 	struct Storage
 	{
 		void *bytes = ::operator new(sizeof(RakPeer));
+
 		Storage() { std::memset(bytes, 0xFF, sizeof(RakPeer)); }
+
 		~Storage() { ::operator delete(bytes); }
 	} storage; // declared first: it must outlive the network that destroys the peer
 

@@ -277,9 +277,11 @@ struct OwnedProtocol
 struct NTransform : LTransform
 {
 };
+
 struct ITransform : LTransform
 {
 };
+
 struct STransform : LTransform
 {
 };
@@ -354,7 +356,7 @@ void Import(flecs::world &world)
 {
 	world.import <ProtocolT>();
 }
-}
+} // namespace ecs_bench
 
 namespace ecs_replication_bench_detail
 {
@@ -369,6 +371,7 @@ class TimedPeer : public RakPeer
 {
 public:
 	using RakPeer::Send;
+
 	uint32_t Send(const BitStream *bits, Priority priority, Reliability reliability, char channel, const AddressOrGUID to, bool broadcast, uint32_t receipt) override
 	{
 		const Clock::time_point start = Clock::now();
@@ -378,12 +381,15 @@ public:
 		bytes.fetch_add(bits->GetNumberOfBytesUsed(), std::memory_order_relaxed);
 		return result;
 	}
+
 	void Reset()
 	{
 		sendNanoseconds = 0;
 		messages = bytes = 0;
 	}
+
 	double SendSeconds() const { return static_cast<double>(sendNanoseconds.load()) * 1e-9; }
+
 	// With an executor, clients are served on several threads at once.
 	std::atomic<int64_t> sendNanoseconds{0};
 	std::atomic<uint64_t> messages{0}, bytes{0};
@@ -494,6 +500,7 @@ struct Rig
 		            { total += stats.*counter; });
 		return total;
 	}
+
 	uint64_t ServerMutations() { return ServerTotal(&ecs::ReplicationStats::mutations); }
 
 	// What the server sent since ResetTraffic(): the messages its peer saw, and the mutations.
@@ -503,7 +510,9 @@ struct Rig
 		mutationMessagesBefore = ServerTotal(&ecs::ReplicationStats::mutationMessages);
 		mutationBytesBefore = ServerTotal(&ecs::ReplicationStats::mutationBytes);
 	}
+
 	uint64_t MessagesSent() { return serverPeer->messages + ServerTotal(&ecs::ReplicationStats::mutationMessages) - mutationMessagesBefore; }
+
 	uint64_t BytesSent() { return serverPeer->bytes + ServerTotal(&ecs::ReplicationStats::mutationBytes) - mutationBytesBefore; }
 
 	uint64_t mutationMessagesBefore = 0, mutationBytesBefore = 0;
@@ -579,6 +588,7 @@ void Ecs_ServerTick(benchmark::State &state)
 {
 	MeasureSteadyState<ecs_bench::Counter>(state, 100);
 }
+
 BENCHMARK(Ecs_ServerTick)->ArgsProduct({{1, 8, 100, 200}, {0, 1, 100}})->ArgNames({"clients", "changed_of_100"})->UseManualTime()->Unit(benchmark::kMicrosecond);
 
 // Same shape as the removed ReplicaManager3_LargeWorld: 50000 entities with three floats.
@@ -586,6 +596,7 @@ void Ecs_LargeWorld(benchmark::State &state)
 {
 	MeasureSteadyState<ecs_bench::Position>(state, 50000);
 }
+
 BENCHMARK(Ecs_LargeWorld)->ArgsProduct({{1, 20, 100, 200}, {0, 500, 50000}})->ArgNames({"clients", "changed_of_50000"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
 
 // Changed entities scattered over the world (7919 is coprime to 50000).
@@ -593,6 +604,7 @@ void Ecs_ScatteredChanges(benchmark::State &state)
 {
 	MeasureSteadyState<ecs_bench::Position>(state, 50000, 7919);
 }
+
 BENCHMARK(Ecs_ScatteredChanges)->Args({1, 500})->Args({20, 500})->ArgNames({"clients", "changed_of_50000"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
 
 // A client joining a world of 1000 entities: server time and bytes until every client mirrors
@@ -621,6 +633,7 @@ void Ecs_Join1000(benchmark::State &state)
 	}
 	state.counters["bytes_per_join"] = benchmark::Counter(static_cast<double>(bytes), benchmark::Counter::kAvgIterations);
 }
+
 BENCHMARK(Ecs_Join1000)->ArgName("clients")->Arg(1)->Arg(8)->Arg(100)->Arg(200)->UseManualTime()->Unit(benchmark::kMicrosecond)->Iterations(8);
 
 // Interest management: 50000 entities on a 10 km square, N clients each seeing a 500 m radius
@@ -690,6 +703,7 @@ void Ecs_InterestWorld(benchmark::State &state)
 	state.counters["visible_per_client"] = static_cast<double>(visible) / clientCount;
 	Report(state, rig, total);
 }
+
 BENCHMARK(Ecs_InterestWorld)->ArgsProduct({{1, 20, 100, 200}, {500, 50000}})->ArgNames({"clients", "changed_of_50000"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
 
 // The client side: one client applying \a changed mutations of a 50000-entity world per frame
@@ -728,6 +742,7 @@ void Ecs_ClientApply(benchmark::State &state)
 	const uint64_t applied = client.get<ecs::ReplicationStats>().mutations - before;
 	state.counters["applied_per_tick"] = benchmark::Counter(static_cast<double>(applied), benchmark::Counter::kAvgIterations);
 }
+
 BENCHMARK(Ecs_ClientApply)->ArgName("changed_of_50000")->Arg(500)->Arg(50000)->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(20);
 
 namespace ecs_replication_bench_detail
@@ -825,7 +840,7 @@ void MeasureGameServer(benchmark::State &state)
 			for (size_t i = 0; i < clientEntities.size() && i < avatars.size(); ++i)
 			{
 				const auto &t = avatars[i].get<TransformT>();
-				clientEntities[i].set(ecs::InterestObserver{{t.x, t.y}, 100000, 100000});
+				clientEntities[i].set(ecs::InterestObserver{{t.x, t.y}, 100'000, 100'000});
 			}
 		}
 	};
@@ -960,6 +975,7 @@ void Ecs_GameServer(benchmark::State &state)
 		break;
 	}
 }
+
 BENCHMARK(Ecs_GameServer)
     ->Args({300, 0, 0, 1})
     ->Args({300, 1, 0, 1})
@@ -1049,6 +1065,7 @@ void Ecs_ClientPresent(benchmark::State &state)
 		break;
 	}
 }
+
 BENCHMARK(Ecs_ClientPresent)->ArgName("presentation")->Arg(0)->Arg(1)->Arg(2)->UseManualTime()->Unit(benchmark::kMicrosecond)->Iterations(300);
 
 // What presenting string-heavy values costs a client: 300 remote entities with an interpolated
@@ -1102,6 +1119,7 @@ void Ecs_ClientPresentRecords(benchmark::State &state)
 	}
 	state.counters["presented"] = static_cast<double>(client.count<ecs::Presentation>());
 }
+
 BENCHMARK(Ecs_ClientPresentRecords)->ArgName("moving")->Arg(0)->Arg(1)->UseManualTime()->Unit(benchmark::kMicrosecond)->Iterations(300);
 
 // Owner-written state, the way a multiplayer mod replicates: every player's game moves its own
@@ -1160,7 +1178,7 @@ void Ecs_OwnedAvatars(benchmark::State &state)
 		}
 		avatars[i].add<ecs::OwnedBy>(clientEntities[i]);
 		const auto [x, y] = home(i);
-		clientEntities[i].set(ecs::InterestObserver{{x, y}, 100000, 100000});
+		clientEntities[i].set(ecs::InterestObserver{{x, y}, 100'000, 100'000});
 	}
 	std::vector<flecs::entity> mirrors(avatars.size());
 	uint32_t tick = 0;
@@ -1220,6 +1238,7 @@ void Ecs_OwnedAvatars(benchmark::State &state)
 	state.counters["mutations_per_client_tick"] = mutations / ticks / players;
 	state.counters["send_share"] = serverTotal > 0 ? rig.serverPeer->SendSeconds() / serverTotal : 0;
 }
+
 BENCHMARK(Ecs_OwnedAvatars)->ArgsProduct({{300}, {0, 1}})->ArgNames({"players", "bands"})->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(200);
 
 // A city server: \a players clients on an 8 x 8 km map with the interest grid (300 m view),
@@ -1261,7 +1280,7 @@ void Ecs_CityServer(benchmark::State &state)
 	uint32_t seed = 12345;
 	auto random = [&](float lo, float hi)
 	{
-		seed = seed * 1664525u + 1013904223u;
+		seed = seed * 1'664'525u + 1'013'904'223u;
 		return lo + (hi - lo) * static_cast<float>(seed >> 8) / 16777216.0f;
 	};
 	auto place = [](flecs::entity e, float x, float y, float yaw)
@@ -1468,7 +1487,7 @@ void MeasureCrowd(benchmark::State &state, int scene)
 	uint32_t seed = 12345;
 	auto random = [&](float lo, float hi)
 	{
-		seed = seed * 1664525u + 1013904223u;
+		seed = seed * 1'664'525u + 1'013'904'223u;
 		return lo + (hi - lo) * static_cast<float>(seed >> 8) / 16777216.0f;
 	};
 	auto transform = [](float x, float y, float yaw)
@@ -1638,7 +1657,8 @@ void Ecs_CrowdedRoomScenes(benchmark::State &state)
 {
 	MeasureCrowd(state, static_cast<int>(state.range(4)));
 }
-}
+} // namespace ecs_replication_bench_detail
+
 using namespace ecs_replication_bench_detail;
 
 BENCHMARK(Ecs_CityServer)
@@ -1658,7 +1678,8 @@ BENCHMARK(Ecs_CityServer)
     ->UseManualTime()
     ->Unit(benchmark::kMillisecond)
     ->Iterations(30);
-}
+} // namespace ecs_replication_bench_detail
+
 using namespace ecs_replication_bench_detail;
 
 BENCHMARK(Ecs_CrowdedRoom)

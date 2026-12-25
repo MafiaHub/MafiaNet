@@ -118,6 +118,7 @@ enum RNS2Type
 struct RNS2_SendParameters
 {
 	RNS2_SendParameters() { ttl = 0; }
+
 	char *data;
 	int length;
 	SystemAddress systemAddress;
@@ -126,7 +127,6 @@ struct RNS2_SendParameters
 
 struct RNS2RecvStruct
 {
-
 	char data[MAXIMUM_MTU_SIZE];
 
 	int bytesRead;
@@ -141,6 +141,7 @@ class RAK_DLL_EXPORT RakNetSocket2Factory
 {
 public:
 	virtual ~RakNetSocket2Factory() {}
+
 	/// An already-bound socket of type RNS2T_USER for socket descriptor
 	/// \a index, or nullptr (Startup then fails with SOCKET_PORT_ALREADY_IN_USE).
 	/// RakPeer installs itself as the socket's event handler; deliver received
@@ -161,6 +162,7 @@ class RAK_DLL_EXPORT RNS2EventHandler
 {
 public:
 	RNS2EventHandler() {}
+
 	virtual ~RNS2EventHandler() {}
 
 	//		bufferedPackets.Push(recvFromStruct);
@@ -261,8 +263,8 @@ struct RNS2_BerkleyBindParameters
 	unsigned short port;
 	char *hostAddress;
 	unsigned short addressFamily; // AF_INET, AF_INET6, or AF_UNSPEC for dual-stack
-	int type;                     // SOCK_DGRAM
-	int protocol;                 // 0
+	int type; // SOCK_DGRAM
+	int protocol; // 0
 	bool nonBlockingSocket;
 	int setBroadcast;
 	int setIPHdrIncl;
@@ -293,6 +295,7 @@ public:
 	// ----------- MEMBERS ------------
 	virtual RNS2BindResult Bind(RNS2_BerkleyBindParameters *bindParameters) = 0;
 };
+
 // Common Berkeley socket implementation for Windows and Linux
 class RNS2_Berkley : public IRNS2_Berkley
 {
@@ -374,6 +377,7 @@ class RAK_DLL_EXPORT SocketLayerOverride
 {
 public:
 	SocketLayerOverride() {}
+
 	virtual ~SocketLayerOverride() {}
 
 	/// Called when SendTo would otherwise occur.

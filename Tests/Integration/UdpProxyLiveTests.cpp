@@ -31,9 +31,13 @@ namespace udp_proxy_live_tests_detail
 struct ServerResults : UDPProxyServerResultHandler
 {
 	void OnLoginSuccess(const std::string &, UDPProxyServer *) override { events.push_back("success"); }
+
 	void OnAlreadyLoggedIn(const std::string &, UDPProxyServer *) override { events.push_back("already"); }
+
 	void OnNoPasswordSet(const std::string &, UDPProxyServer *) override { events.push_back("nopassword"); }
+
 	void OnWrongPassword(const std::string &, UDPProxyServer *) override { events.push_back("wrong"); }
+
 	std::vector<std::string> events;
 };
 
@@ -45,16 +49,22 @@ struct ClientResults : UDPProxyClientResultHandler
 		forwardingIp = ip;
 		forwardingPort = port;
 	}
+
 	void OnForwardingNotification(const char *ip, unsigned short port, SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override
 	{
 		events.push_back("notification");
 		forwardingIp = ip;
 		forwardingPort = port;
 	}
+
 	void OnNoServersOnline(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("noservers"); }
+
 	void OnRecipientNotConnected(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("notconnected"); }
+
 	void OnAllServersBusy(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("allbusy"); }
+
 	void OnForwardingInProgress(const char *, unsigned short, SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("inprogress"); }
+
 	std::vector<std::string> events;
 	std::string forwardingIp;
 	unsigned short forwardingPort = 0;
@@ -86,6 +96,7 @@ bool PumpUntil(const std::vector<Peer *> &peers, Pred pred)
 	return pred();
 }
 } // namespace udp_proxy_live_tests_detail
+
 using namespace udp_proxy_live_tests_detail;
 
 TEST(UdpProxyLive, LoggedInServerSetsUpForwarding)

@@ -261,6 +261,7 @@ void SendProbe(PeerPair &peers)
 	peers.client->Send(&out, Priority::High, Reliability::ReliableOrdered, 0, peers.serverAddress, false);
 }
 } // namespace shutdown_during_dispatch_live_tests_detail
+
 using namespace shutdown_during_dispatch_live_tests_detail;
 
 TEST(ShutdownDuringDispatch, EmptySetReceiverShutsThePeerDown)

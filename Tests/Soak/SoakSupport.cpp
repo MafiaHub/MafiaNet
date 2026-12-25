@@ -47,6 +47,7 @@ size_t BlockSize(void *p)
 }
 #endif
 } // namespace soak_support_detail
+
 using namespace soak_support_detail;
 
 // Replaces the global allocation functions for the whole SoakTests binary: every non-aligned form (the
@@ -88,44 +89,54 @@ void *CountedNewOrThrow(size_t size)
 	return p;
 }
 } // namespace soak_support_detail
+
 using namespace soak_support_detail;
 
 void *operator new(size_t size)
 {
 	return CountedNewOrThrow(size);
 }
+
 void *operator new[](size_t size)
 {
 	return CountedNewOrThrow(size);
 }
+
 void *operator new(size_t size, const std::nothrow_t &) noexcept
 {
 	return CountedNew(size);
 }
+
 void *operator new[](size_t size, const std::nothrow_t &) noexcept
 {
 	return CountedNew(size);
 }
+
 void operator delete(void *p) noexcept
 {
 	CountedDelete(p);
 }
+
 void operator delete[](void *p) noexcept
 {
 	CountedDelete(p);
 }
+
 void operator delete(void *p, size_t) noexcept
 {
 	CountedDelete(p);
 }
+
 void operator delete[](void *p, size_t) noexcept
 {
 	CountedDelete(p);
 }
+
 void operator delete(void *p, const std::nothrow_t &) noexcept
 {
 	CountedDelete(p);
 }
+
 void operator delete[](void *p, const std::nothrow_t &) noexcept
 {
 	CountedDelete(p);
@@ -170,6 +181,7 @@ std::string ReadNumbered(const unsigned char *data, size_t length, uint64_t *ses
 	return std::string();
 }
 } // namespace soak_support_detail
+
 using namespace soak_support_detail;
 
 void WriteOrdered(MafiaNet::BitStream &out, uint64_t session, uint32_t sequence, uint16_t extraBytes)
@@ -286,7 +298,6 @@ bool CountsOperatorNew()
 	return true;
 #endif
 }
-
 
 AllocationSnapshot Allocations()
 {

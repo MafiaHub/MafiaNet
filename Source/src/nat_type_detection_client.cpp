@@ -33,6 +33,7 @@ NatTypeDetectionClient::NatTypeDetectionClient()
 {
 	c2 = 0;
 }
+
 NatTypeDetectionClient::~NatTypeDetectionClient()
 {
 	if (c2 != 0)
@@ -40,6 +41,7 @@ NatTypeDetectionClient::~NatTypeDetectionClient()
 		delete c2;
 	}
 }
+
 void NatTypeDetectionClient::DetectNATType(SystemAddress _serverAddress)
 {
 	if (IsInProgress())
@@ -73,6 +75,7 @@ void NatTypeDetectionClient::DetectNATType(SystemAddress _serverAddress)
 	bs.Write(c2->GetBoundAddress().GetPort());
 	rakPeerInterface->Send(&bs, MafiaNet::Priority::Medium, MafiaNet::Reliability::Reliable, 0, serverAddress, false);
 }
+
 void NatTypeDetectionClient::OnCompletion(NATTypeDetectionResult result)
 {
 	Packet *p = AllocatePacketUnified(sizeof(MessageID) + sizeof(unsigned char) * 2);
@@ -97,10 +100,12 @@ void NatTypeDetectionClient::OnCompletion(NATTypeDetectionResult result)
 
 	Shutdown();
 }
+
 bool NatTypeDetectionClient::IsInProgress(void) const
 {
 	return serverAddress != UNASSIGNED_SYSTEM_ADDRESS;
 }
+
 void NatTypeDetectionClient::Update(void)
 {
 	if (IsInProgress())
@@ -128,6 +133,7 @@ void NatTypeDetectionClient::Update(void)
 		}
 	}
 }
+
 PluginReceiveResult NatTypeDetectionClient::OnReceive(Packet *packet)
 {
 	if (IsInProgress())
@@ -161,6 +167,7 @@ PluginReceiveResult NatTypeDetectionClient::OnReceive(Packet *packet)
 
 	return RR_CONTINUE_PROCESSING;
 }
+
 void NatTypeDetectionClient::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) lostConnectionReason;
@@ -171,14 +178,17 @@ void NatTypeDetectionClient::OnClosedConnection(const SystemAddress &systemAddre
 		Shutdown();
 	}
 }
+
 void NatTypeDetectionClient::OnRakPeerShutdown(void)
 {
 	Shutdown();
 }
+
 void NatTypeDetectionClient::OnDetach(void)
 {
 	Shutdown();
 }
+
 void NatTypeDetectionClient::OnTestPortRestricted(Packet *packet)
 {
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
@@ -206,6 +216,7 @@ void NatTypeDetectionClient::OnTestPortRestricted(Packet *packet)
 	bsp.systemAddress = s3p4Addr;
 	sockets[0]->Send(&bsp);
 }
+
 void NatTypeDetectionClient::Shutdown(void)
 {
 	serverAddress = UNASSIGNED_SYSTEM_ADDRESS;
@@ -228,11 +239,13 @@ void NatTypeDetectionClient::DeallocRNS2RecvStruct(RNS2RecvStruct *s)
 {
 	delete s;
 }
+
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 RNS2RecvStruct *NatTypeDetectionClient::AllocRNS2RecvStruct()
 {
 	return new RNS2RecvStruct;
 }
+
 void NatTypeDetectionClient::OnRNS2Recv(RNS2RecvStruct *recvStruct)
 {
 	// Called on the socket's receive thread; Update() drains the queue on the user thread.

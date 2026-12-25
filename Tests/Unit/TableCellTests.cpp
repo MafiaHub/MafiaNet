@@ -27,7 +27,8 @@ Table::Cell *CopyIntoDirtyStorage(void *storage, const Table::Cell &source)
 	std::memset(storage, 0xAB, sizeof(Table::Cell));
 	return new (storage) Table::Cell(source);
 }
-}
+} // namespace table_cell_tests_detail
+
 using namespace table_cell_tests_detail;
 
 TEST(TableCell, CopyOfANumericCellOwnsNoBuffer)

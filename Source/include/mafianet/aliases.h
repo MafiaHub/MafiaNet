@@ -24,8 +24,8 @@
 #pragma once
 
 #include "mafianet/peer_interface.h" // RakPeerInterface
-#include "mafianet/types.h"          // RakNetGUID, UNASSIGNED_RAKNET_GUID
-#include "mafianet/statistics.h"     // RakNetStatistics
+#include "mafianet/types.h" // RakNetGUID, UNASSIGNED_RAKNET_GUID
+#include "mafianet/statistics.h" // RakNetStatistics
 
 namespace MafiaNet
 {

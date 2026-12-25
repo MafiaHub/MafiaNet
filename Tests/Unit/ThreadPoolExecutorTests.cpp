@@ -23,6 +23,7 @@ void ParallelRun(ParallelExecutor &executor, unsigned int count, Fn &&fn)
 	                     { (*static_cast<Fn *>(context))(index); }, &fn);
 }
 } // namespace thread_pool_executor_tests_detail
+
 using namespace thread_pool_executor_tests_detail;
 
 TEST(ThreadPoolExecutor, CallsEveryIndexExactlyOnce)

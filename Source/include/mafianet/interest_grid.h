@@ -10,26 +10,31 @@
 namespace MafiaNet
 {
 class ParallelExecutor;
+
 namespace ecs
 {
 namespace detail
 {
 struct State;
 }
-}
+} // namespace ecs
+
 struct SpatialPoint
 {
 	float x = 0, y = 0;
 };
+
 struct GridCell
 {
 	int x = 0, y = 0;
 };
+
 struct InterestGridConfig
 {
 	SpatialPoint minimum, maximum;
 	float cellSize = 0;
 };
+
 struct SpatialScope
 {
 	SpatialPoint position;
@@ -41,6 +46,7 @@ struct SpatialScope
 	/// Streaming range. Above 0 the object is seen by radius observers within max(range, observer enter radius), or within range alone for a category set by SetCategoryUsesEntityRange.
 	float range = 0;
 };
+
 struct InterestStatistics
 {
 	uint64_t observersRebuilt = 0, cellsVisited = 0, candidatesInspected = 0;
@@ -51,18 +57,21 @@ struct InterestStatistics
 	/// GetVisible calls that returned a stale observer's previous visible set instead of rebuilding it (SetObserverRefresh).
 	uint64_t observersDeferred = 0;
 };
+
 /// How often a radius observer's own small moves rebuild its visible set (InterestGrid::SetObserverRefresh).
 struct ObserverRefresh
 {
 	unsigned maxStaleEvaluations = 1;
 	float moveFraction = 0;
 };
+
 /// A distance band for InterestGrid::SetDistanceIntervals: a visible object at fraction times the observer's enter radius or farther is considered for state once every ticks serialization passes.
 struct DistanceInterval
 {
 	float fraction = 0;
 	unsigned ticks = 1;
 };
+
 /// A bounded two-dimensional grid. Coordinates include the outer maximum.
 class RAK_DLL_EXPORT InterestGrid
 {
@@ -162,4 +171,4 @@ private:
 	class Impl;
 	std::unique_ptr<Impl> impl;
 };
-}
+} // namespace MafiaNet

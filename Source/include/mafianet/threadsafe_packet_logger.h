@@ -17,7 +17,6 @@
 /// \brief Derivation of the packet logger to defer the call to WriteLog until the user thread.
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_PacketLogger == 1
 

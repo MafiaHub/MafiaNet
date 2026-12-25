@@ -92,6 +92,7 @@ const randombytes_implementation *DefaultRandomImplementation()
 	std::fprintf(stderr, "ServerReplyHarness: unknown libsodium default RNG \"%s\"; fixed-stream mode is unavailable\n", name);
 	return nullptr;
 }
+
 const randombytes_implementation *const g_realRandom = DefaultRandomImplementation();
 std::atomic<bool> g_fixedActive{false};
 
@@ -99,15 +100,18 @@ const char *FixedName()
 {
 	return g_fixedActive.load(std::memory_order_relaxed) ? "mafianet-fuzz-fixed" : g_realRandom->implementation_name();
 }
+
 uint32_t FixedRandom()
 {
 	return g_fixedActive.load(std::memory_order_relaxed) ? (uint32_t) NextRandom() : g_realRandom->random();
 }
+
 void FixedStir()
 {
 	// Always forwarded, so the real implementation is seeded by sodium_init and ready when inactive.
 	g_realRandom->stir();
 }
+
 void FixedBuf(void *const buf, const size_t size)
 {
 	if (!g_fixedActive.load(std::memory_order_relaxed))
@@ -122,6 +126,7 @@ void FixedBuf(void *const buf, const size_t size)
 		std::memcpy(out + i, &r, size - i < 8 ? size - i : 8);
 	}
 }
+
 int FixedClose()
 {
 	return g_realRandom->close();
@@ -141,7 +146,9 @@ struct FixedRandomScope
 		g_fixedActive.store(true, std::memory_order_relaxed);
 		g_rngState = 0;
 	}
+
 	~FixedRandomScope() { g_fixedActive.store(false, std::memory_order_relaxed); }
+
 	FixedRandomScope(const FixedRandomScope &) = delete;
 	FixedRandomScope &operator=(const FixedRandomScope &) = delete;
 };
@@ -150,6 +157,7 @@ struct FixedRandomScope
 const uint8_t kPinnedIdentity[32] = {0x03, 0xa1, 0x07, 0xbf, 0xf3, 0xce, 0x10, 0xbe, 0x1d, 0x70, 0xdd, 0x18, 0xe7, 0x4b, 0xc0, 0x99,
                                      0x67, 0xe4, 0xd6, 0x30, 0x9b, 0xa5, 0x0d, 0x5f, 0x1d, 0xdc, 0x86, 0x64, 0x12, 0x55, 0x31, 0xb8};
 } // namespace server_reply_harness_detail
+
 using namespace server_reply_harness_detail;
 
 ServerReplyOutcome RunServerReplyInput(const uint8_t *data, size_t size)

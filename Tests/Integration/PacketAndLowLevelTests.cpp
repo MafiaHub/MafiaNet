@@ -157,7 +157,7 @@ TEST_F(PacketAndLowLevelTests, LowLevelPacketFunctions)
 
 	// Test AllocatePacket
 	Packet *hugePacket, *hugePacket2;
-	const int dataSize = 3000000; //around 30 meg didn't want to calculate the exact
+	const int dataSize = 3'000'000; //around 30 meg didn't want to calculate the exact
 	hugePacket = client->AllocatePacket(dataSize);
 	hugePacket2 = client->AllocatePacket(dataSize);
 

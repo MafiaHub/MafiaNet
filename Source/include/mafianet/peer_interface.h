@@ -17,7 +17,6 @@
 /// \brief An interface for RakPeer.  Simply contains all user functions as pure virtuals.
 ///
 
-
 #ifndef __RAK_PEER_INTERFACE_H
 #define __RAK_PEER_INTERFACE_H
 
@@ -51,11 +50,13 @@ enum class DatagramSendStatus
 	InvalidArgument,
 	OutOfMemory
 };
+
 struct DatagramSendResult
 {
 	DatagramSendStatus status = DatagramSendStatus::InvalidArgument;
 	uint32_t receipt = 0;
 };
+
 /// How SendDatagram() and SendDatagramToMany() queue a message.
 struct DatagramSendOptions
 {
@@ -73,6 +74,7 @@ struct DatagramSendOptions
 	/// refuses it (InvalidArgument).
 	bool splitIfTooLarge = false;
 };
+
 struct DatagramFanOutResult
 {
 	/// Queued when at least one target was; otherwise why none was: NotConnected, TooLarge for every

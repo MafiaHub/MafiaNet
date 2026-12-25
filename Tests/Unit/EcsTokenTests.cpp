@@ -22,6 +22,7 @@ struct Look
 	std::string model;
 	uint32_t color = 0;
 };
+
 struct PlainLook
 {
 	std::string model;
@@ -40,7 +41,7 @@ struct Protocol
 };
 
 const char *const Models[] = {"models/vehicles/sedan_red_v2.mdl", "models/vehicles/truck_blue_v1.mdl", "models/props/lamp_post_tall.mdl", "models/characters/pedestrian_17.mdl"};
-}
+} // namespace token_test
 
 using namespace token_test;
 
@@ -58,7 +59,8 @@ protected:
 		StartServer(config);
 	}
 };
-}
+} // namespace ecs_token_tests_detail
+
 using namespace ecs_token_tests_detail;
 
 TEST_F(EcsTokens, StringsArriveAndEachIsSentOnce)
@@ -151,10 +153,12 @@ TEST_F(EcsTokens, TokenIsForServerWrittenComponentsWithStrings)
 	{
 		std::string name;
 	};
+
 	struct Counted
 	{
 		int32_t count = 0;
 	};
+
 	{
 		flecs::world world;
 		world.import <ecs::Replication>();

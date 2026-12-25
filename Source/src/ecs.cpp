@@ -109,7 +109,7 @@ uint64_t Fnv1a(uint64_t hash, const void *data, std::size_t size)
 	for (std::size_t i = 0; i < size; ++i)
 	{
 		hash ^= bytes[i];
-		hash *= 1099511628211ull;
+		hash *= 1'099'511'628'211ull;
 	}
 	return hash;
 }
@@ -149,7 +149,8 @@ bool SortUnique(std::vector<T> &types, std::string &error)
 	}
 	return true;
 }
-}
+} // namespace ecs_detail
+
 using namespace ecs_detail;
 
 bool BuildProtocol(flecs::world &world, State &state, std::string &error)
@@ -303,7 +304,7 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 	state.ruleByComponent.clear();
 	state.messageByComponent.clear();
 	state.inputByComponent.clear();
-	uint64_t h = 1469598103934665603ull;
+	uint64_t h = 1'469'598'103'934'665'603ull;
 	const char tag[] = "mafianet.ecs.8";
 	h = Fnv1a(h, tag, sizeof(tag));
 	for (uint32_t i = 0; i < state.rules.size(); ++i)
@@ -717,9 +718,10 @@ void ReconcileRole(flecs::world &world, const std::shared_ptr<State> &state)
 		state->client->config = config;
 	}
 }
-}
+} // namespace ecs_detail
+
 using namespace ecs_detail;
-}
+} // namespace detail
 
 // -------------------------------------------------------------------------------------------
 // Public API
@@ -911,7 +913,7 @@ bool ReadRuleSet(BitStream &in, uint64_t &mask, uint32_t ruleCount)
 	}
 	return true;
 }
-}
+} // namespace detail
 
 Replication::Replication(flecs::world &world)
 {
@@ -1273,7 +1275,7 @@ static bool LiveOn(const ClientRecord &client, flecs::entity_t entity)
 	auto known = client.known.find(entity);
 	return known != client.known.end() && !known->second.paused;
 }
-}
+} // namespace detail
 
 bool IsVisibleTo(flecs::world &world, flecs::entity_t entity, flecs::entity_t client)
 {
@@ -1364,8 +1366,8 @@ InterestGrid *GetInterestGrid(flecs::world &world)
 	auto state = detail::FindState(world);
 	return state && state->role == detail::Role::Server ? state->server->grid.get() : nullptr;
 }
-}
-}
+} // namespace ecs
+} // namespace MafiaNet
 
 MafiaNet::PluginReceiveResult MafiaNet::ecs::detail::SharedPeerTap::OnReceive(Packet *packet)
 {

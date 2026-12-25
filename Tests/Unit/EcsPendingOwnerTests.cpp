@@ -73,7 +73,8 @@ protected:
 		ASSERT_EQ(0u, ecs::FindClient(server, Guid(0)));
 	}
 };
-}
+} // namespace ecs_pending_owner_tests_detail
+
 using namespace ecs_pending_owner_tests_detail;
 
 TEST_F(PendingOwner, ResolvesWhenTheClientEntityAppears)

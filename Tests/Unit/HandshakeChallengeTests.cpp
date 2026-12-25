@@ -18,7 +18,7 @@ using namespace MafiaNet;
 namespace handshake_challenge_tests_detail
 {
 
-constexpr TimeUS kSecond = 1000000;
+constexpr TimeUS kSecond = 1'000'000;
 // Aligned to a bucket start: the window is 3 whole buckets, so how far into a bucket
 // a challenge was issued decides whether 3.9 s still verifies.
 constexpr TimeUS kStart = (TimeUS) 96 << 20;
@@ -44,6 +44,7 @@ protected:
 };
 
 } // namespace handshake_challenge_tests_detail
+
 using namespace handshake_challenge_tests_detail;
 
 TEST_F(HandshakeChallengeTest, AcceptsFreshChallenge)
@@ -58,7 +59,7 @@ TEST_F(HandshakeChallengeTest, AcceptsWithinFourSeconds)
 {
 	const SystemAddress from = Addr("192.168.1.5", 4000);
 	const uint64_t c = challenge.Generate(kStart, from);
-	EXPECT_TRUE(challenge.Verify(c, kStart + 3900000, from));
+	EXPECT_TRUE(challenge.Verify(c, kStart + 3'900'000, from));
 }
 
 TEST_F(HandshakeChallengeTest, RejectsAfterWindow)

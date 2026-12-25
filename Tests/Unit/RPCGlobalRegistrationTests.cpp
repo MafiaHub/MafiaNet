@@ -26,7 +26,8 @@ bool GlobalRegistrationLandedAs(const char *name)
 	RakPeerInterface::DestroyInstance(peer);
 	return registered;
 }
-}
+} // namespace rpc_global_registration_tests_detail
+
 using namespace rpc_global_registration_tests_detail;
 
 TEST(RPCGlobalRegistration, PeerCreatedBeforeRegistrationAppliesItOnce)

@@ -17,7 +17,6 @@
 /// \brief \b [Internal] Random number generator
 ///
 
-
 #ifndef __RAND_H
 #define __RAND_H
 

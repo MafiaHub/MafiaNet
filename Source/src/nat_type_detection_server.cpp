@@ -38,10 +38,12 @@ NatTypeDetectionServer::NatTypeDetectionServer()
 {
 	s1p2 = s2p3 = s3p4 = s4p5 = 0;
 }
+
 NatTypeDetectionServer::~NatTypeDetectionServer()
 {
 	Shutdown();
 }
+
 void NatTypeDetectionServer::Startup(
     const char *nonRakNetIP2,
     const char *nonRakNetIP3,
@@ -59,7 +61,6 @@ void NatTypeDetectionServer::Startup(
 	    CreateNonblockingBoundSocket(nonRakNetIP2,
 	                                 this);
 
-
 	s3p4 =
 	    CreateNonblockingBoundSocket(nonRakNetIP3,
 	                                 this);
@@ -70,12 +71,12 @@ void NatTypeDetectionServer::Startup(
 
 	strcpy_s(s3p4Address, nonRakNetIP3);
 
-
 	if (s3p4->IsBerkleySocket())
 	{
 		((RNS2_Berkley *) s3p4)->CreateRecvPollingThread(0);
 	}
 }
+
 void NatTypeDetectionServer::Shutdown()
 {
 	if (s1p2 != 0)
@@ -105,6 +106,7 @@ void NatTypeDetectionServer::Shutdown()
 	}
 	bufferedPackets.Clear();
 }
+
 void NatTypeDetectionServer::Update(void)
 {
 	int i = 0;
@@ -139,7 +141,6 @@ void NatTypeDetectionServer::Update(void)
 					// If different, then symmetric
 					if (senderAddr != natDetectionAttempts[j].systemAddress)
 					{
-
 #ifdef NTDS_VERBOSE
 						printf("Determined client is symmetric\n");
 #endif
@@ -239,7 +240,6 @@ void NatTypeDetectionServer::Update(void)
 	}
 	*/
 
-
 	while (i < (int) natDetectionAttempts.size())
 	{
 		if (time > natDetectionAttempts[i].nextStateTime)
@@ -332,6 +332,7 @@ void NatTypeDetectionServer::Update(void)
 		i++;
 	}
 }
+
 PluginReceiveResult NatTypeDetectionServer::OnReceive(Packet *packet)
 {
 	switch (packet->data[0])
@@ -342,6 +343,7 @@ PluginReceiveResult NatTypeDetectionServer::OnReceive(Packet *packet)
 	}
 	return RR_CONTINUE_PROCESSING;
 }
+
 void NatTypeDetectionServer::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) lostConnectionReason;
@@ -354,6 +356,7 @@ void NatTypeDetectionServer::OnClosedConnection(const SystemAddress &systemAddre
 	}
 	SwapRemove(natDetectionAttempts, i);
 }
+
 void NatTypeDetectionServer::OnDetectionRequest(Packet *packet)
 {
 	unsigned int i = GetDetectionAttemptIndex(packet->systemAddress);
@@ -388,6 +391,7 @@ void NatTypeDetectionServer::OnDetectionRequest(Packet *packet)
 		SwapRemove(natDetectionAttempts, i);
 	}
 }
+
 unsigned int NatTypeDetectionServer::GetDetectionAttemptIndex(const SystemAddress &sa)
 {
 	for (unsigned int i = 0; i < natDetectionAttempts.size(); i++)
@@ -399,6 +403,7 @@ unsigned int NatTypeDetectionServer::GetDetectionAttemptIndex(const SystemAddres
 	}
 	return (unsigned int) -1;
 }
+
 unsigned int NatTypeDetectionServer::GetDetectionAttemptIndex(RakNetGUID guid)
 {
 	for (unsigned int i = 0; i < natDetectionAttempts.size(); i++)
@@ -416,6 +421,7 @@ void NatTypeDetectionServer::DeallocRNS2RecvStruct(RNS2RecvStruct *s)
 {
 	delete s;
 }
+
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 RNS2RecvStruct *NatTypeDetectionServer::AllocRNS2RecvStruct()
 {

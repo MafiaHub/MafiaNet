@@ -23,7 +23,9 @@ public:
 	{
 		innermost = this;
 	}
+
 	~InLoop() { innermost = previous; }
+
 	InLoop(const InLoop &) = delete;
 	InLoop &operator=(const InLoop &) = delete;
 
@@ -77,8 +79,8 @@ struct Loop
 		}
 	}
 };
-}
-}
+} // namespace thread_pool_executor_detail
+} // namespace MafiaNet
 
 using namespace MafiaNet::thread_pool_executor_detail;
 

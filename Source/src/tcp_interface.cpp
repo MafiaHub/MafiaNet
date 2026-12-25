@@ -21,7 +21,6 @@
 /// \brief A simple TCP based server allowing sends and receives.  Can be connected to by a telnet client.
 ///
 
-
 #include "mafianet/tcp_interface.h"
 #ifdef _WIN32
 typedef int socklen_t;
@@ -57,7 +56,7 @@ namespace MafiaNet
 {
 RAK_THREAD_DECLARATION(UpdateTCPInterfaceLoop);
 RAK_THREAD_DECLARATION(ConnectionAttemptLoop);
-}
+} // namespace MafiaNet
 #ifdef _MSC_VER
 #pragma warning(push)
 #endif
@@ -84,6 +83,7 @@ TCPInterface::TCPInterface()
 	WSAStartupSingleton::AddRef();
 #endif
 }
+
 TCPInterface::~TCPInterface()
 {
 	Stop();
@@ -251,8 +251,8 @@ static __TCPSOCKET__ BindTcpListenSocket(const char *portStr, int family, bool d
 	struct addrinfo hints;
 	memset(&hints, 0, sizeof(addrinfo)); // make sure the struct is empty
 	hints.ai_family = family;
-	hints.ai_socktype = SOCK_STREAM;     // TCP sockets
-	hints.ai_flags = AI_PASSIVE;         // wildcard address when bindAddress is empty
+	hints.ai_socktype = SOCK_STREAM; // TCP sockets
+	hints.ai_flags = AI_PASSIVE; // wildcard address when bindAddress is empty
 	struct addrinfo *servinfo = 0, *aip; // will point to the results
 
 	const char *host = (bindAddress && bindAddress[0]) ? bindAddress : nullptr;
@@ -336,11 +336,8 @@ bool TCPInterface::Start(unsigned short port, unsigned short maxIncomingConnecti
 
 	if (threadPriority == -99999)
 	{
-
-
 #if defined(_WIN32)
 		threadPriority = 0;
-
 
 #else
 		threadPriority = 1000;
@@ -359,7 +356,6 @@ bool TCPInterface::Start(unsigned short port, unsigned short maxIncomingConnecti
 	remoteClientsLength = maxConnections;
 	remoteClients = new RemoteClient[maxConnections];
 
-
 	listenSocket = 0;
 	if (maxIncomingConnections > 0)
 	{
@@ -373,13 +369,10 @@ bool TCPInterface::Start(unsigned short port, unsigned short maxIncomingConnecti
 		}
 	}
 
-
 	// Start the update thread
 	int errorCode;
 
-
 	errorCode = MafiaNet::RakThread::Create(UpdateTCPInterfaceLoop, this, threadPriority);
-
 
 	if (errorCode != 0)
 	{
@@ -399,6 +392,7 @@ bool TCPInterface::Start(unsigned short port, unsigned short maxIncomingConnecti
 
 	return true;
 }
+
 void TCPInterface::Stop(void)
 {
 	unsigned int i;
@@ -475,6 +469,7 @@ void TCPInterface::Stop(void)
 	}
 	tailPush.clear();
 }
+
 SystemAddress TCPInterface::Connect(const char *host, unsigned short remotePort, bool block, unsigned short socketFamily, const char *bindAddress)
 {
 	if (threadRunning.load() == 0)
@@ -586,10 +581,12 @@ SystemAddress TCPInterface::Connect(const char *host, unsigned short remotePort,
 		return UNASSIGNED_SYSTEM_ADDRESS;
 	}
 }
+
 void TCPInterface::Send(const char *data, unsigned length, const SystemAddress &systemAddress, bool broadcast)
 {
 	SendList(&data, &length, 1, systemAddress, broadcast);
 }
+
 bool TCPInterface::SendList(const char **data, const unsigned int *lengths, const int numParameters, const SystemAddress &systemAddress, bool broadcast)
 {
 	if (isStarted.load() == 0)
@@ -662,13 +659,14 @@ bool TCPInterface::SendList(const char **data, const unsigned int *lengths, cons
 		}
 	}
 
-
 	return true;
 }
+
 bool TCPInterface::ReceiveHasPackets(void)
 {
 	return !headPush.empty() || incomingMessages.IsEmpty() == false || !tailPush.empty();
 }
+
 RPC &TCPInterface::GetRPC()
 {
 	if (!rpc)
@@ -678,6 +676,7 @@ RPC &TCPInterface::GetRPC()
 	rpc->RegisterGlobals();
 	return *rpc;
 }
+
 Packet *TCPInterface::DispatchRPC(Packet *packet)
 {
 	if (packet && packet->length && rpc && rpc->ProcessPacket(packet))
@@ -687,6 +686,7 @@ Packet *TCPInterface::DispatchRPC(Packet *packet)
 	}
 	return packet;
 }
+
 Packet *TCPInterface::Receive(void)
 {
 	unsigned int i;
@@ -707,7 +707,7 @@ Packet *TCPInterface::Receive(void)
 			{
 				DeallocatePacket(outgoingPacket);
 				outgoingPacket = 0; // Will do the loop again and get another packet
-				break;              // break out of the enclosing for
+				break; // break out of the enclosing for
 			}
 			else if (pluginResult == RR_STOP_PROCESSING)
 			{
@@ -717,9 +717,9 @@ Packet *TCPInterface::Receive(void)
 		}
 	}
 
-
 	return DispatchRPC(outgoingPacket);
 }
+
 Packet *TCPInterface::ReceiveInt(void)
 {
 	if (isStarted.load() == 0)
@@ -745,7 +745,6 @@ Packet *TCPInterface::ReceiveInt(void)
 	return 0;
 }
 
-
 void TCPInterface::AttachPlugin(PluginInterface2 *plugin)
 {
 	if (std::find(messageHandlerList.begin(), messageHandlerList.end(), plugin) == messageHandlerList.end())
@@ -755,6 +754,7 @@ void TCPInterface::AttachPlugin(PluginInterface2 *plugin)
 		plugin->OnAttach();
 	}
 }
+
 void TCPInterface::DetachPlugin(PluginInterface2 *plugin)
 {
 	if (plugin == 0)
@@ -772,6 +772,7 @@ void TCPInterface::DetachPlugin(PluginInterface2 *plugin)
 		plugin->SetTCPInterface(0);
 	}
 }
+
 void TCPInterface::CloseConnection(SystemAddress systemAddress)
 {
 	if (isStarted.load() == 0)
@@ -818,6 +819,7 @@ void TCPInterface::CloseConnection(SystemAddress systemAddress)
 		}
 	}
 }
+
 void TCPInterface::DeallocatePacket(Packet *packet)
 {
 	if (packet == 0)
@@ -828,6 +830,7 @@ void TCPInterface::DeallocatePacket(Packet *packet)
 	// whose data is std::malloc'd.
 	IncomingPacketDeleter()(packet);
 }
+
 Packet *TCPInterface::AllocatePacket(unsigned dataSize)
 {
 	Packet *p = new Packet;
@@ -840,6 +843,7 @@ Packet *TCPInterface::AllocatePacket(unsigned dataSize)
 	p->systemAddress.systemIndex = (SystemIndex) -1;
 	return p;
 }
+
 void TCPInterface::PushBackPacket(Packet *packet, bool pushAtHead)
 {
 	if (pushAtHead)
@@ -851,10 +855,12 @@ void TCPInterface::PushBackPacket(Packet *packet, bool pushAtHead)
 		tailPush.push_back(packet);
 	}
 }
+
 bool TCPInterface::WasStarted(void) const
 {
 	return threadRunning.load() > 0;
 }
+
 SystemAddress TCPInterface::HasCompletedConnectionAttempt(void)
 {
 	SystemAddress sysAddr = UNASSIGNED_SYSTEM_ADDRESS;
@@ -874,6 +880,7 @@ SystemAddress TCPInterface::HasCompletedConnectionAttempt(void)
 
 	return sysAddr;
 }
+
 SystemAddress TCPInterface::HasFailedConnectionAttempt(void)
 {
 	SystemAddress sysAddr = UNASSIGNED_SYSTEM_ADDRESS;
@@ -898,6 +905,7 @@ SystemAddress TCPInterface::HasFailedConnectionAttempt(void)
 
 	return sysAddr;
 }
+
 SystemAddress TCPInterface::HasNewIncomingConnection(void)
 {
 	if (auto out = newIncomingConnections.TryPop())
@@ -915,6 +923,7 @@ SystemAddress TCPInterface::HasNewIncomingConnection(void)
 		return UNASSIGNED_SYSTEM_ADDRESS;
 	}
 }
+
 SystemAddress TCPInterface::HasLostConnection(void)
 {
 	if (auto out = lostConnections.TryPop())
@@ -932,6 +941,7 @@ SystemAddress TCPInterface::HasLostConnection(void)
 		return UNASSIGNED_SYSTEM_ADDRESS;
 	}
 }
+
 void TCPInterface::GetConnectionList(SystemAddress *remoteSystems, unsigned short *numberOfSystems) const
 {
 	unsigned short systemCount = 0;
@@ -949,6 +959,7 @@ void TCPInterface::GetConnectionList(SystemAddress *remoteSystems, unsigned shor
 	}
 	*numberOfSystems = systemCount;
 }
+
 unsigned short TCPInterface::GetConnectionCount(void) const
 {
 	unsigned short systemCount = 0;
@@ -986,6 +997,7 @@ unsigned int TCPInterface::GetOutgoingDataBufferSize(SystemAddress systemAddress
 	}
 	return bytesWritten;
 }
+
 __TCPSOCKET__ TCPInterface::SocketConnect(const char *host, unsigned short remotePort, unsigned short socketFamily, const char *bindAddress, SystemAddress *peerAddress)
 {
 	if (peerAddress)
@@ -1079,10 +1091,7 @@ __TCPSOCKET__ TCPInterface::SocketConnect(const char *host, unsigned short remot
 
 RAK_THREAD_DECLARATION(MafiaNet::ConnectionAttemptLoop)
 {
-
-
 	TCPInterface::ThisPtrPlusSysAddr *s = (TCPInterface::ThisPtrPlusSysAddr *) arguments;
-
 
 	SystemAddress systemAddress = s->systemAddress;
 	TCPInterface *tcpInterface = s->tcpInterface;
@@ -1097,6 +1106,7 @@ RAK_THREAD_DECLARATION(MafiaNet::ConnectionAttemptLoop)
 	struct ThreadRunningGuard
 	{
 		TCPInterface *tcp;
+
 		~ThreadRunningGuard() { --tcp->threadRunning; }
 	} threadRunningGuard{tcpInterface};
 
@@ -1130,19 +1140,15 @@ RAK_THREAD_DECLARATION(MafiaNet::ConnectionAttemptLoop)
 		tcpInterface->completedConnectionAttempts.Push(systemAddress);
 	}
 
-
 	return 0;
 }
 
 RAK_THREAD_DECLARATION(MafiaNet::UpdateTCPInterfaceLoop)
 {
-
-
 	TCPInterface *sts = (TCPInterface *) arguments;
 
-
 	//	const int BUFF_SIZE=8096;
-	const unsigned int BUFF_SIZE = 1048576;
+	const unsigned int BUFF_SIZE = 1'048'576;
 	//char data[ BUFF_SIZE ];
 	char *data = (char *) std::malloc(BUFF_SIZE);
 	fd_set readFD, exceptionFD, writeFD;
@@ -1154,7 +1160,6 @@ RAK_THREAD_DECLARATION(MafiaNet::UpdateTCPInterfaceLoop)
 	int len;
 	__TCPSOCKET__ newSock;
 	int selectResult;
-
 
 	timeval tv;
 	tv.tv_sec = 0;
@@ -1179,18 +1184,14 @@ RAK_THREAD_DECLARATION(MafiaNet::UpdateTCPInterfaceLoop)
 		}
 	};
 
-
 	while (sts->isStarted.load() > 0)
 	{
-
 		__TCPSOCKET__ largestDescriptor = 0; // see select__()'s first parameter's documentation under linux
-
 
 		// Linux' select__() implementation changes the timeout
 
 		tv.tv_sec = 0;
 		tv.tv_usec = 30000;
-
 
 #ifdef _MSC_VER
 #pragma warning(disable : 4127) // warning C4127: conditional expression is constant
@@ -1246,9 +1247,7 @@ RAK_THREAD_DECLARATION(MafiaNet::UpdateTCPInterfaceLoop)
 #pragma warning(disable : 4244) // warning C4127: conditional expression is constant
 #endif
 
-
 			selectResult = (int) select__(largestDescriptor + 1, &readFD, &writeFD, &exceptionFD, &tv);
-
 
 			if (selectResult <= 0)
 			{
@@ -1278,7 +1277,6 @@ RAK_THREAD_DECLARATION(MafiaNet::UpdateTCPInterfaceLoop)
 							sts->remoteClients[newRemoteClientIndex].systemAddress = acceptedAddress;
 							sts->remoteClients[newRemoteClientIndex].SetActive(true);
 							sts->remoteClients[newRemoteClientIndex].isActiveMutex.Unlock();
-
 
 							sts->newIncomingConnections.Push(sts->remoteClients[newRemoteClientIndex].systemAddress);
 
@@ -1356,7 +1354,6 @@ RAK_THREAD_DECLARATION(MafiaNet::UpdateTCPInterfaceLoop)
 							// if recv returns 0 this was a graceful close
 							len = sts->remoteClients[i].Recv(socketCopy, data, BUFF_SIZE);
 
-
 							// removeme
 							// 								data[len]=0;
 							// 								printf(data);
@@ -1423,7 +1420,6 @@ RAK_THREAD_DECLARATION(MafiaNet::UpdateTCPInterfaceLoop)
 
 	std::free(data);
 
-
 	return 0;
 }
 
@@ -1459,6 +1455,7 @@ void RemoteClient::SetActive(bool a)
 		}
 	}
 }
+
 void RemoteClient::CloseRetiredSockets(void)
 {
 	for (__TCPSOCKET__ retired : socketsToClose)
@@ -1467,6 +1464,7 @@ void RemoteClient::CloseRetiredSockets(void)
 	}
 	socketsToClose.clear();
 }
+
 void RemoteClient::SendOrBuffer(const char **data, const unsigned int *lengths, const int numParameters)
 {
 	// True can save memory and buffer copies, but gives worse performance overall
@@ -1501,10 +1499,12 @@ void RemoteClient::SendOrBuffer(const char **data, const unsigned int *lengths, 
 		}
 	}
 }
+
 int RemoteClient::Send(__TCPSOCKET__ s, const char *data, unsigned int length)
 {
 	return send__(s, data, length, kSendFlags);
 }
+
 int RemoteClient::Recv(__TCPSOCKET__ s, char *data, const int dataSize)
 {
 	return recv__(s, data, dataSize, 0);

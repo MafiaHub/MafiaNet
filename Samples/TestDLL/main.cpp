@@ -64,7 +64,6 @@ int main()
 
 	RakSleep(300);
 
-
 	ConsoleServer::DestroyInstance(a);
 	LogCommandParser::DestroyInstance(c);
 	PacketLogger::DestroyInstance(d);

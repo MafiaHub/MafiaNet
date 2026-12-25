@@ -49,7 +49,8 @@ protected:
 		                     { return AllAuthorized() && ClientEntity(0).is_valid(); }));
 	}
 };
-}
+} // namespace ecs_admission_tests_detail
+
 using namespace ecs_admission_tests_detail;
 
 TEST_F(Admission, AdmissionRechecksExistingSpatialHierarchies)

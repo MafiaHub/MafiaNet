@@ -17,7 +17,6 @@
 /// \brief Contains CommandParserInterface , from which you derive custom command parsers
 ///
 
-
 #ifndef __COMMAND_PARSER_INTERFACE
 #define __COMMAND_PARSER_INTERFACE
 

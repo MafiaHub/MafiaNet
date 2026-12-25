@@ -65,7 +65,8 @@ struct RelayRig
 
 	~RelayRig() { server->DetachPlugin(&voice); }
 };
-}
+} // namespace rak_voice_network_thread_relay_tests_detail
+
 using namespace rak_voice_network_thread_relay_tests_detail;
 
 TEST(RakVoiceNetworkThreadRelay, RelaysFramesWhileServerReceiveIsStalled)
@@ -140,7 +141,8 @@ RakNetGUID Guid(uint64_t g)
 	guid.g = g;
 	return guid;
 }
-}
+} // namespace rak_voice_network_thread_relay_tests_detail
+
 using namespace rak_voice_network_thread_relay_tests_detail;
 
 TEST(RakVoiceNetworkThreadRelay, OnlyRelayFramesAreTakenOnTheNetworkThread)
@@ -396,7 +398,8 @@ bool HasSpeaker(RakVoice &voice, RakNetGUID who)
 	voice.GetActiveSpeakers(speakers);
 	return std::find(speakers.begin(), speakers.end(), who) != speakers.end();
 }
-}
+} // namespace rak_voice_network_thread_relay_tests_detail
+
 using namespace rak_voice_network_thread_relay_tests_detail;
 
 TEST(RakVoiceNetworkThreadRelay, ClearedRelayHostDecodesRelayFramesAgain)

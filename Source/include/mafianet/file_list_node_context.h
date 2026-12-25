@@ -16,7 +16,6 @@
 /// \file file_list_node_context.h
 ///
 
-
 #ifndef __FILE_LIST_NODE_CONTEXT_H
 #define __FILE_LIST_NODE_CONTEXT_H
 
@@ -29,12 +28,14 @@ struct FileListNodeContext
 		dataPtr = 0;
 		dataLength = 0;
 	}
+
 	FileListNodeContext(unsigned char o, uint32_t f1, uint32_t f2, uint32_t f3)
 	    : op(o), flnc_extraData1(f1), flnc_extraData2(f2), flnc_extraData3(f3)
 	{
 		dataPtr = 0;
 		dataLength = 0;
 	}
+
 	~FileListNodeContext() {}
 
 	unsigned char op;
@@ -53,6 +54,7 @@ inline MafiaNet::BitStream &operator<<(MafiaNet::BitStream &out, FileListNodeCon
 	out.Write(in.flnc_extraData3);
 	return out;
 }
+
 inline MafiaNet::BitStream &operator>>(MafiaNet::BitStream &in, FileListNodeContext &out)
 {
 	// Read from what a peer sent: a stream that ends early leaves the rest as it was, and the next

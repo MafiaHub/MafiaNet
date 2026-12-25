@@ -29,9 +29,11 @@ ConnectionGraph2::ConnectionGraph2()
 {
 	autoProcessNewConnections = true;
 }
+
 ConnectionGraph2::~ConnectionGraph2()
 {
 }
+
 bool ConnectionGraph2::GetConnectionListForRemoteSystem(RakNetGUID remoteSystemGuid, SystemAddress *saOut, RakNetGUID *guidOut, unsigned int *outLength)
 {
 	if ((saOut == 0 && guidOut == 0) || outLength == 0 || *outLength == 0 || remoteSystemGuid == UNASSIGNED_RAKNET_GUID)
@@ -66,6 +68,7 @@ bool ConnectionGraph2::GetConnectionListForRemoteSystem(RakNetGUID remoteSystemG
 	}
 	return true;
 }
+
 bool ConnectionGraph2::ConnectionExists(RakNetGUID g1, RakNetGUID g2)
 {
 	if (g1 == g2)
@@ -80,6 +83,7 @@ bool ConnectionGraph2::ConnectionExists(RakNetGUID g1, RakNetGUID g2)
 	}
 	return system->second->remoteConnections.count(g2) != 0;
 }
+
 uint16_t ConnectionGraph2::GetPingBetweenSystems(RakNetGUID g1, RakNetGUID g2) const
 {
 	if (g1 == g2)
@@ -183,14 +187,17 @@ void ConnectionGraph2::OnClosedConnection(const SystemAddress &systemAddress, Ra
 
 	remoteSystems.erase(rakNetGUID);
 }
+
 void ConnectionGraph2::SetAutoProcessNewConnections(bool b)
 {
 	autoProcessNewConnections = b;
 }
+
 bool ConnectionGraph2::GetAutoProcessNewConnections(void) const
 {
 	return autoProcessNewConnections;
 }
+
 void ConnectionGraph2::AddParticipant(const SystemAddress &systemAddress, RakNetGUID rakNetGUID)
 {
 	// Relay the new connection to other systems.
@@ -242,6 +249,7 @@ void ConnectionGraph2::AddParticipant(const SystemAddress &systemAddress, RakNet
 		remoteSystem->guid = rakNetGUID;
 	}
 }
+
 void ConnectionGraph2::GetParticipantList(std::set<RakNetGUID> &participantList)
 {
 	participantList.clear();
@@ -250,6 +258,7 @@ void ConnectionGraph2::GetParticipantList(std::set<RakNetGUID> &participantList)
 		participantList.insert(participantList.end(), entry.first);
 	}
 }
+
 void ConnectionGraph2::OnNewConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, bool isIncoming)
 {
 	(void) isIncoming;
@@ -258,6 +267,7 @@ void ConnectionGraph2::OnNewConnection(const SystemAddress &systemAddress, RakNe
 		AddParticipant(systemAddress, rakNetGUID);
 	}
 }
+
 PluginReceiveResult ConnectionGraph2::OnReceive(Packet *packet)
 {
 	if (packet->data[0] == ID_REMOTE_CONNECTION_LOST || packet->data[0] == ID_REMOTE_DISCONNECTION_NOTIFICATION)

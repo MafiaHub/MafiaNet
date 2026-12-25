@@ -16,7 +16,6 @@
 /// \file
 ///
 
-
 #include "mafianet/statistics.h"
 #include <stdio.h> // sprintf
 #include <cstring>
@@ -76,7 +75,7 @@ void RAK_DLL_EXPORT MafiaNet::StatisticsToString(RakNetStatistics *s, char *buff
 		        (long long unsigned int) s->runningTotal[USER_MESSAGE_BYTES_PUSHED],
 		        s->packetlossLastSecond * 100.0f,
 		        s->packetlossTotal * 100.0f,
-		        (long long unsigned int) (uint64_t) ((MafiaNet::GetTimeUS() - s->connectionStartTime) / 1000000),
+		        (long long unsigned int) (uint64_t) ((MafiaNet::GetTimeUS() - s->connectionStartTime) / 1'000'000),
 		        (long long unsigned int) s->droppedUnauthenticatedDatagrams, s->mtuStepDowns);
 
 		if (s->BPSLimitByCongestionControl != 0)
@@ -144,7 +143,7 @@ void RAK_DLL_EXPORT MafiaNet::StatisticsToString(RakNetStatistics *s, char *buff
 		        (long long unsigned int) s->bytesInResendBuffer,
 		        s->packetlossLastSecond * 100.0f,
 		        s->packetlossTotal * 100.0f,
-		        (long long unsigned int) (uint64_t) ((MafiaNet::GetTimeUS() - s->connectionStartTime) / 1000000),
+		        (long long unsigned int) (uint64_t) ((MafiaNet::GetTimeUS() - s->connectionStartTime) / 1'000'000),
 		        (long long unsigned int) s->droppedUnauthenticatedDatagrams, s->mtuStepDowns);
 
 		if (s->BPSLimitByCongestionControl != 0)
@@ -210,7 +209,7 @@ void RAK_DLL_EXPORT MafiaNet::StatisticsToString(RakNetStatistics *s, char *buff
 		          (long long unsigned int) s->runningTotal[USER_MESSAGE_BYTES_PUSHED],
 		          s->packetlossLastSecond * 100.0f,
 		          s->packetlossTotal * 100.0f,
-		          (long long unsigned int) (uint64_t) ((MafiaNet::GetTimeUS() - s->connectionStartTime) / 1000000),
+		          (long long unsigned int) (uint64_t) ((MafiaNet::GetTimeUS() - s->connectionStartTime) / 1'000'000),
 		          (long long unsigned int) s->droppedUnauthenticatedDatagrams, s->mtuStepDowns);
 
 		if (s->BPSLimitByCongestionControl != 0)
@@ -278,7 +277,7 @@ void RAK_DLL_EXPORT MafiaNet::StatisticsToString(RakNetStatistics *s, char *buff
 		          (long long unsigned int) s->bytesInResendBuffer,
 		          s->packetlossLastSecond * 100.0f,
 		          s->packetlossTotal * 100.0f,
-		          (long long unsigned int) (uint64_t) ((MafiaNet::GetTimeUS() - s->connectionStartTime) / 1000000),
+		          (long long unsigned int) (uint64_t) ((MafiaNet::GetTimeUS() - s->connectionStartTime) / 1'000'000),
 		          (long long unsigned int) s->droppedUnauthenticatedDatagrams, s->mtuStepDowns);
 
 		if (s->BPSLimitByCongestionControl != 0)

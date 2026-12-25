@@ -37,6 +37,7 @@ public:
 		}
 		return local.ss_family == AF_INET ? ntohs(((const sockaddr_in *) &local)->sin_port) : ntohs(((const sockaddr_in6 *) &local)->sin6_port);
 	}
+
 	int ListenFamily() const
 	{
 		sockaddr_storage local{};

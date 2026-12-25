@@ -48,6 +48,7 @@ public:
 	FileListTransferCBInterface *onFileCallback;
 
 	DDTCallback() {}
+
 	virtual ~DDTCallback() {}
 
 	virtual bool OnFile(OnFileStruct *onFileStruct)
@@ -81,6 +82,7 @@ public:
 
 		onFileCallback->OnFileProgress(fps);
 	}
+
 	virtual bool OnDownloadComplete(DownloadCompleteStruct *dcs)
 	{
 		return onFileCallback->OnDownloadComplete(dcs);
@@ -144,10 +146,12 @@ DirectoryDeltaTransfer::DirectoryDeltaTransfer()
 	orderingChannel = 0;
 	incrementalReadInterface = 0;
 }
+
 DirectoryDeltaTransfer::~DirectoryDeltaTransfer()
 {
 	delete availableUploads;
 }
+
 void DirectoryDeltaTransfer::SetFileListTransferPlugin(FileListTransfer *flt)
 {
 	if (fileListTransfer)
@@ -176,6 +180,7 @@ void DirectoryDeltaTransfer::SetFileListTransferPlugin(FileListTransfer *flt)
 		availableUploads->ClearCallbacks();
 	}
 }
+
 void DirectoryDeltaTransfer::SetApplicationDirectory(const char *pathToApplication)
 {
 	if (pathToApplication == 0 || pathToApplication[0] == 0)
@@ -192,11 +197,13 @@ void DirectoryDeltaTransfer::SetApplicationDirectory(const char *pathToApplicati
 		applicationDirectory[511] = 0;
 	}
 }
+
 void DirectoryDeltaTransfer::SetUploadSendParameters(MafiaNet::Priority _priority, char _orderingChannel)
 {
 	priority = _priority;
 	orderingChannel = _orderingChannel;
 }
+
 void DirectoryDeltaTransfer::AddFile(const char *filePath, const char *fileName)
 {
 	// Recorded the way AddUploadsFromSubdirectory records a file -- its hash and length, not its
@@ -223,10 +230,12 @@ void DirectoryDeltaTransfer::AddFile(const char *filePath, const char *fileName)
 	}
 	availableUploads->AddFile(fileName, filePath, (const char *) &hash, (unsigned int) sizeof(hash), (unsigned int) length, FileListNodeContext(0, 0, 0, 0));
 }
+
 void DirectoryDeltaTransfer::AddUploadsFromSubdirectory(const char *subdir)
 {
 	availableUploads->AddFilesFromDirectory(applicationDirectory, subdir, true, false, true, FileListNodeContext(0, 0, 0, 0));
 }
+
 unsigned short DirectoryDeltaTransfer::DownloadFromSubdirectory(FileList &localFiles, const char *subdir, const char *outputSubdir, bool prependAppDirToOutputSubdir, SystemAddress host, FileListTransferCBInterface *onFileCallback, MafiaNet::Priority _priority, char _orderingChannel, FileListProgress *cb)
 {
 	RakAssert(host != UNASSIGNED_SYSTEM_ADDRESS);
@@ -281,6 +290,7 @@ unsigned short DirectoryDeltaTransfer::DownloadFromSubdirectory(FileList &localF
 
 	return setId;
 }
+
 unsigned short DirectoryDeltaTransfer::DownloadFromSubdirectory(const char *subdir, const char *outputSubdir, bool prependAppDirToOutputSubdir, SystemAddress host, FileListTransferCBInterface *onFileCallback, MafiaNet::Priority _priority, char _orderingChannel, FileListProgress *cb)
 {
 	FileList localFiles;
@@ -288,14 +298,17 @@ unsigned short DirectoryDeltaTransfer::DownloadFromSubdirectory(const char *subd
 	localFiles.AddFilesFromDirectory(prependAppDirToOutputSubdir ? applicationDirectory : 0, outputSubdir, true, false, true, FileListNodeContext(0, 0, 0, 0));
 	return DownloadFromSubdirectory(localFiles, subdir, outputSubdir, prependAppDirToOutputSubdir, host, onFileCallback, _priority, _orderingChannel, cb);
 }
+
 void DirectoryDeltaTransfer::GenerateHashes(FileList &localFiles, const char *outputSubdir, bool prependAppDirToOutputSubdir)
 {
 	localFiles.AddFilesFromDirectory(prependAppDirToOutputSubdir ? applicationDirectory : 0, outputSubdir, true, false, true, FileListNodeContext(0, 0, 0, 0));
 }
+
 void DirectoryDeltaTransfer::ClearUploads(void)
 {
 	availableUploads->Clear();
 }
+
 void DirectoryDeltaTransfer::OnDownloadRequest(Packet *packet)
 {
 	char subdir[256];
@@ -325,6 +338,7 @@ void DirectoryDeltaTransfer::OnDownloadRequest(Packet *packet)
 	// This will call the ddtCallback interface that was passed to FileListTransfer::SetupReceive on the remote system
 	fileListTransfer->Send(&delta, rakPeerInterface, packet->systemAddress, setId, priority, orderingChannel, incrementalReadInterface, chunkSize);
 }
+
 PluginReceiveResult DirectoryDeltaTransfer::OnReceive(Packet *packet)
 {
 	switch (packet->data[0])

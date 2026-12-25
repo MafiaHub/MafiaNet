@@ -95,10 +95,12 @@ TEST(BitStreamString, RejectsIncompleteOrOversizedFieldsBeforeResizing)
 TEST(BitStreamString, ReadsFullLengthBeyond65535InBothEncodings)
 {
 	StringCompressor::AddReference();
+
 	struct Release
 	{
 		~Release() { StringCompressor::RemoveReference(); }
 	} release;
+
 	std::string text(70000, 'a');
 	text.front() = '\0';
 	text[65535] = '\0';

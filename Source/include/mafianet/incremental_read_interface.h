@@ -26,6 +26,7 @@ class RAK_DLL_EXPORT IncrementalReadInterface
 {
 public:
 	IncrementalReadInterface() {}
+
 	virtual ~IncrementalReadInterface() {}
 
 	/// Read part of a file into \a destination

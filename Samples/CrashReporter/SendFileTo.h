@@ -21,7 +21,6 @@
 #include "mafianet/windows_includes.h"
 #include <mapi.h>
 
-
 class CSendFileTo
 {
 public:

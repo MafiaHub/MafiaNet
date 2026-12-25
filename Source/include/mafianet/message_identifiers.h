@@ -17,7 +17,6 @@
 /// \brief All the message identifiers used by RakNet.  Message identifiers comprise the first byte of any message.
 ///
 
-
 #ifndef __MESSAGE_IDENTIFIERS_H
 #define __MESSAGE_IDENTIFIERS_H
 
@@ -115,7 +114,6 @@ enum DefaultMessageIDTypes
 	/// ID_SND_RECEIPT_LOSS for unsent messages, you should consider those messages as all lost.
 	ID_SND_RECEIPT_LOSS,
 
-
 	//
 	// USER TYPES - DO NOT CHANGE THESE
 	//
@@ -203,7 +201,6 @@ enum DefaultMessageIDTypes
 	/// RakVoice relay frame: origin GUID + format version + channel + sequence
 	/// + Opus payload. Routed through a relay host rather than peer-to-peer.
 	ID_RAKVOICE_RELAY_DATA,
-
 
 	/// NATPunchthrough plugin: internal
 	ID_NAT_PUNCHTHROUGH_REQUEST,
@@ -309,7 +306,6 @@ enum DefaultMessageIDTypes
 	/// UDP proxy messages. Second byte indicates type.
 	ID_UDP_PROXY_GENERAL,
 
-
 	/// Sent to NatTypeDetectionServer
 	ID_NAT_TYPE_DETECTION_REQUEST,
 	/// Sent to NatTypeDetectionClient. Byte 1 contains the type of NAT detected.
@@ -338,10 +334,8 @@ enum DefaultMessageIDTypes
 	/// Read endpointGuid and port as per ID_ROUTER_2_FORWARDING_ESTABLISHED
 	ID_ROUTER_2_REROUTED,
 
-
 	/// Gamebryo Lightspeed integration
 	ID_LIGHTSPEED_INTEGRATION,
-
 
 	ID_RELAY_PLUGIN,
 	ID_NAT_REQUEST_BOUND_ADDRESSES,

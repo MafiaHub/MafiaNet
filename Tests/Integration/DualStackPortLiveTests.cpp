@@ -35,6 +35,7 @@ struct SocketDeleter
 {
 	void operator()(RakNetSocket2 *socket) const { RakNetSocket2Allocator::DeallocRNS2(socket); }
 };
+
 using SocketPtr = std::unique_ptr<RakNetSocket2, SocketDeleter>;
 
 // A bound wildcard UDP socket of \a family on \a port (0: OS-assigned), or nullptr.
@@ -68,6 +69,7 @@ SocketPtr BindWildcard(unsigned short family, unsigned short port)
 struct PeerGuard
 {
 	RakPeerInterface *peer = RakPeerInterface::GetInstance();
+
 	~PeerGuard()
 	{
 		peer->Shutdown(0);
@@ -75,6 +77,7 @@ struct PeerGuard
 	}
 };
 } // namespace dual_stack_port_live_tests_detail
+
 using namespace dual_stack_port_live_tests_detail;
 
 // A default descriptor on a port an IPv4 socket holds fails as "in use" on

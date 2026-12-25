@@ -117,12 +117,12 @@ TEST_F(ReliabilityLayerCrypto, ForgedDatagramIsDroppedAndCounted)
 	uint32_t seed = 0xC0FFEEu;
 	for (int i = 0; i < 100; i++)
 	{
-		seed = seed * 1664525u + 1013904223u;
+		seed = seed * 1'664'525u + 1'013'904'223u;
 		const size_t len = 20 + (seed >> 8) % 400;
 		std::vector<char> forged(len);
 		for (size_t j = 0; j < len; j++)
 		{
-			seed = seed * 1664525u + 1013904223u;
+			seed = seed * 1'664'525u + 1'013'904'223u;
 			forged[j] = (char) (seed >> 24);
 		}
 		forged[0] = (char) (forged[0] | 0x80);
@@ -196,7 +196,7 @@ TEST_F(ReliabilityLayerCrypto, SealedDatagramsNeverExceedMtuAfterStepDown)
 	std::vector<unsigned char> msg = PatternMessage(8000, 10);
 	SendFromA(msg);
 
-	ASSERT_TRUE(PumpUntilReceived(1, 150000));
+	ASSERT_TRUE(PumpUntilReceived(1, 150'000));
 	EXPECT_EQ(msg, received[0]);
 	ASSERT_LT(a.GetCurrentMtuBytes(), TEST_MTU) << "no step-down happened";
 
@@ -351,4 +351,5 @@ TEST(ReliabilityLayerCryptoKeys, ResetWipesTheSessionKeys)
 }
 
 } // namespace reliability_layer_crypto_tests_detail
+
 using namespace reliability_layer_crypto_tests_detail;

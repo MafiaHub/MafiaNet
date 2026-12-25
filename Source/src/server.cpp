@@ -14,6 +14,7 @@ class ServerState
 public:
 	explicit ServerState(Peer owner)
 	    : peer(std::move(owner)) {}
+
 	RakPeer &transport() const { return *static_cast<RakPeer *>(peer.get()); }
 
 	std::optional<PlayerId> accept(const ClientConnection &connection)
@@ -106,6 +107,7 @@ public:
 	}
 
 	std::vector<PendingSessionPtr> pending_requests() const { return transport().playerRoster->PendingRequests(); }
+
 	void publish(const PendingSessionPtr &request) { transport().playerRoster->Publish(request); }
 
 	std::vector<Player> players(const std::shared_ptr<ServerState> &owner) const
@@ -129,6 +131,7 @@ public:
 		uint32_t code = 0;
 		std::string detail;
 	};
+
 	Peer peer;
 	// Packets taken from the transport but over a poll budget, per connection in arrival order. Declared after
 	// `peer` so they are freed before it. A connection stays in parkedOrder while it has any.
@@ -141,6 +144,7 @@ public:
 	std::deque<Player> joins;
 	bool polling = false;
 	Server::Handlers handlers;
+
 	template <class Event>
 	void emit(const typename Event::Argument &event)
 	{
@@ -151,7 +155,7 @@ public:
 		}
 	}
 };
-}
+} // namespace detail
 
 using detail::ServerState;
 
@@ -159,10 +163,12 @@ ConnectionKey ConnectionRequest::key() const
 {
 	return {request_->guid, request_->generation};
 }
+
 const SystemAddress &ConnectionRequest::address() const
 {
 	return request_->address;
 }
+
 const std::string &ConnectionRequest::payload() const
 {
 	return request_->payload;
@@ -237,18 +243,22 @@ Result<Server> Server::listen(unsigned short port, ServerCapacity capacity, Inbo
 
 Server::Server(Peer peer)
     : state_(std::make_shared<ServerState>(std::move(peer))) {}
+
 Server::Handlers &Server::handlers()
 {
 	return state_->handlers;
 }
+
 Dispatcher &Server::messages()
 {
 	return state_->messages;
 }
+
 RakPeerInterface &Server::transport()
 {
 	return state_->transport();
 }
+
 std::optional<Player> Server::player(PlayerId id) const
 {
 	return state_->find_player(state_, id);
@@ -305,7 +315,8 @@ bool IsLifecycle(const Packet &packet)
 		return false;
 	}
 }
-}
+} // namespace server_detail
+
 using namespace server_detail;
 
 void Server::poll()
@@ -331,9 +342,11 @@ void Server::poll(PollBudget budget)
 		return;
 	}
 	state->polling = true;
+
 	struct Reset
 	{
 		bool &flag;
+
 		~Reset() { flag = false; }
 	} reset{state->polling};
 
@@ -518,4 +531,4 @@ void Server::poll(PollBudget budget)
 	flush_joins();
 	state->lastPoll = {static_cast<uint32_t>(handled), state->parkedCount + state->transport().GetReceiveBufferSize()};
 }
-}
+} // namespace MafiaNet

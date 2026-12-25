@@ -50,6 +50,7 @@ protected:
 				           sent.emplace_back(data, data + length);
 } });
 	}
+
 	bool SentTheTimestamp() const
 	{
 		BitStream bs;
@@ -64,6 +65,7 @@ protected:
 		}
 		return false;
 	}
+
 	bool SentAnAnswer() const
 	{
 		for (const std::vector<unsigned char> &datagram : sent)
@@ -81,7 +83,8 @@ protected:
 	RakPeer *client = nullptr;
 	std::vector<std::vector<unsigned char>> sent;
 };
-}
+} // namespace connection_request_wire_tests_detail
+
 using namespace connection_request_wire_tests_detail;
 
 // A connection request from a system that is already connected is answered again (crossed

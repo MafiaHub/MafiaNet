@@ -39,6 +39,7 @@ void CheckSum::Add(unsigned int value)
 	}
 
 	data;
+
 	data.value = value;
 
 	for (unsigned int i = 0; i < sizeof(data.bytes); i++)
@@ -68,6 +69,7 @@ void CheckSum::Add(unsigned short value)
 	}
 
 	data;
+
 	data.value = value;
 
 	for (unsigned int i = 0; i < sizeof(data.bytes); i++)
@@ -94,7 +96,6 @@ void CheckSum::Add(unsigned char value)
 	r = (cipher + r) * c1 + c2;
 	sum += cipher;
 } // CheckSum::add(unsigned char)
-
 
 /****************************************************************************
 *       CheckSum::add

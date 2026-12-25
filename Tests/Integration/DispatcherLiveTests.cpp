@@ -9,8 +9,8 @@
 
 #include "mafianet/dispatcher.h"
 #include "mafianet/peer_handle.h" // Peer, PacketPtr (live round-trip)
-#include "mafianet/get_time.h"    // GetTime, GetTimeMS
-#include "mafianet/sleep.h"       // RakSleep
+#include "mafianet/get_time.h" // GetTime, GetTimeMS
+#include "mafianet/sleep.h" // RakSleep
 
 #include <string>
 
@@ -30,7 +30,8 @@ struct ChatMessage
 
 	bool operator==(const ChatMessage &o) const { return text == o.text && channel == o.channel; }
 };
-}
+} // namespace dispatcher_live_tests_detail
+
 using namespace dispatcher_live_tests_detail;
 
 class DispatcherLive : public ::testing::Test

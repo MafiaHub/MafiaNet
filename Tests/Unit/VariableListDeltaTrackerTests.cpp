@@ -18,7 +18,8 @@ unsigned char DirtyBit(unsigned int index)
 {
 	return static_cast<unsigned char>(0x80 >> (index & 7));
 }
-}
+} // namespace variable_list_delta_tracker_tests_detail
+
 using namespace variable_list_delta_tracker_tests_detail;
 
 TEST(VariableListDeltaTracker, UnchangedValueIsNotWrittenAgain)

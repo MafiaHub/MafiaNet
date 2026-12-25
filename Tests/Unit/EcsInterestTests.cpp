@@ -29,7 +29,7 @@ struct Protocol
 		world.component<Tag>().member<int32_t>("value").add<ecs::Replicate>();
 	}
 };
-}
+} // namespace interest_test
 
 using namespace interest_test;
 
@@ -62,7 +62,8 @@ protected:
 		ClientEntity(client).set(observer);
 	}
 };
-}
+} // namespace ecs_interest_tests_detail
+
 using namespace ecs_interest_tests_detail;
 
 TEST_F(EcsInterest, ObserverSeesOnlyEntitiesInRange)
@@ -328,17 +329,21 @@ class EcsParallel : public EcsNet
 {
 protected:
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
 	flecs::entity At(float x, float y, int value)
 	{
 		return server.entity().add<ecs::Replicated>().set(Tag{value}).set(ecs::Spatial{{x, y}});
 	}
+
 	void Observe(size_t client, float x, float y)
 	{
 		ClientEntity(client).set(ecs::InterestObserver{{x, y}, 120, 150});
 	}
+
 	TestPool pool;
 };
-}
+} // namespace ecs_interest_tests_detail
+
 using namespace ecs_interest_tests_detail;
 
 TEST_F(EcsParallel, MutationPassesOnTheExecutorConverge)

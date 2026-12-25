@@ -32,17 +32,21 @@ struct PauseAfterOpen : FileListProgress
 	}
 };
 } // namespace file_list_directory_live_tests_detail
+
 using namespace file_list_directory_live_tests_detail;
 
 TEST(FileListDirectoryLive, ClosingTheFirstWalkLeavesTheSecondWalkUsable)
 {
 	const auto root = std::filesystem::temp_directory_path() / ("mafianet_overlapping_walks_" + std::to_string(std::random_device{}()));
 	ASSERT_TRUE(std::filesystem::create_directory(root));
+
 	struct Cleanup
 	{
 		std::filesystem::path path;
+
 		~Cleanup() { std::filesystem::remove_all(path); }
 	} cleanup{root};
+
 	const std::set<std::string> expected{"one", "two", "three"};
 	for (const auto &name : expected)
 	{

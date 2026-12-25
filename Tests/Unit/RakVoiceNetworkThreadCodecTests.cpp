@@ -129,6 +129,7 @@ struct CodecRig
 	}
 };
 } // namespace rak_voice_network_thread_codec_tests_detail
+
 using namespace rak_voice_network_thread_codec_tests_detail;
 
 TEST(RakVoiceNetworkThreadCodec, TalkerEncodesAndSendsWhileItsReceiveIsStalled)

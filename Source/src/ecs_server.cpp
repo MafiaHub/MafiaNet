@@ -646,12 +646,15 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 		stamp = ticksBehind > 0 && ticksBehind < 0x40000000 ? OriginAdd(newest, -oldest) : newest;
 		adjusted = true;
 	}
+
 	// The entity an owner's values are being set on keeps (gets) the update's origin time.
 	struct ApplyingOwner
 	{
 		ServerSide &side;
+
 		~ApplyingOwner() { side.applyingOwnerEntity = 0; }
 	} applying{server};
+
 	ReadContext context = State::MakeReadContext(world.c_ptr(), nullptr, server.tick, &server);
 	BitStream payload;
 	for (uint64_t i = 0; i < count; ++i)
@@ -1331,10 +1334,10 @@ uint32_t MutationMessageBudget(const State &state, ClientRecord &client)
 // The adaptive tier scale (ServerConfig::adaptiveTierScaleMax): additive increase, multiplicative
 // decrease on the share of the tiers' full update rate a client gets.
 constexpr uint32_t AdaptiveSampleTicks = 16;
-constexpr float AdaptiveIncrease = 1.0f / 16;   // of the full rate, per calm sample
-constexpr float AdaptiveDecrease = 0.25f;       // of the share of messages dropped
+constexpr float AdaptiveIncrease = 1.0f / 16; // of the full rate, per calm sample
+constexpr float AdaptiveDecrease = 0.25f; // of the share of messages dropped
 constexpr float AdaptiveBacklogDecrease = 0.3f; // on a backlog over adaptiveTierQueueBytes (CUBIC's 0.7)
-constexpr uint32_t AdaptiveCalmSamples = 64;    // calm samples after which a client is not congested
+constexpr uint32_t AdaptiveCalmSamples = 64; // calm samples after which a client is not congested
 constexpr uint32_t MostMutationStride = 3;
 
 // Back to an uncongested client no sample was taken of: what the transport drops while the scale is
@@ -1721,14 +1724,17 @@ uint64_t TieredBits(uint64_t value, std::initializer_list<unsigned> widths)
 	}
 	return 0;
 }
+
 uint64_t VarBitsSize(uint64_t value)
 {
 	return TieredBits(value, {4, 8, 16, 32, 64});
 }
+
 uint64_t GapBits(uint64_t gap)
 {
 	return TieredBits(gap, {3, 6, 10, 32});
 }
+
 uint64_t RuleSetBits(uint64_t mask, uint32_t ruleCount)
 {
 	const uint64_t listBits = BitsFor(ruleCount) + PopCount(mask) * BitsFor(ruleCount > 0 ? ruleCount - 1 : 0);
@@ -1877,6 +1883,7 @@ std::vector<flecs::entity_t> Sorted(const std::unordered_set<flecs::entity_t> &a
 struct GapWriter
 {
 	uint32_t previous = 0;
+
 	void Write(BitStream &out, uint32_t id)
 	{
 		WriteGap(out, id - previous - 1);
@@ -2002,7 +2009,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			};
 			const bool walked = server.config.rankMoveDistance > 0 && (movedFrom(client.tierFocus, observer->position) || movedFrom(client.tierCamera, camera));
 			const uint32_t every = server.config.rankIntervalTicks;
-			const bool due = every && (tick + static_cast<uint32_t>(client.entity) * 2654435761u) % every == 0;
+			const bool due = every && (tick + static_cast<uint32_t>(client.entity) * 2'654'435'761u) % every == 0;
 			const uint32_t scale = std::min<uint32_t>(std::max<uint32_t>(budget ? budget->tierScale : 0, 1), 255);
 			const float rate = AdaptiveTierRate(state, client);
 			client.stats.tierScale = static_cast<float>(scale) / rate;
@@ -2315,7 +2322,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		{
 			known->second.paused = false;
 			Queue(client, entity, known->second, tick); // catch up from what the client holds
-			resumed.push_back(entity);                  // and get what was held back meanwhile
+			resumed.push_back(entity); // and get what was held back meanwhile
 		}
 	}
 	if (served && !client.snapshotTaken)
@@ -2362,6 +2369,7 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		bool hasParent;
 		uint32_t parentNetId;
 	};
+
 	std::vector<Change> changes;
 	auto &insertedNow = client.insertedNow;
 	insertedNow.clear();
@@ -2474,12 +2482,14 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			authorityCheck.push_back(entity);
 		}
 	}
+
 	struct AuthorityEntry
 	{
 		uint32_t netId;
 		flecs::entity_t entity;
 		bool owned, correction;
 	};
+
 	std::vector<AuthorityEntry> authorities;
 	for (flecs::entity_t entity : authorityCheck)
 	{
@@ -2661,6 +2671,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 	const flecs::id_t spatialId = world.id<Spatial>(), intervalId = world.id<SendInterval>(), priorityId = world.id<ReplicationPriority>();
 	// Optional components no entity has are not looked up per entity.
 	const bool anyInterval = server.anySendInterval, anyPriority = server.anyPriority;
+
 	struct Candidate
 	{
 		flecs::entity_t entity;
@@ -2669,6 +2680,7 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		uint64_t changed;
 		float rank;
 	};
+
 	std::vector<Candidate> candidates;
 	// Only the entities due this tick: the wheel's slot for it (entries for another tick are stale
 	// or a lap later).
@@ -2803,9 +2815,10 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		const Encoded *body;
 		uint64_t mask;
 		uint32_t base, prev;
-		bool timed;        // owner-written values: the entry says whether it has an origin time
+		bool timed; // owner-written values: the entry says whether it has an origin time
 		int64_t originAge; // -1: none
 	};
+
 	std::vector<Chosen> chosen;
 	chosen.reserve(candidates.size());
 	PrivateBodies privateBodies; // bodies not shared (a single client, or past the cache's slots)
@@ -3019,7 +3032,8 @@ void ServeMutations(flecs::world &world, State &state, ClientRecord &client)
 		}
 	}
 }
-}
+} // namespace ecs_server_detail
+
 using namespace ecs_server_detail;
 
 // -------------------------------------------------------------------------------------------
@@ -3290,6 +3304,7 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			continue;
 		}
 		ReadContext context = State::MakeReadContext(w, nullptr, simulated, &server);
+
 		// Per entity: whether all its inputs arrived, and the view of its status. The inputs that
 		// arrived were all made at this tick, with one view: it is the status's. Without any, the
 		// newest view of those kept. Never the order the input types were registered in.
@@ -3300,6 +3315,7 @@ void ServerAfterReceive(flecs::world &world, State &state)
 			double view = 0;
 			bool hasView = false;
 		};
+
 		std::map<flecs::entity_t, Status> statuses;
 		for (auto it = client.inputs.begin(); it != client.inputs.end();)
 		{
@@ -3527,6 +3543,7 @@ void ServerSend(flecs::world &world, State &state)
 				decltype(recordValues) *record;
 				const std::vector<flecs::entity_t> *dirty;
 			} job{&recordValues, &dirty};
+
 			server.config.executor->ParallelFor(static_cast<unsigned int>((dirty.size() + Chunk - 1) / Chunk), [](void *context, unsigned int index)
 			                                    {
 				auto &j = *static_cast<Job *>(context);
@@ -3603,11 +3620,13 @@ void ServerSend(flecs::world &world, State &state)
 				pairs += record->second.knownBy.size();
 			}
 		}
+
 		struct OfferJob
 		{
 			const std::vector<std::pair<flecs::entity_t, const EntityRecord *>> *offers;
 			uint32_t shards;
 		} job{&offers, 1};
+
 		auto offer = [](void *context, unsigned int shard)
 		{
 			const auto &j = *static_cast<OfferJob *>(context);
@@ -3686,6 +3705,7 @@ void ServerSend(flecs::world &world, State &state)
 			}
 		}
 	}
+
 	// Each client's pass (its update, then its mutations) on the executor's threads when there is
 	// one (and more than one client): a pass reads the shared records and the world and writes only
 	// its client's state (the Replication Graph and the sharded replicon fork plan per connection
@@ -3697,6 +3717,7 @@ void ServerSend(flecs::world &world, State &state)
 		const PassContext *pass;
 		std::vector<ClientRecord *> *clients;
 	} job{&world, &state, &pass, &serving};
+
 	auto serve = [](void *context, unsigned int index)
 	{
 		auto &j = *static_cast<Job *>(context);
@@ -3784,6 +3805,6 @@ void ServerSend(flecs::world &world, State &state)
 		}
 	}
 }
-}
-}
-}
+} // namespace detail
+} // namespace ecs
+} // namespace MafiaNet

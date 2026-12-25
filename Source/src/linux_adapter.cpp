@@ -12,13 +12,13 @@
 #include "mafianet/linux_adapter.h"
 
 #include <algorithm> // for std::max, std::min
-#include <cerrno>    // for errno
-#include <cstdio>    // for FILE, fopen, vsnprintf
-#include <cstdlib>   // for mbstowcs
-#include <cstring>   // for strcat, strcpy, strerror, strncat, strncpy
-#include <cstdarg>   // for va_start, va_end, va_list
-#include <ctime>     // for localtime, time_t
-#include <cwchar>    // for wcscat, wcscpy, wcslen
+#include <cerrno> // for errno
+#include <cstdio> // for FILE, fopen, vsnprintf
+#include <cstdlib> // for mbstowcs
+#include <cstring> // for strcat, strcpy, strerror, strncat, strncpy
+#include <cstdarg> // for va_start, va_end, va_list
+#include <ctime> // for localtime, time_t
+#include <cwchar> // for wcscat, wcscpy, wcslen
 
 errno_t fopen_s(FILE **pfile, const char *filename, const char *mode)
 {
@@ -159,7 +159,7 @@ errno_t strcat_s(char *strDestination, size_t numberOfElements, const char *strS
 	if (numberOfElements == 0)
 	{
 		strDestination[0] = '\0'; // ensure trailing \0 is written
-		return 34;                // error: ERANGE
+		return 34; // error: ERANGE
 	}
 
 	const size_t destLen = strlen(strDestination);
@@ -167,7 +167,7 @@ errno_t strcat_s(char *strDestination, size_t numberOfElements, const char *strS
 	if ((destLen > numberOfElements - 1) || ((sourceLen > 0) && (destLen == numberOfElements - 1)) || (sourceLen > numberOfElements - destLen - 1))
 	{
 		strDestination[0] = '\0'; // ensure trailing \0 is written
-		return 34;                // error: ERANGE
+		return 34; // error: ERANGE
 	}
 
 	(void) strcat(strDestination, strSource);
@@ -188,7 +188,7 @@ errno_t strcpy_s(char *strDestination, size_t numberOfElements, const char *strS
 	if ((numberOfElements == 0) || (strlen(strSource) >= numberOfElements))
 	{
 		strDestination[0] = '\0'; // ensure trailing \0 is written
-		return 34;                // error: ERANGE
+		return 34; // error: ERANGE
 	}
 
 	(void) strcpy(strDestination, strSource);
@@ -237,7 +237,7 @@ errno_t strncat_s(char *strDest, size_t numberOfElements, const char *strSource,
 	if (((count != _TRUNCATE) && (charsToWrite > sizeLeft - 1)) || ((sourceLen > 0) && (destLen == numberOfElements - 1)))
 	{
 		strDest[0] = '\0'; // ensure trailing \0 is written
-		return 34;         // error: ERANGE
+		return 34; // error: ERANGE
 	}
 
 	(void) strncat(strDest, strSource, charsToWrite);
@@ -281,7 +281,7 @@ errno_t strncpy_s(char *strDest, size_t numberOfElements, const char *strSource,
 		if (numChars >= numberOfElements)
 		{
 			strDest[0] = '\0'; // ensure trailing \0 is written
-			return 34;         // error: ERANGE
+			return 34; // error: ERANGE
 		}
 	}
 
@@ -344,7 +344,7 @@ errno_t wcscat_s(wchar_t *strDestination, size_t numberOfElements, const wchar_t
 	if (numberOfElements == 0)
 	{
 		strDestination[0] = L'\0'; // ensure trailing \0 is written
-		return 34;                 // error: ERANGE
+		return 34; // error: ERANGE
 	}
 
 	const size_t destLen = wcslen(strDestination);
@@ -352,7 +352,7 @@ errno_t wcscat_s(wchar_t *strDestination, size_t numberOfElements, const wchar_t
 	if ((destLen > numberOfElements - 1) || ((sourceLen > 0) && (destLen == numberOfElements)) || (sourceLen > numberOfElements - destLen - 1))
 	{
 		strDestination[0] = L'\0'; // ensure trailing \0 is written
-		return 34;                 // error: ERANGE
+		return 34; // error: ERANGE
 	}
 
 	(void) wcscat(strDestination, strSource);
@@ -373,7 +373,7 @@ errno_t wcscpy_s(wchar_t *strDestination, size_t numberOfElements, const wchar_t
 	if ((numberOfElements == 0) || (wcslen(strSource) >= numberOfElements))
 	{
 		strDestination[0] = L'\0'; // ensure trailing \0 is written
-		return 34;                 // error: ERANGE
+		return 34; // error: ERANGE
 	}
 
 	(void) wcscpy(strDestination, strSource);

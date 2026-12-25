@@ -31,11 +31,13 @@ class ThreadDataInterface
 {
 public:
 	ThreadDataInterface() {}
+
 	virtual ~ThreadDataInterface() {}
 
 	virtual void *PerThreadFactory(void *context) = 0;
 	virtual void PerThreadDestructor(void *factoryResult, void *context) = 0;
 };
+
 /// A simple class to create worker threads that processes a queue of functions with data.
 /// This class does not allocate or deallocate memory.  It is up to the user to handle memory management.
 /// InputType and OutputType are stored directly in a queue.  For large structures, if you plan to delete from the middle of the queue,
@@ -177,7 +179,6 @@ protected:
 	ThreadDataInterface *threadDataInterface;
 	void *tdiContext;
 
-
 	template <class ThreadInputType, class ThreadOutputType>
 	friend RAK_THREAD_DECLARATION(WorkerThread);
 
@@ -226,10 +227,7 @@ void* WorkerThread( void* arguments )
 #endif
 */
 {
-
-
 	ThreadPool<ThreadInputType, ThreadOutputType> *threadPool = (ThreadPool<ThreadInputType, ThreadOutputType> *) arguments;
-
 
 	bool returnOutput;
 	ThreadOutputType (*userCallback)(ThreadInputType, bool *, void *);
@@ -341,17 +339,18 @@ ThreadPool<InputType, OutputType>::ThreadPool()
 	tdiContext = 0;
 	numThreadsWorking = 0;
 }
+
 template <class InputType, class OutputType>
 ThreadPool<InputType, OutputType>::~ThreadPool()
 {
 	StopThreads();
 	Clear();
 }
+
 template <class InputType, class OutputType>
 bool ThreadPool<InputType, OutputType>::StartThreads(int numThreads, int stackSize, void *(*_perThreadDataFactory)(), void (*_perThreadDataDestructor)(void *))
 {
 	(void) stackSize;
-
 
 	runThreadsMutex.Lock();
 	if (runThreads == true)
@@ -379,7 +378,6 @@ bool ThreadPool<InputType, OutputType>::StartThreads(int numThreads, int stackSi
 	{
 		int errorCode;
 
-
 		errorCode = MafiaNet::RakThread::Create(WorkerThread<InputType, OutputType>, this);
 
 		if (errorCode != 0)
@@ -403,12 +401,14 @@ bool ThreadPool<InputType, OutputType>::StartThreads(int numThreads, int stackSi
 
 	return true;
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::SetThreadDataInterface(ThreadDataInterface *tdi, void *context)
 {
 	threadDataInterface = tdi;
 	tdiContext = context;
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::StopThreads(void)
 {
@@ -439,6 +439,7 @@ void ThreadPool<InputType, OutputType>::StopThreads(void)
 
 	quitAndIncomingDataEvents.CloseEvent();
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::AddInput(OutputType (*workerThreadCallback)(InputType, bool *returnOutput, void *perThreadData), InputType inputData)
 {
@@ -455,6 +456,7 @@ void ThreadPool<InputType, OutputType>::AddInput(OutputType (*workerThreadCallba
 		quitAndIncomingDataEvents.SetEvent();
 	}
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::AddOutput(OutputType outputData)
 {
@@ -463,11 +465,13 @@ void ThreadPool<InputType, OutputType>::AddOutput(OutputType outputData)
 	outputCount.store(outputQueue.size(), std::memory_order_relaxed);
 	outputQueueMutex.unlock();
 }
+
 template <class InputType, class OutputType>
 bool ThreadPool<InputType, OutputType>::HasOutputFast(void)
 {
 	return outputCount.load(std::memory_order_relaxed) != 0;
 }
+
 template <class InputType, class OutputType>
 bool ThreadPool<InputType, OutputType>::HasOutput(void)
 {
@@ -477,11 +481,13 @@ bool ThreadPool<InputType, OutputType>::HasOutput(void)
 	outputQueueMutex.unlock();
 	return res;
 }
+
 template <class InputType, class OutputType>
 bool ThreadPool<InputType, OutputType>::HasInputFast(void)
 {
 	return inputCount.load(std::memory_order_relaxed) != 0;
 }
+
 template <class InputType, class OutputType>
 bool ThreadPool<InputType, OutputType>::HasInput(void)
 {
@@ -491,6 +497,7 @@ bool ThreadPool<InputType, OutputType>::HasInput(void)
 	inputQueueMutex.unlock();
 	return res;
 }
+
 template <class InputType, class OutputType>
 OutputType ThreadPool<InputType, OutputType>::GetOutput(void)
 {
@@ -506,6 +513,7 @@ OutputType ThreadPool<InputType, OutputType>::GetOutput(void)
 	outputQueueMutex.unlock();
 	return output;
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::Clear(void)
 {
@@ -518,58 +526,69 @@ void ThreadPool<InputType, OutputType>::Clear(void)
 	ClearOutput();
 	outputQueueMutex.unlock();
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::LockInput(void)
 {
 	inputQueueMutex.lock();
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::UnlockInput(void)
 {
 	inputQueueMutex.unlock();
 }
+
 template <class InputType, class OutputType>
 unsigned ThreadPool<InputType, OutputType>::InputSize(void)
 {
 	return static_cast<unsigned>(inputQueue.size());
 }
+
 template <class InputType, class OutputType>
 InputType ThreadPool<InputType, OutputType>::GetInputAtIndex(unsigned index)
 {
 	return inputQueue[index].second;
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::RemoveInputAtIndex(unsigned index)
 {
 	inputQueue.erase(inputQueue.begin() + index);
 	inputCount.store(inputQueue.size(), std::memory_order_relaxed);
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::LockOutput(void)
 {
 	outputQueueMutex.lock();
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::UnlockOutput(void)
 {
 	outputQueueMutex.unlock();
 }
+
 template <class InputType, class OutputType>
 unsigned ThreadPool<InputType, OutputType>::OutputSize(void)
 {
 	return static_cast<unsigned>(outputQueue.size());
 }
+
 template <class InputType, class OutputType>
 OutputType ThreadPool<InputType, OutputType>::GetOutputAtIndex(unsigned index)
 {
 	return outputQueue[index];
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::RemoveOutputAtIndex(unsigned index)
 {
 	outputQueue.erase(outputQueue.begin() + index);
 	outputCount.store(outputQueue.size(), std::memory_order_relaxed);
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::ClearInput(void)
 {
@@ -583,6 +602,7 @@ void ThreadPool<InputType, OutputType>::ClearOutput(void)
 	outputQueue.clear();
 	outputCount.store(0, std::memory_order_relaxed);
 }
+
 template <class InputType, class OutputType>
 bool ThreadPool<InputType, OutputType>::IsWorking(void)
 {
@@ -630,6 +650,7 @@ bool ThreadPool<InputType, OutputType>::WasStarted(void)
 	runThreadsMutex.Unlock();
 	return b;
 }
+
 template <class InputType, class OutputType>
 bool ThreadPool<InputType, OutputType>::Pause(void)
 {
@@ -645,6 +666,7 @@ bool ThreadPool<InputType, OutputType>::Pause(void)
 	}
 	return true;
 }
+
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::Resume(void)
 {

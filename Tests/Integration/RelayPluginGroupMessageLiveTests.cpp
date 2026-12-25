@@ -37,6 +37,7 @@ public:
 		unsigned char orderingChannel;
 		unsigned char tag;
 	};
+
 	// OnInternalPacket runs on the network thread; the test thread reads through Snapshot().
 	std::vector<Seen> Snapshot() const
 	{
@@ -45,6 +46,7 @@ public:
 	}
 
 	bool UsesReliabilityLayer(void) const override { return true; }
+
 	void OnInternalPacket(InternalPacket *internalPacket, unsigned /*frameNumber*/, SystemAddress /*remoteSystemAddress*/, TimeMS /*time*/, int isSend) override
 	{
 		// Unsplit payload: ID_RELAY_PLUGIN, RPE_GROUP_MSG_FROM_SERVER, sender name, data.
@@ -95,7 +97,8 @@ bool PumpUntil(std::vector<Peer *> peers, Pred pred, std::vector<unsigned char> 
 	}
 	return pred();
 }
-}
+} // namespace relay_plugin_group_message_live_tests_detail
+
 using namespace relay_plugin_group_message_live_tests_detail;
 
 class RelayPluginGroupMessageLive : public ::testing::Test

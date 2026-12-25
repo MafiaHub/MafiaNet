@@ -78,7 +78,7 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 	const int testDurationMs = 10000;
 
 	RakPeerInterface *clientList[clientNum]; //A list of clients
-	RakPeerInterface *server;                //The server
+	RakPeerInterface *server; //The server
 	SystemAddress currentSystem;
 
 	Packet *packet;
@@ -104,7 +104,6 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 
 	for (int i = 0; i < clientNum; i++)
 	{
-
 		//This fails the test, don't bother going on.
 		ASSERT_EQ(clientList[i]->Connect("127.0.0.1", serverPort, 0, 0), CONNECTION_ATTEMPT_STARTED) << "The connect function failed.";
 	}
@@ -118,17 +117,14 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 
 	while (GetTimeMS() - entryTime < testDurationMs) //Run for testDurationMs
 	{
-
 		//Disconnect all clients IF connected to any from client side
 		for (int i = 0; i < clientNum; i++)
 		{
-
 			clientList[i]->GetSystemList(systemList, guidList); //Get connectionlist
 			const std::size_t len = systemList.size();
 
 			for (std::size_t j = 0; j < len; j++) //Disconnect them all
 			{
-
 				clientList[i]->CloseConnection(systemList[j], true, 0, MafiaNet::Priority::Low);
 			}
 		}
@@ -139,12 +135,10 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 
 		for (int i = 0; i < clientNum; i++)
 		{
-
 			currentSystem.SetBinaryAddress("127.0.0.1");
 			currentSystem.SetPortHostOrder(serverPort);
 			if (!CommonFunctions::ConnectionStateMatchesOptions(clientList[i], currentSystem, true, true, true, true)) //Are we connected or is there a pending operation ?
 			{
-
 				//This fails the test, don't bother going on.
 				ASSERT_EQ(clientList[i]->Connect("127.0.0.1", serverPort, 0, 0), CONNECTION_ATTEMPT_STARTED) << "The connect function failed.";
 			}
@@ -158,7 +152,6 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 
 		for (int i = 0; i < clientNum; i++) //Receive for all peers, drain all packets
 		{
-
 			for (packet = clientList[i]->Receive(); packet; clientList[i]->DeallocatePacket(packet), packet = clientList[i]->Receive())
 			{
 			}
@@ -170,7 +163,6 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 
 	while (GetTimeMS() - entryTime < 2000) //Run for 2 Secoonds to process incoming disconnects
 	{
-
 		//Server receive, drain all packets
 
 		for (packet = SessionTestHelpers::ReceiveAndAcceptRequests(server); packet; server->DeallocatePacket(packet), packet = SessionTestHelpers::ReceiveAndAcceptRequests(server))
@@ -179,7 +171,6 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 
 		for (int i = 0; i < clientNum; i++) //Receive for all peers, drain all packets
 		{
-
 			for (packet = clientList[i]->Receive(); packet; clientList[i]->DeallocatePacket(packet), packet = clientList[i]->Receive())
 			{
 			}
@@ -191,16 +182,13 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 
 	for (int i = 0; i < clientNum; i++)
 	{
-
 		currentSystem.SetBinaryAddress("127.0.0.1");
 		currentSystem.SetPortHostOrder(serverPort);
 
 		if (!CommonFunctions::ConnectionStateMatchesOptions(clientList[i], currentSystem, true, true, true, true)) //Are we connected or is there a pending operation ?
 		{
-
 			if (clientList[i]->Connect("127.0.0.1", serverPort, 0, 0) != CONNECTION_ATTEMPT_STARTED)
 			{
-
 				clientList[i]->GetSystemList(systemList, guidList); //Get connectionlist
 
 				//This fails the test, don't bother going on.
@@ -213,7 +201,6 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 
 	while (GetTimeMS() - entryTime < 5000) //Run for 5 Secoonds
 	{
-
 		//Server receive, drain all packets
 
 		for (packet = SessionTestHelpers::ReceiveAndAcceptRequests(server); packet; server->DeallocatePacket(packet), packet = SessionTestHelpers::ReceiveAndAcceptRequests(server))
@@ -222,7 +209,6 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 
 		for (int i = 0; i < clientNum; i++) //Receive for all clients, drain all packets
 		{
-
 			for (packet = clientList[i]->Receive(); packet; clientList[i]->DeallocatePacket(packet), packet = clientList[i]->Receive())
 			{
 			}
@@ -232,7 +218,6 @@ TEST_F(ManyClientsOneServerNonBlocking, ClientsSurviveRapidDisconnectReconnectCy
 
 	for (int i = 0; i < clientNum; i++)
 	{
-
 		clientList[i]->GetSystemList(systemList, guidList);
 		const std::size_t connNum = guidList.size(); //Get the number of connections for the current peer
 		//Did we connect to all?

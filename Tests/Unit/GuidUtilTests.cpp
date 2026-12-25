@@ -22,6 +22,7 @@ namespace guid_util_tests_detail
 {
 const uint64_t kSamples[] = {0u, 1u, 42u, 0x123456789ABCDEF0ull, (uint64_t) -2};
 }
+
 using namespace guid_util_tests_detail;
 
 TEST(GuidUtil, ToStringMatchesLegacyMember)

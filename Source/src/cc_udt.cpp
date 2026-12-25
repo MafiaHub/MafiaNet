@@ -45,13 +45,11 @@ static const CCTimeType SYN = 10000;
 #define MAX_RTT 1000
 #define RTT_TOLERANCE 30
 #else
-#define MAX_RTT 1000000
+#define MAX_RTT 1'000'000
 #define RTT_TOLERANCE 30000
 #endif
 
-
 double RTTVarMultiple = 4.0;
-
 
 // ****************************************************** PUBLIC METHODS ******************************************************
 
@@ -65,6 +63,7 @@ CCRakNetUDT::CCRakNetUDT()
 CCRakNetUDT::~CCRakNetUDT()
 {
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::Init(CCTimeType curTime, uint32_t maxDatagramPayload)
 {
@@ -102,7 +101,7 @@ void CCRakNetUDT::Init(CCTimeType curTime, uint32_t maxDatagramPayload)
 #if CC_TIME_TYPE_BYTES == 4
 	lastRttOnIncreaseSendRate = 1000;
 #else
-	lastRttOnIncreaseSendRate = 1000000;
+	lastRttOnIncreaseSendRate = 1'000'000;
 #endif
 	nextCongestionControlBlock = 0;
 	lastRtt.reset();
@@ -124,16 +123,19 @@ void CCRakNetUDT::Init(CCTimeType curTime, uint32_t maxDatagramPayload)
 	hadPacketlossThisBlock = false;
 	pingsLastInterval.clear();
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::SetMTU(uint32_t bytes)
 {
 	MAXIMUM_MTU_INCLUDING_UDP_HEADER = bytes;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 uint32_t CCRakNetUDT::GetMTU(void) const
 {
 	return MAXIMUM_MTU_INCLUDING_UDP_HEADER;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::Update(CCTimeType curTime, bool hasDataToSendOrResend)
 {
@@ -171,6 +173,7 @@ void CCRakNetUDT::Update(CCTimeType curTime, bool hasDataToSendOrResend)
 	}
 	*/
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 int CCRakNetUDT::GetRetransmissionBandwidth(CCTimeType curTime, CCTimeType timeSinceLastTick, uint32_t unacknowledgedBytes, bool isContinuousSend)
 {
@@ -183,6 +186,7 @@ int CCRakNetUDT::GetRetransmissionBandwidth(CCTimeType curTime, CCTimeType timeS
 	}
 	return GetTransmissionBandwidth(curTime, timeSinceLastTick, unacknowledgedBytes, isContinuousSend);
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 int CCRakNetUDT::GetTransmissionBandwidth(CCTimeType curTime, CCTimeType timeSinceLastTick, uint32_t unacknowledgedBytes, bool isContinuousSend)
 {
@@ -204,9 +208,9 @@ int CCRakNetUDT::GetTransmissionBandwidth(CCTimeType curTime, CCTimeType timeSin
 		timeSinceLastTick = 100;
 	}
 #else
-	if (isContinuousSend == false && timeSinceLastTick > 100000)
+	if (isContinuousSend == false && timeSinceLastTick > 100'000)
 	{
-		timeSinceLastTick = 100000;
+		timeSinceLastTick = 100'000;
 	}
 #endif
 
@@ -217,6 +221,7 @@ int CCRakNetUDT::GetTransmissionBandwidth(CCTimeType curTime, CCTimeType timeSin
 	}
 	return 0;
 }
+
 uint64_t CCRakNetUDT::GetBytesPerSecondLimitByCongestionControl(void) const
 {
 	if (isInSlowStart)
@@ -229,6 +234,7 @@ uint64_t CCRakNetUDT::GetBytesPerSecondLimitByCongestionControl(void) const
 	return (uint64_t) ((double) 1.0 / (SND * 1000000.0));
 #endif
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 bool CCRakNetUDT::ShouldSendACKs(CCTimeType curTime, CCTimeType estimatedTimeToNextTick)
 {
@@ -240,7 +246,6 @@ bool CCRakNetUDT::ShouldSendACKs(CCTimeType curTime, CCTimeType estimatedTimeToN
 		return true;
 	}
 
-
 	//	CCTimeType remoteRetransmitTime=oldestUnsentAck+rto-RTT*.5;
 	//	CCTimeType ackArrivalTimeIfWeDelay=RTT*.5+estimatedTimeToNextTick+curTime;
 	//	return ackArrivalTimeIfWeDelay<remoteRetransmitTime;
@@ -250,11 +255,13 @@ bool CCRakNetUDT::ShouldSendACKs(CCTimeType curTime, CCTimeType estimatedTimeToN
 	return curTime >= oldestUnsentAck + SYN ||
 	       estimatedTimeToNextTick + curTime < oldestUnsentAck + rto - RTT;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 DatagramSequenceNumberType CCRakNetUDT::GetNextDatagramSequenceNumber(void)
 {
 	return nextDatagramSequenceNumber;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 DatagramSequenceNumberType CCRakNetUDT::GetAndIncrementNextDatagramSequenceNumber(void)
 {
@@ -262,6 +269,7 @@ DatagramSequenceNumberType CCRakNetUDT::GetAndIncrementNextDatagramSequenceNumbe
 	nextDatagramSequenceNumber++;
 	return dsnt;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::OnSendBytes(CCTimeType curTime, uint32_t numBytes)
 {
@@ -284,6 +292,7 @@ void CCRakNetUDT::SetNextSYNUpdate(CCTimeType currentTime)
 		nextSYNUpdate = currentTime + SYN;
 	}
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 BytesPerMicrosecond CCRakNetUDT::ReceiverCalculateDataArrivalRate(CCTimeType curTime) const
 {
@@ -303,7 +312,6 @@ BytesPerMicrosecond CCRakNetUDT::ReceiverCalculateDataArrivalRate(CCTimeType cur
 
 	return UNDEFINED_TRANSFER_RATE;
 	*/
-
 
 	if (packetArrivalHistoryWriteCount < CC_RAKNET_UDT_PACKET_HISTORY_LENGTH)
 	{
@@ -332,11 +340,13 @@ BytesPerMicrosecond CCRakNetUDT::ReceiverCalculateDataArrivalRate(CCTimeType cur
 	}
 	return sum / medianListLength;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 BytesPerMicrosecond CCRakNetUDT::ReceiverCalculateDataArrivalRateMedian(void) const
 {
 	return CalculateListMedianRecursive(packetArrivalHistory, CC_RAKNET_UDT_PACKET_HISTORY_LENGTH, 0, 0);
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 BytesPerMicrosecond CCRakNetUDT::CalculateListMedianRecursive(const BytesPerMicrosecond inputList[CC_RAKNET_UDT_PACKET_HISTORY_LENGTH], int inputListLength, int lessThanSum, int greaterThanSum)
 {
@@ -382,6 +392,7 @@ bool CCRakNetUDT::GreaterThan(DatagramSequenceNumberType a, DatagramSequenceNumb
 	const DatagramSequenceNumberType halfSpan = (DatagramSequenceNumberType) (((DatagramSequenceNumberType) (uint32_t) -1) / (DatagramSequenceNumberType) 2);
 	return b != a && b - a > halfSpan;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 bool CCRakNetUDT::LessThan(DatagramSequenceNumberType a, DatagramSequenceNumberType b)
 {
@@ -389,6 +400,7 @@ bool CCRakNetUDT::LessThan(DatagramSequenceNumberType a, DatagramSequenceNumberT
 	const DatagramSequenceNumberType halfSpan = ((DatagramSequenceNumberType) (uint32_t) -1) / (DatagramSequenceNumberType) 2;
 	return b != a && b - a < halfSpan;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 CCTimeType CCRakNetUDT::GetSenderRTOForACK(void) const
 {
@@ -399,6 +411,7 @@ CCTimeType CCRakNetUDT::GetSenderRTOForACK(void) const
 	double RTTVar = maxRTT - minRTT;
 	return (CCTimeType) (RTT + RTTVarMultiple * RTTVar + SYN);
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 CCTimeType CCRakNetUDT::GetRTOForRetransmission(unsigned char timesSent) const
 {
@@ -407,8 +420,8 @@ CCTimeType CCRakNetUDT::GetRTOForRetransmission(unsigned char timesSent) const
 	const CCTimeType maxThreshold = 10000;
 	const CCTimeType minThreshold = 100;
 #else
-	const CCTimeType maxThreshold = 1000000;
-	const CCTimeType minThreshold = 100000;
+	const CCTimeType maxThreshold = 1'000'000;
+	const CCTimeType minThreshold = 100'000;
 #endif
 
 	if (RTT == UNSET_TIME_US)
@@ -428,6 +441,7 @@ CCTimeType CCRakNetUDT::GetRTOForRetransmission(unsigned char timesSent) const
 	}
 	return ret;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::OnResend(CCTimeType curTime, MafiaNet::TimeUS nextActionTime)
 {
@@ -452,6 +466,7 @@ void CCRakNetUDT::OnResend(CCTimeType curTime, MafiaNet::TimeUS nextActionTime)
 		hadPacketlossThisBlock = true;
 	}
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::OnNAK(CCTimeType curTime, DatagramSequenceNumberType nakSequenceNumber)
 {
@@ -484,6 +499,7 @@ void CCRakNetUDT::OnNAK(CCTimeType curTime, DatagramSequenceNumberType nakSequen
 		hadPacketlossThisBlock = true;
 	}
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::EndSlowStart(void)
 {
@@ -508,6 +524,7 @@ void CCRakNetUDT::EndSlowStart(void)
 		PrintLowBandwidthWarning();
 	}
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::OnGotPacketPair(DatagramSequenceNumberType datagramSequenceNumber, uint32_t sizeInBytes, CCTimeType curTime)
 {
@@ -515,6 +532,7 @@ void CCRakNetUDT::OnGotPacketPair(DatagramSequenceNumberType datagramSequenceNum
 	(void) sizeInBytes;
 	(void) curTime;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 bool CCRakNetUDT::OnGotPacket(DatagramSequenceNumberType datagramSequenceNumber, bool isContinuousSend, CCTimeType curTime, uint32_t sizeInBytes, uint32_t *skippedMessageCount)
 {
@@ -559,7 +577,6 @@ bool CCRakNetUDT::OnGotPacket(DatagramSequenceNumberType datagramSequenceNumber,
 				continuousBytesReceivedStartTime = lastPacketArrivalTime;
 			}
 
-
 			mostRecentPacketArrivalHistory = (BytesPerMicrosecond) sizeInBytes / (BytesPerMicrosecond) interval;
 
 			//		if (mostRecentPacketArrivalHistory < (BytesPerMicrosecond)0.0035)
@@ -586,6 +603,7 @@ bool CCRakNetUDT::OnGotPacket(DatagramSequenceNumberType datagramSequenceNumber,
 	}
 	return true;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> ackDelay, CCTimeType sendAge, bool hasBAndAS, BytesPerMicrosecond _B, BytesPerMicrosecond _AS, double totalUserDataBytesAcked, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
@@ -594,7 +612,7 @@ void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> ackDelay, 
 #if CC_TIME_TYPE_BYTES == 4
 		RakAssert(sendAge < 10000);
 #else
-		RakAssert(sendAge < 10000000);
+		RakAssert(sendAge < 10'000'000);
 #endif
 		lastRtt = minRtt.Adjust(curTime, sendAge, std::min(*ackDelay, peerMaxAckDelay));
 	}
@@ -631,6 +649,7 @@ void CCRakNetUDT::OnAck(CCTimeType curTime, std::optional<CCTimeType> ackDelay, 
 
 	lastUpdateWindowSizeAndAck = curTime;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::OnSendAckGetBAndAS(CCTimeType curTime, bool *hasBAndAS, BytesPerMicrosecond *_B, BytesPerMicrosecond *_AS)
 {
@@ -653,6 +672,7 @@ void CCRakNetUDT::OnSendAckGetBAndAS(CCTimeType curTime, bool *hasBAndAS, BytesP
 		*hasBAndAS = false;
 	}
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::OnSendAck(CCTimeType curTime, uint32_t numBytes)
 {
@@ -664,6 +684,7 @@ void CCRakNetUDT::OnSendAck(CCTimeType curTime, uint32_t numBytes)
 
 	oldestUnsentAck = 0;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::OnSendNACK(CCTimeType curTime, uint32_t numBytes)
 {
@@ -673,6 +694,7 @@ void CCRakNetUDT::OnSendNACK(CCTimeType curTime, uint32_t numBytes)
 	// This is not accounted for on the remote system, and thus causes bandwidth to be underutilized
 	//	UpdateNextAllowedSend(curTime, numBytes+UDP_HEADER_SIZE);
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPreSlowStart(double totalUserDataBytesAcked)
 {
@@ -694,6 +716,7 @@ void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPreSlowStart(double totalUserDataBy
 		CWND = CWND_MIN_THRESHOLD;
 	}
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::UpdateWindowSizeAndAckOnAckPerSyn(CCTimeType curTime, bool isContinuousSend, DatagramSequenceNumberType sequenceNumber)
 {
@@ -770,6 +793,7 @@ double CCRakNetUDT::BytesPerMicrosecondToPacketsPerMillisecond(BytesPerMicroseco
 #endif
 	return in * factor;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::InitPacketArrivalHistory(void)
 {
@@ -784,10 +808,10 @@ void CCRakNetUDT::InitPacketArrivalHistory(void)
 	continuousBytesReceived = 0;
 	continuousBytesReceivedStartTime = 0;
 }
+
 // ----------------------------------------------------------------------------------------------------------------------------
 void CCRakNetUDT::PrintLowBandwidthWarning(void)
 {
-
 	/*
 	printf("\n-------LOW BANDWIDTH -----\n");
 	if (isInSlowStart==false)
@@ -803,10 +827,12 @@ void CCRakNetUDT::PrintLowBandwidthWarning(void)
 	printf("---------------\n");
 	*/
 }
+
 BytesPerMicrosecond CCRakNetUDT::GetLocalReceiveRate(CCTimeType currentTime) const
 {
 	return ReceiverCalculateDataArrivalRate(currentTime);
 }
+
 double CCRakNetUDT::GetRTT(void) const
 {
 	if (RTT == UNSET_TIME_US)
@@ -815,6 +841,7 @@ double CCRakNetUDT::GetRTT(void) const
 	}
 	return RTT;
 }
+
 void CCRakNetUDT::CapMinSnd(const char *file, int line)
 {
 	(void) file;
@@ -826,6 +853,7 @@ void CCRakNetUDT::CapMinSnd(const char *file, int line)
 		CC_DEBUG_PRINTF_3("%s:%i LIKELY BUG: SND has gotten above 500 microseconds between messages (28.8 modem)\nReport to rakkar@jenkinssoftware.com with file and line number\n", file, line);
 	}
 }
+
 void CCRakNetUDT::IncreaseTimeBetweenSends(void)
 {
 	// In order to converge, bigger numbers have to increase slower and decrease faster
@@ -845,6 +873,7 @@ void CCRakNetUDT::IncreaseTimeBetweenSends(void)
 	// SND=500 then slow increase, fast decrease
 	CapMinSnd(__FILE__, __LINE__);
 }
+
 void CCRakNetUDT::DecreaseTimeBetweenSends(void)
 {
 	double increment;
@@ -853,6 +882,7 @@ void CCRakNetUDT::DecreaseTimeBetweenSends(void)
 	// SND=0 then increment=near 0
 	SND *= (.99 - increment);
 }
+
 /*
 void CCRakNetUDT::SetTimeBetweenSendsLimit(unsigned int bitsPerSecond)
 {

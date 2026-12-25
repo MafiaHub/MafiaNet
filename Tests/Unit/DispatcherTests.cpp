@@ -53,7 +53,8 @@ Packet MakePacket(BitStream &bs, const RakNetGUID &guid)
 	p.guid = guid;
 	return p;
 }
-}
+} // namespace dispatcher_tests_detail
+
 using namespace dispatcher_tests_detail;
 
 // --- Auto-assigned id contract: registration order fixes the ids ---

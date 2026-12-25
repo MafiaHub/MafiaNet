@@ -96,10 +96,10 @@ public:
 std::vector<char> Pattern(size_t size, unsigned seed)
 {
 	std::vector<char> bytes(size);
-	unsigned value = seed * 2654435761u + 1;
+	unsigned value = seed * 2'654'435'761u + 1;
 	for (size_t i = 0; i < size; ++i)
 	{
-		value = value * 1103515245u + 12345u;
+		value = value * 1'103'515'245u + 12345u;
 		bytes[i] = (char) (value >> 16);
 	}
 	return bytes;
@@ -204,6 +204,7 @@ void RunTransfer(unsigned int window)
 	std::filesystem::remove_all(root);
 }
 } // namespace file_list_transfer_window_live_tests_detail
+
 using namespace file_list_transfer_window_live_tests_detail;
 
 TEST(FileListTransferWindow, UnwindowedTransferIsIntact)

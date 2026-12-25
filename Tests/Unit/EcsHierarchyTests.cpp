@@ -35,7 +35,7 @@ struct Protocol
 		world.component<Position>().member<float>("x").add<ecs::Replicate>().set(ecs::Interpolate::With(&Lerp));
 	}
 };
-}
+} // namespace hierarchy_test
 
 using namespace hierarchy_test;
 
@@ -70,7 +70,8 @@ protected:
 		return Spawned(client, child) && Spawned(client, parent) && ParentOf(client, child) == Mirror(client, parent).id();
 	}
 };
-}
+} // namespace ecs_hierarchy_tests_detail
+
 using namespace ecs_hierarchy_tests_detail;
 
 TEST_F(EcsHierarchy, AChildIsSpawnedUnderItsParent)
@@ -384,7 +385,7 @@ protected:
 		return client;
 	}
 };
-}
+} // namespace ecs_hierarchy_tests_detail
 
 TEST_F(EcsHierarchyLinger, AParentBackWhileItLingersKeepsTheChild)
 {

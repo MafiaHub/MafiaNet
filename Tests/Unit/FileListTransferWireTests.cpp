@@ -36,6 +36,7 @@ public:
 		lastFileLength = onFileStruct->byteLengthOfThisFile;
 		return true;
 	}
+
 	void OnFileProgress(FileProgressStruct *fps) override
 	{
 		++progress;
@@ -49,6 +50,7 @@ public:
 			lastChunk.assign(fps->iriDataChunk, fps->iriDataChunk + fps->dataChunkLength);
 		}
 	}
+
 	bool OnDownloadComplete(DownloadCompleteStruct *) override { return true; }
 
 	int files = 0, progress = 0, chunks = 0, chunksOutsideFile = 0;
@@ -70,6 +72,7 @@ protected:
 		setId = transfer.SetupReceive(&handler, false, net.AddressOf(sender));
 		ASSERT_NE(setId, static_cast<unsigned short>(-1));
 	}
+
 	void TearDown() override
 	{
 		if (receiver)
@@ -147,7 +150,8 @@ protected:
 	unsigned short setId = 0;
 	int markers = 0;
 };
-}
+} // namespace file_list_transfer_wire_tests_detail
+
 using namespace file_list_transfer_wire_tests_detail;
 
 TEST_F(FileListTransferWire, PushedChunksInsideTheFileArrive)

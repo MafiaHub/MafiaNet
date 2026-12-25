@@ -194,11 +194,13 @@ struct VoiceChannel
 		MafiaNet::TimeMS arrival;
 		unsigned char payload[RAKVOICE_MAX_FRAME_PAYLOAD];
 	};
+
 	bool incomingSeeded;
 	// When a frame was last handed to the output, decoded or concealed.
 	MafiaNet::TimeMS lastEmit;
 	HeldFrame held[RAKVOICE_REORDER_WINDOW];
 };
+
 int VoiceChannelComp(const RakNetGUID &key, VoiceChannel *const &data);
 
 /// Voice compression and transmission interface using Opus codec
@@ -556,6 +558,7 @@ protected:
 		double tokens;
 		MafiaNet::TimeMS refilledAt;
 	};
+
 	// RelayFrame runs on the network thread and connections close on the user thread.
 	mutable std::mutex relayBudgetMutex;
 	std::unordered_map<uint64_t, RelayBudget> relayBudgets;
@@ -573,6 +576,7 @@ protected:
 		MafiaNet::TimeMS firstFrameAt = 0;
 		MafiaNet::TimeMS lastUsedAt = 0;
 	};
+
 	// A batch taken out under relayBatchMutex, sent once it is released.
 	struct OutgoingBatch
 	{
@@ -580,6 +584,7 @@ protected:
 		std::vector<unsigned char> bytes;
 		unsigned frames;
 	};
+
 	static void TakeRelayBatch(uint64_t listener, RelayBatch &batch, std::vector<OutgoingBatch> &out);
 	void SendRelayBatches(std::vector<OutgoingBatch> &batches);
 	void FlushRelayBatches(bool all);

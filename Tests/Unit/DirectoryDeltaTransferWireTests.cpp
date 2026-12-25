@@ -31,7 +31,9 @@ class QuietHandler : public FileListTransferCBInterface
 {
 public:
 	bool OnFile(OnFileStruct *) override { return true; }
+
 	void OnFileProgress(FileProgressStruct *) override {}
+
 	bool OnDownloadComplete(DownloadCompleteStruct *) override { return true; }
 };
 
@@ -57,6 +59,7 @@ protected:
 		delta.SetApplicationDirectory((root / "app").string().c_str());
 		ASSERT_TRUE(net.Connect(downloader, host));
 	}
+
 	void TearDown() override
 	{
 		if (downloader)
@@ -120,7 +123,8 @@ protected:
 	QuietHandler handler;
 	int markers = 0;
 };
-}
+} // namespace directory_delta_transfer_wire_tests_detail
+
 using namespace directory_delta_transfer_wire_tests_detail;
 
 TEST_F(DirectoryDeltaTransferWire, DownloadedFileIsWrittenBelowTheOutputDirectory)

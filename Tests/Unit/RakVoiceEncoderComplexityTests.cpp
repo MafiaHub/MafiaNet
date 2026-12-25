@@ -43,6 +43,7 @@ int OpusDefaultComplexity()
 	return complexity;
 }
 } // namespace rak_voice_encoder_complexity_tests_detail
+
 using namespace rak_voice_encoder_complexity_tests_detail;
 
 TEST(RakVoiceEncoderComplexity, LeavesTheOpusDefaultUntilSet)

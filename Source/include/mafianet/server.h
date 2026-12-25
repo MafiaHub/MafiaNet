@@ -15,14 +15,16 @@ namespace detail
 {
 class ServerState;
 struct PendingSession;
-}
+} // namespace detail
 
 /// Identifies one local incarnation of a remote connection. Safe to retain across polls.
 struct ConnectionKey
 {
 	PeerGuid guid;
 	uint64_t generation;
+
 	friend bool operator==(ConnectionKey a, ConnectionKey b) { return a.guid == b.guid && a.generation == b.generation; }
+
 	friend bool operator!=(ConnectionKey a, ConnectionKey b) { return !(a == b); }
 };
 
@@ -41,8 +43,10 @@ public:
 
 private:
 	friend class Server;
+
 	ConnectionRequest(std::weak_ptr<detail::ServerState> state, std::shared_ptr<const detail::PendingSession> request)
 	    : state_(std::move(state)), request_(std::move(request)) {}
+
 	std::weak_ptr<detail::ServerState> state_;
 	std::shared_ptr<const detail::PendingSession> request_;
 };
@@ -52,6 +56,7 @@ class RAK_DLL_EXPORT ClientConnection
 {
 public:
 	ConnectionKey key() const { return key_; }
+
 	std::optional<PlayerId> accept_player() const;
 	/// Close gracefully. The remote reads \a code (application-defined, zero means none) and \a detail,
 	/// and this server reports LeaveReason::Closed with the same values.
@@ -74,8 +79,10 @@ public:
 private:
 	friend class Server;
 	friend class detail::ServerState;
+
 	ClientConnection(std::weak_ptr<detail::ServerState> state, ConnectionKey key)
 	    : state_(std::move(state)), key_(key) {}
+
 	static Dispatcher &messages(detail::ServerState &state);
 	uint32_t send_encoded(detail::ServerState &state, const BitStream &bits, Reliability reliability, Priority priority, char channel) const;
 	std::weak_ptr<detail::ServerState> state_;
@@ -87,9 +94,13 @@ class Player
 {
 public:
 	PlayerId id() const { return id_; }
+
 	ConnectionKey key() const { return connection_.key(); }
+
 	bool disconnect(uint32_t code = 0, std::string_view detail = {}) const { return connection_.disconnect(code, detail); }
+
 	std::optional<int> ping() const { return connection_.ping(); }
+
 	template <class T>
 	uint32_t send(const T &message, Reliability reliability = Reliability::ReliableOrdered, Priority priority = Priority::High, char channel = 0) const
 	{
@@ -98,8 +109,10 @@ public:
 
 private:
 	friend class detail::ServerState;
+
 	Player(ClientConnection connection, PlayerId id)
 	    : connection_(std::move(connection)), id_(id) {}
+
 	ClientConnection connection_;
 	PlayerId id_;
 };
@@ -109,19 +122,23 @@ struct ConnectionRequested
 {
 	using Argument = ConnectionRequest;
 };
+
 struct ClientConnected
 {
 	using Argument = ClientConnection;
 };
+
 struct PlayerJoined
 {
 	using Argument = Player;
 };
+
 struct ConnectionAbandoned
 {
 	using Argument = ConnectionAbandoned;
 	ConnectionKey connection;
 };
+
 /// detail and code are what the closing end sent (empty and zero for a lost connection).
 struct ClientDisconnected
 {
@@ -131,6 +148,7 @@ struct ClientDisconnected
 	std::string detail;
 	uint32_t code = 0;
 };
+
 struct PlayerLeft
 {
 	using Argument = PlayerLeft;
@@ -182,6 +200,7 @@ public:
 	{
 		std::get<std::function<void(const typename Event::Argument &)>>(handlers()) = std::move(handler);
 	}
+
 	/// Drain lifecycle events and typed messages on the calling thread.
 	void poll();
 	/// Like poll(), but handles at most \a budget packets. Call it again to continue; packets stay in order per
@@ -217,4 +236,4 @@ private:
 	Handlers &handlers();
 	std::shared_ptr<detail::ServerState> state_;
 };
-}
+} // namespace MafiaNet

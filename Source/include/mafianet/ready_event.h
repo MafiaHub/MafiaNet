@@ -17,7 +17,6 @@
 /// \brief Ready event plugin.  This enables a set of systems to create a signal event, set this signal as ready or unready, and to trigger the event when all systems are ready
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_ReadyEvent == 1
 
@@ -190,7 +189,9 @@ public:
 		MessageID lastSentStatus, lastReceivedStatus;
 		RakNetGUID rakNetGuid;
 	};
+
 	static int RemoteSystemCompByGuid(const RakNetGUID &key, const RemoteSystem &data);
+
 	/// \internal
 	/// An event, with a set of systems we are waiting for, a set of systems that are signaled, and a set of systems with completed events
 	struct ReadyEventNode
@@ -200,8 +201,8 @@ public:
 		/// Sorted by rakNetGuid (see RemoteSystemCompByGuid)
 		std::vector<RemoteSystem> systemList;
 	};
-	static int ReadyEventNodeComp(const int &key, ReadyEvent::ReadyEventNode *const &data);
 
+	static int ReadyEventNodeComp(const int &key, ReadyEvent::ReadyEventNode *const &data);
 
 protected:
 	// --------------------------------------------------------------------------------------------

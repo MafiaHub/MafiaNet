@@ -50,7 +50,8 @@ const SimulatedNetwork::Message *KickWithReason(SimulatedNetwork &net, RakPeer *
 	EXPECT_EQ(server->GetMyGUID(), note->guid);
 	return note;
 }
-}
+} // namespace disconnect_reason_tests_detail
+
 using namespace disconnect_reason_tests_detail;
 
 TEST(DisconnectReason, ReasonPayloadRoundTripsInTheNotification)

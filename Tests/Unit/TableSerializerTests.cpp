@@ -26,6 +26,7 @@ namespace table_serializer_tests_detail
 struct CompressorRef
 {
 	CompressorRef() { StringCompressor::AddReference(); }
+
 	~CompressorRef() { StringCompressor::RemoveReference(); }
 };
 
@@ -52,6 +53,7 @@ void WriteNumericRow(BitStream &bs, unsigned key, unsigned cellIndex, double val
 	bs.Write(value);
 }
 } // namespace table_serializer_tests_detail
+
 using namespace table_serializer_tests_detail;
 
 TEST(TableSerializer, ZeroLengthBinaryCellRoundTrips)
@@ -91,7 +93,7 @@ TEST(TableSerializer, ZeroLengthBinaryCellIsALengthZeroBlobOnTheWire)
 	BitStream expected;
 	expected.Write(true);
 	expected.Write(false); // isEmpty
-	expected.Write(0u);    // binaryLength
+	expected.Write(0u); // binaryLength
 	expected.AlignWriteToByteBoundary();
 	EXPECT_EQ(expected.GetNumberOfBitsUsed(), actual.GetNumberOfBitsUsed());
 	EXPECT_EQ(Bytes(expected), Bytes(actual));
@@ -171,7 +173,7 @@ TEST(TableSerializer, DeserializeTableRejectsATooLargeRowCount)
 {
 	CompressorRef ref;
 	BitStream bs;
-	WriteOneColumnHeader(bs, 100001);
+	WriteOneColumnHeader(bs, 100'001);
 	Table t;
 	EXPECT_FALSE(TableSerializer::DeserializeTable(&bs, &t));
 }
@@ -291,7 +293,7 @@ TEST(TableSerializer, DeserializeFilterQueryRejectsAnUnknownOperation)
 		bs.Write(op);
 		bs.Write(false); // isEmpty
 		bs.Write(1.0);
-		bs.WriteAlignedBytesSafe(nullptr, 0, 10000000);
+		bs.WriteAlignedBytesSafe(nullptr, 0, 10'000'000);
 		bs.Write((void *) nullptr);
 
 		Table::Cell cellBack;

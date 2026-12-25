@@ -25,11 +25,13 @@ class RecordingLogger : public ThreadsafePacketLogger
 {
 public:
 	void Log(const char *str) { AddToLog(str); }
+
 	void WriteLog(const char *str) override { written.push_back(str); }
 
 	std::vector<std::string> written;
 };
-}
+} // namespace threadsafe_packet_logger_tests_detail
+
 using namespace threadsafe_packet_logger_tests_detail;
 
 TEST(ThreadsafePacketLogger, LinesAreWrittenOnlyByUpdateInOrder)

@@ -26,13 +26,15 @@ namespace tcp_outgoing_buffer_tests_detail
 struct Lcg
 {
 	uint64_t state;
+
 	uint32_t Below(uint32_t bound)
 	{
-		state = state * 6364136223846793005ull + 1442695040888963407ull;
+		state = state * 6'364'136'223'846'793'005ull + 1'442'695'040'888'963'407ull;
 		return bound == 0 ? 0 : static_cast<uint32_t>(state >> 33) % bound;
 	}
 };
 } // namespace tcp_outgoing_buffer_tests_detail
+
 using namespace tcp_outgoing_buffer_tests_detail;
 
 TEST(TcpOutgoingBuffer, PartialSendsDeliverEveryByteInOrder)

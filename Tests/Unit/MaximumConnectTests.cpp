@@ -30,7 +30,8 @@ int ConnectionCount(RakPeer *peer)
 	peer->GetSystemList(systemList, guidList);
 	return (int) guidList.size();
 }
-}
+} // namespace maximum_connect_tests_detail
+
 using namespace maximum_connect_tests_detail;
 
 TEST(MaximumConnectSim, GetMaximumIncomingConnectionsReturnsTheSetValue)

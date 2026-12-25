@@ -76,7 +76,8 @@ uint64_t BytesResent(RakPeer *peer, const SystemAddress &to)
 	RakNetStatistics stats;
 	return peer->GetStatistics(to, &stats) != nullptr ? stats.runningTotal[USER_MESSAGE_BYTES_RESENT] : 0;
 }
-}
+} // namespace cycle_send_batch_tests_detail
+
 using namespace cycle_send_batch_tests_detail;
 
 TEST(CycleSendBatch, EachConnectionReceivesItsOwnDatagramsInOrderUnderLoss)

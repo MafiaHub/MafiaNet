@@ -33,6 +33,7 @@ void PrintHex(const char *label, const uint8_t *data, int length)
 	printf("\n");
 }
 } // namespace identity_key_gen_detail
+
 using namespace identity_key_gen_detail;
 
 int main()

@@ -52,6 +52,6 @@ public:
 #endif
 };
 
-}
+} // namespace MafiaNet
 
 #endif

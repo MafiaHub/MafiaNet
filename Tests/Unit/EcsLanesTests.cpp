@@ -52,11 +52,11 @@ struct Stats
 {
 	bool alive = false;
 	int32_t health = 0; // ranged 0..200: 8 bits
-	uint16_t ammo = 0;  // unranged: var-bits
-	int64_t score = 0;  // unranged, signed
-	uint8_t team = 0;   // 8 bits
-	float raw = 0;      // unquantized: 32 bits
-	std::string name;   // a blob
+	uint16_t ammo = 0; // unranged: var-bits
+	int64_t score = 0; // unranged, signed
+	uint8_t team = 0; // 8 bits
+	float raw = 0; // unquantized: 32 bits
+	std::string name; // a blob
 	std::vector<int32_t> inventory;
 	flecs::entity_t target = 0;
 };
@@ -146,7 +146,7 @@ unsigned TotalBits(const lanes::ValueType &type)
 	}
 	return bits;
 }
-}
+} // namespace lanes_test
 
 using namespace lanes_test;
 
@@ -299,11 +299,11 @@ TEST(EcsLanes, EveryKindRoundTripsInFullAndAsADelta)
 	a.alive = true;
 	a.health = 150;
 	a.ammo = 31000;
-	a.score = -123456789012;
+	a.score = -123'456'789'012;
 	a.team = 7;
 	a.raw = 3.25f;
 	a.name = "hello, lanes";
-	a.inventory = {1, -2, 300000};
+	a.inventory = {1, -2, 300'000};
 	Stats b = a;
 	b.health = 151;
 	b.name = "changed";
@@ -329,7 +329,7 @@ TEST(EcsLanes, EveryKindRoundTripsInFullAndAsADelta)
 	EXPECT_EQ(151, back.health);
 	EXPECT_EQ("changed", back.name);
 	EXPECT_EQ(4u, back.inventory.size());
-	EXPECT_EQ(-123456789012, back.score);
+	EXPECT_EQ(-123'456'789'012, back.score);
 	EXPECT_FLOAT_EQ(-1.5f, back.raw);
 	// A delta is smaller than the value in full, and against itself every lane is one bit.
 	EXPECT_LT(delta.GetNumberOfBitsUsed(), full.GetNumberOfBitsUsed());
@@ -410,7 +410,8 @@ class EcsDelta : public EcsNet
 protected:
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
 };
-}
+} // namespace ecs_lanes_tests_detail
+
 using namespace ecs_lanes_tests_detail;
 
 TEST_F(EcsDelta, NetworkIdsAreDenseAndNameMirrors)

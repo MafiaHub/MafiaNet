@@ -18,12 +18,14 @@ namespace handshake_challenge_detail
 {
 
 #pragma pack(push, 1)
+
 struct ChallengeInput
 {
 	uint16_t time;
 	uint16_t port;
 	uint8_t ipv6[16];
 };
+
 #pragma pack(pop)
 
 static_assert(sizeof(ChallengeInput) == 20, "challenge input must be packed with no padding");
@@ -33,6 +35,7 @@ static_assert(crypto_shorthash_BYTES == 8, "hash size");
 constexpr uint64_t kHashMask = 0xFFFFFFFFFFFF0000ull;
 
 } // namespace handshake_challenge_detail
+
 using namespace handshake_challenge_detail;
 
 HandshakeChallenge::HandshakeChallenge()
@@ -92,7 +95,7 @@ bool HandshakeChallenge::Verify(uint64_t challenge, TimeUS now, const SystemAddr
 {
 	const uint16_t then = (uint16_t) challenge;
 	const uint16_t elapsed = (uint16_t) (TimeBucket(now) - then);
-	if (elapsed > TimeBucket(4000000))
+	if (elapsed > TimeBucket(4'000'000))
 	{
 		return false;
 	}

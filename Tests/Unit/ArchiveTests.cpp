@@ -67,6 +67,7 @@ struct PlayerState
 struct Color
 {
 	unsigned char r = 0, g = 0, b = 0;
+
 	bool operator==(const Color &o) const { return r == o.r && g == o.g && b == o.b; }
 };
 
@@ -82,7 +83,8 @@ void RoundTrip(const T &in, T &out)
 	ReadArchive r(bsIn);
 	r & out;
 }
-}
+} // namespace archive_tests_detail
+
 using namespace archive_tests_detail;
 
 // operator<< / operator>> for Color live in the MafiaNet namespace so the
@@ -97,6 +99,7 @@ static BitStream &operator<<(BitStream &out, const Color &c)
 	out.Write(c.b);
 	return out;
 }
+
 static BitStream &operator>>(BitStream &in, Color &c)
 {
 	in.Read(c.r);
@@ -104,7 +107,7 @@ static BitStream &operator>>(BitStream &in, Color &c)
 	in.Read(c.b);
 	return in;
 }
-}
+} // namespace MafiaNet
 
 // A flat struct with serialize() round-trips (write then read == original).
 TEST(Archive, FlatSerializeStructRoundTrips)

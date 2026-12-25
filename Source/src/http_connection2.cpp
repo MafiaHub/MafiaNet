@@ -33,6 +33,7 @@ STATIC_FACTORY_DEFINITIONS(HTTPConnection2, HTTPConnection2);
 HTTPConnection2::HTTPConnection2()
 {
 }
+
 HTTPConnection2::~HTTPConnection2()
 {
 	for (unsigned int i = 0; i < pendingRequests.size(); ++i)
@@ -48,6 +49,7 @@ HTTPConnection2::~HTTPConnection2()
 		delete completedRequests[i];
 	}
 }
+
 bool HTTPConnection2::TransmitRequest(const char *stringToTransmit, const char *host, unsigned short port, int ipVersion, SystemAddress useAddress, void *userData)
 {
 	if (!stringToTransmit || !host)
@@ -121,11 +123,13 @@ bool HTTPConnection2::TransmitRequest(const char *stringToTransmit, const char *
 	}
 	return true;
 }
+
 bool HTTPConnection2::GetResponse(std::string &stringTransmitted, std::string &hostTransmitted, std::string &responseReceived, SystemAddress &hostReceived, ptrdiff_t &contentOffset)
 {
 	void *userData;
 	return GetResponse(stringTransmitted, hostTransmitted, responseReceived, hostReceived, contentOffset, &userData);
 }
+
 bool HTTPConnection2::GetResponse(std::string &stringTransmitted, std::string &hostTransmitted, std::string &responseReceived, SystemAddress &hostReceived, ptrdiff_t &contentOffset, void **userData)
 {
 	completedRequestsMutex.Lock();
@@ -151,14 +155,17 @@ bool HTTPConnection2::GetResponse(std::string &stringTransmitted, std::string &h
 	}
 	return false;
 }
+
 bool HTTPConnection2::IsBusy(void) const
 {
 	return !pendingRequests.empty() || !sentRequests.empty();
 }
+
 bool HTTPConnection2::HasResponse(void) const
 {
 	return !completedRequests.empty();
 }
+
 // Whether the response header, as far as it has arrived, says the body is chunked. Only the header
 // says so: the same words further on are part of a body.
 static bool HeaderSaysChunked(const std::string &received)
@@ -167,8 +174,10 @@ static bool HeaderSaysChunked(const std::string &received)
 	const std::string_view header = std::string_view(received).substr(0, received.find("\r\n\r\n"));
 	return header.find("Transfer-Encoding: chunked") != std::string_view::npos;
 }
+
 // The longest chunk-size line read, in bytes.
 static const size_t MaxChunkSizeLine = 1024;
+
 bool MafiaNet::detail::ReadChunkedBody(ChunkedBody &state, const char *segment, size_t length, std::string &body)
 {
 	const char *at = segment;
@@ -250,6 +259,7 @@ bool MafiaNet::detail::ReadChunkedBody(ChunkedBody &state, const char *segment, 
 	}
 	return state.phase == ChunkedBody::Done;
 }
+
 PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 {
 	unsigned int i;
@@ -294,7 +304,6 @@ PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 			}
 			*/
 
-
 			// sentRequestsMutex was released when the request was taken from the list.
 			// The response comes in segments cut anywhere, through its header and its chunk sizes too.
 			bool chunkedBodyEnded = false;
@@ -338,7 +347,6 @@ PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 			}
 			else
 			{
-
 				if (sentRequest->contentLength == -1)
 				{
 					const char *length_header = strstr(sentRequest->stringReceived.c_str(), "Content-Length: ");
@@ -433,7 +441,6 @@ PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 				}
 			}
 
-
 			break;
 		}
 	}
@@ -453,6 +460,7 @@ void HTTPConnection2::OnNewConnection(const SystemAddress &systemAddress, RakNet
 
 	SendPendingRequestToConnectedSystem(systemAddress);
 }
+
 void HTTPConnection2::SendPendingRequestToConnectedSystem(SystemAddress sa)
 {
 	if (sa == UNASSIGNED_SYSTEM_ADDRESS)
@@ -517,6 +525,7 @@ void HTTPConnection2::SendPendingRequestToConnectedSystem(SystemAddress sa)
 		}
 	}
 }
+
 void HTTPConnection2::RemovePendingRequest(SystemAddress sa)
 {
 	unsigned int i;
@@ -539,6 +548,7 @@ void HTTPConnection2::RemovePendingRequest(SystemAddress sa)
 
 	pendingRequestsMutex.Unlock();
 }
+
 void HTTPConnection2::SendNextPendingRequest(void)
 {
 	// Send a pending request
@@ -575,6 +585,7 @@ void HTTPConnection2::OnFailedConnectionAttempt(Packet *packet, PI2_FailedConnec
 
 	SendNextPendingRequest();
 }
+
 void HTTPConnection2::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) lostConnectionReason;
@@ -615,7 +626,6 @@ void HTTPConnection2::OnClosedConnection(const SystemAddress &systemAddress, Rak
 				}
 			}
 
-
 			completedRequestsMutex.Lock();
 			completedRequests.push_back(sentRequests[i]);
 			completedRequestsMutex.Unlock();
@@ -631,6 +641,7 @@ void HTTPConnection2::OnClosedConnection(const SystemAddress &systemAddress, Rak
 
 	SendNextPendingRequest();
 }
+
 bool HTTPConnection2::IsConnected(SystemAddress sa)
 {
 	SystemAddress remoteSystems[64];
@@ -645,6 +656,7 @@ bool HTTPConnection2::IsConnected(SystemAddress sa)
 	}
 	return false;
 }
+
 void HTTPConnection2::SendRequest(Request *request)
 {
 	tcpInterface->Send(request->stringToTransmit.c_str(), (unsigned int) request->stringToTransmit.size(), request->hostCompletedAddress, false);

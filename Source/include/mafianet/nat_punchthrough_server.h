@@ -17,7 +17,6 @@
 /// \brief Contains the NAT-punchthrough plugin for the server.
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_NatPunchthroughServer == 1
 
@@ -53,7 +52,9 @@ class PacketLogger;
 struct RAK_DLL_EXPORT NatPunchthroughServerDebugInterface
 {
 	NatPunchthroughServerDebugInterface() {}
+
 	virtual ~NatPunchthroughServerDebugInterface() {}
+
 	virtual void OnServerMessage(const char *msg) = 0;
 };
 
@@ -71,7 +72,9 @@ struct RAK_DLL_EXPORT NatPunchthroughServerDebugInterface_PacketLogger : public 
 	PacketLogger *pl;
 
 	NatPunchthroughServerDebugInterface_PacketLogger() { pl = 0; }
+
 	~NatPunchthroughServerDebugInterface_PacketLogger() {}
+
 	virtual void OnServerMessage(const char *msg);
 };
 #endif
@@ -110,6 +113,7 @@ public:
 
 	// Each connected user has a ready state. Ready means ready for nat punchthrough.
 	struct User;
+
 	struct ConnectionAttempt
 	{
 		ConnectionAttempt()
@@ -119,15 +123,18 @@ public:
 			startTime = 0;
 			attemptPhase = NAT_ATTEMPT_PHASE_NOT_STARTED;
 		}
+
 		User *sender, *recipient;
 		uint16_t sessionId;
 		MafiaNet::Time startTime;
+
 		enum
 		{
 			NAT_ATTEMPT_PHASE_NOT_STARTED,
 			NAT_ATTEMPT_PHASE_GETTING_RECENT_PORTS,
 		} attemptPhase;
 	};
+
 	struct User
 	{
 		RakNetGUID guid;
@@ -142,6 +149,7 @@ public:
 		void DeleteConnectionAttempt(ConnectionAttempt *ca);
 		void LogConnectionAttempts(std::string &rs);
 	};
+
 	MafiaNet::Time lastUpdate;
 	static int NatPunchthroughUserComp(const RakNetGUID &key, User *const &data);
 

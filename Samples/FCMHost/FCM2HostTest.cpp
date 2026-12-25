@@ -78,7 +78,6 @@ int main()
 				printf("ID_DISCONNECTION_NOTIFICATION\n");
 				break;
 
-
 			case ID_NEW_INCOMING_CONNECTION:
 				// Somebody connected.  We have their IP now
 				printf("ID_NEW_INCOMING_CONNECTION from %s. guid=%s.\n", MafiaNet::to_string(packet->systemAddress).c_str(), MafiaNet::to_string(packet->guid).c_str());
@@ -88,7 +87,6 @@ int main()
 				// Somebody connected.  We have their IP now
 				printf("ID_CONNECTION_REQUEST_ACCEPTED from %s. guid=%s.\n", MafiaNet::to_string(packet->systemAddress).c_str(), MafiaNet::to_string(packet->guid).c_str());
 				break;
-
 
 			case ID_CONNECTION_LOST:
 				// Couldn't deliver a reliable packet - i.e. the other system was abnormally
@@ -155,7 +153,6 @@ int main()
 			ch = _getch();
 			if (ch == ' ')
 			{
-
 				std::vector<RakNetGUID> participantList;
 				fcm2.GetParticipantList(participantList);
 				printf("%i participants\n", (int) participantList.size());

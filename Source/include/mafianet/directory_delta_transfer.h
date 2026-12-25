@@ -17,7 +17,6 @@
 /// \brief Simple class to send changes between directories.
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_DirectoryDeltaTransfer == 1 && _RAKNET_SUPPORT_FileOperations == 1
 

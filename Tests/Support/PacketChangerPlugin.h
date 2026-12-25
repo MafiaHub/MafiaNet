@@ -17,6 +17,7 @@
 #include "mafianet/internal_packet.h"
 
 using namespace MafiaNet;
+
 class PacketChangerPlugin : public PluginInterface2
 {
 public:

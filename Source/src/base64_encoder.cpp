@@ -71,6 +71,7 @@ void EncodeInto(const unsigned char *bytes, size_t byteCount, Base64Format forma
 	}
 }
 } // namespace base64_encoder_detail
+
 using namespace base64_encoder_detail;
 
 std::string MafiaNet::EncodeBase64(std::string_view bytes, Base64Format format)

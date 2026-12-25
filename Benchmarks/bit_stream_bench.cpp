@@ -51,7 +51,8 @@ bool ReadEntityState(BitStream &bs, benchmark::State &state)
 	benchmark::DoNotOptimize(x + y + z + qw + c + r);
 	return true;
 }
-}
+} // namespace bit_stream_bench_detail
+
 using namespace bit_stream_bench_detail;
 
 static void BitStream_WriteEntityState(benchmark::State &state)
@@ -66,6 +67,7 @@ static void BitStream_WriteEntityState(benchmark::State &state)
 	}
 	state.SetBytesProcessed(state.iterations() * bs.GetNumberOfBytesUsed());
 }
+
 BENCHMARK(BitStream_WriteEntityState);
 
 static void BitStream_ReadEntityState(benchmark::State &state)
@@ -82,6 +84,7 @@ static void BitStream_ReadEntityState(benchmark::State &state)
 	}
 	state.SetBytesProcessed(state.iterations() * written.GetNumberOfBytesUsed());
 }
+
 BENCHMARK(BitStream_ReadEntityState);
 
 static void BitStream_StringCompressedRoundTrip(benchmark::State &state)
@@ -99,6 +102,7 @@ static void BitStream_StringCompressedRoundTrip(benchmark::State &state)
 	}
 	StringCompressor::RemoveReference();
 }
+
 BENCHMARK(BitStream_StringCompressedRoundTrip);
 
 static void BitStream_WriteAlignedBytes(benchmark::State &state)
@@ -115,4 +119,5 @@ static void BitStream_WriteAlignedBytes(benchmark::State &state)
 	}
 	state.SetBytesProcessed(state.iterations() * (int64_t) size);
 }
+
 BENCHMARK(BitStream_WriteAlignedBytes)->Arg(64)->Arg(1400)->Arg(64 * 1024);

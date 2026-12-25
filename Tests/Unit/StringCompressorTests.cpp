@@ -26,9 +26,11 @@ const uint8_t kUnregisteredLanguage = 200;
 struct CompressorRef
 {
 	CompressorRef() { StringCompressor::AddReference(); }
+
 	~CompressorRef() { StringCompressor::RemoveReference(); }
 };
-}
+} // namespace string_compressor_tests_detail
+
 using namespace string_compressor_tests_detail;
 
 TEST(StringCompressor, DecodeWithUnknownLanguageIdTerminatesCharBuffer)

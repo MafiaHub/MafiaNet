@@ -17,7 +17,6 @@
 /// \brief A RakNet plugin performing networking to communicate with UDPProxyServer. It allows UDPProxyServer to control our instance of UDPForwarder.
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_UDPProxyServer == 1 && _RAKNET_SUPPORT_UDPForwarder == 1
 
@@ -41,6 +40,7 @@ class UDPProxyServer;
 struct UDPProxyServerResultHandler
 {
 	UDPProxyServerResultHandler() {}
+
 	virtual ~UDPProxyServerResultHandler() {}
 
 	/// Called when our login succeeds
@@ -125,7 +125,7 @@ protected:
 	std::string serverPublicIp;
 };
 
-} // End namespace
+} // namespace MafiaNet
 
 #endif
 

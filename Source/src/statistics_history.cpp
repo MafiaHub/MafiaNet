@@ -109,29 +109,36 @@ static int TimeAndValueQueueCompDesc(StatisticsHistory::TimeAndValueQueue *const
 	}
 	return 0;
 }
+
 StatisticsHistory::TrackedObjectData::TrackedObjectData() {}
+
 StatisticsHistory::TrackedObjectData::TrackedObjectData(uint64_t _objectId, int _objectType, void *_userData)
 {
 	objectId = _objectId;
 	objectType = _objectType;
 	userData = _userData;
 }
+
 StatisticsHistory::StatisticsHistory()
 {
 	timeToTrack = 30000;
 }
+
 StatisticsHistory::~StatisticsHistory()
 {
 	Clear();
 }
+
 void StatisticsHistory::SetDefaultTimeToTrack(Time defaultTimeToTrack)
 {
 	timeToTrack = defaultTimeToTrack;
 }
+
 Time StatisticsHistory::GetDefaultTimeToTrack(void) const
 {
 	return timeToTrack;
 }
+
 std::vector<std::unique_ptr<StatisticsHistory::TrackedObject>>::const_iterator StatisticsHistory::FindObject(uint64_t objectId) const
 {
 	const auto position = std::lower_bound(objects.begin(), objects.end(), objectId, [](const std::unique_ptr<TrackedObject> &entry, uint64_t id)
@@ -142,6 +149,7 @@ std::vector<std::unique_ptr<StatisticsHistory::TrackedObject>>::const_iterator S
 	}
 	return objects.end();
 }
+
 bool StatisticsHistory::AddObject(TrackedObjectData tod)
 {
 	const auto position = std::lower_bound(objects.begin(), objects.end(), tod.objectId, [](const std::unique_ptr<TrackedObject> &entry, uint64_t id)
@@ -155,6 +163,7 @@ bool StatisticsHistory::AddObject(TrackedObjectData tod)
 	objects.emplace(position, to);
 	return true;
 }
+
 bool StatisticsHistory::RemoveObject(uint64_t objectId, void **userData)
 {
 	unsigned int idx = GetObjectIndex(objectId);
@@ -169,22 +178,27 @@ bool StatisticsHistory::RemoveObject(uint64_t objectId, void **userData)
 	RemoveObjectAtIndex(idx);
 	return true;
 }
+
 void StatisticsHistory::RemoveObjectAtIndex(unsigned int index)
 {
 	objects.erase(objects.begin() + index);
 }
+
 void StatisticsHistory::Clear(void)
 {
 	objects.clear();
 }
+
 unsigned int StatisticsHistory::GetObjectCount(void) const
 {
 	return (unsigned int) objects.size();
 }
+
 StatisticsHistory::TrackedObjectData *StatisticsHistory::GetObjectAtIndex(unsigned int index) const
 {
 	return &objects[index]->trackedObjectData;
 }
+
 bool StatisticsHistory::AddValueByObjectID(uint64_t objectId, const std::string &key, SHValueType val, Time curTime, bool combineEqualTimes)
 {
 	unsigned int idx = GetObjectIndex(objectId);
@@ -195,6 +209,7 @@ bool StatisticsHistory::AddValueByObjectID(uint64_t objectId, const std::string 
 	AddValueByIndex(idx, key, val, curTime, combineEqualTimes);
 	return true;
 }
+
 void StatisticsHistory::AddValueByIndex(unsigned int index, const std::string &key, SHValueType val, Time curTime, bool combineEqualTimes)
 {
 	TrackedObject *to = objects[index].get();
@@ -240,6 +255,7 @@ void StatisticsHistory::AddValueByIndex(unsigned int index, const std::string &k
 		queue->longTermHighest = tav.val;
 	}
 }
+
 StatisticsHistory::SHErrorCode StatisticsHistory::GetHistoryForKey(uint64_t objectId, const std::string &key, StatisticsHistory::TimeAndValueQueue **values, Time curTime) const
 {
 	if (values == 0)
@@ -262,6 +278,7 @@ StatisticsHistory::SHErrorCode StatisticsHistory::GetHistoryForKey(uint64_t obje
 	(*values)->CullExpiredValues(curTime);
 	return SH_OK;
 }
+
 bool StatisticsHistory::GetHistorySorted(uint64_t objectId, SHSortOperation sortType, std::vector<StatisticsHistory::TimeAndValueQueue *> &values) const
 {
 	unsigned int idx = GetObjectIndex(objectId);
@@ -345,6 +362,7 @@ bool StatisticsHistory::GetHistorySorted(uint64_t objectId, SHSortOperation sort
 	values.insert(values.end(), sortedQueues.begin(), sortedQueues.end());
 	return true;
 }
+
 void StatisticsHistory::MergeAllObjectsOnKey(const std::string &key, TimeAndValueQueue *tavqOutput, SHDataCategory dataCategory) const
 {
 	tavqOutput->Clear();
@@ -363,6 +381,7 @@ void StatisticsHistory::MergeAllObjectsOnKey(const std::string &key, TimeAndValu
 		}
 	}
 }
+
 void StatisticsHistory::GetUniqueKeyList(std::vector<std::string> &keys)
 {
 	keys.clear();
@@ -378,31 +397,39 @@ void StatisticsHistory::GetUniqueKeyList(std::vector<std::string> &keys)
 		}
 	}
 }
+
 StatisticsHistory::TimeAndValueQueue::TimeAndValueQueue()
 {
 	Clear();
 }
+
 StatisticsHistory::TimeAndValueQueue::~TimeAndValueQueue() {}
+
 void StatisticsHistory::TimeAndValueQueue::SetTimeToTrackValues(Time t)
 {
 	timeToTrackValues = t;
 }
+
 Time StatisticsHistory::TimeAndValueQueue::GetTimeToTrackValues(void) const
 {
 	return timeToTrackValues;
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentSum(void) const
 {
 	return recentSum;
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentSumOfSquares(void) const
 {
 	return recentSumOfSquares;
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetLongTermSum(void) const
 {
 	return longTermSum;
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentAverage(void) const
 {
 	if (!values.empty())
@@ -414,6 +441,7 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentAverage(void) const
 		return 0;
 	}
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentLowest(void) const
 {
 	SHValueType out = SH_TYPE_MAX;
@@ -426,6 +454,7 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentLowest(void) const
 	}
 	return out;
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentHighest(void) const
 {
 	SHValueType out = -SH_TYPE_MAX;
@@ -438,6 +467,7 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentHighest(void) const
 	}
 	return out;
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentStandardDeviation(void) const
 {
 	if (values.empty())
@@ -451,6 +481,7 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentStandardDeviation(voi
 	// Roundoff can make the variance slightly negative for nearly constant samples.
 	return std::sqrt(std::max(meanOfSquares - squareOfMean, 0.0));
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetLongTermAverage(void) const
 {
 	if (longTermCount == 0)
@@ -459,14 +490,17 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetLongTermAverage(void) const
 	}
 	return longTermSum / longTermCount;
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetLongTermLowest(void) const
 {
 	return longTermLowest;
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetLongTermHighest(void) const
 {
 	return longTermHighest;
 }
+
 Time StatisticsHistory::TimeAndValueQueue::GetTimeRange(void) const
 {
 	if (values.size() < 2)
@@ -475,6 +509,7 @@ Time StatisticsHistory::TimeAndValueQueue::GetTimeRange(void) const
 	}
 	return values.back().time - values.front().time;
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::GetSumSinceTime(Time t) const
 {
 	SHValueType sum = 0;
@@ -487,6 +522,7 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetSumSinceTime(Time t) const
 	}
 	return sum;
 }
+
 void StatisticsHistory::TimeAndValueQueue::MergeSets(const TimeAndValueQueue *lhs, SHDataCategory lhsDataCategory, const TimeAndValueQueue *rhs, SHDataCategory rhsDataCategory, TimeAndValueQueue *output)
 {
 	// Two ways to merge:
@@ -661,6 +697,7 @@ void StatisticsHistory::TimeAndValueQueue::MergeSets(const TimeAndValueQueue *lh
 
 	output->values = std::move(valuesOutput);
 }
+
 void StatisticsHistory::TimeAndValueQueue::ResizeSampleSet(int maxSamples, std::deque<StatisticsHistory::TimeAndValue> &histogram, SHDataCategory dataCategory, Time timeClipStart, Time timeClipEnd)
 {
 	histogram.clear();
@@ -788,6 +825,7 @@ void StatisticsHistory::TimeAndValueQueue::ResizeSampleSet(int maxSamples, std::
 		}
 	}
 }
+
 void StatisticsHistory::TimeAndValueQueue::CullExpiredValues(Time curTime)
 {
 	while (!values.empty())
@@ -805,6 +843,7 @@ void StatisticsHistory::TimeAndValueQueue::CullExpiredValues(Time curTime)
 		}
 	}
 }
+
 SHValueType StatisticsHistory::TimeAndValueQueue::Interpolate(StatisticsHistory::TimeAndValue t1, StatisticsHistory::TimeAndValue t2, Time time)
 {
 	if (t2.time == t1.time)
@@ -819,6 +858,7 @@ SHValueType StatisticsHistory::TimeAndValueQueue::Interpolate(StatisticsHistory:
 	const SHValueType slope = (t2.val - t1.val) / offset(t2.time);
 	return t1.val + slope * offset(time);
 }
+
 void StatisticsHistory::TimeAndValueQueue::Clear(void)
 {
 	recentSum = 0;
@@ -829,6 +869,7 @@ void StatisticsHistory::TimeAndValueQueue::Clear(void)
 	longTermHighest = -SH_TYPE_MAX;
 	values.clear();
 }
+
 StatisticsHistory::TimeAndValueQueue &StatisticsHistory::TimeAndValueQueue::operator=(const TimeAndValueQueue &input)
 {
 	values = input.values;
@@ -842,9 +883,12 @@ StatisticsHistory::TimeAndValueQueue &StatisticsHistory::TimeAndValueQueue::oper
 	longTermHighest = input.longTermHighest;
 	return *this;
 }
+
 StatisticsHistory::TrackedObject::TrackedObject() {}
+
 // The queues are owned by dataQueues. The old destructor walked an empty list and leaked them.
 StatisticsHistory::TrackedObject::~TrackedObject() = default;
+
 unsigned int StatisticsHistory::GetObjectIndex(uint64_t objectId) const
 {
 	const auto position = FindObject(objectId);
@@ -854,6 +898,7 @@ unsigned int StatisticsHistory::GetObjectIndex(uint64_t objectId) const
 	}
 	return (unsigned int) (position - objects.begin());
 }
+
 StatisticsHistoryPlugin::StatisticsHistoryPlugin()
 {
 	addNewConnections = true;
@@ -863,27 +908,33 @@ StatisticsHistoryPlugin::StatisticsHistoryPlugin()
 	lastSampleTime = 0;
 	hasSampled = false;
 }
+
 StatisticsHistoryPlugin::~StatisticsHistoryPlugin()
 {
 }
+
 void StatisticsHistoryPlugin::SetTrackConnections(bool _addNewConnections, int _newConnectionsObjectType, bool _removeLostConnections)
 {
 	addNewConnections = _addNewConnections;
 	removeLostConnections = _removeLostConnections;
 	newConnectionsObjectType = _newConnectionsObjectType;
 }
+
 void StatisticsHistoryPlugin::SetSampleInterval(Time intervalMs)
 {
 	sampleIntervalMs = intervalMs;
 }
+
 void StatisticsHistoryPlugin::OnRakPeerShutdown(void)
 {
 	hasSampled = false;
 }
+
 void StatisticsHistoryPlugin::Update(void)
 {
 	UpdateAt(GetTime());
 }
+
 bool StatisticsHistoryPlugin::UpdateAt(Time curTime)
 {
 	// A clock that stepped backwards samples at once rather than stalling until it catches up.
@@ -962,6 +1013,7 @@ bool StatisticsHistoryPlugin::UpdateAt(Time curTime)
 	*/
 	return true;
 }
+
 /*
 void StatisticsHistoryPlugin::OnDirectSocketSend(const char *data, const BitSize_t bitsUsed, SystemAddress remoteSystemAddress)
 {
@@ -981,6 +1033,7 @@ void StatisticsHistoryPlugin::OnClosedConnection(const SystemAddress &systemAddr
 		statistics.RemoveObject(rakNetGUID.g, 0);
 	}
 }
+
 void StatisticsHistoryPlugin::OnNewConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, bool isIncoming)
 {
 	(void) systemAddress;
@@ -991,6 +1044,7 @@ void StatisticsHistoryPlugin::OnNewConnection(const SystemAddress &systemAddress
 		statistics.AddObject(StatisticsHistory::TrackedObjectData(rakNetGUID.g, newConnectionsObjectType, 0));
 	}
 }
+
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 #endif // _RAKNET_SUPPORT_StatisticsHistory==1

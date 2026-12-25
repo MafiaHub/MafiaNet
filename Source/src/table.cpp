@@ -76,6 +76,7 @@ const Table::Cell *CellOf(const Table::Cell *cell)
 {
 	return cell;
 }
+
 const Table::Cell *CellOf(const std::unique_ptr<Table::Cell> &cell)
 {
 	return cell.get();
@@ -86,15 +87,18 @@ const char *StringOrEmpty(const char *s)
 	return s ? s : "";
 }
 } // namespace table_detail
+
 using namespace table_detail;
 
 Table::Cell::Cell()
 {
 }
+
 Table::Cell::~Cell()
 {
 	Clear();
 }
+
 Table::Cell &Table::Cell::operator=(const Table::Cell &input)
 {
 	if (this == &input)
@@ -108,10 +112,12 @@ Table::Cell &Table::Cell::operator=(const Table::Cell &input)
 	c = input.c ? AllocateCellBuffer(input.c, OwnedLength(input)) : nullptr;
 	return *this;
 }
+
 Table::Cell::Cell(const Table::Cell &input)
     : isEmpty(input.isEmpty), i(input.i), c(input.c ? AllocateCellBuffer(input.c, OwnedLength(input)) : nullptr), ptr(input.ptr)
 {
 }
+
 void Table::Cell::Set(double input)
 {
 	Clear();
@@ -119,10 +125,12 @@ void Table::Cell::Set(double input)
 	ptr = nullptr;
 	isEmpty = false;
 }
+
 void Table::Cell::Set(unsigned int input)
 {
 	Set((int) input);
 }
+
 void Table::Cell::Set(int input)
 {
 	Set((double) input);
@@ -139,6 +147,7 @@ void Table::Cell::Set(const char *input)
 	ptr = nullptr;
 	isEmpty = false;
 }
+
 void Table::Cell::Set(const char *input, int inputLength)
 {
 	// A null input or a non-positive length is a zero-length blob. With a non-null input it still
@@ -151,32 +160,38 @@ void Table::Cell::Set(const char *input, int inputLength)
 	ptr = nullptr;
 	isEmpty = false;
 }
+
 void Table::Cell::SetPtr(void *p)
 {
 	Clear();
 	ptr = p;
 	isEmpty = false;
 }
+
 void Table::Cell::Get(int *output)
 {
 	RakAssert(isEmpty == false);
 	*output = (int) i;
 }
+
 void Table::Cell::Get(double *output)
 {
 	RakAssert(isEmpty == false);
 	*output = i;
 }
+
 void Table::Cell::Get(char *output)
 {
 	RakAssert(isEmpty == false);
 	strcpy(output, StringOrEmpty(c));
 }
+
 void Table::Cell::Get(char *output, size_t outputLength)
 {
 	RakAssert(isEmpty == false);
 	strcpy_s(output, outputLength, StringOrEmpty(c));
 }
+
 void Table::Cell::Get(char *output, int *outputLength)
 {
 	RakAssert(isEmpty == false);
@@ -190,6 +205,7 @@ void Table::Cell::Get(char *output, int *outputLength)
 		*outputLength = (int) length;
 	}
 }
+
 std::string Table::Cell::ToString(ColumnType columnType)
 {
 	if (isEmpty)
@@ -216,10 +232,12 @@ std::string Table::Cell::ToString(ColumnType columnType)
 
 	return {};
 }
+
 Table::Cell::Cell(double numericValue, char *charValue, void *inPtr, ColumnType type)
 {
 	SetByType(numericValue, charValue, inPtr, type);
 }
+
 void Table::Cell::SetByType(double numericValue, char *charValue, void *inPtr, ColumnType type)
 {
 	if (type == NUMERIC)
@@ -243,6 +261,7 @@ void Table::Cell::SetByType(double numericValue, char *charValue, void *inPtr, C
 		Clear();
 	}
 }
+
 Table::ColumnType Table::Cell::EstimateColumnType(void) const
 {
 	if (c)
@@ -263,45 +282,56 @@ Table::ColumnType Table::Cell::EstimateColumnType(void) const
 	}
 	return NUMERIC;
 }
+
 void Table::Cell::Clear(void)
 {
 	std::free(c);
 	c = nullptr;
 	isEmpty = true;
 }
+
 Table::ColumnDescriptor::ColumnDescriptor()
 {
 }
+
 Table::ColumnDescriptor::~ColumnDescriptor()
 {
 }
+
 Table::ColumnDescriptor::ColumnDescriptor(const char cn[_TABLE_MAX_COLUMN_NAME_LENGTH], ColumnType ct)
 {
 	columnType = ct;
 	strcpy_s(columnName, cn);
 }
+
 void Table::Row::UpdateCell(unsigned columnIndex, double value)
 {
 	cells[columnIndex]->Set(value);
 }
+
 void Table::Row::UpdateCell(unsigned columnIndex, const char *str)
 {
 	cells[columnIndex]->Set(str);
 }
+
 void Table::Row::UpdateCell(unsigned columnIndex, int byteLength, const char *data)
 {
 	cells[columnIndex]->Set(data, byteLength);
 }
+
 Table::Table()
 {
 }
+
 Table::~Table()
 {
 }
+
 Table::Table(const Table &input)
 {
 	*this = input;
 }
+
 Table &Table::operator=(const Table &input)
 {
 	if (this == &input)
@@ -323,6 +353,7 @@ Table &Table::operator=(const Table &input)
 
 	return *this;
 }
+
 unsigned Table::AddColumn(const char columnName[_TABLE_MAX_COLUMN_NAME_LENGTH], ColumnType columnType)
 {
 	if (columnName[0] == 0)
@@ -341,6 +372,7 @@ unsigned Table::AddColumn(const char columnName[_TABLE_MAX_COLUMN_NAME_LENGTH], 
 
 	return (unsigned) columns.size() - 1;
 }
+
 void Table::RemoveColumn(unsigned columnIndex)
 {
 	if (columnIndex >= columns.size())
@@ -357,6 +389,7 @@ void Table::RemoveColumn(unsigned columnIndex)
 		cells.erase(cells.begin() + columnIndex);
 	}
 }
+
 unsigned Table::ColumnIndex(const char *columnName) const
 {
 	for (std::size_t columnIndex = 0; columnIndex < columns.size(); columnIndex++)
@@ -368,10 +401,12 @@ unsigned Table::ColumnIndex(const char *columnName) const
 	}
 	return (unsigned) -1;
 }
+
 unsigned Table::ColumnIndex(char columnName[_TABLE_MAX_COLUMN_NAME_LENGTH]) const
 {
 	return ColumnIndex((const char *) columnName);
 }
+
 char *Table::ColumnName(unsigned index) const
 {
 	if (index >= columns.size())
@@ -383,6 +418,7 @@ char *Table::ColumnName(unsigned index) const
 		return (char *) columns[index].columnName;
 	}
 }
+
 Table::ColumnType Table::GetColumnType(unsigned index) const
 {
 	if (index >= columns.size())
@@ -394,14 +430,17 @@ Table::ColumnType Table::GetColumnType(unsigned index) const
 		return columns[index].columnType;
 	}
 }
+
 unsigned Table::GetColumnCount(void) const
 {
 	return (unsigned) columns.size();
 }
+
 unsigned Table::GetRowCount(void) const
 {
 	return (unsigned) rows.size();
 }
+
 Table::Row *Table::AddRow(unsigned rowId)
 {
 	if (rows.count(rowId) != 0)
@@ -418,6 +457,7 @@ Table::Row *Table::AddRow(unsigned rowId)
 	rows.emplace(rowId, std::move(newRow));
 	return row;
 }
+
 Table::Row *Table::AddRow(unsigned rowId, const std::vector<Cell> &initialCellValues)
 {
 	if (rows.count(rowId) != 0)
@@ -472,6 +512,7 @@ void FillCells(Table::Row &newRow, const std::vector<Table::ColumnDescriptor> &c
 	}
 }
 } // namespace table_detail
+
 using namespace table_detail;
 
 Table::Row *Table::AddRow(unsigned rowId, const std::vector<Cell *> &initialCellValues, bool copyCells)
@@ -486,6 +527,7 @@ Table::Row *Table::AddRow(unsigned rowId, const std::vector<Cell *> &initialCell
 	rows.emplace(rowId, std::move(newRow));
 	return row;
 }
+
 Table::Row *Table::AddRow(unsigned rowId, const std::vector<std::unique_ptr<Cell>> &initialCellValues, bool copyCells)
 {
 	if (rows.count(rowId) != 0)
@@ -498,6 +540,7 @@ Table::Row *Table::AddRow(unsigned rowId, const std::vector<std::unique_ptr<Cell
 	rows.emplace(rowId, std::move(newRow));
 	return row;
 }
+
 Table::Row *Table::AddRowColumns(unsigned rowId, Row *row, const std::vector<unsigned> &columnIndices)
 {
 	// Called on the result table: column k of this table is column columnIndices[k] of the source,
@@ -524,10 +567,12 @@ Table::Row *Table::AddRowColumns(unsigned rowId, Row *row, const std::vector<uns
 	rows.emplace(rowId, std::move(newRow));
 	return added;
 }
+
 bool Table::RemoveRow(unsigned rowId)
 {
 	return rows.erase(rowId) != 0;
 }
+
 void Table::RemoveRows(Table *tableContainingRowIDs)
 {
 	for (const auto &entry : tableContainingRowIDs->GetRows())
@@ -535,6 +580,7 @@ void Table::RemoveRows(Table *tableContainingRowIDs)
 		rows.erase(entry.first);
 	}
 }
+
 bool Table::UpdateCell(unsigned rowId, unsigned columnIndex, int value)
 {
 	RakAssert(columns[columnIndex].columnType == NUMERIC);
@@ -547,6 +593,7 @@ bool Table::UpdateCell(unsigned rowId, unsigned columnIndex, int value)
 	}
 	return false;
 }
+
 bool Table::UpdateCell(unsigned rowId, unsigned columnIndex, char *str)
 {
 	RakAssert(columns[columnIndex].columnType == STRING);
@@ -559,6 +606,7 @@ bool Table::UpdateCell(unsigned rowId, unsigned columnIndex, char *str)
 	}
 	return false;
 }
+
 bool Table::UpdateCell(unsigned rowId, unsigned columnIndex, int byteLength, char *data)
 {
 	RakAssert(columns[columnIndex].columnType == BINARY);
@@ -571,6 +619,7 @@ bool Table::UpdateCell(unsigned rowId, unsigned columnIndex, int byteLength, cha
 	}
 	return false;
 }
+
 bool Table::UpdateCellByIndex(unsigned rowIndex, unsigned columnIndex, int value)
 {
 	RakAssert(columns[columnIndex].columnType == NUMERIC);
@@ -583,6 +632,7 @@ bool Table::UpdateCellByIndex(unsigned rowIndex, unsigned columnIndex, int value
 	}
 	return false;
 }
+
 bool Table::UpdateCellByIndex(unsigned rowIndex, unsigned columnIndex, char *str)
 {
 	RakAssert(columns[columnIndex].columnType == STRING);
@@ -595,6 +645,7 @@ bool Table::UpdateCellByIndex(unsigned rowIndex, unsigned columnIndex, char *str
 	}
 	return false;
 }
+
 bool Table::UpdateCellByIndex(unsigned rowIndex, unsigned columnIndex, int byteLength, char *data)
 {
 	RakAssert(columns[columnIndex].columnType == BINARY);
@@ -607,6 +658,7 @@ bool Table::UpdateCellByIndex(unsigned rowIndex, unsigned columnIndex, int byteL
 	}
 	return false;
 }
+
 void Table::GetCellValueByIndex(unsigned rowIndex, unsigned columnIndex, int *output)
 {
 	RakAssert(columns[columnIndex].columnType == NUMERIC);
@@ -617,6 +669,7 @@ void Table::GetCellValueByIndex(unsigned rowIndex, unsigned columnIndex, int *ou
 		row->cells[columnIndex]->Get(output);
 	}
 }
+
 void Table::GetCellValueByIndex(unsigned rowIndex, unsigned columnIndex, char *output)
 {
 	RakAssert(columns[columnIndex].columnType == STRING);
@@ -627,6 +680,7 @@ void Table::GetCellValueByIndex(unsigned rowIndex, unsigned columnIndex, char *o
 		row->cells[columnIndex]->Get(output);
 	}
 }
+
 void Table::GetCellValueByIndex(unsigned rowIndex, unsigned columnIndex, char *output, size_t outputLength)
 {
 	RakAssert(columns[columnIndex].columnType == STRING);
@@ -637,6 +691,7 @@ void Table::GetCellValueByIndex(unsigned rowIndex, unsigned columnIndex, char *o
 		row->cells[columnIndex]->Get(output, outputLength);
 	}
 }
+
 void Table::GetCellValueByIndex(unsigned rowIndex, unsigned columnIndex, char *output, int *outputLength)
 {
 	RakAssert(columns[columnIndex].columnType == BINARY);
@@ -647,16 +702,20 @@ void Table::GetCellValueByIndex(unsigned rowIndex, unsigned columnIndex, char *o
 		row->cells[columnIndex]->Get(output, outputLength);
 	}
 }
+
 Table::FilterQuery::FilterQuery()
 {
 }
+
 Table::FilterQuery::~FilterQuery()
 {
 }
+
 Table::FilterQuery::FilterQuery(unsigned column, Cell *cell, FilterQueryType op)
     : columnIndex(column), cellValue(cell), operation(op)
 {
 }
+
 Table::Row *Table::GetRowByID(unsigned rowId) const
 {
 	const auto found = rows.find(rowId);
@@ -976,6 +1035,7 @@ int RowSort(const Table::Row &first, const Table::Row &second, const Table::Sort
 	return 0;
 }
 } // namespace table_detail
+
 using namespace table_detail;
 
 void Table::SortTable(Table::SortQuery *sortQueries, unsigned numSortQueries, Table::Row **out)
@@ -1012,6 +1072,7 @@ void Table::SortTable(Table::SortQuery *sortQueries, unsigned numSortQueries, Ta
 
 	std::copy(sorted.begin(), sorted.end(), out);
 }
+
 void Table::PrintColumnHeaders(char *out, int outLength, char columnDelineator) const
 {
 	if (outLength <= 0)
@@ -1052,6 +1113,7 @@ void Table::PrintColumnHeaders(char *out, int outLength, char columnDelineator) 
 		}
 	}
 }
+
 void Table::PrintRow(char *out, int outLength, char columnDelineator, bool printDelineatorForBinary, Table::Row *inputRow) const
 {
 	if (outLength <= 0)
@@ -1158,14 +1220,17 @@ void Table::Clear(void)
 	rows.clear();
 	columns.clear();
 }
+
 const std::vector<Table::ColumnDescriptor> &Table::GetColumns(void) const
 {
 	return columns;
 }
+
 const Table::RowMap &Table::GetRows(void) const
 {
 	return rows;
 }
+
 unsigned Table::GetAvailableRowId(void) const
 {
 	// The first id after the lowest one that is not in use (0 for an empty table).

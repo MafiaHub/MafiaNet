@@ -14,8 +14,8 @@
 typedef int errno_t;
 
 #include <cstdarg> // for va_start, va_end, va_list
-#include <cstdio>  // for FILE
-#include <ctime>   // for time_t
+#include <cstdio> // for FILE
+#include <ctime> // for time_t
 
 // MS specific string functions
 char *_strlwr(char *str);
@@ -91,6 +91,7 @@ int vsnprintf_s(char (&buffer)[BufferSize], size_t count, const char *format, va
 // MS gets_s function adapter - wraps MafiaNet's Gets function
 // Note: Samples should include this header for gets_s support on macOS
 #include "mafianet/gets.h"
+
 template <size_t BufferSize>
 char *gets_s(char (&buffer)[BufferSize])
 {

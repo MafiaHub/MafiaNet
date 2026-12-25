@@ -59,6 +59,7 @@ struct Observation
 	void *blockingContext;
 	int blockingInvocations;
 };
+
 Observation g_observed;
 
 void ResetObservation()
@@ -103,7 +104,8 @@ void BlockingHandler(MafiaNet::BitStream *userData, MafiaNet::BitStream *returnD
 	g_observed.blockingInvocations++;
 	returnData->Write((unsigned char) 1); // CallBlocking requires a reply to unblock the caller
 }
-}
+} // namespace rpc_context_tests_detail
+
 using namespace rpc_context_tests_detail;
 
 class RPCContext : public ::testing::Test

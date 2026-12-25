@@ -19,4 +19,4 @@ inline MafiaNet::Packet *ReceiveAndAcceptRequests(MafiaNet::RakPeerInterface *pe
 	}
 	return nullptr;
 }
-}
+} // namespace Sample

@@ -64,8 +64,11 @@ public:
 	// \a data / \a length: the whole message, starting with ID_SOAK_ORDERED.
 	void OnOrdered(int receiver, int sender, const unsigned char *data, size_t length);
 	const RecvStream *Stream(int receiver, int sender) const;
+
 	uint64_t Violations() const { return violations; }
+
 	uint64_t Delivered() const { return delivered; }
+
 	const std::vector<std::string> &Examples() const { return examples; }
 
 private:
@@ -84,15 +87,18 @@ public:
 	struct Stream
 	{
 		uint64_t session = 0;
-		uint32_t received = 0;     // distinct sequence numbers
+		uint32_t received = 0; // distinct sequence numbers
 		std::vector<bool> arrived; // by sequence number
 	};
 
 	// \a data / \a length: the whole message, starting with ID_SOAK_RELIABLE.
 	void OnReliable(int receiver, int sender, const unsigned char *data, size_t length);
 	const Stream *Find(int receiver, int sender) const;
+
 	uint64_t Violations() const { return violations; }
+
 	uint64_t Delivered() const { return delivered; }
+
 	const std::vector<std::string> &Examples() const { return examples; }
 
 private:
@@ -110,6 +116,7 @@ struct AllocationSnapshot
 	int64_t newBlocks = 0;
 	int64_t newBytes = 0;
 };
+
 // False in a sanitizer build, where operator new is the sanitizer's: newBlocks / newBytes then stay 0.
 bool CountsOperatorNew();
 AllocationSnapshot Allocations();

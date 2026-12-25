@@ -36,7 +36,7 @@ struct Protocol
 		world.component<Position>().member<float>("x").member<float>("y").add<ecs::Replicate>();
 	}
 };
-}
+} // namespace shared_peer_thread_layout_test
 
 using namespace shared_peer_thread_layout_test;
 

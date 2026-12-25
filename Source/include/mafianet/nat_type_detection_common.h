@@ -70,7 +70,7 @@ RAK_DLL_EXPORT const char *NATTypeDetectionResultToStringFriendly(NATTypeDetecti
 /// \internal
 RAK_DLL_EXPORT RakNetSocket2 *CreateNonblockingBoundSocket(const char *bindAddr, RNS2EventHandler *eventHandler);
 
-}
+} // namespace MafiaNet
 
 #endif // #if _RAKNET_SUPPORT_NatTypeDetectionServer==1 || _RAKNET_SUPPORT_NatTypeDetectionClient==1
 

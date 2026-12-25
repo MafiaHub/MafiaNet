@@ -74,6 +74,7 @@ FileListReceiver::FileListReceiver()
 	setTotalDownloadedLength = 0;
 	partLength = 1;
 }
+
 FileListReceiver::~FileListReceiver()
 {
 	for (auto &entry : pushedFiles)
@@ -94,12 +95,14 @@ void FileListTransfer::FileToPushRecipient::DeleteThis(void)
 	////	filesToPushMutex.Unlock();
 	delete this;
 }
+
 void FileListTransfer::FileToPushRecipient::AddRef(void)
 {
 	refCountMutex.Lock();
 	++refCount;
 	refCountMutex.Unlock();
 }
+
 void FileListTransfer::FileToPushRecipient::Deref(void)
 {
 	refCountMutex.Lock();
@@ -112,30 +115,36 @@ void FileListTransfer::FileToPushRecipient::Deref(void)
 	}
 	refCountMutex.Unlock();
 }
+
 FileListTransfer::FileListTransfer()
 {
 	setId = 0;
 	referencePushWindow = 1;
 }
+
 FileListTransfer::~FileListTransfer()
 {
 	threadPool.StopThreads();
 	Clear();
 }
+
 void FileListTransfer::SetReferencePushWindow(unsigned int chunksInFlight)
 {
 	referencePushWindow = chunksInFlight < 1 ? 1 : chunksInFlight;
 }
+
 unsigned int FileListTransfer::GetReferencePushWindow(void) const
 {
 	return referencePushWindow;
 }
+
 void FileListTransfer::StartIncrementalReadThreads(int numThreads, int threadPriority)
 {
 	(void) threadPriority;
 
 	threadPool.StartThreads(numThreads, 0);
 }
+
 unsigned short FileListTransfer::SetupReceive(FileListTransferCBInterface *handler, bool deleteHandler, SystemAddress allowedSender)
 {
 	if (rakPeerInterface && rakPeerInterface->GetConnectionState(allowedSender) != IS_CONNECTED)
@@ -554,6 +563,7 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 
 	return true;
 }
+
 PluginReceiveResult FileListTransfer::OnReceive(Packet *packet)
 {
 	switch (packet->data[0])
@@ -589,12 +599,14 @@ PluginReceiveResult FileListTransfer::OnReceive(Packet *packet)
 
 	return RR_CONTINUE_PROCESSING;
 }
+
 void FileListTransfer::OnRakPeerShutdown(void)
 {
 	threadPool.StopThreads();
 	threadPool.ClearInput();
 	Clear();
 }
+
 void FileListTransfer::Clear(void)
 {
 	// Detach the receivers first so a handler that calls back into this plugin sees an empty map.
@@ -619,6 +631,7 @@ void FileListTransfer::Clear(void)
 	fileToPushRecipientList.clear();
 	fileToPushRecipientListMutex.Unlock();
 }
+
 void FileListTransfer::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) lostConnectionReason;
@@ -626,6 +639,7 @@ void FileListTransfer::OnClosedConnection(const SystemAddress &systemAddress, Ra
 
 	RemoveReceiver(systemAddress);
 }
+
 void FileListTransfer::CancelReceive(unsigned short inSetId)
 {
 	if (fileListReceivers.count(inSetId) == 0)
@@ -644,6 +658,7 @@ void FileListTransfer::CancelReceive(unsigned short inSetId)
 	delete fileListReceiver;
 	fileListReceivers.erase(inSetId);
 }
+
 void FileListTransfer::RemoveReceiver(SystemAddress systemAddress)
 {
 	unsigned i;
@@ -711,10 +726,12 @@ void FileListTransfer::RemoveReceiver(SystemAddress systemAddress)
 	}
 	fileToPushRecipientListMutex.Unlock();
 }
+
 bool FileListTransfer::IsHandlerActive(unsigned short inSetId)
 {
 	return fileListReceivers.count(inSetId) != 0;
 }
+
 void FileListTransfer::AddCallback(FileListProgress *cb)
 {
 	if (cb == 0)
@@ -727,6 +744,7 @@ void FileListTransfer::AddCallback(FileListProgress *cb)
 		fileListProgressCallbacks.push_back(cb);
 	}
 }
+
 void FileListTransfer::RemoveCallback(FileListProgress *cb)
 {
 	const auto it = std::find(fileListProgressCallbacks.begin(), fileListProgressCallbacks.end(), cb);
@@ -735,10 +753,12 @@ void FileListTransfer::RemoveCallback(FileListProgress *cb)
 		fileListProgressCallbacks.erase(it);
 	}
 }
+
 void FileListTransfer::ClearCallbacks(void)
 {
 	fileListProgressCallbacks.clear();
 }
+
 void FileListTransfer::GetCallbacks(std::vector<FileListProgress *> &callbacks)
 {
 	callbacks = fileListProgressCallbacks;
@@ -750,6 +770,7 @@ bool FileListTransfer::IsReceiverLive(unsigned short inSetId, const FileListRece
 	// or a Shutdown() that clears every one -- so the caller re-checks before touching it again.
 	return fileListReceivers.count(inSetId) != 0 && fileListReceivers.at(inSetId) == receiver;
 }
+
 void FileListTransfer::Update(void)
 {
 	auto it = fileListReceivers.begin();
@@ -783,6 +804,7 @@ void FileListTransfer::Update(void)
 		}
 	}
 }
+
 void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 {
 	MafiaNet::BitStream refPushAck;
@@ -1078,6 +1100,7 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 		}
 	}
 }
+
 namespace MafiaNet
 {
 
@@ -1196,7 +1219,6 @@ int SendIRIToAddressCB(FileListTransfer::ThreadData threadData, bool *returnOutp
 				done = ftp->fileListNode.dataLengthBytes == ftp->currentOffset + bytesRead;
 			}
 
-
 			outBitstream.Reset();
 			outBitstream.Write((MessageID) ID_FILE_LIST_REFERENCE_PUSH);
 			// outBitstream.Write(ftp->fileListNode.context);
@@ -1275,7 +1297,8 @@ int SendIRIToAddressCB(FileListTransfer::ThreadData threadData, bool *returnOutp
 
 	return 0;
 }
-}
+} // namespace MafiaNet
+
 void FileListTransfer::SendIRIToAddress(SystemAddress systemAddress, unsigned short inSetId)
 {
 	ThreadData threadData;
@@ -1293,6 +1316,7 @@ void FileListTransfer::SendIRIToAddress(SystemAddress systemAddress, unsigned sh
 		SendIRIToAddressCB(threadData, &doesNothing, 0);
 	}
 }
+
 void FileListTransfer::OnReferencePushAck(Packet *packet)
 {
 	MafiaNet::BitStream inBitStream(packet->data, packet->length, false);
@@ -1301,6 +1325,7 @@ void FileListTransfer::OnReferencePushAck(Packet *packet)
 	inBitStream.Read(curSetId);
 	SendIRIToAddress(packet->systemAddress, curSetId);
 }
+
 void FileListTransfer::RemoveFromList(FileToPushRecipient *ftpr)
 {
 	fileToPushRecipientListMutex.Lock();
@@ -1317,6 +1342,7 @@ void FileListTransfer::RemoveFromList(FileToPushRecipient *ftpr)
 	}
 	fileToPushRecipientListMutex.Unlock();
 }
+
 unsigned int FileListTransfer::GetPendingFilesToAddress(SystemAddress recipient)
 {
 	fileToPushRecipientListMutex.Lock();

@@ -80,10 +80,10 @@ std::vector<unsigned char> Request2(uint64_t challenge, const CryptInfo &clientI
 
 // Byte offsets of the fields, for the truncation tests and to pin the layouts the helpers write.
 const size_t kHeaderBytes = 1 + RakPeer::kOfflineMessageDataIdBytes; // 17
-const size_t kReply1Bytes = kHeaderBytes + 8 + 8 + 2;                // 35
+const size_t kReply1Bytes = kHeaderBytes + 8 + 8 + 2; // 35
 const size_t kIpv4AddressBytes = 7;
 const size_t kReply2Bytes = kHeaderBytes + 8 + 8 + kIpv4AddressBytes + 2 + CryptInfo::kSerializedBytes + IdentityBlock::kAbsentBytes; // 84
-const size_t kRequest2Bytes = kHeaderBytes + 8 + CryptInfo::kSerializedBytes + kIpv4AddressBytes + 2 + 8;                             // 83
+const size_t kRequest2Bytes = kHeaderBytes + 8 + CryptInfo::kSerializedBytes + kIpv4AddressBytes + 2 + 8; // 83
 
 size_t CountOf(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
@@ -110,6 +110,7 @@ struct SendCounter
 				           sent.emplace_back(data, data + length);
 } });
 	}
+
 	size_t Count(MessageID id) const
 	{
 		size_t n = 0;
@@ -119,6 +120,7 @@ struct SendCounter
 		}
 		return n;
 	}
+
 	// Datagrams of a connection rather than offline messages: a sealed datagram's prefix and a plaintext
 	// reliability-layer header both have bit 7 set; every offline message ID is below 0x80.
 	size_t ConnectedDatagrams() const
@@ -286,6 +288,7 @@ void RunLowOrderClientKey(const uint8_t key[32])
 	EXPECT_NE(IS_NOT_CONNECTED, server->GetConnectionState(sender));
 }
 } // namespace encrypted_handshake_rejection_tests_detail
+
 using namespace encrypted_handshake_rejection_tests_detail;
 
 TEST(EncryptedHandshakeRejection, RequiredClientRefusesAPlaintextReply2)

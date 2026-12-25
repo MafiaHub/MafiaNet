@@ -38,7 +38,7 @@ using namespace MafiaNet;
 namespace reliability_characterization_tests_detail
 {
 const MessageID ID_CHARACTERIZATION = ID_USER_PACKET_ENUM + 11;
-const uint32_t kDeadlineSimMs = 120000;
+const uint32_t kDeadlineSimMs = 120'000;
 
 unsigned char PatternByte(uint32_t channel, uint32_t counter, size_t index)
 {
@@ -106,6 +106,7 @@ struct Pair
 		server = net.AddPeer(1, 1);
 		client = net.AddPeer(1);
 	}
+
 	SystemAddress ServerAddress() const { return net.AddressOf(server); }
 };
 
@@ -117,7 +118,8 @@ SimulatedNetwork::LinkRule Link(int loss, uint32_t delay, uint32_t jitter)
 	rule.jitterMs = jitter;
 	return rule;
 }
-}
+} // namespace reliability_characterization_tests_detail
+
 using namespace reliability_characterization_tests_detail;
 
 TEST(ReliabilityCharacterization, OrderedChannelsKeepSendOrderUnderLossAndJitter)
@@ -318,6 +320,7 @@ struct LayerPair : MafiaNetTest::ReliabilityLayerPair
 
 const uint32_t kHoleCounter = 0xFFFFu;
 } // namespace reliability_characterization_tests_detail
+
 using namespace reliability_characterization_tests_detail;
 
 TEST(ReliabilityCharacterization, EqualWeightOrderingHeapEntriesPopInPushOrder)
@@ -385,9 +388,9 @@ TEST(ReliabilityCharacterization, EqualWeightOrderedDuplicatesDeliverTheFirstBuf
 
 	// The channel is not blocked: the next ordered index is delivered at once.
 	p.ResetSender();
-	p.SendAlone(kHoleCounter, Reliability::ReliableOrdered);                               // index 0 again: already passed
-	p.SendAlone(kHoleCounter, Reliability::Reliable, kCopies);                             // fresh reliable numbers, lost
-	p.SendAlone(kHoleCounter, Reliability::ReliableOrdered);                               // index 1: already passed
+	p.SendAlone(kHoleCounter, Reliability::ReliableOrdered); // index 0 again: already passed
+	p.SendAlone(kHoleCounter, Reliability::Reliable, kCopies); // fresh reliable numbers, lost
+	p.SendAlone(kHoleCounter, Reliability::ReliableOrdered); // index 1: already passed
 	std::vector<std::vector<char>> next = p.SendAlone(2000, Reliability::ReliableOrdered); // index 2
 	p.Deliver(next);
 	EXPECT_EQ(std::vector<uint32_t>{2000u}, p.ReceivedCounters());
@@ -409,10 +412,13 @@ struct HeapUnderTest
 	    : packets(capacity)
 	{
 	}
+
 	void Push(size_t id, reliabilityHeapWeightType weight) { ReliabilityLayer::HeapPush(heap, nextSeq, weight, &packets[id]); }
+
 	size_t Pop() { return (size_t) (ReliabilityLayer::HeapPop(heap) - packets.data()); }
 };
 } // namespace reliability_characterization_tests_detail
+
 using namespace reliability_characterization_tests_detail;
 
 TEST(ReliabilityHeap, PopsDistinctWeightsInAscendingOrder)
@@ -469,7 +475,7 @@ TEST(ReliabilityHeap, MatchesAStableSortUnderInterleavedPushAndPop)
 	size_t pushed = 0;
 	for (size_t op = 0; op < kOps; op++)
 	{
-		lcg = lcg * 1664525u + 1013904223u;
+		lcg = lcg * 1'664'525u + 1'013'904'223u;
 		const bool push = model.empty() || (lcg >> 16) % 3 != 0;
 		if (push && pushed < kOps)
 		{

@@ -138,6 +138,7 @@ int SocketFamily(__UDPSOCKET__ s)
 	return local.ss_family;
 }
 } // namespace udp_forwarder_dual_stack_live_tests_detail
+
 using namespace udp_forwarder_dual_stack_live_tests_detail;
 
 class UdpForwarderDualStackLive : public ::testing::Test

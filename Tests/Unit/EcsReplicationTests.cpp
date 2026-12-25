@@ -93,7 +93,7 @@ struct ProtocolReversed
 		Components(world);
 	}
 };
-}
+} // namespace replication_test
 
 using namespace replication_test;
 
@@ -103,7 +103,9 @@ class EcsReplication : public EcsNet
 {
 protected:
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
 	void RegisterClient(flecs::world &world) override { world.import <ProtocolReversed>(); }
+
 	void SetUp() override { StartServer(); }
 
 	int AuthorizedClientCount()
@@ -117,7 +119,8 @@ protected:
 		return count == authorized ? authorized : -1;
 	}
 };
-}
+} // namespace ecs_replication_tests_detail
+
 using namespace ecs_replication_tests_detail;
 
 TEST_F(EcsReplication, ProtocolHashIgnoresRegistrationOrder)
@@ -145,6 +148,7 @@ TEST_F(EcsReplication, TraitsAddedAfterTheStartAreNotPartOfTheProtocol)
 	{
 		int32_t value;
 	};
+
 	const uint64_t before = ecs::ProtocolHash(server);
 	server.component<Late>().member<int32_t>("value").add<ecs::Replicate>();
 	EXPECT_EQ(before, ecs::ProtocolHash(server));
@@ -156,6 +160,7 @@ TEST_F(EcsReplication, ATypeWithoutReflectionOrCodecIsAProtocolError)
 	{
 		int32_t value;
 	};
+
 	flecs::world world;
 	world.import <ecs::Replication>();
 	world.component<Opaque>().add<ecs::Replicate>();
@@ -205,6 +210,7 @@ TEST_F(EcsReplication, UnreplicatedEntitiesAndComponentsStayOnTheServer)
 	{
 		int value;
 	};
+
 	flecs::entity hidden = server.entity().set(Position{5, 5});
 	flecs::entity shown = server.entity().add<ecs::Replicated>().set(Position{1, 1}).set(Secret{7});
 	flecs::world &client = AddClient();
@@ -674,11 +680,13 @@ TEST_F(EcsReplication, FindClientFindsTheEntityInsideItsConnectedClientObservers
 	RakPeer *expected = nullptr;
 	int added = 0, set = 0, removed = 0;
 	flecs::entity_t foundOnAdd = 0, foundOnSet = 0, foundOnRemove = 0, entityOnAdd = 0, entityOnSet = 0;
+
 	// The observers capture the locals above: they are deleted before those go out of scope on every
 	// path, a failed ASSERT included (the fixture's world, deleted later, still holds the client).
 	struct Observers
 	{
 		flecs::entity onAdd, onSet, onRemove;
+
 		~Observers()
 		{
 			onAdd.destruct();
@@ -686,6 +694,7 @@ TEST_F(EcsReplication, FindClientFindsTheEntityInsideItsConnectedClientObservers
 			onRemove.destruct();
 		}
 	} observers;
+
 	observers.onAdd = server.observer<ecs::ConnectedClient>().event(flecs::OnAdd).each([&](flecs::entity entity, ecs::ConnectedClient &)
 	                                                                                   {
 		++added;
@@ -816,7 +825,7 @@ TEST_F(EcsReplication, MalformedRecordsAreDroppedWithoutHarm)
 		const int length = i % 23;
 		for (int b = 0; b < length; ++b)
 		{
-			seed = seed * 1103515245u + 12345u;
+			seed = seed * 1'103'515'245u + 12345u;
 			bits.Write(static_cast<uint8_t>(seed >> 16));
 		}
 		clients[0].peer->Send(&bits, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(serverPeer), false);
@@ -841,7 +850,7 @@ struct Hidden
 {
 	int32_t value = 0;
 };
-}
+} // namespace
 
 TEST_F(EcsReplication, AProtocolTypeInAnAnonymousNamespaceIsAProtocolError)
 {

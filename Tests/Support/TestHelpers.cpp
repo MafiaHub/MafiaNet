@@ -77,7 +77,6 @@ void TestHelpers::StandardServerPrep(RakPeerInterface *&server)
 
 void TestHelpers::StandardClientPrep(RakPeerInterface *&client)
 {
-
 	client = RakPeerInterface::GetInstance();
 
 	SocketDescriptor clientSd;
@@ -86,14 +85,12 @@ void TestHelpers::StandardClientPrep(RakPeerInterface *&client)
 
 void TestHelpers::StandardServerPrep(RakPeerInterface *&server, std::vector<RakPeerInterface *> &destroyList)
 {
-
 	StandardServerPrep(server);
 	destroyList.push_back(server);
 }
 
 void TestHelpers::StandardClientPrep(RakPeerInterface *&client, std::vector<RakPeerInterface *> &destroyList)
 {
-
 	StandardClientPrep(client);
 	destroyList.push_back(client);
 }
@@ -101,7 +98,6 @@ void TestHelpers::StandardClientPrep(RakPeerInterface *&client, std::vector<RakP
 //returns false if not connected
 bool TestHelpers::WaitAndConnectTwoPeersLocally(RakPeerInterface *connector, RakPeerInterface *connectee, int millisecondsToWait)
 {
-
 	SystemAddress connecteeAdd = connectee->GetInternalID();
 	return CommonFunctions::WaitAndConnect(connector, connectee, "127.0.0.1", connecteeAdd.GetPort(), millisecondsToWait);
 }
@@ -115,7 +111,6 @@ bool TestHelpers::ConnectTwoPeersLocally(RakPeerInterface *connector, RakPeerInt
 
 bool TestHelpers::BroadCastTestPacket(RakPeerInterface *sender, MafiaNet::Reliability rel, MafiaNet::Priority pr, int typeNum) //returns send return value
 {
-
 	char str2[] = "AAAAAAAAAA";
 	str2[0] = (char) (unsigned char) typeNum;
 	return sender->Send(str2, (int) strlen(str2) + 1, pr, rel, 0, UNASSIGNED_SYSTEM_ADDRESS, true) > 0;
@@ -123,7 +118,6 @@ bool TestHelpers::BroadCastTestPacket(RakPeerInterface *sender, MafiaNet::Reliab
 
 bool TestHelpers::SendTestPacketDirected(RakPeerInterface *sender, char *ip, int port, MafiaNet::Reliability rel, MafiaNet::Priority pr, int typeNum) //returns send return value
 {
-
 	SystemAddress recAddress;
 
 	recAddress.SetBinaryAddress(ip);
@@ -136,7 +130,6 @@ bool TestHelpers::SendTestPacketDirected(RakPeerInterface *sender, char *ip, int
 
 bool TestHelpers::WaitForTestPacket(RakPeerInterface *reciever, int millisecondsToWait)
 {
-
 	RakTimer timer(millisecondsToWait);
 
 	Packet *packet;
@@ -144,7 +137,6 @@ bool TestHelpers::WaitForTestPacket(RakPeerInterface *reciever, int milliseconds
 	{
 		for (packet = reciever->Receive(); packet; reciever->DeallocatePacket(packet), packet = reciever->Receive())
 		{
-
 			if (packet->data[0] == ID_USER_PACKET_ENUM + 1)
 			{
 				reciever->DeallocatePacket(packet);
@@ -158,7 +150,6 @@ bool TestHelpers::WaitForTestPacket(RakPeerInterface *reciever, int milliseconds
 
 void RecieveForXTime(RakPeerInterface *reciever, int millisecondsToWait)
 {
-
 	RakTimer timer(millisecondsToWait);
 
 	Packet *packet;

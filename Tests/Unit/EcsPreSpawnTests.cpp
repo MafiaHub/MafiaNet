@@ -136,7 +136,7 @@ void AddSimulation(flecs::world &world, float speed = 1, bool link = false, floa
 } });
 	}
 }
-}
+} // namespace prespawn_test
 
 using namespace prespawn_test;
 
@@ -146,13 +146,13 @@ class EcsPreSpawn : public EcsNet
 {
 protected:
 	flecs::entity avatar;
-	uint32_t fireAt = 0;                             // the client fires at this simulation tick
-	std::vector<flecs::entity_t> made;               // the shots the client spawned itself
-	bool bump = false;                               // the server alone refuels the avatar (a rollback)
+	uint32_t fireAt = 0; // the client fires at this simulation tick
+	std::vector<flecs::entity_t> made; // the shots the client spawned itself
+	bool bump = false; // the server alone refuels the avatar (a rollback)
 	std::function<void(flecs::world &)> clientSetUp; // more of the client's game
-	bool linkShots = false;                          // AddSimulation's link
-	float serverWall = 0, clientWall = 0;            // AddSimulation's wall
-	float bumpBy = 100;                              // what Bump adds (ShieldFuel or more: a shield)
+	bool linkShots = false; // AddSimulation's link
+	float serverWall = 0, clientWall = 0; // AddSimulation's wall
+	float bumpBy = 100; // what Bump adds (ShieldFuel or more: a shield)
 	// The client's PredictedDespawn tags as they are added: the entity, and whether a replay ran.
 	std::vector<std::pair<flecs::entity_t, bool>> hitsInReplay;
 
@@ -223,7 +223,8 @@ protected:
 		return found;
 	}
 };
-}
+} // namespace ecs_prespawn_tests_detail
+
 using namespace ecs_prespawn_tests_detail;
 
 TEST_F(EcsPreSpawn, ThePredictedSpawnBecomesTheServersEntity)
@@ -543,6 +544,7 @@ public:
 	bool holding = false;
 	std::vector<std::vector<unsigned char>> held;
 	Packet sample{};
+
 	PluginReceiveResult OnReceive(Packet *packet) override
 	{
 		if (!holding || packet->length < 2 || packet->data[0] != ID_ECS_REPLICATION || packet->data[1] != 4 /* Kind::Mutation */)
@@ -553,6 +555,7 @@ public:
 		sample = *packet;
 		return RR_STOP_PROCESSING_AND_DEALLOCATE;
 	}
+
 	void Release(flecs::world &world)
 	{
 		holding = false;
@@ -567,7 +570,7 @@ public:
 		held.clear();
 	}
 };
-}
+} // namespace ecs_prespawn_tests_detail
 
 namespace ecs_prespawn_tests_detail
 {
@@ -581,7 +584,7 @@ static MutationHold &FreshHold()
 	hold.held.clear();
 	return hold;
 }
-}
+} // namespace ecs_prespawn_tests_detail
 
 TEST_F(EcsPreSpawn, ARollbackToBeforeAnAdoptedShotWasBornDoesNotMoveItTwice)
 {

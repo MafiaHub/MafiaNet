@@ -97,6 +97,7 @@ bool WriteFileWithDirectories(const char *path, char *data, unsigned dataLength)
 		return false;
 	}
 }
+
 bool IsSlash(unsigned char c)
 {
 	return c == '/' || c == '\\';
@@ -120,11 +121,13 @@ void AddSlash(char *input)
 		input[lastCharIndex + 2] = 0;
 	}
 }
+
 bool DirectoryExists(const char *directory)
 {
 	std::error_code ec;
 	return directory && std::filesystem::is_directory(*directory ? directory : ".", ec);
 }
+
 void QuoteIfSpaces(char *str)
 {
 	unsigned i;
@@ -146,6 +149,7 @@ void QuoteIfSpaces(char *str)
 		str[len + 1] = 0;
 	}
 }
+
 unsigned int GetFileLength(const char *path)
 {
 	FILE *fp;

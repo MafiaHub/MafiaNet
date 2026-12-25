@@ -20,16 +20,16 @@ class ClientState;
 /// Why a connection attempt ended before the server accepted the session.
 enum class ConnectionFailure
 {
-	Rejected,               ///< The server application refused the session; code and detail are its reason.
-	NoResponse,             ///< Nothing answered: unreachable, timed out, or refused by a raw peer without a reason.
-	ServerFull,             ///< ID_NO_FREE_INCOMING_CONNECTIONS: the server is not taking new handshakes.
-	Banned,                 ///< ID_CONNECTION_BANNED
-	InvalidPassword,        ///< ID_INVALID_PASSWORD
-	IncompatibleProtocol,   ///< ID_INCOMPATIBLE_PROTOCOL_VERSION
+	Rejected, ///< The server application refused the session; code and detail are its reason.
+	NoResponse, ///< Nothing answered: unreachable, timed out, or refused by a raw peer without a reason.
+	ServerFull, ///< ID_NO_FREE_INCOMING_CONNECTIONS: the server is not taking new handshakes.
+	Banned, ///< ID_CONNECTION_BANNED
+	InvalidPassword, ///< ID_INVALID_PASSWORD
+	IncompatibleProtocol, ///< ID_INCOMPATIBLE_PROTOCOL_VERSION
 	ServerIdentityMismatch, ///< ID_PUBLIC_KEY_MISMATCH: the server failed the pinned identity check.
-	EncryptionMismatch,     ///< ID_REMOTE_SYSTEM_REQUIRES_ENCRYPTION or ID_OUR_SYSTEM_REQUIRES_SECURITY
-	AlreadyConnected,       ///< ID_ALREADY_CONNECTED
-	RecentlyConnected       ///< ID_IP_RECENTLY_CONNECTED
+	EncryptionMismatch, ///< ID_REMOTE_SYSTEM_REQUIRES_ENCRYPTION or ID_OUR_SYSTEM_REQUIRES_SECURITY
+	AlreadyConnected, ///< ID_ALREADY_CONNECTED
+	RecentlyConnected ///< ID_IP_RECENTLY_CONNECTED
 };
 
 // Local callback types, separate from the application's wire message table.
@@ -39,12 +39,14 @@ struct ConnectionAccepted
 	using Argument = ConnectionAccepted;
 	std::string response;
 };
+
 /// The server is still deciding and sent ConnectionRequest::status().
 struct ConnectionStatus
 {
 	using Argument = ConnectionStatus;
 	std::string update;
 };
+
 /// The attempt ended without a connection. A rejection carries the server's detail and code.
 struct ConnectionFailed
 {
@@ -53,6 +55,7 @@ struct ConnectionFailed
 	std::string detail;
 	uint32_t code = 0;
 };
+
 /// The established session ended. detail and code are what the closing end sent.
 struct ServerDisconnected
 {
@@ -83,6 +86,7 @@ public:
 	{
 		std::get<std::function<void(const typename Event::Argument &)>>(handlers()) = std::move(handler);
 	}
+
 	/// Drain lifecycle events and typed messages on the calling thread.
 	void poll();
 	Dispatcher &messages();
@@ -116,4 +120,4 @@ private:
 	uint32_t send_encoded(const BitStream &bits, Reliability reliability, Priority priority, char channel);
 	std::shared_ptr<detail::ClientState> state_;
 };
-}
+} // namespace MafiaNet

@@ -73,6 +73,7 @@ struct Link
 		Connecting,
 		Connected
 	};
+
 	State state = Idle;
 	bool wanted = false;
 	uint64_t nextAttemptMs = 0;
@@ -95,7 +96,7 @@ struct Node
 	RakPeer *peer = nullptr;
 	SystemAddress address;
 	bool rogue = false;
-	int partner = -1;                      // cross-connect partner, or -1
+	int partner = -1; // cross-connect partner, or -1
 	SimulatedNetwork::LinkRule serverLink; // clients: the rule of their link to the server
 	std::map<int, Link> links;
 };
@@ -114,6 +115,7 @@ struct Violations
 			examples.push_back(kind + ": " + detail);
 		}
 	}
+
 	uint64_t Total() const
 	{
 		uint64_t n = 0;
@@ -150,7 +152,7 @@ class SimulatedSoak
 {
 public:
 	SimulatedSoak(uint32_t seed, int clients, int waves, uint32_t phaseSeconds)
-	    : net(seed), rng(seed * 2654435761u + 12345u), clientCount(clients), waveCount(waves), phaseMs(phaseSeconds * 1000u)
+	    : net(seed), rng(seed * 2'654'435'761u + 12345u), clientCount(clients), waveCount(waves), phaseMs(phaseSeconds * 1000u)
 	{
 	}
 
@@ -159,19 +161,23 @@ public:
 private:
 	uint32_t Random()
 	{
-		rng = rng * 1664525u + 1013904223u;
+		rng = rng * 1'664'525u + 1'013'904'223u;
 		return rng >> 8;
 	}
+
 	uint64_t Random64() { return ((uint64_t) Random() << 40) ^ ((uint64_t) Random() << 16) ^ Random(); }
+
 	uint64_t NowMs() const { return net.Now() / 1000; }
 
 	void Build();
 	RakPeer *Configure(RakPeer *peer);
+
 	int IndexOf(const SystemAddress &address) const
 	{
 		auto it = byAddress.find(address);
 		return it == byAddress.end() ? -1 : it->second;
 	}
+
 	std::string Name(int i) const
 	{
 		return i == kServer ? std::string("server") : (nodes[(size_t) i].rogue ? "rogue" : "client") + std::to_string(i);
@@ -910,7 +916,7 @@ void SimulatedSoak::Run()
 			}
 		}
 		ASSERT_TRUE(RunUntil([&]
-		                     { return AllWantedConnected(); }, 120000, true))
+		                     { return AllWantedConnected(); }, 120'000, true))
 		    << "not every client connected; violations so far: " << violations.Total();
 
 		// 2. Sustained traffic.
@@ -920,7 +926,7 @@ void SimulatedSoak::Run()
 		Storm();
 		RunFor(phaseMs, true);
 		ASSERT_TRUE(RunUntil([&]
-		                     { return AllWantedConnected(); }, 120000, true))
+		                     { return AllWantedConnected(); }, 120'000, true))
 		    << "not every client came back after the storm";
 
 		// 4. Quiesce: no new data; everything in flight on a surviving connection arrives.
@@ -1001,6 +1007,7 @@ void SimulatedSoak::Run()
 	}
 }
 } // namespace simulated_soak_tests_detail
+
 using namespace simulated_soak_tests_detail;
 
 TEST(SimulatedSoak, ManyClientsUnderLossChurnAndCrossConnects)

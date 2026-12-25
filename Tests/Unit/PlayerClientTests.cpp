@@ -15,9 +15,11 @@ namespace player_client_tests_detail
 struct Greeting
 {
 	uint32_t value = 0;
+
 	template <class Archive>
 	void serialize(Archive &ar) { ar & value; }
 };
+
 constexpr MessageID greetingId = ID_USER_PACKET_ENUM;
 
 // Records every client event in arrival order.
@@ -40,7 +42,9 @@ struct ClientLog
 			EXPECT_FALSE(client.connected());
 			disconnected.push_back(event); });
 	}
+
 	bool ended() const { return !failed.empty() || !disconnected.empty(); }
+
 	std::vector<std::string> statuses;
 	std::vector<ConnectionAccepted> accepted;
 	std::vector<ConnectionFailed> failed;
@@ -62,7 +66,8 @@ ConnectionFailure FailureOf(SimulatedNetwork &net, Client &client)
 	EXPECT_EQ(log.failed.size(), 1u);
 	return log.failed.empty() ? ConnectionFailure::NoResponse : log.failed.front().reason;
 }
-}
+} // namespace player_client_tests_detail
+
 using namespace player_client_tests_detail;
 
 TEST(PlayerClient, AcceptedSessionCarriesPayloadStatusResponseAndTypedMessages)

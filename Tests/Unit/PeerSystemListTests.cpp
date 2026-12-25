@@ -45,6 +45,7 @@ void SendPayload(RakPeer *from, const RakNetGUID &to, unsigned int bytes)
 	ASSERT_NE(0u, from->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, to, false));
 }
 } // namespace peer_system_list_tests_detail
+
 using namespace peer_system_list_tests_detail;
 
 TEST(PeerSystemList, GetSystemListReturnsEveryConnectedPeer)
@@ -133,19 +134,26 @@ namespace peer_system_list_tests_detail
 struct StatisticsPeer : RakPeer
 {
 	using RakPeer::SlotReader;
+
 	bool SlotsReadable() const { return slotsReadable.load(); }
+
 	bool ShutdownHeldBySlotReader() const { return shutdownHeldBySlotReader.load(); }
+
 	ConnectedSystem Published(const RakNetGUID guid) const { return FindDatagramTarget(guid); }
+
 	bool ReadPublishedStatistics(const ConnectedSystem &system, RakNetStatistics *rns) { return RakPeer::ReadPublishedStatistics(system, rns, connectedSystems); }
+
 	// The entry of activeSlots for \a address, whatever the state of its connection: none (generation 0) if not there.
 	ConnectedSystem ActiveSlot(const SystemAddress address) const
 	{
 		const auto slots = std::atomic_load(&activeSlots);
 		return slots ? FindDatagramTarget(*slots, address) : ConnectedSystem{UNASSIGNED_SYSTEM_ADDRESS, UNASSIGNED_RAKNET_GUID, 0};
 	}
+
 	bool ReadActiveSlotStatistics(const ConnectedSystem &slot, RakNetStatistics *rns) { return RakPeer::ReadPublishedStatistics(slot, rns, activeSlots); }
 };
-}
+} // namespace peer_system_list_tests_detail
+
 using namespace peer_system_list_tests_detail;
 
 // A thread that found a connection in the published list just before it ended reads a slot that may be another

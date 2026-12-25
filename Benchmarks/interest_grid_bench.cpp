@@ -62,6 +62,7 @@ void InterestGridWorkload(benchmark::State &state)
 	state.counters["candidates/tick"] = double(after.candidatesInspected - before.candidatesInspected) / state.iterations();
 	state.counters["rebuilds/tick"] = double(after.observersRebuilt - before.observersRebuilt) / state.iterations();
 }
+
 BENCHMARK(InterestGridWorkload)->ArgName("motion")->DenseRange(0, 3);
 
 // Categories, entity ranges, look-ahead and dependencies all enabled.
@@ -115,6 +116,7 @@ void InterestGridParityFeatures(benchmark::State &state)
 	state.counters["rebuilds/tick"] = double(after.observersRebuilt - before.observersRebuilt) / state.iterations();
 	state.counters["depPulls/tick"] = double(after.dependencyPulls - before.dependencyPulls) / state.iterations();
 }
+
 BENCHMARK(InterestGridParityFeatures);
 
 // A crowd moving every tick: 800 radius observers on 800 avatars and 200 vehicles in a 4,000 x 4,000 world, 25% of
@@ -130,6 +132,7 @@ struct Crowd
 	unsigned players = kCrowdObservers, vehicles = kCrowdVehicles;
 	float world = kCrowdWorld;
 	std::vector<SpatialPoint> positions, steps;
+
 	// Spreads index i of count over a square world on a jittered lattice, deterministic.
 	static SpatialPoint Spread(unsigned i, unsigned count, uint32_t salt, float sideLength = kCrowdWorld)
 	{
@@ -139,11 +142,12 @@ struct Crowd
 			++side;
 		}
 		const float cell = sideLength / static_cast<float>(side);
-		uint32_t hash = (i + 1) * 2654435761u ^ salt;
+		uint32_t hash = (i + 1) * 2'654'435'761u ^ salt;
 		hash ^= hash >> 15;
 		const float jx = static_cast<float>(hash & 0xff) / 255.0f, jy = static_cast<float>((hash >> 8) & 0xff) / 255.0f;
 		return {(static_cast<float>(i % side) + jx) * cell, (static_cast<float>(i / side) + jy) * cell};
 	}
+
 	// Replica ids: avatars 1..800, vehicles 801..1000; avatar i (i <= 200) drives vehicle 800 + i. Other player counts
 	// keep a vehicle for every fourth player, on a world of the given side.
 	explicit Crowd(unsigned playerCount = kCrowdObservers, float worldSide = kCrowdWorld)
@@ -154,7 +158,7 @@ struct Crowd
 			const bool vehicle = i >= players;
 			const unsigned driver = i - players;
 			positions.push_back(vehicle ? positions[driver] : Spread(i, players, 0x5eed, world));
-			const uint32_t hash = (i + 7) * 2246822519u;
+			const uint32_t hash = (i + 7) * 2'246'822'519u;
 			const float speed = vehicle ? 1.0f : 0.15f;
 			steps.push_back({(static_cast<float>(hash & 0xff) / 127.5f - 1) * speed, (static_cast<float>((hash >> 8) & 0xff) / 127.5f - 1) * speed});
 		}
@@ -164,8 +168,11 @@ struct Crowd
 			steps[i] = steps[players + i];
 		}
 	}
+
 	static NetworkID Id(unsigned i) { return i + 1; }
+
 	static PeerGuid Observer(unsigned i) { return PeerGuid{i + 1}; }
+
 	void Step()
 	{
 		for (size_t i = 0; i < positions.size(); ++i)
@@ -230,6 +237,7 @@ void InterestGridCrowdWithDrivers(benchmark::State &state)
 	state.counters["rebuilds/tick"] = double(after.observersRebuilt - before.observersRebuilt) / state.iterations();
 	state.counters["depPulls/tick"] = double(after.dependencyPulls - before.dependencyPulls) / state.iterations();
 }
+
 BENCHMARK(InterestGridCrowdWithDrivers)->ArgName("observers")->DenseRange(0, 1)->Unit(benchmark::kMicrosecond);
 
 // Observers report their position and velocity every tick, as a server does for each player, moving a little (0.15
@@ -245,7 +253,7 @@ void InterestGridObserverUpdates(benchmark::State &state)
 	for (unsigned i = 0; i < count; ++i)
 	{
 		positions.push_back(Crowd::Spread(i, count, 0x0b5e));
-		const uint32_t hash = (i + 7) * 2246822519u;
+		const uint32_t hash = (i + 7) * 2'246'822'519u;
 		steps.push_back({(static_cast<float>(hash & 0xff) / 127.5f - 1) * 0.15f, (static_cast<float>((hash >> 8) & 0xff) / 127.5f - 1) * 0.15f});
 		grid.Track(Crowd::Id(i), {positions[i]});
 	}
@@ -287,6 +295,8 @@ void InterestGridObserverUpdates(benchmark::State &state)
 	const auto after = grid.GetStatistics();
 	state.counters["rebuilds/tick"] = double(after.observersRebuilt - before.observersRebuilt) / state.iterations();
 }
+
 BENCHMARK(InterestGridObserverUpdates)->ArgNames({"observers", "evaluate"})->ArgsProduct({{800, 1500}, {0, 1}})->Unit(benchmark::kMicrosecond);
-}
+} // namespace interest_grid_bench_detail
+
 using namespace interest_grid_bench_detail;

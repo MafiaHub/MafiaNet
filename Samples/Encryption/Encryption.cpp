@@ -141,6 +141,7 @@ bool Run(const char *title, EncryptionMode serverMode, EncryptionMode clientMode
 	return accepted;
 }
 } // namespace encryption_detail
+
 using namespace encryption_detail;
 
 int main(void)

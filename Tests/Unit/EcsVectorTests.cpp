@@ -23,10 +23,12 @@ struct Item
 	std::string kind;
 	int32_t count = 0;
 };
+
 struct Inventory
 {
 	std::vector<Item> items;
 };
+
 struct Slots
 {
 	std::vector<int32_t> values;
@@ -45,7 +47,7 @@ struct Protocol
 		world.component<Slots>().member<std::vector<int32_t>>("values").add<ecs::Replicate>();
 	}
 };
-}
+} // namespace vector_test
 
 using namespace vector_test;
 
@@ -89,7 +91,8 @@ protected:
 		return true;
 	}
 };
-}
+} // namespace ecs_vector_tests_detail
+
 using namespace ecs_vector_tests_detail;
 
 TEST_F(EcsVectors, OneChangedElementSendsThatElement)

@@ -59,17 +59,17 @@
 
 //typedef unsigned int uint32;
 
-#define N (624)                              // length of state vector
-#define M (397)                              // a period parameter
-#define K (0x9908B0DFU)                      // a magic constant
-#define hiBit(u) ((u) & 0x80000000U)         // mask all but highest   bit of u
-#define loBit(u) ((u) & 0x00000001U)         // mask all but lowest    bit of u
-#define loBits(u) ((u) & 0x7FFFFFFFU)        // mask  the highest   bit of u
+#define N (624) // length of state vector
+#define M (397) // a period parameter
+#define K (0x9908B0DFU) // a magic constant
+#define hiBit(u) ((u) & 0x80000000U) // mask all but highest   bit of u
+#define loBit(u) ((u) & 0x00000001U) // mask all but lowest    bit of u
+#define loBits(u) ((u) & 0x7FFFFFFFU) // mask  the highest   bit of u
 #define mixBits(u, v) (hiBit(u) | loBits(v)) // move hi bit of u to hi bit of v
 
 static unsigned int _state[N + 1]; // state vector + 1 extra to not violate ANSI C
-static unsigned int *_next;        // next random value is computed from here
-static int _left = -1;             // can *next++ this many times before reloading
+static unsigned int *_next; // next random value is computed from here
+static int _left = -1; // can *next++ this many times before reloading
 
 using namespace MafiaNet;
 
@@ -84,18 +84,22 @@ void seedMT(unsigned int seed)
 {
 	seedMT(seed, _state, _next, _left);
 }
+
 unsigned int reloadMT(void)
 {
 	return reloadMT(_state, _next, _left);
 }
+
 unsigned int randomMT(void)
 {
 	return randomMT(_state, _next, _left);
 }
+
 float frandomMT(void)
 {
 	return frandomMT(_state, _next, _left);
 }
+
 void fillBufferMT(void *buffer, unsigned int bytes)
 {
 	fillBufferMT(buffer, bytes, _state, _next, _left);
@@ -160,7 +164,6 @@ void seedMT(unsigned int seed, unsigned int *state, unsigned int *&next, int &le
 		;
 }
 
-
 unsigned int reloadMT(unsigned int *state, unsigned int *&next, int &left)
 {
 	unsigned int *p0 = state, *p2 = state + 2, *pM = state + M, s0, s1;
@@ -191,9 +194,8 @@ unsigned int reloadMT(unsigned int *state, unsigned int *&next, int &left)
 
 	s1 ^= (s1 << 15) & 0xEFC60000U;
 
-	return (s1 ^ (s1 >> 18));
+	return s1 ^ (s1 >> 18);
 }
-
 
 unsigned int randomMT(unsigned int *state, unsigned int *&next, int &left)
 {
@@ -201,7 +203,7 @@ unsigned int randomMT(unsigned int *state, unsigned int *&next, int &left)
 
 	if (--left < 0)
 	{
-		return (reloadMT(state, next, left));
+		return reloadMT(state, next, left);
 	}
 
 	y = *next++;
@@ -212,7 +214,7 @@ unsigned int randomMT(unsigned int *state, unsigned int *&next, int &left)
 
 	y ^= (y << 15) & 0xEFC60000U;
 
-	return (y ^ (y >> 18));
+	return y ^ (y >> 18);
 
 	// This change made so the value returned is in the same range as what rand() returns
 	// return(y ^ (y >> 18)) % 32767;
@@ -237,13 +239,16 @@ float frandomMT(unsigned int *state, unsigned int *&next, int &left)
 {
 	return (float) ((double) randomMT(state, next, left) / 4294967296.0);
 }
+
 RakNetRandom::RakNetRandom()
 {
 	left = -1;
 }
+
 RakNetRandom::~RakNetRandom()
 {
 }
+
 void RakNetRandom::SeedMT(unsigned int seed)
 {
 	printf("%i\n", seed);

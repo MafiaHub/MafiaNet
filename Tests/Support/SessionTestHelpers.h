@@ -27,4 +27,4 @@ inline void DrainAndAcceptRequests(MafiaNet::RakPeerInterface *peer)
 		peer->DeallocatePacket(packet);
 	}
 }
-}
+} // namespace SessionTestHelpers

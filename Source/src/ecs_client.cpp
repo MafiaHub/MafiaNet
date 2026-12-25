@@ -65,11 +65,13 @@ struct Applying
 		client.applyingEntity = entity;
 		client.applyingComponent = component;
 	}
+
 	~Applying()
 	{
 		client.applyingEntity = previousEntity;
 		client.applyingComponent = previousComponent;
 	}
+
 	ClientSide &client;
 	flecs::entity_t previousEntity;
 	flecs::id_t previousComponent;
@@ -394,9 +396,9 @@ void UpdateTimeline(flecs::world &world, State &state)
 
 enum class ApplyMode
 {
-	Spawn,     // a new entity: every value, live
-	Insert,    // components the entity did not have
-	Mutation,  // new values of components the entity has
+	Spawn, // a new entity: every value, live
+	Insert, // components the entity did not have
+	Mutation, // new values of components the entity has
 	Correction // the server's values of owner-written components, adopted by their owner
 };
 
@@ -590,7 +592,7 @@ bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntit
 	{
 		const flecs::entity_t local = remote.local;
 		const bool has = ecs_has_id(w, local, rule.value.id);
-		const bool skip = (mode == ApplyMode::Mutation && !has) ||                                                             // a late mutation never brings back a removed component
+		const bool skip = (mode == ApplyMode::Mutation && !has) || // a late mutation never brings back a removed component
 		                  (remote.controlled && rule.options.writer == Writer::Owner && mode != ApplyMode::Correction && has); // the owner's own
 		if (skip)
 		{
@@ -1005,6 +1007,7 @@ void Despawn(flecs::world &world, ClientSide &client, uint64_t networkId, uint32
 struct GapReader
 {
 	uint64_t previous = 0;
+
 	bool Read(BitStream &in, uint64_t &id)
 	{
 		uint64_t gap;
@@ -1059,7 +1062,7 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, uint32_t t
 		if (owned != wasControlled)
 		{
 			ResetPresentation(remote, false); // the game moved it, or will: nothing shown carries over
-			entity.remove<Presentation>();    // said how it was shown before
+			entity.remove<Presentation>(); // said how it was shown before
 			// Nor does what was presented: it would stay, frozen, on an entity no longer presented
 			// that way (what presents it now sets it again).
 			for (const Rule &rule : state.rules)
@@ -1800,6 +1803,7 @@ static void RestoreLocal(flecs::world &world, State &state, uint32_t from)
 		return;
 	}
 	flecs::world_t *w = world.c_ptr();
+
 	// Collected first: setting and removing run game observers.
 	struct Restored
 	{
@@ -1807,6 +1811,7 @@ static void RestoreLocal(flecs::world &world, State &state, uint32_t from)
 		uint32_t rule;
 		const void *value; // null: absent
 	};
+
 	std::vector<Restored> restored;
 	for (auto &[entity, kept] : client.localHistory)
 	{
@@ -2282,6 +2287,7 @@ void Rollback(flecs::world &world, State &state)
 	{
 		UndoDespawn(world, entity);
 	}
+
 	// What was shown last frame (simulation tick current - 1), to join from.
 	struct Shown
 	{
@@ -2289,6 +2295,7 @@ void Rollback(flecs::world &world, State &state)
 		uint32_t rule;
 		std::shared_ptr<Scratch> value;
 	};
+
 	std::vector<Shown> shown;
 	for (const auto &[serverEntity, local] : entities)
 	{
@@ -2325,6 +2332,7 @@ void Rollback(flecs::world &world, State &state)
 	{
 		RewindPreSpawned(world, state, from);
 		RestoreLocal(world, state, from);
+
 		// Predicted entities the server spawned after the restored tick (a shot adopted since) did
 		// not exist in the first ticks replayed: they sit out the replay (disabled) until the tick
 		// of their first confirmed value, and start from it.
@@ -2334,6 +2342,7 @@ void Rollback(flecs::world &world, State &state)
 			flecs::entity_t local;
 			uint32_t born;
 		};
+
 		std::vector<Unborn> unborn;
 		for (const auto &[serverEntity, local] : entities)
 		{
@@ -2361,6 +2370,7 @@ void Rollback(flecs::world &world, State &state)
 				unborn.push_back({serverEntity, local, born});
 			}
 		}
+
 		// What the game wrote into its input components since the last frame is not recorded yet
 		// (a game that sets an input when it changes): the replay puts each tick's input there,
 		// and the game's goes back after it.
@@ -2370,6 +2380,7 @@ void Rollback(flecs::world &world, State &state)
 			uint32_t input;
 			Encoded value;
 		};
+
 		std::vector<LiveInput> liveInputs;
 		{
 			const WriteContext live{w, current};
@@ -2514,10 +2525,10 @@ bool JumpBetween(flecs::world_t *w, ClientSide &client, const Rule &rule, Presen
 // What sampling a rule's values at a time found.
 struct Sampled
 {
-	double from = 0;     // the origin of the value sampled from
+	double from = 0; // the origin of the value sampled from
 	bool jumped = false; // that value was not moved to: a discontinuity from the one before it
-	double stale = 0;    // ticks past the newest value (0: between two values)
-	double ahead = 0;    // of which extrapolated
+	double stale = 0; // ticks past the newest value (0: between two values)
+	double ahead = 0; // of which extrapolated
 	// The serial of the sample whose own value is presented (it is held: no motion, no
 	// extrapolation), when that value cannot decode otherwise later (it names no entity); else 0.
 	uint64_t rest = 0;
@@ -2778,8 +2789,8 @@ double Present(flecs::world &world, State &state, RemoteEntity &remote, double i
 			if (shownThen && targetThen && SamplePresent(w, client, rule, samples, tick, true, out, now))
 			{
 				const float left = static_cast<float>(1.0 - std::clamp((tick - shown.start) / (shown.end - shown.start), 0.0, 1.0));
-				trait.mix(targetThen, shownThen, 2.0f, offset.Get());      // 2 * shown - target
-				trait.mix(targetThen, out->Get(), 2.0f, target.Get());     // 2 * value - target
+				trait.mix(targetThen, shownThen, 2.0f, offset.Get()); // 2 * shown - target
+				trait.mix(targetThen, out->Get(), 2.0f, target.Get()); // 2 * value - target
 				trait.mix(target.Get(), offset.Get(), 0.5f, offset.Get()); // value + shown - target
 				trait.mix(out->Get(), offset.Get(), left, out->Get());
 				summary.blending = true;
@@ -3154,7 +3165,8 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		locked->client->despawnRequests.emplace_back(it.entity(row).id(), timeline ? timeline->simulationTick : 0u); });
 	state->client->observers.push_back(despawn.id());
 }
-}
+} // namespace ecs_client_detail
+
 using namespace ecs_client_detail;
 
 // -------------------------------------------------------------------------------------------
@@ -3701,6 +3713,6 @@ void ClientSend(flecs::world &world, State &state)
 	world.set(client.stats);
 	SnapshotFrame(world, state);
 }
-}
-}
-}
+} // namespace detail
+} // namespace ecs
+} // namespace MafiaNet

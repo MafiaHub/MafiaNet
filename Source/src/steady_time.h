@@ -6,4 +6,4 @@ namespace MafiaNet
 {
 // Monotonic microseconds from an unspecified origin, or the installed simulation clock.
 TimeUS GetSteadyTimeUS();
-}
+} // namespace MafiaNet

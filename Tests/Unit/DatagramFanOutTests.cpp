@@ -10,6 +10,7 @@
 #include "mafianet/plugin_interface2.h"
 
 using namespace MafiaNet;
+
 namespace datagram_fan_out_tests_detail
 {
 constexpr MessageID probeId = ID_USER_PACKET_ENUM + 41;
@@ -60,6 +61,7 @@ class SharedPayloadObserver final : public PluginInterface2
 {
 public:
 	bool UsesReliabilityLayer() const override { return true; }
+
 	void OnInternalPacket(InternalPacket *p, unsigned, SystemAddress, TimeMS, int send) override
 	{
 		if (!send || p->data == nullptr || p->data[0] != probeId)
@@ -72,10 +74,12 @@ public:
 			blocks.insert(p->refCountedData->sharedDataBlock);
 		}
 	}
+
 	unsigned copies = 0;
 	std::set<const unsigned char *> blocks;
 };
 } // namespace datagram_fan_out_tests_detail
+
 using namespace datagram_fan_out_tests_detail;
 
 TEST(DatagramLifetime, MessageThatOutwaitsItsLifetimeIsDroppedUnsent)

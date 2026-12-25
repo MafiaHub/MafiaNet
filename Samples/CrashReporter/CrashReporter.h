@@ -66,6 +66,7 @@
 // Link with Dbghelp.lib ws2_32.lib
 
 #include "mafianet/defines.h" // provides the MNet short-hand alias for the MafiaNet namespace
+
 namespace MafiaNet
 {
 

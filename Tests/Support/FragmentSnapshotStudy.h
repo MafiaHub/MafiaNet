@@ -42,4 +42,4 @@ struct BurstResult
 };
 
 BurstResult RunBurst(Policy policy, unsigned hz, unsigned outageMs, unsigned seed, unsigned headroomPercent);
-}
+} // namespace FragmentSnapshotStudy

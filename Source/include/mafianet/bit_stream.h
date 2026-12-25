@@ -49,7 +49,6 @@ namespace MafiaNet
 /// \sa BitStreamSample.txt
 class RAK_DLL_EXPORT BitStream
 {
-
 public:
 	// GetInstance() and DestroyInstance(instance*)
 	STATIC_FACTORY_DECLARATIONS(BitStream)
@@ -504,6 +503,7 @@ public:
 
 	/// \brief Returns the length in bits of the stream
 	inline BitSize_t GetNumberOfBitsUsed(void) const { return GetWriteOffset(); }
+
 	inline BitSize_t GetWriteOffset(void) const { return numberOfBitsUsed; }
 
 	/// \brief Returns the length in bytes of the stream
@@ -694,30 +694,37 @@ public:
 	{
 		WriteString(inStringVar);
 	}
+
 	inline void Write(const unsigned char *const inTemplateVar)
 	{
 		Write((const char *) inTemplateVar);
 	}
+
 	inline void Write(char *const inTemplateVar)
 	{
 		Write((const char *) inTemplateVar);
 	}
+
 	inline void Write(unsigned char *const inTemplateVar)
 	{
 		Write((const char *) inTemplateVar);
 	}
+
 	inline void WriteCompressed(const char *const inStringVar)
 	{
 		StringCompressor::Instance()->EncodeString(inStringVar, 0, this);
 	}
+
 	inline void WriteCompressed(const unsigned char *const inTemplateVar)
 	{
 		WriteCompressed((const char *) inTemplateVar);
 	}
+
 	inline void WriteCompressed(char *const inTemplateVar)
 	{
 		WriteCompressed((const char *) inTemplateVar);
 	}
+
 	inline void WriteCompressed(unsigned char *const inTemplateVar)
 	{
 		WriteCompressed((const char *) inTemplateVar);
@@ -732,15 +739,18 @@ public:
 		return false;
 #endif
 	}
+
 	inline static bool IsBigEndian(void)
 	{
 		return IsNetworkOrder();
 	}
+
 	inline static bool IsNetworkOrder(void)
 	{
 		bool r = IsNetworkOrderInternal();
 		return r;
 	}
+
 	// Not inline, won't compile on PC due to winsock include errors
 	static bool IsNetworkOrderInternal(void);
 	static void ReverseBytes(unsigned char *inByteArray, unsigned char *inOutByteArray, const unsigned int length);
@@ -770,7 +780,6 @@ private:
 
 	/// \brief Assume the input source points to a compressed native type. Decompress and read it.
 	bool ReadCompressed(unsigned char *inOutByteArray, const unsigned int size, const bool unsignedData);
-
 
 	BitSize_t numberOfBitsUsed;
 
@@ -856,6 +865,7 @@ inline bool BitStream::SerializeCompressedDelta(bool writeToBitstream, templateT
 	}
 	return true;
 }
+
 //Stoppedhere
 template <class templateType>
 inline bool BitStream::SerializeCompressedDelta(bool writeToBitstream, templateType &inOutCurrentValue)
@@ -904,6 +914,7 @@ bool BitStream::SerializeBitsFromIntegerRange(bool writeToBitstream, templateTyp
 	int requiredBits = BYTES_TO_BITS(sizeof(templateType)) - NumberOfLeadingZeroes(templateType(maximum - minimum));
 	return SerializeBitsFromIntegerRange(writeToBitstream, value, minimum, maximum, requiredBits, allowOutsideRange);
 }
+
 template <class templateType>
 bool BitStream::SerializeBitsFromIntegerRange(bool writeToBitstream, templateType &value, const templateType minimum, const templateType maximum, const int requiredBits, bool allowOutsideRange)
 {
@@ -1069,7 +1080,6 @@ inline void BitStream::Write(const bool &inTemplateVar)
 	}
 }
 
-
 /// \brief Write a systemAddress to a bitstream.
 /// \param[in] inTemplateVar The value to write
 template <>
@@ -1139,26 +1149,31 @@ inline void BitStream::Write(const char *const &inStringVar)
 {
 	WriteString(inStringVar);
 }
+
 template <>
 inline void BitStream::Write(const unsigned char *const &inTemplateVar)
 {
 	Write((const char *) inTemplateVar);
 }
+
 template <>
 inline void BitStream::Write(char *const &inTemplateVar)
 {
 	Write((const char *) inTemplateVar);
 }
+
 template <>
 inline void BitStream::Write(unsigned char *const &inTemplateVar)
 {
 	Write((const char *) inTemplateVar);
 }
+
 template <>
 inline void BitStream::Write(const std::string_view &inStringVar)
 {
 	WriteString(inStringVar);
 }
+
 template <>
 inline void BitStream::Write(const std::string &inStringVar)
 {
@@ -1300,32 +1315,36 @@ inline void BitStream::WriteCompressed(const std::string_view &inTemplateVar)
 {
 	StringCompressor::Instance()->EncodeString(inTemplateVar, 0, this);
 }
+
 template <>
 inline void BitStream::WriteCompressed(const std::string &inTemplateVar)
 {
 	StringCompressor::Instance()->EncodeString(inTemplateVar, 0, this);
 }
+
 template <>
 inline void BitStream::WriteCompressed(const char *const &inStringVar)
 {
 	StringCompressor::Instance()->EncodeString(inStringVar, 0, this);
 }
+
 template <>
 inline void BitStream::WriteCompressed(const unsigned char *const &inTemplateVar)
 {
 	WriteCompressed((const char *) inTemplateVar);
 }
+
 template <>
 inline void BitStream::WriteCompressed(char *const &inTemplateVar)
 {
 	WriteCompressed((const char *) inTemplateVar);
 }
+
 template <>
 inline void BitStream::WriteCompressed(unsigned char *const &inTemplateVar)
 {
 	WriteCompressed((const char *) inTemplateVar);
 }
-
 
 /// \brief Write any integral type to a bitstream.
 /// \details If the current value is different from the last value
@@ -1511,7 +1530,6 @@ inline bool BitStream::Read(uint24_t &outTemplateVar)
 	}
 	else
 	{
-
 		((unsigned char *) &outTemplateVar.val)[3] = data[(readOffset >> 3) + 0];
 		((unsigned char *) &outTemplateVar.val)[2] = data[(readOffset >> 3) + 1];
 		((unsigned char *) &outTemplateVar.val)[1] = data[(readOffset >> 3) + 2];
@@ -1528,13 +1546,13 @@ inline bool BitStream::Read(RakNetGUID &outTemplateVar)
 	return Read(outTemplateVar.g);
 }
 
-
 template <>
 inline bool BitStream::Read(char *&varString) = delete;
 template <>
 inline bool BitStream::Read(unsigned char *&varString) = delete;
 template <>
 inline bool BitStream::Read(std::string_view &) = delete;
+
 template <>
 inline bool BitStream::Read(std::string &outStringVar)
 {
@@ -1657,11 +1675,13 @@ inline bool BitStream::ReadCompressed(double &outTemplateVar)
 /// For strings
 template <>
 inline bool BitStream::ReadCompressed(std::string_view &) = delete;
+
 template <>
 inline bool BitStream::ReadCompressed(std::string &outTemplateVar)
 {
 	return StringCompressor::Instance()->DecodeString(&outTemplateVar, 0, this);
 }
+
 template <>
 inline bool BitStream::ReadCompressed(char *&outTemplateVar) = delete;
 template <>
@@ -1711,6 +1731,7 @@ void BitStream::WriteBitsFromIntegerRange(const templateType value, const templa
 	int requiredBits = BYTES_TO_BITS(sizeof(templateType)) - NumberOfLeadingZeroes(templateType(maximum - minimum));
 	WriteBitsFromIntegerRange(value, minimum, maximum, requiredBits, allowOutsideRange);
 }
+
 template <class templateType>
 void BitStream::WriteBitsFromIntegerRange(const templateType value, const templateType minimum, const templateType maximum, const int requiredBits, bool allowOutsideRange)
 {
@@ -1786,7 +1807,6 @@ void BitStream::WriteOrthMatrix(
     templateType m10, templateType m11, templateType m12,
     templateType m20, templateType m21, templateType m22)
 {
-
 	double qw;
 	double qx;
 	double qy;
@@ -1857,6 +1877,7 @@ bool BitStream::ReadBitsFromIntegerRange(templateType &value, const templateType
 	int requiredBits = BYTES_TO_BITS(sizeof(templateType)) - NumberOfLeadingZeroes(templateType(maximum - minimum));
 	return ReadBitsFromIntegerRange(value, minimum, maximum, requiredBits, allowOutsideRange);
 }
+
 template <class templateType>
 bool BitStream::ReadBitsFromIntegerRange(templateType &value, const templateType minimum, [[maybe_unused]] const templateType maximum, const int requiredBits, bool allowOutsideRange)
 {
@@ -2033,6 +2054,7 @@ BitStream &operator<<(BitStream &out, const templateType &c)
 	out.Write(c);
 	return out;
 }
+
 template <class templateType>
 BitStream &operator>>(BitStream &in, templateType &c)
 {
@@ -2043,7 +2065,7 @@ BitStream &operator>>(BitStream &in, templateType &c)
 	return in;
 }
 
-}
+} // namespace MafiaNet
 
 #ifdef _MSC_VER
 #pragma warning(pop)

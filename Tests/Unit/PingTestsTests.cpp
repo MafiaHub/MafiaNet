@@ -86,7 +86,8 @@ void PingRepeatedly(SimulatedNetwork &net, RakPeer *from, const SystemAddress &t
 		net.Step(intervalMs);
 	}
 }
-}
+} // namespace ping_tests_tests_detail
+
 using namespace ping_tests_tests_detail;
 
 TEST(PingTests, NoStatisticsForAnUnknownSystem)

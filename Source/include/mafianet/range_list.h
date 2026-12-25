@@ -34,8 +34,10 @@ template <class range_type>
 struct RangeNode
 {
 	RangeNode() {}
+
 	RangeNode(range_type min, range_type max)
 	    : minIndex(min), maxIndex(max) {}
+
 	range_type minIndex;
 	range_type maxIndex;
 };

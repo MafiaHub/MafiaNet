@@ -12,9 +12,11 @@ namespace server_poll_budget_tests_detail
 struct Numbered
 {
 	uint32_t value = 0;
+
 	template <class Archive>
 	void serialize(Archive &ar) { ar & value; }
 };
+
 constexpr MessageID numberedId = ID_USER_PACKET_ENUM;
 
 // A server that accepts everyone and records the numbers it receives, per sending connection.
@@ -74,7 +76,8 @@ struct Rig
 		                    { return server.backlog() >= expected; }, 10000);
 	}
 };
-}
+} // namespace server_poll_budget_tests_detail
+
 using namespace server_poll_budget_tests_detail;
 
 TEST(ServerPollBudget, DefaultPollHandlesEverythingAndLeavesNoBacklog)

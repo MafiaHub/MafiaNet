@@ -40,9 +40,11 @@ LogCommandParser::LogCommandParser()
 	RegisterCommand(CommandParserInterface::VARIABLE_NUMBER_OF_PARAMETERS, "Unsubscribe", "[<ChannelName>] - Unsubscribes from a named channel, or all channels");
 	memset(channelNames, 0, sizeof(channelNames));
 }
+
 LogCommandParser::~LogCommandParser()
 {
 }
+
 bool LogCommandParser::OnCommand(const char *command, unsigned numParameters, char **parameterList, TransportInterface *transport, const SystemAddress &systemAddress, const char *originalString)
 {
 	(void) originalString;
@@ -100,10 +102,12 @@ bool LogCommandParser::OnCommand(const char *command, unsigned numParameters, ch
 
 	return true;
 }
+
 const char *LogCommandParser::GetName(void) const
 {
 	return "Logger";
 }
+
 void LogCommandParser::SendHelp(TransportInterface *transport, const SystemAddress &systemAddress)
 {
 	transport->Send(systemAddress, "The logger will accept user log data via the Log(...) function.\r\n");
@@ -111,6 +115,7 @@ void LogCommandParser::SendHelp(TransportInterface *transport, const SystemAddre
 	transport->Send(systemAddress, "You can subscribe to or unsubscribe from named channels.\r\n");
 	PrintChannels(systemAddress, transport);
 }
+
 void LogCommandParser::AddChannel(const char *channelName)
 {
 	[[maybe_unused]] unsigned channelIndex = GetChannelIndexFromName(channelName); // only checked by RakAssert (debug builds)
@@ -131,6 +136,7 @@ void LogCommandParser::AddChannel(const char *channelName)
 	// No more available channels - max 32 with this implementation where I save subscribed channels with bit operations
 	RakAssert(0);
 }
+
 void LogCommandParser::WriteLog(const char *channelName, const char *format, ...)
 {
 	if (channelName == 0 || format == 0)
@@ -183,6 +189,7 @@ void LogCommandParser::WriteLog(const char *channelName, const char *format, ...
 		}
 	}
 }
+
 void LogCommandParser::PrintChannels(const SystemAddress &systemAddress, TransportInterface *transport) const
 {
 	unsigned i;
@@ -201,16 +208,19 @@ void LogCommandParser::PrintChannels(const SystemAddress &systemAddress, Transpo
 		transport->Send(systemAddress, "None.\r\n");
 	}
 }
+
 void LogCommandParser::OnNewIncomingConnection(const SystemAddress &systemAddress, TransportInterface *transport)
 {
 	(void) systemAddress;
 	(void) transport;
 }
+
 void LogCommandParser::OnConnectionLost(const SystemAddress &systemAddress, TransportInterface *transport)
 {
 	(void) transport;
 	Unsubscribe(systemAddress, 0);
 }
+
 unsigned LogCommandParser::Unsubscribe(const SystemAddress &systemAddress, const char *channelName)
 {
 	unsigned i;
@@ -239,6 +249,7 @@ unsigned LogCommandParser::Unsubscribe(const SystemAddress &systemAddress, const
 	}
 	return (unsigned) -1;
 }
+
 unsigned LogCommandParser::Subscribe(const SystemAddress &systemAddress, const char *channelName)
 {
 	unsigned i;
@@ -282,6 +293,7 @@ unsigned LogCommandParser::Subscribe(const SystemAddress &systemAddress, const c
 	remoteUsers.push_back(newUser);
 	return channelIndex;
 }
+
 unsigned LogCommandParser::GetChannelIndexFromName(const char *channelName)
 {
 	unsigned i;

@@ -41,8 +41,8 @@
 // After debugging, restore your previous work.
 
 #include "mafianet/socket_layer.h"
-#include "CrashReporter.h"  // This is the only required file for the crash reporter.  You must link in Dbghelp.lib
-#include <stdio.h>          // Printf, for the sample code
+#include "CrashReporter.h" // This is the only required file for the crash reporter.  You must link in Dbghelp.lib
+#include <stdio.h> // Printf, for the sample code
 #include "mafianet/kbhit.h" // getch, for the sample code
 #pragma warning(push)
 // disable warning 4091 (triggers for enum typedefs in DbgHelp.h in Windows SDK 7.1 and Windows SDK 8.1)
@@ -77,7 +77,6 @@ void RunGame(void)
 #include "mafianet/windows_includes.h"
 extern void DumpMiniDump(PEXCEPTION_POINTERS excpInfo);
 #endif
-
 
 void main(void)
 {

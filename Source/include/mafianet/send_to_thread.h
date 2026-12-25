@@ -56,8 +56,7 @@ protected:
 	static int refCount;
 	static ThreadPool<SendToThreadBlock *, SendToThreadBlock *> threadPool;
 };
-}
-
+} // namespace MafiaNet
 
 #endif
 

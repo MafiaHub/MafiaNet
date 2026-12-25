@@ -18,7 +18,6 @@
 /// \details Not very good compression, but it's small and fast so is something you can use per-message at runtime.
 ///
 
-
 #ifndef __DATA_COMPRESSOR_H
 #define __DATA_COMPRESSOR_H
 

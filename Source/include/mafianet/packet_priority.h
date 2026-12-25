@@ -18,7 +18,6 @@
 /// unchanged and remain wire-compatible (reliability is written as a 3-bit
 /// field by the reliability layer).
 
-
 #ifndef __PACKET_PRIORITY_H
 #define __PACKET_PRIORITY_H
 

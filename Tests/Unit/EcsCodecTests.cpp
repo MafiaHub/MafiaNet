@@ -58,6 +58,7 @@ struct Score
 {
 	int32_t points = 0;
 	std::string holder;
+
 	template <class Ar>
 	void serialize(Ar &ar)
 	{
@@ -117,7 +118,7 @@ struct Protocol
 			                                                                                    return true; }, "cm", 2));
 	}
 };
-}
+} // namespace codec_test
 
 using namespace codec_test;
 
@@ -127,9 +128,11 @@ class EcsCodec : public EcsNet
 {
 protected:
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
 	void SetUp() override { StartServer(); }
 };
-}
+} // namespace ecs_codec_tests_detail
+
 using namespace ecs_codec_tests_detail;
 
 TEST_F(EcsCodec, ReflectionCarriesEveryKind)
@@ -140,8 +143,8 @@ TEST_F(EcsCodec, ReflectionCarriesEveryKind)
 	sent.letter = 'q';
 	sent.u8 = 200;
 	sent.i16 = -1234;
-	sent.u32 = 4000000000u;
-	sent.i64 = -9000000000ll;
+	sent.u32 = 4'000'000'000u;
+	sent.i64 = -9'000'000'000ll;
 	sent.f32 = 1.5f;
 	sent.f64 = -2.25;
 	sent.text = "hello, flecs";

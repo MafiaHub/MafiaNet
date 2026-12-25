@@ -249,11 +249,13 @@ TEST_F(TcpInterfaceFamilyLive, ConnectCloseLoopWhileSending)
 			} })
 		{
 		}
+
 		~Sender()
 		{
 			stop.store(true);
 			thread.join();
 		}
+
 		std::atomic<bool> stop{false};
 		std::thread thread;
 	} sender(server.get());

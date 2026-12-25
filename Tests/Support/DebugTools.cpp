@@ -21,7 +21,6 @@ DebugTools::~DebugTools(void)
 
 void DebugTools::ShowError(const char *errorString, bool pause, unsigned int lineNum, const char *fileName)
 {
-
 	fflush(stdin);
 
 	printf("%s\nFile:%s \nLine: %i\n", errorString, fileName, lineNum);

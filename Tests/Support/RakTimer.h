@@ -10,11 +10,11 @@
 
 #pragma once
 
-
 #include "mafianet/time.h"
 #include "mafianet/get_time.h"
 
 using namespace MafiaNet;
+
 class RakTimer
 {
 public:

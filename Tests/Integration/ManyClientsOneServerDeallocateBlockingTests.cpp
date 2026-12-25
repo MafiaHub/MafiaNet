@@ -71,7 +71,6 @@ protected:
 
 		for (int i = 0; i < clientNum; i++)
 		{
-
 			currentSystem.SetBinaryAddress("127.0.0.1");
 			currentSystem.SetPortHostOrder(serverPort);
 
@@ -196,7 +195,6 @@ TEST_F(ManyClientsOneServerDeallocateBlocking, ClientsReconnectAfterDeallocateAn
 	//Initializations of the arrays
 	for (int i = 0; i < clientNum; i++)
 	{
-
 		clientList[i] = RakPeerInterface::GetInstance();
 
 		SocketDescriptor clientSd;
@@ -218,7 +216,6 @@ TEST_F(ManyClientsOneServerDeallocateBlocking, ClientsReconnectAfterDeallocateAn
 
 	for (int i = 0; i < clientNum; i++)
 	{
-
 		//This fails the test, don't bother going on.
 		ASSERT_EQ(clientList[i]->Connect("127.0.0.1", serverPort, 0, 0), CONNECTION_ATTEMPT_STARTED) << "The connect function failed";
 	}
@@ -232,7 +229,6 @@ TEST_F(ManyClientsOneServerDeallocateBlocking, ClientsReconnectAfterDeallocateAn
 
 	while (GetTimeMS() - entryTime < testDurationMs) //Run for testDurationMs
 	{
-
 		//Deallocate client IF connected
 		for (int i = 0; i < clientNum; i++)
 		{
@@ -269,12 +265,10 @@ TEST_F(ManyClientsOneServerDeallocateBlocking, ClientsReconnectAfterDeallocateAn
 
 		for (int i = 0; i < clientNum; i++)
 		{
-
 			currentSystem.SetBinaryAddress("127.0.0.1");
 			currentSystem.SetPortHostOrder(serverPort);
 			if (!CommonFunctions::ConnectionStateMatchesOptions(clientList[i], currentSystem, true, true, true, true)) //Are we connected or is there a pending operation ?
 			{
-
 				//This fails the test, don't bother going on.
 				ASSERT_EQ(clientList[i]->Connect("127.0.0.1", serverPort, 0, 0), CONNECTION_ATTEMPT_STARTED) << "The connect function failed";
 			}
@@ -293,7 +287,6 @@ TEST_F(ManyClientsOneServerDeallocateBlocking, ClientsReconnectAfterDeallocateAn
 
 	for (int i = 0; i < clientNum; i++)
 	{
-
 		currentSystem.SetBinaryAddress("127.0.0.1");
 		currentSystem.SetPortHostOrder(serverPort);
 

@@ -55,6 +55,7 @@ std::vector<std::string> Keys(const std::vector<StatisticsHistory::TimeAndValueQ
 	return keys;
 }
 } // namespace statistics_history_tests_detail
+
 using namespace statistics_history_tests_detail;
 
 TEST(StatisticsHistory, ObjectsStayInIdOrder)
@@ -256,7 +257,7 @@ TEST(StatisticsHistory, InterpolationPreservesSmallOffsetsAtLargeTimes)
 TEST(StatisticsHistory, ResizeSampleSetFillsADeque)
 {
 	StatisticsHistory::TimeAndValueQueue queue;
-	queue.SetTimeToTrackValues(1000000);
+	queue.SetTimeToTrackValues(1'000'000);
 	for (Time t = 0; t <= 100; t += 10)
 	{
 		StatisticsHistory::TimeAndValue tav;
@@ -290,7 +291,7 @@ TEST(StatisticsHistory, ResizeSampleSetFillsADeque)
 TEST(StatisticsHistory, DiscreteMergeInterleavesByTime)
 {
 	StatisticsHistory history;
-	history.SetDefaultTimeToTrack(1000000);
+	history.SetDefaultTimeToTrack(1'000'000);
 	ASSERT_TRUE(history.AddObject(StatisticsHistory::TrackedObjectData(1, 0, nullptr)));
 	ASSERT_TRUE(history.AddObject(StatisticsHistory::TrackedObjectData(2, 0, nullptr)));
 	const Time base = Base();

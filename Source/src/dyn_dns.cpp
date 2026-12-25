@@ -49,11 +49,13 @@ DynDnsResult resultTable[13] =
         {"Serious error", "numhost", RC_NUM_HOST},
         {"This host exists, but does not belong to you", "!yours", RC_NOT_YOURS},
         {"911", "911", RC_911}};
+
 DynDNS::DynDNS()
 {
 	connectPhase = CP_IDLE;
 	tcp = 0;
 }
+
 DynDNS::~DynDNS()
 {
 	if (tcp)
@@ -61,6 +63,7 @@ DynDNS::~DynDNS()
 		delete tcp;
 	}
 }
+
 void DynDNS::Stop(void)
 {
 	tcp->Stop();
@@ -68,7 +71,6 @@ void DynDNS::Stop(void)
 	delete tcp;
 	tcp = 0;
 }
-
 
 // newIPAddress is optional - if left out, DynDNS will use whatever it receives
 void DynDNS::UpdateHostIPAsynch(const char *dnsHost, const char *newIPAddress, const char *usernameAndPassword)
@@ -105,6 +107,7 @@ void DynDNS::UpdateHostIPAsynch(const char *dnsHost, const char *newIPAddress, c
 	getString += EncodeBase64(usernameAndPassword);
 	getString += "\r\nUser-Agent: Jenkins Software LLC - PC - 1.0\r\n\r\n";
 }
+
 void DynDNS::Update(void)
 {
 	if (connectPhase == CP_IDLE)
@@ -258,6 +261,5 @@ void DynDNS::Update(void)
 		}
 	}
 }
-
 
 #endif // _RAKNET_SUPPORT_DynDNS

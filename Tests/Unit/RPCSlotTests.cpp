@@ -60,6 +60,7 @@ void CountingFunction(BitStream *, Packet *, void *context)
 	++*static_cast<int *>(context);
 }
 } // namespace rpc_slot_tests_detail
+
 using namespace rpc_slot_tests_detail;
 
 TEST(RPCSlot, ReceiveConsumesMalformedRpcFramesAndDeliversFollowingPacket)

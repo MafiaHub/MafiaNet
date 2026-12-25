@@ -21,7 +21,7 @@
 using namespace MafiaNet;
 
 // Stack size for threads created by RakThread::Create (2 MiB).
-static const unsigned THREAD_STACK_SIZE = 2097152;
+static const unsigned THREAD_STACK_SIZE = 2'097'152;
 
 #if defined(_WIN32)
 #include "mafianet/windows_includes.h"
@@ -33,7 +33,6 @@ static const unsigned THREAD_STACK_SIZE = 2097152;
 
 #if defined(_WIN32)
 int RakThread::Create(unsigned __stdcall start_address(void *), void *arglist, int priority)
-
 
 #else
 int RakThread::Create(void *start_address(void *), void *arglist, int priority)
@@ -57,7 +56,6 @@ int RakThread::Create(void *start_address(void *), void *arglist, int priority)
 		return 0;
 	}
 
-
 #else
 	pthread_t threadHandle;
 	// Create thread linux
@@ -66,7 +64,6 @@ int RakThread::Create(void *start_address(void *), void *arglist, int priority)
 	param.sched_priority = priority;
 	pthread_attr_init(&attr);
 	pthread_attr_setschedparam(&attr, &param);
-
 
 	pthread_attr_setstacksize(&attr, THREAD_STACK_SIZE);
 

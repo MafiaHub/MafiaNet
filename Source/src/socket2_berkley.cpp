@@ -26,9 +26,9 @@
 #include <tchar.h> // used for _tprintf() (via RAKNET_DEBUG_TPRINTF)
 #else
 #include "mafianet/linux_strings.h" // used for _stricmp()
-#include <sys/types.h>              // used for getaddrinfo()
-#include <sys/socket.h>             // used for getaddrinfo()
-#include <netdb.h>                  // used for getaddrinfo()
+#include <sys/types.h> // used for getaddrinfo()
+#include <sys/socket.h> // used for getaddrinfo()
+#include <netdb.h> // used for getaddrinfo()
 #endif
 
 #include "mafianet/itoa.h"
@@ -198,15 +198,17 @@ void RNS2_Berkley::SetNonBlockingSocket(unsigned long nonblocking)
 	}
 #endif
 }
+
 void RNS2_Berkley::SetBroadcastSocket(int broadcast)
 {
 	setsockopt__(rns2Socket, SOL_SOCKET, SO_BROADCAST, (char *) &broadcast, sizeof(broadcast));
 }
+
 void RNS2_Berkley::SetIPHdrIncl(int ipHdrIncl)
 {
-
 	setsockopt__(rns2Socket, IPPROTO_IP, IP_HDRINCL, (char *) &ipHdrIncl, sizeof(ipHdrIncl));
 }
+
 void RNS2_Berkley::SetDoNotFragment([[maybe_unused]] int opt) // unused where IP_DONTFRAGMENT does not exist
 {
 #if defined(IP_DONTFRAGMENT)
@@ -275,8 +277,8 @@ void RNS2_Berkley::GetSystemAddressIPV4And6(RNS2Socket rns2Socket, SystemAddress
 void PrepareAddrInfoHints2(addrinfo *hints)
 {
 	memset(hints, 0, sizeof(addrinfo)); // make sure the struct is empty
-	hints->ai_socktype = SOCK_DGRAM;    // UDP sockets
-	hints->ai_flags = AI_PASSIVE;       // fill in my IP for me
+	hints->ai_socktype = SOCK_DGRAM; // UDP sockets
+	hints->ai_flags = AI_PASSIVE; // fill in my IP for me
 }
 
 // Whether \a host, a SocketDescriptor::hostAddress, means "every address":

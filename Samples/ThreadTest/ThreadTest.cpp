@@ -16,7 +16,6 @@
 /// \file
 /// \brief Tests multiple readers and writers on the same instance of RakPeer.
 
-
 #include "../sample_session.h"
 #include "mafianet/peer_interface.h"
 
@@ -24,7 +23,7 @@
 #include "mafianet/statistics.h"
 #include "mafianet/message_identifiers.h"
 #include "mafianet/kbhit.h"
-#include <stdio.h>                     // Printf
+#include <stdio.h> // Printf
 #include "mafianet/windows_includes.h" // Sleep
 //#include <process.h>
 #include "mafianet/thread.h"
@@ -117,7 +116,6 @@ int main()
 	printf("Tests multiple threads sharing the same instance of RakPeer\n");
 	printf("Difficulty: Beginner\n\n");
 
-
 	endThreads = false;
 	unsigned char count[20];
 	printf("Starting threads\n");
@@ -136,7 +134,6 @@ int main()
 	MafiaNet::TimeMS endTime = 60 * 1000 + MafiaNet::GetTimeMS();
 	while (MafiaNet::GetTimeMS() < endTime)
 	{
-
 		RakSleep(0);
 	}
 	endThreads = true;

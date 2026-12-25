@@ -148,8 +148,8 @@ int main(void)
 	    nullptr,
 	    SAMPLE_RATE,
 	    FRAMES_PER_BUFFER, /* frames per buffer */
-	    0,                 /* number of buffers, if zero then use default minimum */
-	    0,                 /* paDitherOff, // flags */
+	    0, /* number of buffers, if zero then use default minimum */
+	    0, /* paDitherOff, // flags */
 	    PACallback,
 	    0);
 
@@ -191,7 +191,6 @@ int main(void)
 		{
 			printf("Not supporting NAT punchthrough.\n");
 		}
-
 
 		MafiaNet::Packet *p;
 		quit = false;
@@ -384,11 +383,9 @@ int main(void)
 					printf("Unknown packet ID %i\n", p->data[0]);
 				}
 
-
 				rakPeer->DeallocatePacket(p);
 				p = Sample::ReceiveAndAcceptRequests(rakPeer);
 			}
-
 
 			Pa_Sleep(30);
 		}

@@ -104,12 +104,14 @@ namespace mtu_black_hole_tests_detail
 // A failure in a resend round of its own: the transmission that failed went out after the previous
 // round's failures were detected.
 uint64_t g_round = 0;
+
 void FailInANewRound(MtuBlackHoleEvidence &evidence, int requiredBytes, int mtu)
 {
 	++g_round;
 	evidence.OnResend(requiredBytes, mtu, g_round * 1000, g_round * 1000 + 500);
 }
 } // namespace mtu_black_hole_tests_detail
+
 using namespace mtu_black_hole_tests_detail;
 
 TEST(MtuBlackHoleEvidence, StartsWithNoEvidence)
@@ -226,7 +228,7 @@ TEST(MtuBlackHoleEvidence, AResendOfARetransmissionIsANewRound)
 		const uint64_t detected = sent + 300;
 		evidence.OnResend(1400, 1400, sent, detected);
 		evidence.OnResend(1400, 1400, sent, detected); // a sibling sent with it
-		sent = detected;                               // both resent now
+		sent = detected; // both resent now
 	}
 	EXPECT_EQ(MTU_BLACKHOLE_LARGE_FAILURE_THRESHOLD, evidence.GetFailures());
 	EXPECT_TRUE(evidence.IsBlackHoleLikely());

@@ -24,12 +24,14 @@ class UpdateProbe : public PluginInterface2
 {
 public:
 	void UpdateNetworkThread(void) override { ++networkThreadUpdates; }
+
 	void Update(void) override { ++userThreadUpdates; }
 
 	int networkThreadUpdates = 0;
 	int userThreadUpdates = 0;
 };
 } // namespace network_thread_update_tests_detail
+
 using namespace network_thread_update_tests_detail;
 
 TEST(NetworkThreadUpdate, TicksEveryCycleWhileReceiveIsStalled)

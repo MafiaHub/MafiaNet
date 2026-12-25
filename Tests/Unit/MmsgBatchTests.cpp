@@ -66,10 +66,12 @@ struct RecordingHandler : RNS2EventHandler
 		received.push_back({s->bytesRead, s->systemAddress.GetPort(),
 		                    s->socket, s->timeRead});
 	}
+
 	void DeallocRNS2RecvStruct(RNS2RecvStruct *s) override
 	{
 		deallocated.push_back(s);
 	}
+
 	RNS2RecvStruct *AllocRNS2RecvStruct() override
 	{
 		return nullptr; // unused by DispatchRecvBatch
@@ -138,7 +140,8 @@ SystemAddress MakeDest(unsigned short port)
 	a.FromStringExplicitPort("127.0.0.1", port);
 	return a;
 }
-}
+} // namespace mmsg_batch_tests_detail
+
 using namespace mmsg_batch_tests_detail;
 
 // ---------------------------------------------------------------------------
@@ -586,7 +589,8 @@ std::vector<RNS2RecvStruct *> MakeSlots(unsigned n)
 	}
 	return v;
 }
-}
+} // namespace mmsg_batch_tests_detail
+
 using namespace mmsg_batch_tests_detail;
 
 TEST(CompactRecvSlots, ShiftsSurvivorsToTheFrontPreservingOrder)
@@ -650,7 +654,7 @@ TEST(CompactRecvSlots, RepeatedPartialPassesNeverLoseOrDuplicateASlot)
 
 	for (int pass = 0; pass < 500; ++pass)
 	{
-		seed = seed * 1103515245u + 12345u;
+		seed = seed * 1'103'515'245u + 12345u;
 		const unsigned consumed = allocated == 0 ? 0 : (seed >> 16) % (allocated + 1);
 
 		// Record what the loop would have handed to the event handler.
@@ -775,6 +779,7 @@ namespace mmsg_batch_tests_detail
 struct ReleasedSendParameters
 {
 	ReleasedSendParameters() { ttl = 0; }
+
 	char *data;
 	int length;
 	SystemAddress systemAddress;
@@ -787,6 +792,7 @@ struct ReleasedOverrideSocket : RecordingSocket
 {
 	RNS2SendResult returns = 0;
 	bool delegate = false;
+
 	RNS2SendResult SendBatch(RNS2_SendParameters *sends, unsigned count) override
 	{
 		return delegate ? RakNetSocket2::SendBatch(sends, count) : returns;
@@ -808,7 +814,8 @@ DatagramStatistics CountsOfABatchOfFour(RakNetSocket2 &socket)
 	counters.Read(statistics);
 	return statistics;
 }
-}
+} // namespace mmsg_batch_tests_detail
+
 using namespace mmsg_batch_tests_detail;
 
 // Applications pass arrays of it, and override what takes them, built with any 1.x header.

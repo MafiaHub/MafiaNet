@@ -35,7 +35,8 @@ void FillSixteenBytes(BitStream &bs)
 		bs.Write((unsigned char) i);
 	}
 }
-}
+} // namespace bit_stream_bounds_tests_detail
+
 using namespace bit_stream_bounds_tests_detail;
 
 TEST(BitStreamBounds, AlignedReadLongerThanTheStreamWhoseBitCountWrapsIsRejected)
@@ -121,7 +122,8 @@ void WriteV6(BitStream &bs, const unsigned char (&bytes)[16], unsigned char port
 	bs.Write(portHi);
 	bs.Write(portLo);
 }
-}
+} // namespace bit_stream_bounds_tests_detail
+
 using namespace bit_stream_bounds_tests_detail;
 
 TEST(BitStreamSystemAddress, Ipv6EncodesNineteenBytes)

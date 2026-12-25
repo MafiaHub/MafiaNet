@@ -7,6 +7,7 @@ using namespace MafiaNet;
 struct Welcome
 {
 	uint32_t number;
+
 	template <class Archive>
 	void serialize(Archive &archive) { archive & number; }
 };

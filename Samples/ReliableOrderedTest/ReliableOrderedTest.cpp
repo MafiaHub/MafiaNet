@@ -124,7 +124,6 @@ int main()
 		}
 		localPort = static_cast<unsigned short>(intLocalPort);
 
-
 		printf("Connecting...\n");
 		MafiaNet::SocketDescriptor socketDescriptor(localPort, 0);
 		sender->Startup(8, &socketDescriptor, 1);
@@ -348,7 +347,6 @@ int main()
 					packetNumber[streamNumber] = receivedPacketNumber + 1;
 					break;
 				}
-
 
 				receiver->DeallocatePacket(packet);
 				packet = Sample::ReceiveAndAcceptRequests(receiver);

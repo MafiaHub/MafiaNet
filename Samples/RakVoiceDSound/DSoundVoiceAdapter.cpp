@@ -121,7 +121,6 @@ bool DSoundVoiceAdapter::SetupAdapter(RakVoice *rakVoice)
 
 bool DSoundVoiceAdapter::SetupIncomingBuffer()
 {
-
 	//
 	//
 	// Create the buffer for incoming sound
@@ -360,7 +359,6 @@ void DSoundVoiceAdapter::Update()
 		//
 		if (WaitForSingleObject(outgoingBufferNotifications[i].hEventNotify, 0) == WAIT_OBJECT_0)
 		{
-
 			/* If we're set to mute, we don't send anything, and just reset the event */
 			if (!m_mute)
 			{

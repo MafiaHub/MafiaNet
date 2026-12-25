@@ -118,7 +118,7 @@ uint64_t Mix(uint64_t hash, const void *data, std::size_t size)
 	for (std::size_t i = 0; i < size; ++i)
 	{
 		hash ^= bytes[i];
-		hash *= 1099511628211ull;
+		hash *= 1'099'511'628'211ull;
 	}
 	return hash;
 }
@@ -889,7 +889,8 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 		return false;
 	}
 }
-}
+} // namespace ecs_values_detail
+
 using namespace ecs_values_detail;
 
 // -------------------------------------------------------------------------------------------
@@ -1008,6 +1009,6 @@ bool ApplyComponent(flecs::world_t *world, flecs::entity_t entity, const ValueTy
 	SetComponent(world, entity, type, value.Get());
 	return true;
 }
-}
-}
-}
+} // namespace detail
+} // namespace ecs
+} // namespace MafiaNet

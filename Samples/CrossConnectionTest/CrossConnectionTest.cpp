@@ -16,7 +16,6 @@
 /// \file
 /// \brief Tests connecting two peers at the same time with the internet simulator running.
 
-
 #include "../sample_session.h"
 #include "mafianet/peer_interface.h"
 
@@ -153,7 +152,6 @@ int main()
 		{
 			printf("Test passed\n");
 		}
-
 
 		rakPeer1->Shutdown(0);
 		rakPeer2->Shutdown(0);

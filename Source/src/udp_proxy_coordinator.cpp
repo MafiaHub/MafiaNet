@@ -35,7 +35,6 @@ static const int DEFAULT_UNRESPONSIVE_PING_TIME_COORDINATOR = DEFAULT_CLIENT_UNR
 
 using namespace MafiaNet;
 
-
 int UDPProxyCoordinator::ServerWithPingComp(const unsigned short &key, const UDPProxyCoordinator::ServerWithPing &data)
 {
 	if (key < data.ping)
@@ -81,6 +80,7 @@ unsigned int FindForwardingRequest(const std::vector<UDPProxyCoordinator::Forwar
 	return static_cast<unsigned int>(it - list.begin());
 }
 } // namespace udp_proxy_coordinator_detail
+
 using namespace udp_proxy_coordinator_detail;
 
 STATIC_FACTORY_DEFINITIONS(UDPProxyCoordinator, UDPProxyCoordinator);
@@ -88,14 +88,17 @@ STATIC_FACTORY_DEFINITIONS(UDPProxyCoordinator, UDPProxyCoordinator);
 UDPProxyCoordinator::UDPProxyCoordinator()
 {
 }
+
 UDPProxyCoordinator::~UDPProxyCoordinator()
 {
 	Clear();
 }
+
 void UDPProxyCoordinator::SetRemoteLoginPassword(const std::string &password)
 {
 	remoteLoginPassword = password;
 }
+
 void UDPProxyCoordinator::Update(void)
 {
 	unsigned int idx;
@@ -126,6 +129,7 @@ void UDPProxyCoordinator::Update(void)
 		}
 	}
 }
+
 PluginReceiveResult UDPProxyCoordinator::OnReceive(Packet *packet)
 {
 	if (packet->data[0] == ID_UDP_PROXY_GENERAL && packet->length > 1)
@@ -148,6 +152,7 @@ PluginReceiveResult UDPProxyCoordinator::OnReceive(Packet *packet)
 	}
 	return RR_CONTINUE_PROCESSING;
 }
+
 void UDPProxyCoordinator::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) lostConnectionReason;
@@ -189,6 +194,7 @@ void UDPProxyCoordinator::OnClosedConnection(const SystemAddress &systemAddress,
 		}
 	}
 }
+
 void UDPProxyCoordinator::OnForwardingRequestFromClientToCoordinator(Packet *packet)
 {
 	MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
@@ -322,6 +328,7 @@ void UDPProxyCoordinator::SendForwardingRequest(SystemAddress sourceAddress, Sys
 	outgoingBs.Write(timeoutOnNoDataMS);
 	rakPeerInterface->Send(&outgoingBs, MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 0, serverAddress, false);
 }
+
 void UDPProxyCoordinator::OnLoginRequestFromServerToCoordinator(Packet *packet)
 {
 	MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
@@ -362,6 +369,7 @@ void UDPProxyCoordinator::OnLoginRequestFromServerToCoordinator(Packet *packet)
 	outgoingBs.Write(password);
 	rakPeerInterface->Send(&outgoingBs, MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 0, packet->systemAddress, false);
 }
+
 void UDPProxyCoordinator::OnForwardingReplyFromServerToCoordinator(Packet *packet)
 {
 	// Only a proxy server that logged in answers a forwarding request: the reply names the address
@@ -463,6 +471,7 @@ void UDPProxyCoordinator::OnForwardingReplyFromServerToCoordinator(Packet *packe
 		delete fw;
 	}
 }
+
 void UDPProxyCoordinator::OnPingServersReplyFromClientToCoordinator(Packet *packet)
 {
 	MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
@@ -527,6 +536,7 @@ void UDPProxyCoordinator::OnPingServersReplyFromClientToCoordinator(Packet *pack
 		TryNextServer(fw->sata, fw);
 	}
 }
+
 void UDPProxyCoordinator::TryNextServer(SenderAndTargetAddress sata, ForwardingRequest *fw)
 {
 	bool pickedGoodServer = false;
@@ -556,6 +566,7 @@ void UDPProxyCoordinator::TryNextServer(SenderAndTargetAddress sata, ForwardingR
 
 	SendForwardingRequest(sata.senderClientAddress, sata.targetClientAddress, fw->currentlyAttemptedServerAddress, fw->timeoutOnNoDataMS);
 }
+
 void UDPProxyCoordinator::SendAllBusy(SystemAddress senderClientAddress, SystemAddress targetClientAddress, RakNetGUID targetClientGuid, SystemAddress requestingAddress)
 {
 	MafiaNet::BitStream outgoingBs;
@@ -566,6 +577,7 @@ void UDPProxyCoordinator::SendAllBusy(SystemAddress senderClientAddress, SystemA
 	outgoingBs.Write(targetClientGuid);
 	rakPeerInterface->Send(&outgoingBs, MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 0, requestingAddress, false);
 }
+
 void UDPProxyCoordinator::Clear(void)
 {
 	serverList.clear();
@@ -575,6 +587,7 @@ void UDPProxyCoordinator::Clear(void)
 	}
 	forwardingRequestList.clear();
 }
+
 void UDPProxyCoordinator::ForwardingRequest::OrderRemainingServersToTry(void)
 {
 	std::vector<UDPProxyCoordinator::ServerWithPing> swpList;

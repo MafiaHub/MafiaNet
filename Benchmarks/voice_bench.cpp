@@ -63,6 +63,8 @@ void VoiceEncodeFrame(benchmark::State &state)
 	state.counters["bytes/frame"] = double(bytes) / state.iterations();
 	voice.Deinit();
 }
+
 BENCHMARK(VoiceEncodeFrame)->ArgName("complexity")->Arg(-1)->Arg(10)->Arg(0)->Unit(benchmark::kMicrosecond);
-}
+} // namespace voice_bench_detail
+
 using namespace voice_bench_detail;

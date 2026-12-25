@@ -17,7 +17,6 @@
 /// \brief Contains TransportInterface from which you can derive custom transport providers for ConsoleServer.
 ///
 
-
 #ifndef __TRANSPORT_INTERFACE_H
 #define __TRANSPORT_INTERFACE_H
 
@@ -31,13 +30,13 @@ namespace MafiaNet
 
 class CommandParserInterface;
 
-
 /// \brief Defines an interface that is used to send and receive null-terminated strings.
 /// \details In practice this is only used by the CommandParser system for for servers.
 class RAK_DLL_EXPORT TransportInterface
 {
 public:
 	TransportInterface() {}
+
 	virtual ~TransportInterface() {}
 
 	/// Start the transport provider on the indicated port.

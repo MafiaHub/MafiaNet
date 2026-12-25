@@ -17,7 +17,6 @@
 /// \brief Contains TelnetTransport , used to supports the telnet transport protocol.  Insecure
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_TelnetTransport == 1 && _RAKNET_SUPPORT_TCPInterface == 1
 

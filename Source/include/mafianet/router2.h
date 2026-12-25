@@ -17,7 +17,6 @@
 /// \brief Router2 plugin. Allows you to connect to a system by routing packets through another system that is connected to both you and the destination. Useful for getting around NATs.
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_Router2 == 1 && _RAKNET_SUPPORT_UDPForwarder == 1
 
@@ -44,7 +43,9 @@ class RakPeerInterface;
 struct Router2DebugInterface
 {
 	Router2DebugInterface() {}
+
 	virtual ~Router2DebugInterface() {}
+
 	virtual void ShowFailure(const char *message);
 	virtual void ShowDiagnostic(const char *message);
 };
@@ -112,7 +113,6 @@ public:
 	virtual void OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason);
 	virtual void OnFailedConnectionAttempt(Packet *packet, PI2_FailedConnectionAttemptReason failedConnectionAttemptReason);
 	virtual void OnRakPeerShutdown(void);
-
 
 	enum Router2RequestStates
 	{
@@ -205,7 +205,7 @@ protected:
 	unsigned short socketFamily;
 };
 
-}
+} // namespace MafiaNet
 
 #endif
 

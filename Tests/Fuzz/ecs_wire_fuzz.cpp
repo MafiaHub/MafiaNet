@@ -40,57 +40,70 @@ struct Position
 {
 	float x = 0, y = 0;
 };
+
 struct Name
 {
 	std::string text;
 };
+
 struct Link
 {
 	flecs::entity_t target = 0;
 };
+
 struct Steer
 {
 	int32_t value = 0;
 };
+
 struct Secret
 {
 	int32_t value = 0;
 };
+
 struct Frozen
 {
 };
+
 struct Bag
 {
 	std::vector<int32_t> items;
 	std::string label;
 };
+
 struct Score
 {
 	int32_t points = 0;
 	std::string holder;
+
 	template <class Ar>
 	void serialize(Ar &ar)
 	{
 		ar & points & holder;
 	}
 };
+
 struct Chat
 {
 	std::string text;
 };
+
 struct Notice
 {
 	uint32_t code = 0;
 };
+
 struct Move
 {
 	int32_t dx = 0;
 };
+
 // Quantized lanes: ranged floats and ints, smallest-three, unbounded quantization, extrapolation.
 struct Rotation
 {
 	float x = 0, y = 0, z = 0, w = 1;
 };
+
 struct Body
 {
 	float x = 0, y = 0;
@@ -143,7 +156,7 @@ struct Protocol
 		    .add<ecs::Extrapolate>();
 	}
 };
-}
+} // namespace fuzz_protocol
 
 using namespace fuzz_protocol;
 

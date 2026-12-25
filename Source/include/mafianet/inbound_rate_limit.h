@@ -47,6 +47,7 @@ struct InboundRateLimit
 	std::string flood_reason;
 
 	bool enabled() const { return messages_per_second != 0 || flood_per_second != 0; }
+
 	/// A burst needs a rate to refill it.
 	bool valid() const { return (burst == 0 || messages_per_second != 0) && (flood_action == FloodAction::Drop || flood_action == FloodAction::Disconnect); }
 };
@@ -131,11 +132,12 @@ public:
 	}
 
 	uint64_t Dropped() const { return dropped.load(std::memory_order_relaxed); }
+
 	uint64_t Floods() const { return floods.load(std::memory_order_relaxed); }
 
 private:
-	static constexpr uint64_t kUnit = 1000000;
-	static constexpr TimeUS kWindowUs = 1000000;
+	static constexpr uint64_t kUnit = 1'000'000;
+	static constexpr TimeUS kWindowUs = 1'000'000;
 
 	Verdict Drop()
 	{
@@ -152,4 +154,4 @@ private:
 	std::atomic<uint64_t> dropped{0};
 	std::atomic<uint64_t> floods{0};
 };
-}
+} // namespace MafiaNet

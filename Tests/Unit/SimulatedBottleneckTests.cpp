@@ -6,7 +6,7 @@ using namespace MafiaNet;
 
 TEST(SimulatedBottleneck, SharedFifoSerializesPacketsAndDropsAtTheByteLimit)
 {
-	SimulatedBottleneck queue(1500, {{0, 1000000}});
+	SimulatedBottleneck queue(1500, {{0, 1'000'000}});
 	TimeUS departure = 0;
 	ASSERT_TRUE(queue.Admit(100, 1000, departure));
 	EXPECT_EQ(departure, 1100u);
@@ -26,7 +26,7 @@ TEST(SimulatedBottleneck, SharedFifoSerializesPacketsAndDropsAtTheByteLimit)
 
 TEST(SimulatedBottleneck, PacketSpanningCapacityChangesUsesEachRate)
 {
-	SimulatedBottleneck queue(4096, {{0, 1000000}, {1000, 250000}, {3000, 1000000}});
+	SimulatedBottleneck queue(4096, {{0, 1'000'000}, {1000, 250'000}, {3000, 1'000'000}});
 	TimeUS departure = 0;
 	ASSERT_TRUE(queue.Admit(0, 2000, departure));
 	EXPECT_EQ(departure, 3500u);

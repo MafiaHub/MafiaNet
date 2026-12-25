@@ -71,7 +71,7 @@ void AddSimulation(flecs::world &world)
 		p.x += drive.speed;
 		e.modified<Position>(); });
 }
-}
+} // namespace frame_test
 
 using namespace frame_test;
 
@@ -80,7 +80,7 @@ namespace ecs_frame_tests_detail
 class EcsFrame : public EcsNet
 {
 protected:
-	flecs::entity mover;  // moved by the server, one unit a tick
+	flecs::entity mover; // moved by the server, one unit a tick
 	flecs::entity avatar; // moved by its client's input
 	float moverStep = 1;
 
@@ -118,7 +118,8 @@ protected:
 
 	static float Shown(flecs::entity entity) { return entity.get<ecs::Interpolated<Position>>().value.x; }
 };
-}
+} // namespace ecs_frame_tests_detail
+
 using namespace ecs_frame_tests_detail;
 
 TEST_F(EcsFrame, ARemoteEntityIsShownBetweenItsLastTwoTicks)
@@ -213,6 +214,7 @@ class LossyRun : public EcsFrame
 {
 public:
 	void TestBody() override {}
+
 	std::vector<float> Go(bool present)
 	{
 		flecs::world &client = Start();
@@ -235,7 +237,7 @@ public:
 		return shown;
 	}
 };
-}
+} // namespace ecs_frame_tests_detail
 
 TEST(EcsFrameTicks, PresentingFramesDoesNotChangeWhatTicksShow)
 {

@@ -65,7 +65,8 @@ protected:
 		return out;
 	}
 };
-}
+} // namespace ecs_visible_set_tests_detail
+
 using namespace ecs_visible_set_tests_detail;
 
 TEST_F(VisibleSet, FollowsWhatThePassSent)

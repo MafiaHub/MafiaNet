@@ -70,6 +70,7 @@ void WriteRaw(BitStream &bs, unsigned short count, const std::vector<RawRange> &
 	}
 }
 } // namespace range_list_wire_tests_detail
+
 using namespace range_list_wire_tests_detail;
 
 TEST(RangeListWire, SerializesKnownRangesToGoldenBytes)

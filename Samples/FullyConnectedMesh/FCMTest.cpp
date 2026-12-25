@@ -137,7 +137,6 @@ int main(void)
 		rakPeer[peerIndex]->Startup(NUM_PEERS, &socketDescriptor, 1);
 	}
 
-
 	unsigned int seed = (unsigned int) MafiaNet::GetTimeMS();
 	seedMT(seed);
 	printf("Connecting each peer to a random peer with seed %u.\n", seed);

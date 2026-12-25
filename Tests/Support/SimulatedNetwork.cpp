@@ -30,12 +30,13 @@ namespace MafiaNet
 namespace simulated_network_detail
 {
 // Starts away from zero: a time of 0 means "never" in several places.
-const TimeUS kEpochUS = 1000000;
+const TimeUS kEpochUS = 1'000'000;
 // Atomic: a plugin may run a helper thread of its own (UDPProxyServer's UDPForwarder) that reads
 // the clock while Step() advances it.
 std::atomic<TimeUS> g_virtualNowUS{kEpochUS};
 bool g_networkAlive = false;
-}
+} // namespace simulated_network_detail
+
 using namespace simulated_network_detail;
 
 // A bound endpoint on the simulated network. Send() hands the datagram to
@@ -405,7 +406,7 @@ const SimulatedNetwork::LinkRule &SimulatedNetwork::RuleFor(const SystemAddress 
 
 uint32_t SimulatedNetwork::NextRandom()
 {
-	lcgState = lcgState * 1664525u + 1013904223u;
+	lcgState = lcgState * 1'664'525u + 1'013'904'223u;
 	return lcgState >> 8;
 }
 
@@ -608,4 +609,4 @@ bool SimulatedNetwork::Connect(RakPeer *client, RakPeer *server, uint32_t maxSim
 	return RunUntil([&]
 	                { return Received(client, ID_CONNECTION_REQUEST_ACCEPTED) && Received(server, ID_NEW_INCOMING_CONNECTION); }, maxSimMs);
 }
-}
+} // namespace MafiaNet

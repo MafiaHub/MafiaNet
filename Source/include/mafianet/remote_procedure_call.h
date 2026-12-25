@@ -17,7 +17,6 @@
 /// \brief Remote procedure call, supporting C functions only. No external dependencies required.
 ///
 
-
 #pragma once
 
 #include "mafianet/native_feature_includes.h"
@@ -205,6 +204,7 @@ private:
 	struct LocalSlotObject
 	{
 		LocalSlotObject() {}
+
 		LocalSlotObject(unsigned int _registrationCount, int _callPriority, void (*_functionPointer)(MafiaNet::BitStream *userData, Packet *packet, void *context), void *_context)
 		{
 			registrationCount = _registrationCount;
@@ -212,6 +212,7 @@ private:
 			functionPointer = _functionPointer;
 			context = _context;
 		}
+
 		~LocalSlotObject() {}
 
 		// Used so slots are called in the order they are registered
@@ -243,6 +244,7 @@ private:
 		void (*functionPointer)(MafiaNet::BitStream *userData, Packet *packet, void *context);
 		void *context;
 	};
+
 	/// \internal A registered blocking function paired with its user context
 	struct RegisteredBlockingFunction
 	{
@@ -266,4 +268,4 @@ private:
 	bool interruptSignal = false;
 };
 
-} // End namespace
+} // namespace MafiaNet

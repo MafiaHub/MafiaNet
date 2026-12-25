@@ -17,7 +17,6 @@
 /// \brief Contains ConsoleServer , used to plugin to your game to accept remote console-based connections
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_ConsoleServer == 1
 
@@ -33,7 +32,6 @@ namespace MafiaNet
 /// Forward declarations
 class TransportInterface;
 class CommandParserInterface;
-
 
 /// \brief The main entry point for the server portion of your remote console application support.
 /// \details ConsoleServer takes one TransportInterface and one or more CommandParserInterface (s)

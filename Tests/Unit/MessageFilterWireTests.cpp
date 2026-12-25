@@ -41,6 +41,7 @@ protected:
 		server->AttachPlugin(&filter);
 		ASSERT_TRUE(net.Connect(client, server));
 	}
+
 	void TearDown() override
 	{
 		if (server)
@@ -72,7 +73,8 @@ protected:
 	RakPeer *server = nullptr;
 	RakPeer *client = nullptr;
 };
-}
+} // namespace message_filter_wire_tests_detail
+
 using namespace message_filter_wire_tests_detail;
 
 TEST_F(MessageFilterWire, AnAllowedMessageBehindATimestampIsDelivered)

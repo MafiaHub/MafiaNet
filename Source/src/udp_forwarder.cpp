@@ -37,9 +37,9 @@
 #ifndef _T
 #define _T(x) (x)
 #endif
-#include <sys/types.h>  // used for getaddrinfo()
+#include <sys/types.h> // used for getaddrinfo()
 #include <sys/socket.h> // used for getaddrinfo()
-#include <netdb.h>      // used for getaddrinfo()
+#include <netdb.h> // used for getaddrinfo()
 #endif
 
 #ifndef INVALID_SOCKET
@@ -63,6 +63,7 @@ UDPForwarder::ForwardEntry::ForwardEntry()
 	addr1Confirmed = UNASSIGNED_SYSTEM_ADDRESS;
 	addr2Confirmed = UNASSIGNED_SYSTEM_ADDRESS;
 }
+
 UDPForwarder::ForwardEntry::~ForwardEntry()
 {
 	if (socket != INVALID_SOCKET)
@@ -80,6 +81,7 @@ UDPForwarder::UDPForwarder()
 	maxForwardEntries = DEFAULT_MAX_FORWARD_ENTRIES;
 	nextInputId = 0;
 }
+
 UDPForwarder::~UDPForwarder()
 {
 	Shutdown();
@@ -88,6 +90,7 @@ UDPForwarder::~UDPForwarder()
 	WSAStartupSingleton::Deref();
 #endif
 }
+
 void UDPForwarder::Startup(void)
 {
 	if (isRunning.load() > 0)
@@ -98,7 +101,6 @@ void UDPForwarder::Startup(void)
 	++isRunning;
 
 	int errorCode;
-
 
 	errorCode = MafiaNet::RakThread::Create(UpdateUDPForwarderGlobal, this);
 
@@ -113,6 +115,7 @@ void UDPForwarder::Startup(void)
 		RakSleep(30);
 	}
 }
+
 void UDPForwarder::Shutdown(void)
 {
 	if (isRunning.load() == 0)
@@ -133,19 +136,23 @@ void UDPForwarder::Shutdown(void)
 	}
 	forwardListNotUpdated.clear();
 }
+
 void UDPForwarder::SetMaxForwardEntries(unsigned short maxEntries)
 {
 	RakAssert(maxEntries > 0 && maxEntries < 65535 / 2);
 	maxForwardEntries = maxEntries;
 }
+
 int UDPForwarder::GetMaxForwardEntries(void) const
 {
 	return maxForwardEntries;
 }
+
 int UDPForwarder::GetUsedForwardEntries(void) const
 {
 	return (int) forwardListNotUpdated.size();
 }
+
 UDPForwarderResult UDPForwarder::StartForwarding(SystemAddress source, SystemAddress destination, MafiaNet::TimeMS timeoutOnNoDataMS, const char *forceHostAddress, unsigned short socketFamily,
                                                  unsigned short *forwardingPort, __UDPSOCKET__ *forwardingSocket)
 {
@@ -203,6 +210,7 @@ UDPForwarderResult UDPForwarder::StartForwarding(SystemAddress source, SystemAdd
 		startForwardingOutputMutex.Unlock();
 	}
 }
+
 void UDPForwarder::StopForwarding(SystemAddress source, SystemAddress destination)
 {
 	StopForwardingStruct sfs;
@@ -210,6 +218,7 @@ void UDPForwarder::StopForwarding(SystemAddress source, SystemAddress destinatio
 	sfs.source = source;
 	stopForwardingCommands.Push(sfs);
 }
+
 void UDPForwarder::RecvFrom(MafiaNet::TimeMS curTime, ForwardEntry *forwardEntry)
 {
 	char data[MAXIMUM_MTU_SIZE];
@@ -348,8 +357,8 @@ static __UDPSOCKET__ BindForwardingSocket(const char *host, int family, bool dua
 	struct addrinfo hints;
 	memset(&hints, 0, sizeof(addrinfo)); // make sure the struct is empty
 	hints.ai_family = family;
-	hints.ai_socktype = SOCK_DGRAM;      // UDP sockets
-	hints.ai_flags = AI_PASSIVE;         // fill in my IP for me
+	hints.ai_socktype = SOCK_DGRAM; // UDP sockets
+	hints.ai_flags = AI_PASSIVE; // fill in my IP for me
 	struct addrinfo *servinfo = 0, *aip; // will point to the results
 	if (getaddrinfo(host, "0", &hints, &servinfo) != 0 || servinfo == nullptr)
 	{
@@ -384,6 +393,7 @@ static __UDPSOCKET__ BindForwardingSocket(const char *host, int family, bool dua
 	freeaddrinfo(servinfo);
 	return bound;
 }
+
 void UDPForwarder::UpdateUDPForwarder(void)
 {
 	MafiaNet::TimeMS curTime = MafiaNet::GetTimeMS();
@@ -396,7 +406,6 @@ void UDPForwarder::UpdateUDPForwarder(void)
 
 	while (auto sfis = startForwardingInput.TryPop())
 	{
-
 		if (GetUsedForwardEntries() > maxForwardEntries)
 		{
 			sfos.result = UDPFORWARDER_NO_SOCKETS;
@@ -478,7 +487,6 @@ void UDPForwarder::UpdateUDPForwarder(void)
 					unsigned long nonblocking = 1;
 					ioctlsocket__(fe->socket, FIONBIO, &nonblocking);
 
-
 #else
 					fcntl(fe->socket, F_SETFL, O_NONBLOCK);
 #endif
@@ -502,7 +510,6 @@ void UDPForwarder::UpdateUDPForwarder(void)
 
 	while (auto sfs = stopForwardingCommands.TryPop())
 	{
-
 		ForwardEntry *fe;
 		for (unsigned int i = 0; i < forwardListNotUpdated.size(); i++)
 		{
@@ -549,10 +556,7 @@ namespace MafiaNet
 {
 RAK_THREAD_DECLARATION(UpdateUDPForwarderGlobal)
 {
-
-
 	UDPForwarder *udpForwarder = (UDPForwarder *) arguments;
-
 
 	++udpForwarder->threadRunning;
 	while (udpForwarder->isRunning.load() > 0)
@@ -572,7 +576,6 @@ RAK_THREAD_DECLARATION(UpdateUDPForwarderGlobal)
 		}
 	}
 	--udpForwarder->threadRunning;
-
 
 	return 0;
 }

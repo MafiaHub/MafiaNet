@@ -31,6 +31,7 @@ class PeerSeenFromOutside : public RakPeer
 {
 public:
 	SystemAddress GetExternalID(const SystemAddress) const override { return external; }
+
 	uint32_t Send(const BitStream *bitStream, Priority, Reliability, char, const AddressOrGUID, bool, uint32_t) override
 	{
 		sent.emplace_back(bitStream->GetData(), bitStream->GetData() + bitStream->GetNumberOfBytesUsed());
@@ -69,7 +70,8 @@ static unsigned short AskMostRecentPort(NatPunchthroughClient &client, PeerSeenF
 	}
 	return port;
 }
-}
+} // namespace nat_wire_tests_detail
+
 using namespace nat_wire_tests_detail;
 
 // The external address is what the facilitator said it sees this system at: a port of zero is its

@@ -12,7 +12,8 @@ struct CommandQueueAccess : RakPeer
 {
 	static auto &queue(RakPeer &peer) { return peer.*&CommandQueueAccess::bufferedCommands; }
 };
-}
+} // namespace player_server_tests_detail
+
 using namespace player_server_tests_detail;
 
 TEST(PlayerServer, SimulatedRestartLeavesServerOwnedPeerRunning)
@@ -153,12 +154,15 @@ namespace player_server_tests_detail
 struct Greeting
 {
 	uint32_t value = 0;
+
 	template <class Archive>
 	void serialize(Archive &ar) { ar & value; }
 };
+
 constexpr MessageID greetingId = ID_USER_PACKET_ENUM;
 
-}
+} // namespace player_server_tests_detail
+
 using namespace player_server_tests_detail;
 
 TEST(PlayerServer, QueuedSendAndKickAreDroppedAtExecutionAfterReconnect)

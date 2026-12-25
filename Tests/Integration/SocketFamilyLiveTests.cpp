@@ -32,6 +32,7 @@ namespace socket_family_live_tests_detail
 struct PeerGuard
 {
 	RakPeerInterface *peer = RakPeerInterface::GetInstance();
+
 	~PeerGuard()
 	{
 		peer->Shutdown(0);
@@ -78,6 +79,7 @@ RakNetSocket2 *StartWildcard(RakPeerInterface *peer, unsigned short family)
 	return sockets.size() == 1 ? sockets[0] : nullptr;
 }
 } // namespace socket_family_live_tests_detail
+
 using namespace socket_family_live_tests_detail;
 
 // ...while a port a socket holds is reported in use.

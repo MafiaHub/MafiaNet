@@ -59,7 +59,8 @@ std::string Ip(const SystemAddress &sa)
 {
 	return MafiaNet::to_string(sa, false);
 }
-}
+} // namespace local_address_order_tests_detail
+
 using namespace local_address_order_tests_detail;
 
 TEST(LocalAddressOrder, Ipv4First)

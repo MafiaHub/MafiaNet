@@ -18,7 +18,6 @@
 
 //#define _USE_ORDERED_LIST
 
-
 #ifdef _USE_ORDERED_LIST
 #include <set>
 #endif
@@ -67,7 +66,6 @@ protected:
 	float invCellWidth, invCellHeight;
 	float gridWidth, gridHeight;
 	int gridCellWidthCount, gridCellHeightCount;
-
 
 	// int gridWidth, gridHeight;
 

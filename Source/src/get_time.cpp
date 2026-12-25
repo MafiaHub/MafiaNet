@@ -16,7 +16,6 @@
 /// \file
 ///
 
-
 #if defined(_WIN32)
 #include "mafianet/windows_includes.h"
 // To call timeGetTime
@@ -31,12 +30,10 @@
 #include <atomic>
 #include <chrono>
 
-
 #if defined(_WIN32)
 //DWORD mProcMask;
 //DWORD mSysMask;
 //HANDLE mThread;
-
 
 #else
 #include <sys/time.h>
@@ -51,6 +48,7 @@ static bool initialized = false;
 #include "mafianet/simple_mutex.h"
 MafiaNet::TimeUS lastNormalizedReturnedValue = 0;
 MafiaNet::TimeUS lastNormalizedInputValue = 0;
+
 /// This constraints timer forward jumps to 1 second, and does not let it jump backwards
 /// See http://support.microsoft.com/kb/274323 where the timer can sometimes jump forward by hours or days
 /// This also has the effect where debugging a sending system won't treat the time spent halted past 1 second as elapsed network time
@@ -88,11 +86,11 @@ MafiaNet::Time MafiaNet::GetTime(void)
 {
 	return (MafiaNet::Time)(GetTimeUS() / 1000);
 }
+
 MafiaNet::TimeMS MafiaNet::GetTimeMS(void)
 {
 	return (MafiaNet::TimeMS)(GetTimeUS() / 1000);
 }
-
 
 #if defined(_WIN32)
 MafiaNet::TimeUS GetTimeUS_Windows(void)
@@ -124,7 +122,7 @@ MafiaNet::TimeUS GetTimeUS_Windows(void)
 	__int64 quotient, remainder;
 	quotient = ((PerfVal.QuadPart) / yo1.QuadPart);
 	remainder = ((PerfVal.QuadPart) % yo1.QuadPart);
-	curTime = (MafiaNet::TimeUS) quotient * (MafiaNet::TimeUS) 1000000 + (remainder * (MafiaNet::TimeUS) 1000000 / yo1.QuadPart);
+	curTime = (MafiaNet::TimeUS) quotient * (MafiaNet::TimeUS) 1'000'000 + (remainder * (MafiaNet::TimeUS) 1'000'000 / yo1.QuadPart);
 
 #if defined(GET_TIME_SPIKE_LIMIT) && GET_TIME_SPIKE_LIMIT > 0
 	return NormalizeTime(curTime);
@@ -143,14 +141,14 @@ MafiaNet::TimeUS GetTimeUS_Linux(void)
 	{
 		timeval t;
 		gettimeofday(&t, 0);
-		return (t.tv_sec) * (MafiaNet::TimeUS) 1000000 + (t.tv_usec);
+		return (t.tv_sec) * (MafiaNet::TimeUS) 1'000'000 + (t.tv_usec);
 	}();
 
 	// GCC
 	MafiaNet::TimeUS curTime;
 	gettimeofday(&tp, 0);
 
-	curTime = (tp.tv_sec) * (MafiaNet::TimeUS) 1000000 + (tp.tv_usec);
+	curTime = (tp.tv_sec) * (MafiaNet::TimeUS) 1'000'000 + (tp.tv_usec);
 
 #if defined(GET_TIME_SPIKE_LIMIT) && GET_TIME_SPIKE_LIMIT > 0
 	return NormalizeTime(curTime - initialTime);
@@ -164,6 +162,7 @@ namespace get_time_detail
 {
 std::atomic<MafiaNet::TimeSourceUS> g_timeSourceOverride{nullptr};
 }
+
 using namespace get_time_detail;
 
 void MafiaNet::SetTimeSourceOverride(TimeSourceUS source)
@@ -189,19 +188,20 @@ MafiaNet::TimeUS MafiaNet::GetTimeUS(void)
 		return source();
 	}
 
-
 #if defined(_WIN32)
 	return GetTimeUS_Windows();
 #else
 	return GetTimeUS_Linux();
 #endif
 }
+
 bool MafiaNet::GreaterThan(MafiaNet::Time a, MafiaNet::Time b)
 {
 	// a > b?
 	const MafiaNet::Time halfSpan = (MafiaNet::Time)(((MafiaNet::Time)(MafiaNet::Time) -1) / (MafiaNet::Time) 2);
 	return b != a && b - a > halfSpan;
 }
+
 bool MafiaNet::LessThan(MafiaNet::Time a, MafiaNet::Time b)
 {
 	// a < b?

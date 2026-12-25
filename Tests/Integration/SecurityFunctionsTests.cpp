@@ -115,7 +115,6 @@ TEST_F(SecurityFunctions, PasswordAndBanList)
 	// Testing if no password is rejected
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && GetTimeMS() - entryTime < 5000)
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			client->Connect("127.0.0.1", serverAddress.GetPort(), 0, 0);
@@ -132,7 +131,6 @@ TEST_F(SecurityFunctions, PasswordAndBanList)
 	entryTime = GetTimeMS();
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && GetTimeMS() - entryTime < 5000)
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			client->Connect("127.0.0.1", serverAddress.GetPort(), badPass, (int) strlen(badPass));
@@ -148,7 +146,6 @@ TEST_F(SecurityFunctions, PasswordAndBanList)
 	entryTime = GetTimeMS();
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && GetTimeMS() - entryTime < 5000)
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			client->Connect("127.0.0.1", serverAddress.GetPort(), thePassword, (int) strlen(thePassword));
@@ -162,7 +159,6 @@ TEST_F(SecurityFunctions, PasswordAndBanList)
 
 	while (CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true)) //disconnect client
 	{
-
 		client->CloseConnection(serverAddress, true, 0, MafiaNet::Priority::Low);
 	}
 
@@ -172,7 +168,6 @@ TEST_F(SecurityFunctions, PasswordAndBanList)
 	entryTime = GetTimeMS();
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && GetTimeMS() - entryTime < 5000)
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			client->Connect("127.0.0.1", serverAddress.GetPort(), thePassword, (int) strlen(thePassword));
@@ -193,7 +188,6 @@ TEST_F(SecurityFunctions, PasswordAndBanList)
 	entryTime = GetTimeMS();
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && GetTimeMS() - entryTime < 5000)
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			client->Connect("127.0.0.1", serverAddress.GetPort(), thePassword, (int) strlen(thePassword));
@@ -207,7 +201,6 @@ TEST_F(SecurityFunctions, PasswordAndBanList)
 
 	while (CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true)) //disconnect client
 	{
-
 		client->CloseConnection(serverAddress, true, 0, MafiaNet::Priority::Low);
 	}
 
@@ -217,7 +210,6 @@ TEST_F(SecurityFunctions, PasswordAndBanList)
 	entryTime = GetTimeMS();
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && GetTimeMS() - entryTime < 5000)
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			client->Connect("127.0.0.1", serverAddress.GetPort(), thePassword, (int) strlen(thePassword));
@@ -238,7 +230,6 @@ TEST_F(SecurityFunctions, PasswordAndBanList)
 	entryTime = GetTimeMS();
 	while (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true) && GetTimeMS() - entryTime < 5000)
 	{
-
 		if (!CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true))
 		{
 			client->Connect("127.0.0.1", serverAddress.GetPort(), thePassword, (int) strlen(thePassword));
@@ -252,7 +243,6 @@ TEST_F(SecurityFunctions, PasswordAndBanList)
 
 	while (CommonFunctions::ConnectionStateMatchesOptions(client, serverAddress, true, true, true, true)) //disconnect client
 	{
-
 		client->CloseConnection(serverAddress, true, 0, MafiaNet::Priority::Low);
 	}
 }

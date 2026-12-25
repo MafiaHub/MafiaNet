@@ -12,9 +12,11 @@ namespace server_poll_bench_detail
 struct Ping
 {
 	uint32_t value = 0;
+
 	template <class Archive>
 	void serialize(Archive &ar) { ar & value; }
 };
+
 constexpr MessageID kPingId = ID_USER_PACKET_ENUM;
 constexpr unsigned kClients = 100;
 constexpr unsigned kPerClient = 300;
@@ -88,23 +90,27 @@ void PollBacklog(benchmark::State &state, PollBudget budget)
 	state.counters["handled_per_poll"] = static_cast<double>(rig.server.last_poll().handled);
 	state.counters["backlog_left"] = static_cast<double>(rig.server.backlog());
 }
-}
+} // namespace server_poll_bench_detail
+
 using namespace server_poll_bench_detail;
 
 static void BM_ServerPoll_Unbudgeted(benchmark::State &state)
 {
 	PollBacklog(state, PollBudget{});
 }
+
 BENCHMARK(BM_ServerPoll_Unbudgeted)->Unit(benchmark::kMicrosecond)->Iterations(5);
 
 static void BM_ServerPoll_Budget1000(benchmark::State &state)
 {
 	PollBacklog(state, PollBudget{1000, 30});
 }
+
 BENCHMARK(BM_ServerPoll_Budget1000)->Unit(benchmark::kMicrosecond)->Iterations(5);
 
 static void BM_ServerPoll_Budget100(benchmark::State &state)
 {
 	PollBacklog(state, PollBudget{100, 3});
 }
+
 BENCHMARK(BM_ServerPoll_Budget100)->Unit(benchmark::kMicrosecond)->Iterations(5);

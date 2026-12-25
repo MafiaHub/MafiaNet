@@ -49,7 +49,7 @@ void AddSimulation(flecs::world &world)
 		p.x += drive.speed;
 		e.modified<Position>(); });
 }
-}
+} // namespace input_delay_test
 
 using namespace input_delay_test;
 
@@ -64,11 +64,11 @@ protected:
 	flecs::entity avatar;
 	// The speed each simulation read, by the tick simulated (the client's outside replays).
 	std::map<uint32_t, float> clientUsed, serverUsed;
-	std::map<uint32_t, float> firstUsed;          // the client's, from the tick it took control
+	std::map<uint32_t, float> firstUsed; // the client's, from the tick it took control
 	std::map<uint32_t, float> clientAt, serverAt; // the avatar's x after each tick
-	bool pad = true;                              // the client writes its input every frame: the tick it is made in
-	bool bump = false;                            // the server alone moves the avatar (a rollback)
-	float firstSpeed = 0;                         // the input the client gives the avatar when it takes control
+	bool pad = true; // the client writes its input every frame: the tick it is made in
+	bool bump = false; // the server alone moves the avatar (a rollback)
+	float firstSpeed = 0; // the input the client gives the avatar when it takes control
 
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
 
@@ -144,7 +144,8 @@ protected:
 		return {least, most};
 	}
 };
-}
+} // namespace ecs_input_delay_tests_detail
+
 using namespace ecs_input_delay_tests_detail;
 
 TEST_F(EcsInputDelay, TheSimulationReadsTheInputMadeThatManyTicksEarlier)
@@ -202,6 +203,7 @@ TEST(EcsInputDelayLead, TheClientPredictsThatMuchLessFarAhead)
 		{
 			std::pair<int32_t, int32_t> Go(uint32_t delay) { return Lead(Start(delay, 40), 100); }
 		} game;
+
 		plain = game.Go(0);
 	}
 	{
@@ -209,6 +211,7 @@ TEST(EcsInputDelayLead, TheClientPredictsThatMuchLessFarAhead)
 		{
 			std::pair<int32_t, int32_t> Go(uint32_t delay) { return Lead(Start(delay, 40), 100); }
 		} game;
+
 		delayed = game.Go(4);
 	}
 	ASSERT_GT(plain.first, 6) << "not far enough ahead to take the delay off";
@@ -403,7 +406,7 @@ protected:
 		EXPECT_EQ(last, clientUsed.rbegin()->second);
 	}
 };
-}
+} // namespace ecs_input_delay_tests_detail
 
 TEST_F(EcsInputWrites, AWriteJustBeforeARollbackIsKept)
 {

@@ -37,7 +37,6 @@ using namespace MafiaNet;
 // How many bytes per ms someone has to send on average before they are banned.
 #define FLOOD_ATTACK_BYTES_PER_MS 2.0f
 
-
 struct GameServerRule;
 struct GameServer;
 
@@ -150,7 +149,7 @@ struct GameServer
 	int numberOfKeysFound;
 	Time lastUpdateTime;
 	SystemAddress connectionIdentifier; // The game server
-	SystemAddress originationId;        // Only used by the server - the master client SystemAddress
+	SystemAddress originationId; // Only used by the server - the master client SystemAddress
 	int failedPingResponses;
 	Time nextPingTime;
 
@@ -158,6 +157,5 @@ struct GameServer
 	// These are required for any game server
 	std::vector<GameServerRule *> serverRules;
 };
-
 
 #endif

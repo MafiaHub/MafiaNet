@@ -56,6 +56,7 @@ void NatPunchthroughServer::User::DeleteConnectionAttempt(NatPunchthroughServer:
 		connectionAttempts.erase(it);
 	}
 }
+
 void NatPunchthroughServer::User::DerefConnectionAttempt(NatPunchthroughServer::ConnectionAttempt *ca)
 {
 	const auto it = std::find(connectionAttempts.begin(), connectionAttempts.end(), ca);
@@ -64,6 +65,7 @@ void NatPunchthroughServer::User::DerefConnectionAttempt(NatPunchthroughServer::
 		connectionAttempts.erase(it);
 	}
 }
+
 bool NatPunchthroughServer::User::HasConnectionAttemptToUser(User *user)
 {
 	unsigned int index;
@@ -77,6 +79,7 @@ bool NatPunchthroughServer::User::HasConnectionAttemptToUser(User *user)
 	}
 	return false;
 }
+
 void NatPunchthroughServer::User::LogConnectionAttempts(std::string &rs)
 {
 	rs.clear();
@@ -154,6 +157,7 @@ NatPunchthroughServer::NatPunchthroughServer()
 	}
 	boundAddressCount = 0;
 }
+
 NatPunchthroughServer::~NatPunchthroughServer()
 {
 	User *user, *otherUser;
@@ -179,10 +183,12 @@ NatPunchthroughServer::~NatPunchthroughServer()
 	}
 	users.clear();
 }
+
 void NatPunchthroughServer::SetDebugInterface(NatPunchthroughServerDebugInterface *i)
 {
 	natPunchthroughServerDebugInterface = i;
 }
+
 void NatPunchthroughServer::Update(void)
 {
 	ConnectionAttempt *connectionAttempt;
@@ -226,7 +232,6 @@ void NatPunchthroughServer::Update(void)
 						connectionAttempt->recipient->isReady = true;
 						recipient = connectionAttempt->recipient;
 
-
 						if (natPunchthroughServerDebugInterface)
 						{
 							char str[1024];
@@ -241,7 +246,6 @@ void NatPunchthroughServer::Update(void)
 							connectionAttempt->recipient->LogConnectionAttempts(log);
 						}
 
-
 						connectionAttempt->sender->DerefConnectionAttempt(connectionAttempt);
 						connectionAttempt->recipient->DeleteConnectionAttempt(connectionAttempt);
 
@@ -255,6 +259,7 @@ void NatPunchthroughServer::Update(void)
 		}
 	}
 }
+
 PluginReceiveResult NatPunchthroughServer::OnReceive(Packet *packet)
 {
 	switch (packet->data[0])
@@ -317,6 +322,7 @@ PluginReceiveResult NatPunchthroughServer::OnReceive(Packet *packet)
 	}
 	return RR_CONTINUE_PROCESSING;
 }
+
 void NatPunchthroughServer::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) lostConnectionReason;
@@ -412,6 +418,7 @@ void NatPunchthroughServer::OnNewConnection(const SystemAddress &systemAddress, 
 	//	printf("Adding to users %s\n", rakNetGUID.ToString());
 	//	printf("DEBUG users[0] guid=%s\n", users[0]->guid.ToString());
 }
+
 void NatPunchthroughServer::OnNATPunchthroughRequest(Packet *packet)
 {
 	MafiaNet::BitStream outgoingBs;
@@ -457,6 +464,7 @@ void NatPunchthroughServer::OnNATPunchthroughRequest(Packet *packet)
 
 	StartPunchthroughForUser(ca->sender);
 }
+
 void NatPunchthroughServer::OnClientReady(Packet *packet)
 {
 	const auto userIt = users.find(packet->guid);
@@ -466,6 +474,7 @@ void NatPunchthroughServer::OnClientReady(Packet *packet)
 		StartPunchthroughForUser(userIt->second);
 	}
 }
+
 void NatPunchthroughServer::OnGetMostRecentPort(Packet *packet)
 {
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
@@ -550,7 +559,7 @@ void NatPunchthroughServer::OnGetMostRecentPort(Packet *packet)
 				bsOut.Write(simultaneousAttemptTime);
 				bsOut.Write((MessageID) ID_NAT_CONNECT_AT_TIME);
 				bsOut.Write(connectionAttempt->sessionId);
-				bsOut.Write(senderTargetAddress);                    // Public IP, using most recent port
+				bsOut.Write(senderTargetAddress); // Public IP, using most recent port
 				for (j = 0; j < MAXIMUM_NUMBER_OF_INTERNAL_IDS; j++) // Internal IP
 				{
 					bsOut.Write(rakPeerInterface->GetInternalID(senderSystemAddress, j));
@@ -558,7 +567,6 @@ void NatPunchthroughServer::OnGetMostRecentPort(Packet *packet)
 				bsOut.Write(connectionAttempt->sender->guid);
 				bsOut.Write(false);
 				rakPeerInterface->Send(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, recipientSystemAddress, false);
-
 
 				if (natPunchthroughServerDebugInterface)
 				{
@@ -570,14 +578,13 @@ void NatPunchthroughServer::OnGetMostRecentPort(Packet *packet)
 					natPunchthroughServerDebugInterface->OnServerMessage(log.c_str());
 				}
 
-
 				// Same for sender
 				bsOut.Reset();
 				bsOut.Write((MessageID) ID_TIMESTAMP);
 				bsOut.Write(simultaneousAttemptTime);
 				bsOut.Write((MessageID) ID_NAT_CONNECT_AT_TIME);
 				bsOut.Write(connectionAttempt->sessionId);
-				bsOut.Write(recipientTargetAddress);                 // Public IP, using most recent port
+				bsOut.Write(recipientTargetAddress); // Public IP, using most recent port
 				for (j = 0; j < MAXIMUM_NUMBER_OF_INTERNAL_IDS; j++) // Internal IP
 				{
 					bsOut.Write(rakPeerInterface->GetInternalID(recipientSystemAddress, j));
@@ -596,7 +603,6 @@ void NatPunchthroughServer::OnGetMostRecentPort(Packet *packet)
 	}
 	else
 	{
-
 		if (natPunchthroughServerDebugInterface)
 		{
 			std::string log;
@@ -608,6 +614,7 @@ void NatPunchthroughServer::OnGetMostRecentPort(Packet *packet)
 		}
 	}
 }
+
 void NatPunchthroughServer::StartPunchthroughForUser(User *user)
 {
 	if (user->isReady == false)

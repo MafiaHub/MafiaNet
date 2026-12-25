@@ -54,9 +54,11 @@ PHPDirectoryServer2::PHPDirectoryServer2()
     : nextRepost(0)
 {
 }
+
 PHPDirectoryServer2::~PHPDirectoryServer2()
 {
 }
+
 void PHPDirectoryServer2::Init(HTTPConnection *_http, const char *_path)
 {
 	http = _http;
@@ -80,10 +82,12 @@ void PHPDirectoryServer2::SetField(std::string columnName, std::string value)
 
 	fields[columnName] = value;
 }
+
 unsigned int PHPDirectoryServer2::GetFieldCount(void) const
 {
 	return static_cast<unsigned int>(fields.size());
 }
+
 void PHPDirectoryServer2::GetField(unsigned int index, std::string &columnName, std::string &value)
 {
 	RakAssert(index < fields.size());
@@ -91,6 +95,7 @@ void PHPDirectoryServer2::GetField(unsigned int index, std::string &columnName, 
 	columnName = field->first;
 	value = field->second;
 }
+
 void PHPDirectoryServer2::SetFields(MafiaNet::Table *table)
 {
 	ClearFields();
@@ -132,12 +137,14 @@ void PHPDirectoryServer2::UploadTable(std::string uploadPassword, std::string ga
 		nextRepost = 0;
 	}
 }
+
 void PHPDirectoryServer2::DownloadTable(std::string downloadPassword)
 {
 	currentOperation = "?query=download&downloadPassword=";
 	currentOperation += downloadPassword;
 	SendOperation();
 }
+
 void PHPDirectoryServer2::UploadAndDownloadTable(std::string uploadPassword, std::string downloadPassword, std::string gameName, unsigned short gamePort, bool autoRepost)
 {
 	gameNameParam = gameName;
@@ -165,7 +172,6 @@ HTTPReadResult PHPDirectoryServer2::ProcessHTTPRead(std::string httpRead)
 	HTTPReadResult resultCode = HTTP_RESULT_EMPTY;
 
 	lastDownloadedTable.Clear();
-
 
 	if (*c == '\n')
 	{
@@ -245,6 +251,7 @@ HTTPReadResult PHPDirectoryServer2::ProcessHTTPRead(std::string httpRead)
 
 	return resultCode;
 }
+
 void PHPDirectoryServer2::PushColumnsAndValues(std::vector<std::string> &columns, std::vector<std::string> &values)
 {
 	MafiaNet::Table::Row *row = 0;
@@ -268,10 +275,12 @@ void PHPDirectoryServer2::PushColumnsAndValues(std::vector<std::string> &columns
 		}
 	}
 }
+
 const MafiaNet::Table *PHPDirectoryServer2::GetLastDownloadedTable(void) const
 {
 	return &lastDownloadedTable;
 }
+
 void PHPDirectoryServer2::SendOperation(void)
 {
 	std::string outgoingMessageBody;
@@ -311,13 +320,13 @@ void PHPDirectoryServer2::SendOperation(void)
 	postURL += currentOperation;
 	http->Post(postURL.c_str(), outgoingMessageBody.c_str(), "application/x-www-form-urlencoded");
 }
+
 void PHPDirectoryServer2::Update(void)
 {
 	if (http->IsBusy())
 	{
 		return;
 	}
-
 
 	if (nextRepost == 0 || fields.size() == 0)
 	{

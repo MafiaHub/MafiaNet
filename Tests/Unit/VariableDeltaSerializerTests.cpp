@@ -26,7 +26,8 @@ BitSize_t SerializeAcked(VariableDeltaSerializer &vds, uint32_t receipt, int val
 	vds.EndSerialize(&context);
 	return bs.GetNumberOfBitsUsed();
 }
-}
+} // namespace variable_delta_serializer_tests_detail
+
 using namespace variable_delta_serializer_tests_detail;
 
 TEST(VariableDeltaSerializer, AckedSerializeWritesOnlyChangedValues)

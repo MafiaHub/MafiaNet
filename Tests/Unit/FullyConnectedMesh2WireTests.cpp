@@ -34,6 +34,7 @@ protected:
 		victim->AttachPlugin(&mesh);
 		ASSERT_TRUE(net.Connect(attacker, victim));
 	}
+
 	void TearDown() override
 	{
 		if (victim)
@@ -92,7 +93,8 @@ protected:
 	FullyConnectedMesh2 mesh;
 	int markers = 0;
 };
-}
+} // namespace fully_connected_mesh2_wire_tests_detail
+
 using namespace fully_connected_mesh2_wire_tests_detail;
 
 // A join whose member carries user data, then its failure: the user data was deleted twice.

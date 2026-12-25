@@ -90,14 +90,15 @@ RakNetStatistics StatisticsFor(RakPeer *peer, const RakPeer *remote, SimulatedNe
 	EXPECT_NE(peer->GetStatistics(net.AddressOf(remote), &statistics), nullptr);
 	return statistics;
 }
-}
+} // namespace inbound_rate_limit_tests_detail
+
 using namespace inbound_rate_limit_tests_detail;
 
 TEST(InboundRateLimiter, DisabledLimitAcceptsEverything)
 {
 	InboundRateLimiter limiter;
 	EXPECT_FALSE(InboundRateLimit{}.enabled());
-	EXPECT_EQ(CountAccepted(limiter, InboundRateLimit{}, 100000, 0), 100000u);
+	EXPECT_EQ(CountAccepted(limiter, InboundRateLimit{}, 100'000, 0), 100'000u);
 	EXPECT_EQ(limiter.Dropped(), 0u);
 }
 

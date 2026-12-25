@@ -45,6 +45,7 @@ namespace MafiaNet
 {
 class Server;
 class Client;
+
 class SimulatedNetwork : public RakNetSocket2Factory
 {
 public:
@@ -54,8 +55,8 @@ public:
 		uint32_t delayMs = 1;
 		uint32_t jitterMs = 0;
 		int maxDatagramBytes = MAXIMUM_MTU_SIZE; // larger datagrams are dropped
-		bool dark = false;                       // drop everything
-		uint32_t reorderPerThousand = 0;         // chance of an extra delay on a surviving datagram
+		bool dark = false; // drop everything
+		uint32_t reorderPerThousand = 0; // chance of an extra delay on a surviving datagram
 		uint32_t reorderDelayMs = 0;
 		SimulatedBottleneck *bottleneck = nullptr; // caller owns the FIFO for the lifetime of this rule
 	};
@@ -88,11 +89,13 @@ public:
 	// A started peer bound to 10.0.0.<n>:<port> (port 0 picks one); from the 256th
 	// host on, <n> carries into the third octet (10.0.1.0, ...).
 	RakPeer *AddPeer(unsigned int maxConnections, unsigned short maxIncoming = 0, unsigned short port = 0);
+
 	// Takes ownership of a peer with a custom transport enqueue implementation.
 	RakPeer *AddCustomPeer(std::unique_ptr<RakPeer> peer, unsigned int maxConnections, unsigned short maxIncoming = 0)
 	{
 		return StartPeer(peer.release(), maxConnections, maxIncoming, 0);
 	}
+
 	// A started peer bound to 2001:db8::<n> (RFC 3849 documentation prefix), port 0 picks one.
 	// The host counter is shared with AddPeer, so addresses never collide.
 	RakPeer *AddPeerV6(unsigned int maxConnections, unsigned short maxIncoming = 0, unsigned short port = 0);
@@ -112,9 +115,11 @@ public:
 	RakPeer *AddPeerInStorage(void *storage, unsigned int maxConnections, unsigned short maxIncoming = 0,
 	                          unsigned short port = 0);
 	SystemAddress AddressOf(const RakPeer *peer) const;
+
 	// The encryption mode every peer added from now on starts with (RakPeer's
 	// SetEncryptionMode must be called before Startup). Default: Required.
 	void SetNewPeerEncryptionMode(EncryptionMode mode) { newPeerEncryptionMode = mode; }
+
 	// What every peer added from now on is given with SetReceiveBacklogLimit before it starts, when
 	// set: the way an application configures a peer it has not started yet.
 	void SetNewPeerReceiveBacklogLimit(uint64_t bytes)
@@ -122,6 +127,7 @@ public:
 		newPeerReceiveBacklogLimit = bytes;
 		hasNewPeerReceiveBacklogLimit = true;
 	}
+
 	// The server identity key (RakPeer::SetIdentityKey, before Startup) every peer
 	// added from now on starts with; null (the default) for none.
 	void SetNewPeerIdentityKey(const uint8_t *secretKey)
@@ -132,6 +138,7 @@ public:
 			std::memcpy(newPeerIdentityKey, secretKey, sizeof(newPeerIdentityKey));
 		}
 	}
+
 	// Destroys \a peer as if its process crashed -- no disconnection
 	// notification reaches anyone -- and starts a fresh peer (new GUID) bound to
 	// the same address. Returns the replacement for a plain IPv4 peer, or nullptr
@@ -143,6 +150,7 @@ public:
 
 	// Rules apply per direction; unset links use the default rule.
 	void SetDefaultLink(const LinkRule &rule) { defaultRule = rule; }
+
 	void SetLink(const RakPeer *from, const RakPeer *to, const LinkRule &rule);
 	void SetLinkBothWays(const RakPeer *a, const RakPeer *b, const LinkRule &rule);
 	// The same, by address: for one family of a dual-stack peer.
@@ -164,7 +172,9 @@ public:
 	std::vector<Message> &Inbox(const RakPeer *peer);
 	// First message with this id in peer's inbox, or null.
 	const Message *Find(const RakPeer *peer, MessageID id) const;
+
 	bool Received(const RakPeer *peer, MessageID id) const { return Find(peer, id) != nullptr; }
+
 	// Wait until peer has received a message with this id.
 	bool RunUntilReceived(const RakPeer *peer, MessageID id, uint32_t maxSimMs);
 	// Client connects to server and both see the connection.
@@ -172,6 +182,7 @@ public:
 	// Start a connection attempt from `from` to `to` without stepping: the
 	// raw RakPeer::Connect result, for scenarios that drive the handshake.
 	ConnectionAttemptResult StartConnect(RakPeer *from, const RakPeer *to);
+
 	// Replaces a peer's GUID, which RakPeer draws at random, before it connects to anyone: two runs of one
 	// scenario then key everything by the same GUIDs.
 	static void SetGuid(RakPeer *peer, uint64_t guid) { peer->myGuid.g = guid; }
@@ -179,6 +190,7 @@ public:
 	// Deliver raw bytes to a peer as if `from` had sent them, bypassing link
 	// rules: for fuzzing what an unconnected remote can send.
 	void InjectDatagram(const SystemAddress &from, const RakPeer *to, const unsigned char *data, int length);
+
 	// Called with every datagram any peer sends (before link rules).
 	void SetTap(std::function<void(const SystemAddress &from, const SystemAddress &to, const char *data, int length)> callback)
 	{
@@ -195,13 +207,16 @@ public:
 		uint32_t nakRetryWindowCuts, rtoRetryWindowCuts;
 		bool capBlocked;
 	};
+
 	// Force the same reliability-layer transition as a black hole between manual updates.
 	bool StepDownMtu(RakPeer *sender, const SystemAddress &destination);
 	// An optional visitor sees only live fragments still waiting for a first send.
 	bool ReadSendBudget(const RakPeer *sender, const SystemAddress &destination, SendBudget &budget, const std::function<void(const InternalPacket &)> &visitQueued = {}) const;
 
 	TimeUS Now() const;
+
 	uint64_t DatagramsSent() const { return datagramsSent; }
+
 	uint64_t DatagramsDropped() const { return datagramsDropped; }
 
 	// RakNetSocket2Factory
@@ -261,4 +276,4 @@ private:
 	bool hasNewPeerIdentityKey = false;
 	uint8_t newPeerIdentityKey[64] = {};
 };
-}
+} // namespace MafiaNet

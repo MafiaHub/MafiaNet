@@ -54,6 +54,7 @@ struct Link
 		Connecting,
 		Connected
 	};
+
 	State state = Idle;
 	bool wanted = false;
 	TimeMS nextAttemptMs = 0;
@@ -122,15 +123,16 @@ struct Counters
 	uint64_t crashes = 0;
 	uint64_t reconnects = 0;
 	uint64_t absences = 0;
-	uint64_t crossRounds = 0;      // simultaneous Connect pairs issued
+	uint64_t crossRounds = 0; // simultaneous Connect pairs issued
 	uint64_t crossEstablished = 0; // a pair went from not connected to connected on both ends
-	uint64_t crossBreaks = 0;      // a connected pair stopped being connected on both ends
-	uint64_t crossAborted = 0;     // churn hit a pair while its round was still in flight
+	uint64_t crossBreaks = 0; // a connected pair stopped being connected on both ends
+	uint64_t crossAborted = 0; // churn hit a pair while its round was still in flight
 	uint64_t failedAttempts = 0;
 	uint64_t failuresWhileConnected = 0;
 	uint64_t staleDrops = 0;
 };
 } // namespace loopback_soak_tests_detail
+
 using namespace loopback_soak_tests_detail;
 
 TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
@@ -139,13 +141,13 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 	uint32_t rng = 0x5EED1234u;
 	auto random = [&rng]
 	{
-		rng = rng * 1664525u + 1013904223u;
+		rng = rng * 1'664'525u + 1'013'904'223u;
 		return rng >> 8;
 	};
 
 	std::vector<Node> nodes(1 + kClients);
-	std::map<RakNetGUID, int> byGuid;           // every GUID ever used: never reused
-	std::map<SystemAddress, int> byAddress;     // current addresses
+	std::map<RakNetGUID, int> byGuid; // every GUID ever used: never reused
+	std::map<SystemAddress, int> byAddress; // current addresses
 	std::map<std::string, uint64_t> violations; // must all stay zero
 	std::vector<std::string> examples;
 	Soak::OrderChecker checker;

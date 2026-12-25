@@ -93,12 +93,12 @@ public:
 		bool sawSlot = false;
 		bool reported = false;
 		unsigned int payloadLength = 0;
-		bool exchanging = false;       // connectMode == EXCHANGING_SESSION_DATA
+		bool exchanging = false; // connectMode == EXCHANGING_SESSION_DATA
 		unsigned int heldMessages = 0; // application messages held behind the handshake
 		unsigned int heldBytes = 0;
-		bool connectingSide = false;  // sessionConfigIsConnectingSide
+		bool connectingSide = false; // sessionConfigIsConnectingSide
 		bool handlingRequest = false; // connectMode == HANDLING_CONNECTION_REQUEST
-		bool weInitiated = false;     // weInitiatedTheConnection
+		bool weInitiated = false; // weInitiatedTheConnection
 	};
 
 	static Snapshot Of(const RemoteSystemStruct &slot)
@@ -374,6 +374,7 @@ bool CarriesText(const Message *message, const char *text)
 	return message && message->data.size() == 1 + n && std::memcmp(message->data.data() + 1, text, n) == 0;
 }
 } // namespace session_config_simulated_tests_detail
+
 using namespace session_config_simulated_tests_detail;
 
 // Both peers can read the remote payload as soon as the connection is reported.
@@ -1371,6 +1372,7 @@ size_t CountUserMessages(const std::vector<Message> &inbox)
 	return n;
 }
 } // namespace session_config_simulated_tests_detail
+
 using namespace session_config_simulated_tests_detail;
 
 class SessionHeldMessagesSim : public SessionConfigSim
@@ -1378,7 +1380,7 @@ class SessionHeldMessagesSim : public SessionConfigSim
 protected:
 	enum class ReplyFate
 	{
-		Lost,   // dropped, so the reliability layer resends it a retransmission timeout later
+		Lost, // dropped, so the reliability layer resends it a retransmission timeout later
 		Delayed // overtaken by everything sent after it
 	};
 
@@ -1417,6 +1419,7 @@ protected:
 			Reliability reliability;
 			char channel;
 		};
+
 		const Stream streams[] = {
 		    {kReliableStreamId, Reliability::Reliable, 0},
 		    {kUnreliableStreamId, Reliability::Unreliable, 0},
@@ -1812,6 +1815,7 @@ public:
 	std::vector<MessageID> userThread;
 };
 } // namespace session_config_simulated_tests_detail
+
 using namespace session_config_simulated_tests_detail;
 
 // Network-thread plugins see a held message when it is released, on a connection already reported, like any

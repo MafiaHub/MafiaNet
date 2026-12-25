@@ -16,7 +16,6 @@
 /// \file
 ///
 
-
 #include "mafianet/string_compressor.h"
 #include <cstdlib>
 #include <memory>
@@ -30,7 +29,6 @@
 
 #include <memory.h>
 
-
 using namespace MafiaNet;
 
 StringCompressor *StringCompressor::instance = 0;
@@ -43,6 +41,7 @@ void StringCompressor::AddReference(void)
 		instance = new StringCompressor;
 	}
 }
+
 void StringCompressor::RemoveReference(void)
 {
 	RakAssert(referenceCount > 0);
@@ -329,6 +328,7 @@ StringCompressor::StringCompressor()
 
 	huffmanEncodingTrees[0] = std::move(huffmanEncodingTree);
 }
+
 void StringCompressor::GenerateTreeFromStrings(unsigned char *input, unsigned inputLength, uint8_t languageId)
 {
 	unsigned index;
@@ -438,6 +438,7 @@ bool StringCompressor::DecodeString(char *output, int maxCharsToWrite, MafiaNet:
 
 	return true;
 }
+
 bool StringCompressor::DecodeString(std::string *output, int maxCharsToWrite, MafiaNet::BitStream *input, uint8_t languageId)
 {
 	output->clear();

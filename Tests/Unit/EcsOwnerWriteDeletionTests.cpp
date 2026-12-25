@@ -19,6 +19,7 @@ struct Steer
 {
 	int32_t value = 0;
 };
+
 struct Brake
 {
 	int32_t value = 0;
@@ -52,7 +53,8 @@ protected:
 		return car;
 	}
 };
-}
+} // namespace ecs_owner_write_deletion_tests_detail
+
 using namespace ecs_owner_write_deletion_tests_detail;
 
 // Whichever of the two values is applied first deletes the car; the other one is for a dead entity.

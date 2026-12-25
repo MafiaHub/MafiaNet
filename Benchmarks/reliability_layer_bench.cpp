@@ -103,7 +103,8 @@ struct LayerPair
 		return received;
 	}
 };
-}
+} // namespace reliability_layer_bench_detail
+
 using namespace reliability_layer_bench_detail;
 
 // Many small reliable-ordered messages per tick: packing and ack throughput.
@@ -131,16 +132,19 @@ static void SmallReliableOrdered(benchmark::State &state, bool encrypted)
 	state.SetItemsProcessed(delivered);
 	state.SetBytesProcessed(delivered * (int64_t) message.size());
 }
+
 static void ReliabilityLayer_SmallReliableOrdered(benchmark::State &state)
 {
 	SmallReliableOrdered(state, false);
 }
+
 BENCHMARK(ReliabilityLayer_SmallReliableOrdered)->Arg(16)->Arg(256);
 
 static void ReliabilityLayer_SmallReliableOrderedEncrypted(benchmark::State &state)
 {
 	SmallReliableOrdered(state, true);
 }
+
 BENCHMARK(ReliabilityLayer_SmallReliableOrderedEncrypted)->Arg(16)->Arg(256);
 
 // One large message per iteration: split and reassembly.
@@ -175,10 +179,12 @@ static void ReliabilityLayer_SplitMessage(benchmark::State &state)
 {
 	SplitMessage(state, false);
 }
+
 BENCHMARK(ReliabilityLayer_SplitMessage)->Arg(16 * 1024)->Arg(256 * 1024);
 
 static void ReliabilityLayer_SplitMessageEncrypted(benchmark::State &state)
 {
 	SplitMessage(state, true);
 }
+
 BENCHMARK(ReliabilityLayer_SplitMessageEncrypted)->Arg(16 * 1024)->Arg(256 * 1024);

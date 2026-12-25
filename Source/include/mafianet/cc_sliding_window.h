@@ -176,18 +176,22 @@ public:
 
 	/// Query for statistics
 	BytesPerMicrosecond GetLocalSendRate(void) const { return 0; }
+
 	BytesPerMicrosecond GetLocalReceiveRate(CCTimeType currentTime) const;
+
 	BytesPerMicrosecond GetRemoveReceiveRate(void) const { return 0; }
+
 	//BytesPerMicrosecond GetEstimatedBandwidth(void) const {return B;}
 	BytesPerMicrosecond GetEstimatedBandwidth(void) const { return GetLinkCapacityBytesPerSecond() * 1000000.0; }
+
 	double GetLinkCapacityBytesPerSecond(void) const { return 0; }
 
 	/// Query for statistics
 	double GetRTT(void) const;
 
 	bool GetIsInSlowStart(void) const { return IsInSlowStart(); }
-	uint32_t GetCWNDLimit(void) const { return cwnd < UINT32_MAX ? static_cast<uint32_t>(cwnd) : UINT32_MAX; }
 
+	uint32_t GetCWNDLimit(void) const { return cwnd < UINT32_MAX ? static_cast<uint32_t>(cwnd) : UINT32_MAX; }
 
 	/// Is a > b, accounting for variable overflow?
 	static bool GreaterThan(DatagramSequenceNumberType a, DatagramSequenceNumberType b);
@@ -200,7 +204,7 @@ protected:
 	// Maximum amount of bytes that the user can send, e.g. the size of one full datagram
 	uint32_t MAXIMUM_MTU_INCLUDING_UDP_HEADER;
 
-	double cwnd;     // max bytes on wire
+	double cwnd; // max bytes on wire
 	double ssThresh; // Threshhold between slow start and congestion avoidance
 
 	/// When we get an ack, if oldestUnsentAck==0, set it to the current time
@@ -235,7 +239,7 @@ protected:
 	DatagramSequenceNumberType firstRecoveryDatagram;
 };
 
-}
+} // namespace MafiaNet
 
 #endif
 

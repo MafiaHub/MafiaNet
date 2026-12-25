@@ -15,11 +15,9 @@
 
 #include "mafianet/wsa_startup_singleton.h"
 
-
 #if defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>
-
 
 #endif
 #include "mafianet/defines.h"
@@ -52,7 +50,9 @@ static std::mutex &RefCountMutex()
 #endif
 
 WSAStartupSingleton::WSAStartupSingleton() {}
+
 WSAStartupSingleton::~WSAStartupSingleton() {}
+
 void WSAStartupSingleton::AddRef(void)
 {
 #if defined(_WIN32)
@@ -64,7 +64,6 @@ void WSAStartupSingleton::AddRef(void)
 	{
 		return;
 	}
-
 
 	WSADATA winsockInfo;
 	if (WSAStartup(MAKEWORD(2, 2), &winsockInfo) != 0)
@@ -84,6 +83,7 @@ void WSAStartupSingleton::AddRef(void)
 
 #endif
 }
+
 void WSAStartupSingleton::Deref(void)
 {
 #if defined(_WIN32)
@@ -100,7 +100,6 @@ void WSAStartupSingleton::Deref(void)
 	}
 
 	WSACleanup();
-
 
 	refCount = 0;
 #endif

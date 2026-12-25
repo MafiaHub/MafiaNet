@@ -150,7 +150,6 @@ int main(void)
 			p = Sample::ReceiveAndAcceptRequests(testGameMasterServer);
 		}
 
-
 #ifdef _WIN32
 		Sleep(30);
 #else

@@ -22,6 +22,7 @@ VariableDeltaSerializer::VariableDeltaSerializer()
 {
 	didComparisonThisTick = false;
 }
+
 VariableDeltaSerializer::~VariableDeltaSerializer()
 {
 	RemoveRemoteSystemVariableHistory();
@@ -32,6 +33,7 @@ VariableDeltaSerializer::SerializationContext::SerializationContext()
 	variableHistoryIdentical = 0;
 	variableHistoryUnique = 0;
 }
+
 VariableDeltaSerializer::SerializationContext::~SerializationContext() {}
 
 void VariableDeltaSerializer::OnMessageReceipt(RakNetGUID guid, uint32_t receiptId, bool messageArrived)
@@ -79,7 +81,6 @@ void VariableDeltaSerializer::BeginUniqueSerialize(SerializationContext *context
 
 	context->serializationMode = MafiaNet::Reliability::Reliable;
 }
-
 
 void VariableDeltaSerializer::BeginIdenticalSerialize(SerializationContext *context, bool _isFirstSendToRemoteSystem, BitStream *_bitStream)
 {
@@ -217,6 +218,7 @@ void VariableDeltaSerializer::DirtyAndFreeVarsAssociatedWithReceipt(RakNetGUID g
 		vprs->updatedVariablesHistory.erase(it);
 	}
 }
+
 unsigned int VariableDeltaSerializer::GetVarsWrittenPerRemoteSystemListIndex(RakNetGUID guid)
 {
 	unsigned int idx;
@@ -229,6 +231,7 @@ unsigned int VariableDeltaSerializer::GetVarsWrittenPerRemoteSystemListIndex(Rak
 	}
 	return (unsigned int) -1;
 }
+
 void VariableDeltaSerializer::RemoveRemoteSystemVariableHistory(void)
 {
 	for (RemoteSystemVariableHistory *history : remoteSystemVariableHistoryList)
@@ -256,10 +259,12 @@ VariableDeltaSerializer::ChangedVariablesList *VariableDeltaSerializer::AllocCha
 	p->bitField[0] = 0;
 	return p;
 }
+
 void VariableDeltaSerializer::FreeChangedVariablesList(ChangedVariablesList *changedVariables)
 {
 	delete changedVariables;
 }
+
 void VariableDeltaSerializer::StoreChangedVariablesList(RemoteSystemVariableHistory *variableHistory, ChangedVariablesList *changedVariables, uint32_t sendReceipt)
 {
 	changedVariables->sendReceipt = sendReceipt;
@@ -291,6 +296,7 @@ VariableDeltaSerializer::RemoteSystemVariableHistory *VariableDeltaSerializer::S
 	variableHistory->variableListDeltaTracker.StartWrite();
 	return variableHistory;
 }
+
 unsigned int VariableDeltaSerializer::GetRemoteSystemHistoryListIndex(RakNetGUID guid)
 {
 	// Find the variable tracker for the target system

@@ -113,6 +113,7 @@ struct Traces
 			queue.oldestMs = std::max(queue.oldestMs, now - messages[lane][index].queued);
 		}
 	}
+
 	void Deliver(const SimulatedNetwork::Message &message)
 	{
 		int lane;
@@ -145,6 +146,7 @@ class FragmentObserver : public PluginInterface2
 public:
 	FragmentObserver(Traces &traces, bool sender)
 	    : traces(traces), sender(sender) {}
+
 	bool UsesReliabilityLayer() const override { return true; }
 
 	void OnInternalPacket(InternalPacket *packet, unsigned, SystemAddress, TimeMS, int isSend) override
@@ -397,8 +399,8 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 	std::vector<SimulatedBottleneck::Rate> rates{{0, 256 * 1024}};
 	if (finitePath && state.range(3) == 1)
 	{
-		rates.push_back({epoch + 20000000, 64 * 1024});
-		rates.push_back({epoch + 40000000, 256 * 1024});
+		rates.push_back({epoch + 20'000'000, 64 * 1024});
+		rates.push_back({epoch + 40'000'000, 256 * 1024});
 	}
 	auto &bottleneck = pathStorage.emplace(51200, std::move(rates));
 	if (finitePath)
@@ -648,10 +650,12 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 		state.counters["bulk_after_drain"] = downstreamReceived[bulk];
 	}
 }
+
 void RakPeer_MixedTrafficReliable(benchmark::State &state)
 {
 	RunMixedTraffic(state, true);
 }
+
 void RakPeer_FiniteBottleneck(benchmark::State &state)
 {
 	RunMixedTraffic(state, true, true);
@@ -663,13 +667,14 @@ void FiniteCases(benchmark::Benchmark *bench)
 	{
 		for (int block : {0, 512})
 		{
-			bench->Args({0, block, seed, 0, 0});  // steady, clean
-			bench->Args({2, block, seed, 0, 0});  // independent loss only
+			bench->Args({0, block, seed, 0, 0}); // steady, clean
+			bench->Args({2, block, seed, 0, 0}); // independent loss only
 			bench->Args({0, block, seed, 0, 50}); // reorder only
-			bench->Args({0, block, seed, 1, 0});  // abrupt capacity drop and recovery
+			bench->Args({0, block, seed, 1, 0}); // abrupt capacity drop and recovery
 		}
 	}
 }
+
 BENCHMARK(RakPeer_FiniteBottleneck)->Apply(FiniteCases)->ArgNames({"loss_pct", "block_KiB", "seed", "capacity_step", "reorder_per_mille"})->Iterations(1);
 BENCHMARK(RakPeer_MixedTrafficReliable)->ArgsProduct({{2, 0}, {512, 16, 0}, {1, 2, 3, 4, 5}})->ArgNames({"loss_pct", "block_KiB", "seed"})->Iterations(1);
 BENCHMARK(RakPeer_MixedTraffic)->ArgsProduct({{2, 0}, {512, 16, 0}, {1, 2, 3, 4, 5}})->ArgNames({"loss_pct", "block_KiB", "seed"})->Iterations(1);
@@ -785,6 +790,8 @@ void RakPeer_FragmentationThreshold(benchmark::State &state)
 	state.counters["queue_mean_ms"] = static_cast<double>(queueMs) / started;
 	state.counters["delivery_p95_ms"] = Percentile(latencies, 95);
 }
+
 BENCHMARK(RakPeer_FragmentationThreshold)->ArgsProduct({{0, 1, 2}, {0, 1}, {1, 2, 3, 4, 5}})->ArgNames({"loss_pct", "split", "seed"})->Iterations(1);
-}
+} // namespace mixed_traffic_bench_detail
+
 using namespace mixed_traffic_bench_detail;

@@ -35,6 +35,7 @@ protected:
 		ASSERT_TRUE(net.Connect(participant, server));
 		ASSERT_EQ(relay.AddParticipantOnServer("alice", server->GetGuidFromSystemAddress(net.AddressOf(participant))), RPE_ADD_CLIENT_SUCCESS);
 	}
+
 	void TearDown() override
 	{
 		if (server)
@@ -77,7 +78,8 @@ protected:
 	RakPeer *participant = nullptr;
 	RelayPlugin relay;
 };
-}
+} // namespace relay_plugin_wire_tests_detail
+
 using namespace relay_plugin_wire_tests_detail;
 
 TEST_F(RelayPluginWire, MessageWithValidSendParametersIsRelayed)

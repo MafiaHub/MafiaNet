@@ -23,9 +23,11 @@ using namespace MafiaNet;
 ThreadsafePacketLogger::ThreadsafePacketLogger()
 {
 }
+
 ThreadsafePacketLogger::~ThreadsafePacketLogger()
 {
 }
+
 void ThreadsafePacketLogger::Update(void)
 {
 	while (auto msg = logMessages.TryPop())
@@ -33,6 +35,7 @@ void ThreadsafePacketLogger::Update(void)
 		WriteLog(msg->c_str());
 	}
 }
+
 void ThreadsafePacketLogger::AddToLog(const char *str)
 {
 	logMessages.Push(std::string(str));

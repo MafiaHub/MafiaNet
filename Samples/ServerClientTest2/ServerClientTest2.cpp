@@ -18,7 +18,7 @@
 
 #include "mafianet/bit_stream.h"
 #include <stdlib.h> // For atoi
-#include <cstring>  // For strlen
+#include <cstring> // For strlen
 #include "mafianet/rand.h"
 #include "mafianet/statistics.h"
 #include "mafianet/message_identifiers.h"
@@ -57,10 +57,12 @@ public:
 	{
 		peer = MafiaNet::RakPeerInterface::GetInstance();
 	}
+
 	~Client()
 	{
 		MafiaNet::RakPeerInterface::DestroyInstance(peer);
 	}
+
 	void Startup(void)
 	{
 		MafiaNet::SocketDescriptor socketDescriptor;
@@ -69,6 +71,7 @@ public:
 		SLNET_VERIFY(peer->Startup(1, &socketDescriptor, 1) == RAKNET_STARTED);
 		isConnected = false;
 	}
+
 	void Connect(void)
 	{
 		bool b;
@@ -78,11 +81,13 @@ public:
 			printf("Client connect call failed!\n");
 		}
 	}
+
 	void Disconnect(void)
 	{
 		peer->CloseConnection(peer->GetSystemAddressFromIndex(0), true, 0);
 		isConnected = false;
 	}
+
 	void Update(MafiaNet::TimeMS curTime)
 	{
 		Packet *p = Sample::ReceiveAndAcceptRequests(peer);
@@ -157,10 +162,12 @@ public:
 		peer = MafiaNet::RakPeerInterface::GetInstance();
 		nextSendTime = 0;
 	}
+
 	~Server()
 	{
 		MafiaNet::RakPeerInterface::DestroyInstance(peer);
 	}
+
 	void Start(void)
 	{
 		MafiaNet::SocketDescriptor socketDescriptor;
@@ -168,12 +175,14 @@ public:
 		SLNET_VERIFY(peer->Startup((unsigned short) 600, &socketDescriptor, 1) == MafiaNet::RAKNET_STARTED);
 		peer->SetMaximumIncomingConnections(600);
 	}
+
 	unsigned ConnectionCount(void) const
 	{
 		unsigned short numberOfSystems;
 		peer->GetConnectionList(0, &numberOfSystems);
 		return numberOfSystems;
 	}
+
 	void Update(MafiaNet::TimeMS curTime)
 	{
 		Packet *p = Sample::ReceiveAndAcceptRequests(peer);
@@ -210,7 +219,6 @@ public:
 			nextSendTime = curTime + 100;
 		}
 	}
-
 
 	MafiaNet::TimeMS nextSendTime;
 	RakPeerInterface *peer;

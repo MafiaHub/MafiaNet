@@ -94,14 +94,17 @@ struct ToClients
 {
 	enum class Mode : uint8_t
 	{
-		Broadcast,      ///< every authorized client
-		Direct,         ///< only \a client
+		Broadcast, ///< every authorized client
+		Direct, ///< only \a client
 		BroadcastExcept ///< every authorized client but \a client
 	};
 	Mode mode = Mode::Broadcast;
 	flecs::entity_t client = 0;
+
 	static ToClients All() { return {}; }
+
 	static ToClients Only(flecs::entity_t client) { return {Mode::Direct, client}; }
+
 	static ToClients AllExcept(flecs::entity_t client) { return {Mode::BroadcastExcept, client}; }
 };
 
@@ -112,7 +115,7 @@ RAK_DLL_EXPORT bool QueueClientMessage(flecs::world &world, flecs::entity_t type
 /// Test and fuzzing seam: handles \a packet as if ReceivePhase had taken it from the peer.
 RAK_DLL_EXPORT void HandlePacket(flecs::world &world, const Packet &packet);
 RAK_DLL_EXPORT bool RewindValue(flecs::world &world, flecs::entity_t entity, flecs::entity_t component, double tick, void *out);
-}
+} // namespace detail
 
 /// Client, with ClientConfig::frameInterpolation: call it when rendering between two ticks, with
 /// how far the frame is into the next tick (the game's accumulator over its step, 0 to 1; clamped).
@@ -224,5 +227,5 @@ RAK_DLL_EXPORT uint64_t ProtocolHash(flecs::world &world);
 /// during rollbacks).
 RAK_DLL_EXPORT void Receive(flecs::world &world);
 RAK_DLL_EXPORT void Send(flecs::world &world);
-}
-}
+} // namespace ecs
+} // namespace MafiaNet

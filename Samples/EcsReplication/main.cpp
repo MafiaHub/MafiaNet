@@ -184,7 +184,7 @@ struct ClientGame
 		                                                                    { std::printf("seat-%d: server says \"%s\"\n", it.world().get<Seat>().index, it.param<Welcome>()->text.c_str()); });
 	}
 };
-}
+} // namespace arena
 
 namespace main_detail
 {
@@ -215,6 +215,7 @@ struct PeerDeleter
 		RakPeerInterface::DestroyInstance(peer);
 	}
 };
+
 using PeerPtr = std::unique_ptr<RakPeerInterface, PeerDeleter>;
 
 PeerPtr StartPeer(unsigned short port, unsigned connections)
@@ -329,7 +330,8 @@ int RunDemo()
 	} // the worlds go before the peers they replicate over
 	return 0;
 }
-}
+} // namespace main_detail
+
 using namespace main_detail;
 
 int main(int argc, char **argv)

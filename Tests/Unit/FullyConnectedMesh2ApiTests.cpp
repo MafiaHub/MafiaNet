@@ -117,6 +117,7 @@ protected:
 	RakPeer *peers[kPeers] = {};
 };
 } // namespace fully_connected_mesh2_api_tests_detail
+
 using namespace fully_connected_mesh2_api_tests_detail;
 
 TEST_F(FCM2Api, GetParticipantListMatchesConnectedPeers)

@@ -17,7 +17,6 @@
 /// \brief Declares RakPeer class.
 ///
 
-
 // TODO - RakNet 4 - Add network simulator
 // TODO - RakNet 4 - Enable disabling flow control per connections
 
@@ -53,11 +52,12 @@ class HuffmanEncodingTree;
 class RakNetSocket2Factory;
 class PluginInterface2;
 class PlayerRoster;
+
 namespace detail
 {
 class ServerState;
 enum class SessionDecision;
-}
+} // namespace detail
 
 // Sucks but this struct has to be outside the class.  Inside and DevCPP won't let you refer to the struct as RakPeer::RemoteSystemIndex while GCC
 // forces you to do RakPeer::RemoteSystemIndex
@@ -66,6 +66,7 @@ struct RemoteSystemIndex
 	unsigned index;
 	RemoteSystemIndex *next;
 };
+
 //int RAK_DLL_EXPORT SystemAddressAndIndexComp( const SystemAddress &key, const RemoteSystemIndex &data ); // GCC requires RakPeer::RemoteSystemIndex or it won't compile
 
 ///\brief Main interface for network communications.
@@ -753,7 +754,6 @@ public:
 
 	// --------------------------------------------------------------------------------------------EVERYTHING AFTER THIS COMMENT IS FOR INTERNAL USE ONLY--------------------------------------------------------------------------------------------
 
-
 	/// \internal
 	// Call manually if RAKPEER_USER_THREADED==1 at least every 30 milliseconds.
 	// updateBitStream should be:
@@ -784,19 +784,19 @@ public:
 	/// \brief All the information representing a connected system
 	struct RemoteSystemStruct
 	{
-		bool isActive;                                                            // Is this structure in use?
-		SystemAddress systemAddress;                                              /// Their external IP on the internet
-		SystemAddress myExternalSystemAddress;                                    /// Your external IP on the internet, from their perspective
+		bool isActive; // Is this structure in use?
+		SystemAddress systemAddress; /// Their external IP on the internet
+		SystemAddress myExternalSystemAddress; /// Your external IP on the internet, from their perspective
 		SystemAddress theirInternalSystemAddress[MAXIMUM_NUMBER_OF_INTERNAL_IDS]; /// Their internal IP, behind the LAN
-		ReliabilityLayer reliabilityLayer;                                        /// The reliability layer associated with this player
-		bool weInitiatedTheConnection;                                            /// True if we started this connection via Connect.  False if someone else connected to us.
+		ReliabilityLayer reliabilityLayer; /// The reliability layer associated with this player
+		bool weInitiatedTheConnection; /// True if we started this connection via Connect.  False if someone else connected to us.
 		PingAndClockDifferential pingAndClockDifferential[PING_TIMES_ARRAY_SIZE]; /// last x ping times and calculated clock differentials with it
-		MafiaNet::Time pingAndClockDifferentialWriteIndex;                        /// The index we are writing into the pingAndClockDifferential circular buffer
-		unsigned short lowestPing;                                                ///The lowest ping value encountered
-		MafiaNet::Time nextPingTime;                                              /// When to next ping this player
-		MafiaNet::Time lastReliableSend;                                          /// When did the last reliable send occur.  Reliable sends must occur at least once every timeoutTime/2 units to notice disconnects
-		MafiaNet::Time connectionTime;                                            /// connection time, if active.
-		                                                                          //		int connectionSocketIndex; // index into connectionSockets to send back on.
+		MafiaNet::Time pingAndClockDifferentialWriteIndex; /// The index we are writing into the pingAndClockDifferential circular buffer
+		unsigned short lowestPing; ///The lowest ping value encountered
+		MafiaNet::Time nextPingTime; /// When to next ping this player
+		MafiaNet::Time lastReliableSend; /// When did the last reliable send occur.  Reliable sends must occur at least once every timeoutTime/2 units to notice disconnects
+		MafiaNet::Time connectionTime; /// connection time, if active.
+		    //		int connectionSocketIndex; // index into connectionSockets to send back on.
 		RakNetGUID guid;
 		std::atomic<int> MTUSize;
 		// Network thread only: notBannedAddress was found not banned at ban-list generation
@@ -887,11 +887,13 @@ public:
 		{
 			void operator()(unsigned char *bytes) const { std::free(bytes); }
 		};
+
 		struct HeldApplicationMessage
 		{
 			std::unique_ptr<unsigned char, HeldBytesFree> data; // std::malloc'd by the reliability layer
 			BitSize_t bitSize;
 		};
+
 		std::deque<HeldApplicationMessage> heldApplicationMessages;
 		unsigned int heldApplicationBytes;
 
@@ -912,6 +914,7 @@ public:
 			EXCHANGING_SESSION_DATA,
 			CONNECTED
 		};
+
 		// Written only by the network thread, but read lock-free from user threads (Send()'s
 		// session-handshake gate, GetConnectionState, GetSystemList...), hence atomic.
 		std::atomic<ConnectMode> connectMode;
@@ -1032,6 +1035,7 @@ protected:
 		int mtu;
 		uint64_t generation = 0; // RemoteSystemStruct::generation
 	};
+
 	// Sorted by guid, so a target named by its guid alone is found by binary search.
 	using ConnectedSystems = std::vector<ConnectedSystem>;
 	ConnectedSystem FindDatagramTarget(const AddressOrGUID target) const;
@@ -1050,6 +1054,7 @@ protected:
 	// Set while Shutdown is held up by a reader still in the slots, for as long as it is: so a test can tell a
 	// Shutdown that waits for its reader from one the scheduler has not run yet.
 	std::atomic<bool> shutdownHeldBySlotReader{false};
+
 	class SlotReader
 	{
 	public:
@@ -1069,6 +1074,7 @@ protected:
 				peer.slotReaders.fetch_sub(1);
 			}
 		}
+
 		~SlotReader()
 		{
 			if (readable)
@@ -1076,14 +1082,17 @@ protected:
 				peer.slotReaders.fetch_sub(1);
 			}
 		}
+
 		SlotReader(const SlotReader &) = delete;
 		SlotReader &operator=(const SlotReader &) = delete;
+
 		explicit operator bool() const { return readable; }
 
 	private:
 		RakPeer &peer;
 		bool readable = false;
 	};
+
 	std::unique_ptr<PlayerRoster> playerRoster;
 	uint64_t lastConnectionGeneration = 0; // Network thread only, retained across Startup.
 	void SetConnectMode(RemoteSystemStruct &system, RemoteSystemStruct::ConnectMode mode);
@@ -1137,6 +1146,7 @@ protected:
 		sessionConfig_Mutex,
 		NUMBER_OF_RAKPEER_MUTEXES
 	};
+
 	SimpleMutex rakPeerMutexes[NUMBER_OF_RAKPEER_MUTEXES];
 	///RunUpdateCycle is not thread safe but we don't need to mutex calls. Just skip calls if it is running already
 
@@ -1150,6 +1160,7 @@ protected:
 	// bool continualPing,isRecvfromThreadActive,isMainLoopThreadActive, endThreads, isSocketLayerBlocking;
 	unsigned int validationInteger;
 	SimpleMutex banListMutex;
+
 	// BitStream enumerationData;
 
 	struct BanStruct
@@ -1183,6 +1194,7 @@ protected:
 		// network thread removes and frees requests: it drops a cancelled one, silently, the next time
 		// it looks at it. Every lookup treats a cancelled request as absent.
 		bool cancelled = false;
+
 		enum
 		{
 			CONNECT = 1,
@@ -1261,7 +1273,9 @@ protected:
 	{
 		BufferedCommandStruct() = default;
 		uint64_t generation = 0; // A nonzero value binds this command to a specific connection.
+
 		~BufferedCommandStruct() { std::free(data); }
+
 		BufferedCommandStruct(const BufferedCommandStruct &) = delete;
 		BufferedCommandStruct &operator=(const BufferedCommandStruct &) = delete;
 
@@ -1286,6 +1300,7 @@ protected:
 		MafiaNet::TimeUS expiresAt = 0;
 		// BCS_SEND_TO_MANY: every connection that gets a copy of data, each carrying its slot as a hint.
 		std::vector<RakNetGUID> targets;
+
 		// BCS_SESSION_ACCEPT / BCS_SESSION_REJECT carry an application's answer to ID_SESSION_CONFIG_REQUEST
 		// from the user thread to the network thread: data holds the payload (accept) or reason (reject) and
 		// numberOfBitsToSend its length. The decision must not be applied inline because it sends on the
@@ -1313,7 +1328,6 @@ protected:
 	// User threads push, the network thread pops (RunUpdateCycle drains what was queued when it started).
 	LockedQueue<std::unique_ptr<BufferedCommandStruct>> bufferedCommands;
 
-
 	// Recycled receive buffers; order does not matter, so the most recently freed is reused first.
 	std::vector<RNS2RecvStruct *> bufferedPacketsFreePool;
 	MafiaNet::SimpleMutex bufferedPacketsFreePoolMutex;
@@ -1333,7 +1347,6 @@ protected:
 
 	// The network thread pushes the answer to a BCS_GET_SOCKET command; GetSocket(s) pops it.
 	LockedQueue<std::unique_ptr<SocketQueryOutput>> socketQueryOutput;
-
 
 	bool AllowIncomingConnections(void) const;
 	/// Admission for one new remote-initiated peer from  address, by SessionAdmission's rules.
@@ -1396,14 +1409,12 @@ protected:
 
 	bool (*incomingDatagramEventHandler)(RNS2RecvStruct *);
 
-
 	SystemAddress ipList[MAXIMUM_NUMBER_OF_INTERNAL_IDS];
 
 	bool allowInternalRouting;
 
 	void (*userUpdateThreadPtr)(RakPeerInterface *, void *);
 	void *userUpdateThreadData;
-
 
 	SignaledEvent quitAndDataEvents;
 	bool limitConnectionFrequencyFromTheSameIP;
@@ -1412,7 +1423,7 @@ protected:
 	mutable SimpleMutex inboundRateLimitMutex;
 	InboundRateLimit inboundRateLimit;
 	std::atomic<uint32_t> inboundRateLimitVersion{0};
-	InboundRateLimit inboundRateLimitInUse;    // Network thread only
+	InboundRateLimit inboundRateLimitInUse; // Network thread only
 	uint32_t inboundRateLimitInUseVersion = 0; // Network thread only
 	// Key exchanges run in the ID_OPEN_CONNECTION_REQUEST_2 handler (network thread). See GetServerKeyExchangeCountForTesting.
 	uint64_t serverKeyExchangeCount = 0;
@@ -1469,7 +1480,6 @@ protected:
 	uint8_t identitySecretKey[64] = {};
 	uint8_t identityPublicKey[32] = {}; // the public half, validated and cached by SetIdentityKey
 	void ClearIdentityKey();
-
 
 	virtual void OnRNS2Recv(RNS2RecvStruct *recvStruct);
 	void FillIPList(void);

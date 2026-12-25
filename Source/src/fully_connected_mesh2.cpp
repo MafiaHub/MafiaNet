@@ -16,7 +16,6 @@
 /// \file
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_FullyConnectedMesh2 == 1
 
@@ -43,15 +42,16 @@ FullyConnectedMesh2::FullyConnectedMesh2()
 	ourFCMGuid = 0;
 	autoParticipateConnections = true;
 
-
 	connectOnNewRemoteConnections = true;
 
 	hostRakNetGuid = UNASSIGNED_RAKNET_GUID;
 }
+
 FullyConnectedMesh2::~FullyConnectedMesh2()
 {
 	Clear();
 }
+
 RakNetGUID FullyConnectedMesh2::GetConnectedHost(void) const
 {
 	if (ourFCMGuid == 0)
@@ -60,6 +60,7 @@ RakNetGUID FullyConnectedMesh2::GetConnectedHost(void) const
 	}
 	return hostRakNetGuid;
 }
+
 SystemAddress FullyConnectedMesh2::GetConnectedHostAddr(void) const
 {
 	if (ourFCMGuid == 0)
@@ -68,6 +69,7 @@ SystemAddress FullyConnectedMesh2::GetConnectedHostAddr(void) const
 	}
 	return rakPeerInterface->GetSystemAddressFromGuid(hostRakNetGuid);
 }
+
 RakNetGUID FullyConnectedMesh2::GetHostSystem(void) const
 {
 	if (ourFCMGuid == 0)
@@ -77,10 +79,12 @@ RakNetGUID FullyConnectedMesh2::GetHostSystem(void) const
 
 	return hostRakNetGuid;
 }
+
 bool FullyConnectedMesh2::IsHostSystem(void) const
 {
 	return GetHostSystem() == rakPeerInterface->GetGuidFromSystemAddress(UNASSIGNED_SYSTEM_ADDRESS);
 }
+
 void FullyConnectedMesh2::GetHostOrder(std::vector<RakNetGUID> &hostList)
 {
 	hostList.clear();
@@ -120,14 +124,17 @@ void FullyConnectedMesh2::GetHostOrder(std::vector<RakNetGUID> &hostList)
 		hostList.push_back(participant->rakNetGuid);
 	}
 }
+
 bool FullyConnectedMesh2::IsConnectedHost(void) const
 {
 	return GetConnectedHost() == rakPeerInterface->GetGuidFromSystemAddress(UNASSIGNED_SYSTEM_ADDRESS);
 }
+
 void FullyConnectedMesh2::SetAutoparticipateConnections(bool b)
 {
 	autoParticipateConnections = b;
 }
+
 void FullyConnectedMesh2::ResetHostCalculation(void)
 {
 	hostRakNetGuid = UNASSIGNED_RAKNET_GUID;
@@ -139,6 +146,7 @@ void FullyConnectedMesh2::ResetHostCalculation(void)
 		SendFCMGuidRequest(fcm2ParticipantList[i]->rakNetGuid);
 	}
 }
+
 // bool FullyConnectedMesh2::AddParticipantInternal( RakNetGUID rakNetGuid, FCM2Guid theirFCMGuid, BitStream *userContext )
 bool FullyConnectedMesh2::AddParticipantInternal(RakNetGUID rakNetGuid, FCM2Guid theirFCMGuid)
 {
@@ -178,6 +186,7 @@ bool FullyConnectedMesh2::AddParticipantInternal(RakNetGUID rakNetGuid, FCM2Guid
 
 	return true;
 }
+
 void FullyConnectedMesh2::AddParticipant(RakNetGUID rakNetGuid)
 {
 	if (rakPeerInterface->GetConnectionState(rakPeerInterface->GetSystemAddressFromGuid(rakNetGuid)) != IS_CONNECTED)
@@ -193,6 +202,7 @@ void FullyConnectedMesh2::AddParticipant(RakNetGUID rakNetGuid)
 	//AddParticipantInternal(rakNetGuid,0,0);
 	AddParticipantInternal(rakNetGuid, 0);
 }
+
 void FullyConnectedMesh2::GetParticipantList(std::vector<RakNetGUID> &participantList)
 {
 	participantList.clear();
@@ -202,6 +212,7 @@ void FullyConnectedMesh2::GetParticipantList(std::vector<RakNetGUID> &participan
 		participantList.push_back(fcm2ParticipantList[i]->rakNetGuid);
 	}
 }
+
 bool FullyConnectedMesh2::HasParticipant(RakNetGUID participantGuid)
 {
 	unsigned int i;
@@ -214,6 +225,7 @@ bool FullyConnectedMesh2::HasParticipant(RakNetGUID participantGuid)
 	}
 	return false;
 }
+
 /*
 bool FullyConnectedMesh2::GetParticipantContext(RakNetGUID participantGuid, BitStream *userContext)
 {
@@ -327,11 +339,13 @@ PluginReceiveResult FullyConnectedMesh2::OnReceive(Packet *packet)
 
 	return RR_CONTINUE_PROCESSING;
 }
+
 void FullyConnectedMesh2::OnRakPeerStartup(void)
 {
 	Clear();
 	startupTime = MafiaNet::GetTimeUS();
 }
+
 void FullyConnectedMesh2::OnAttach(void)
 {
 	Clear();
@@ -341,11 +355,13 @@ void FullyConnectedMesh2::OnAttach(void)
 		startupTime = MafiaNet::GetTimeUS();
 	}
 }
+
 void FullyConnectedMesh2::OnRakPeerShutdown(void)
 {
 	Clear();
 	startupTime = 0;
 }
+
 void FullyConnectedMesh2::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
 	(void) lostConnectionReason;
@@ -411,6 +427,7 @@ void FullyConnectedMesh2::OnClosedConnection(const SystemAddress &systemAddress,
 		}
 	}
 }
+
 MafiaNet::TimeUS FullyConnectedMesh2::GetElapsedRuntime(void)
 {
 	MafiaNet::TimeUS curTime = MafiaNet::GetTimeUS();
@@ -423,6 +440,7 @@ MafiaNet::TimeUS FullyConnectedMesh2::GetElapsedRuntime(void)
 		return 0;
 	}
 }
+
 void FullyConnectedMesh2::OnNewConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, bool isIncoming)
 {
 	(void) isIncoming;
@@ -436,6 +454,7 @@ void FullyConnectedMesh2::OnNewConnection(const SystemAddress &systemAddress, Ra
 		AddParticipant(rakNetGUID);
 	}
 }
+
 void FullyConnectedMesh2::OnFailedConnectionAttempt(Packet *packet, PI2_FailedConnectionAttemptReason failedConnectionAttemptReason)
 {
 	if (failedConnectionAttemptReason == FCAR_ALREADY_CONNECTED)
@@ -447,6 +466,7 @@ void FullyConnectedMesh2::OnFailedConnectionAttempt(Packet *packet, PI2_FailedCo
 		UpdateVerifiedJoinInProgressMember(packet->systemAddress, UNASSIGNED_RAKNET_GUID, JIPS_FAILED);
 	}
 }
+
 void FullyConnectedMesh2::Clear(void)
 {
 	for (unsigned int i = 0; i < fcm2ParticipantList.size(); i++)
@@ -473,6 +493,7 @@ void FullyConnectedMesh2::Clear(void)
 	ourFCMGuid = 0;
 	lastPushedHost = UNASSIGNED_RAKNET_GUID;
 }
+
 void FullyConnectedMesh2::PushNewHost(const RakNetGUID &guid, RakNetGUID oldHost)
 {
 	Packet *p = AllocatePacketUnified(sizeof(MessageID) + sizeof(oldHost));
@@ -488,6 +509,7 @@ void FullyConnectedMesh2::PushNewHost(const RakNetGUID &guid, RakNetGUID oldHost
 
 	lastPushedHost = guid;
 }
+
 void FullyConnectedMesh2::SendFCMGuidRequest(RakNetGUID rakNetGuid)
 {
 	if (rakNetGuid == rakPeerInterface->GetGuidFromSystemAddress(UNASSIGNED_SYSTEM_ADDRESS))
@@ -512,6 +534,7 @@ void FullyConnectedMesh2::SendFCMGuidRequest(RakNetGUID rakNetGuid)
 	myContext.ResetReadPointer();
 	rakPeerInterface->Send(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, rakNetGuid, false);
 }
+
 void FullyConnectedMesh2::SendOurFCMGuid(SystemAddress addr)
 {
 	MafiaNet::BitStream bsOut;
@@ -523,6 +546,7 @@ void FullyConnectedMesh2::SendOurFCMGuid(SystemAddress addr)
 	myContext.ResetReadPointer();
 	rakPeerInterface->Send(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, addr, false);
 }
+
 void FullyConnectedMesh2::SendConnectionCountResponse(SystemAddress addr, unsigned int responseTotalConnectionCount)
 {
 	MafiaNet::BitStream bsOut;
@@ -532,6 +556,7 @@ void FullyConnectedMesh2::SendConnectionCountResponse(SystemAddress addr, unsign
 	//myContext.ResetReadPointer();
 	rakPeerInterface->Send(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, addr, false);
 }
+
 void FullyConnectedMesh2::AssignOurFCMGuid(void)
 {
 	// Only assigned once ever
@@ -543,6 +568,7 @@ void FullyConnectedMesh2::AssignOurFCMGuid(void)
 	uint64_t reponse64 = totalConnectionCount;
 	ourFCMGuid |= reponse64 << 32;
 }
+
 void FullyConnectedMesh2::CalculateHost(RakNetGUID *rakNetGuid, FCM2Guid *fcm2Guid)
 {
 	// Can't calculate host without knowing our own
@@ -569,6 +595,7 @@ void FullyConnectedMesh2::CalculateHost(RakNetGUID *rakNetGuid, FCM2Guid *fcm2Gu
 	*rakNetGuid = associatedRakNetGuid;
 	*fcm2Guid = lowestFCMGuid;
 }
+
 void FullyConnectedMesh2::OnRequestFCMGuid(Packet *packet)
 {
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
@@ -641,6 +668,7 @@ void FullyConnectedMesh2::OnRequestFCMGuid(Packet *packet)
 	}
 	CalculateAndPushHost();
 }
+
 /*
 void FullyConnectedMesh2::OnUpdateUserContext(Packet *packet)
 {
@@ -706,6 +734,7 @@ void FullyConnectedMesh2::OnRespondConnectionCount(Packet *packet)
 		CalculateAndPushHost();
 	}
 }
+
 void FullyConnectedMesh2::OnInformFCMGuid(Packet *packet)
 {
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
@@ -750,6 +779,7 @@ void FullyConnectedMesh2::OnInformFCMGuid(Packet *packet)
 
 	CalculateAndPushHost();
 }
+
 void FullyConnectedMesh2::OnUpdateMinTotalConnectionCount(Packet *packet)
 {
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
@@ -758,6 +788,7 @@ void FullyConnectedMesh2::OnUpdateMinTotalConnectionCount(Packet *packet)
 	bsIn.Read(newMin);
 	IncrementTotalConnectionCount(newMin);
 }
+
 void FullyConnectedMesh2::GetParticipantCount(unsigned int *participantListSize) const
 {
 	*participantListSize = (unsigned int) fcm2ParticipantList.size();
@@ -767,6 +798,7 @@ unsigned int FullyConnectedMesh2::GetParticipantCount(void) const
 {
 	return (unsigned int) fcm2ParticipantList.size();
 }
+
 void FullyConnectedMesh2::CalculateAndPushHost(void)
 {
 	RakNetGUID newHostGuid;
@@ -782,6 +814,7 @@ void FullyConnectedMesh2::CalculateAndPushHost(void)
 		}
 	}
 }
+
 bool FullyConnectedMesh2::ParticipantListComplete(void)
 {
 	for (unsigned int i = 0; i < fcm2ParticipantList.size(); i++)
@@ -793,6 +826,7 @@ bool FullyConnectedMesh2::ParticipantListComplete(void)
 	}
 	return true;
 }
+
 void FullyConnectedMesh2::IncrementTotalConnectionCount(unsigned int i)
 {
 	if (i > totalConnectionCount)
@@ -801,6 +835,7 @@ void FullyConnectedMesh2::IncrementTotalConnectionCount(unsigned int i)
 		//	printf("totalConnectionCount=%i\n",i);
 	}
 }
+
 void FullyConnectedMesh2::SetConnectOnNewRemoteConnection(bool attemptConnection, const std::string &pw)
 {
 	connectOnNewRemoteConnections = attemptConnection;
@@ -830,10 +865,12 @@ void FullyConnectedMesh2::ConnectToRemoteNewIncomingConnections(Packet *packet)
 		rakPeerInterface->Connect(str, remoteAddress.GetPort(), connectionPassword.c_str(), (int) connectionPassword.size());
 	}
 }
+
 unsigned int FullyConnectedMesh2::GetTotalConnectionCount(void) const
 {
 	return totalConnectionCount;
 }
+
 void FullyConnectedMesh2::StartVerifiedJoin(RakNetGUID client)
 {
 	// Assert is because there is no point calling StartVerifiedJoin() if this client is already a participant
@@ -858,6 +895,7 @@ void FullyConnectedMesh2::StartVerifiedJoin(RakNetGUID client)
 	}
 	SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, client, false);
 }
+
 void FullyConnectedMesh2::RespondOnVerifiedJoinCapable(Packet *packet, bool accept, BitStream *additionalData)
 {
 	VerifiedJoinInProgress vjip;
@@ -965,6 +1003,7 @@ void FullyConnectedMesh2::RespondOnVerifiedJoinCapable(Packet *packet, bool acce
 
 	SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, packet->guid, false);
 }
+
 void FullyConnectedMesh2::GetVerifiedJoinRequiredProcessingList(RakNetGUID host, std::vector<SystemAddress> &addresses, std::vector<RakNetGUID> &guids, std::vector<BitStream *> &userData)
 {
 	addresses.clear();
@@ -986,6 +1025,7 @@ void FullyConnectedMesh2::GetVerifiedJoinRequiredProcessingList(RakNetGUID host,
 		}
 	}
 }
+
 void FullyConnectedMesh2::GetVerifiedJoinAcceptedAdditionalData(Packet *packet, bool *thisSystemAccepted, std::vector<RakNetGUID> &systemsAccepted, BitStream *additionalData)
 {
 	systemsAccepted.clear();
@@ -1019,6 +1059,7 @@ void FullyConnectedMesh2::GetVerifiedJoinAcceptedAdditionalData(Packet *packet, 
 		additionalData->Write(bsIn);
 	}
 }
+
 void FullyConnectedMesh2::GetVerifiedJoinRejectedAdditionalData(Packet *packet, BitStream *additionalData)
 {
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
@@ -1029,6 +1070,7 @@ void FullyConnectedMesh2::GetVerifiedJoinRejectedAdditionalData(Packet *packet, 
 		additionalData->Write(bsIn);
 	}
 }
+
 PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 {
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
@@ -1161,6 +1203,7 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinStart(Packet *packet)
 
 	return RR_CONTINUE_PROCESSING;
 }
+
 void FullyConnectedMesh2::SkipToVJCUserData(MafiaNet::BitStream *bsIn)
 {
 	bsIn->IgnoreBytes(sizeof(MessageID));
@@ -1182,6 +1225,7 @@ void FullyConnectedMesh2::SkipToVJCUserData(MafiaNet::BitStream *bsIn)
 		}
 	}
 }
+
 void FullyConnectedMesh2::DecomposeJoinCapable(Packet *packet, VerifiedJoinInProgress *vjip)
 {
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
@@ -1201,6 +1245,7 @@ void FullyConnectedMesh2::DecomposeJoinCapable(Packet *packet, VerifiedJoinInPro
 		vjip->vjipMembers.push_back(member);
 	}
 }
+
 PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinCapable(Packet *packet)
 {
 	// From a system that is already in the mesh there is nothing to join: AddParticipant() was called
@@ -1270,6 +1315,7 @@ PluginReceiveResult FullyConnectedMesh2::OnVerifiedJoinCapable(Packet *packet)
 	// Let server decide if to accept or reject via RespondOnVerifiedJoinCapable
 	return RR_CONTINUE_PROCESSING;
 }
+
 void FullyConnectedMesh2::OnVerifiedJoinFailed(RakNetGUID hostGuid, bool callCloseConnection)
 {
 	unsigned int curIndex = GetJoinsInProgressIndex(hostGuid);
@@ -1300,11 +1346,11 @@ void FullyConnectedMesh2::OnVerifiedJoinFailed(RakNetGUID hostGuid, bool callClo
 		}
 	}
 
-
 	// Clear joinsInProgress for packet->guid
 	delete joinsInProgress[curIndex];
 	joinsInProgress.erase(joinsInProgress.begin() + curIndex);
 }
+
 void FullyConnectedMesh2::OnVerifiedJoinAccepted(Packet *packet)
 {
 	MafiaNet::BitStream bsIn(packet->data, packet->length, false);
@@ -1365,10 +1411,12 @@ void FullyConnectedMesh2::OnVerifiedJoinAccepted(Packet *packet)
 		}
 	}
 }
+
 void FullyConnectedMesh2::OnVerifiedJoinRejected(Packet *packet)
 {
 	OnVerifiedJoinFailed(packet->guid, true);
 }
+
 unsigned int FullyConnectedMesh2::GetJoinsInProgressIndex(RakNetGUID requester) const
 {
 	for (unsigned int i = 0; i < joinsInProgress.size(); i++)
@@ -1380,6 +1428,7 @@ unsigned int FullyConnectedMesh2::GetJoinsInProgressIndex(RakNetGUID requester) 
 	}
 	return (unsigned int) -1;
 }
+
 void FullyConnectedMesh2::UpdateVerifiedJoinInProgressMember(const AddressOrGUID systemIdentifier, RakNetGUID guidToAssign, FullyConnectedMesh2::JoinInProgressState newState)
 {
 	bool anythingChanged;
@@ -1413,6 +1462,7 @@ void FullyConnectedMesh2::UpdateVerifiedJoinInProgressMember(const AddressOrGUID
 		}
 	}
 }
+
 bool FullyConnectedMesh2::ProcessVerifiedJoinInProgressIfCompleted(VerifiedJoinInProgress *vjip)
 {
 	//if (vjip->sentResults)
@@ -1444,6 +1494,7 @@ bool FullyConnectedMesh2::ProcessVerifiedJoinInProgressIfCompleted(VerifiedJoinI
 	//vjip->sentResults=true;
 	return true;
 }
+
 void FullyConnectedMesh2::WriteVerifiedJoinCapable(MafiaNet::BitStream *bsOut, VerifiedJoinInProgress *vjip)
 {
 	bsOut->Write((MessageID) ID_FCM2_VERIFIED_JOIN_CAPABLE);
@@ -1534,7 +1585,6 @@ void FullyConnectedMesh2::CategorizeVJIP(VerifiedJoinInProgress *vjip,
 			vjip->vjipMembers[j].workingFlag = true;
 		}
 	}
-
 
 	for (unsigned int j = 0; j < vjip->vjipMembers.size(); j++)
 	{

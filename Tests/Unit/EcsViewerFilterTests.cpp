@@ -47,9 +47,11 @@ protected:
 	}
 
 	PeerGuid Guid(size_t client) { return ToPeerGuid(clients[client].peer->GetMyGUID()); }
+
 	flecs::world &World(size_t client) { return *clients[client].world; }
 };
-}
+} // namespace ecs_viewer_filter_tests_detail
+
 using namespace ecs_viewer_filter_tests_detail;
 
 TEST_F(ViewerFilters, AdmitsOnlyTheClientsItNames)

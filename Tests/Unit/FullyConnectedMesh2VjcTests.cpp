@@ -25,7 +25,8 @@ void WriteEntry(BitStream &bs, uint64_t guid, const char *address)
 	bs.Write(sa);
 	bs.Write((unsigned char) 1);
 }
-}
+} // namespace fully_connected_mesh2_vjc_tests_detail
+
 using namespace fully_connected_mesh2_vjc_tests_detail;
 
 TEST(FullyConnectedMesh2VJC, SkipToUserDataWithMixedFamilies)

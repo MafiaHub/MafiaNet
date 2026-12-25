@@ -43,10 +43,22 @@ AllowShortCaseLabelsOnASingleLine: false
 # Braces are required on every if/else/for/while/do body, even a one-line one.
 InsertBraces: true
 
-KeepEmptyLinesAtTheStartOfBlocks: true
-MaxEmptyLinesToKeep: 2
-FixNamespaceComments: false
+RemoveSemicolon: true
+RemoveParentheses: ReturnStatement
+
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1
+SeparateDefinitionBlocks: Always
+FixNamespaceComments: true
+AlignTrailingComments:
+  Kind: Never
 ReflowComments: false
+
+# Digit separators on decimal literals of 6+ digits: 100'000. Five-digit
+# literals (ports, MAFIANET_VERSION_NUMBER_INT) are left alone.
+IntegerLiteralSeparator:
+  Decimal: 3
+  DecimalMinDigits: 6
 
 # Keep CRLF files CRLF and LF files LF.
 LineEnding: DeriveLF

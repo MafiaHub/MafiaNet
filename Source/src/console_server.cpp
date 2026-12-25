@@ -42,6 +42,7 @@ ConsoleServer::ConsoleServer()
 	password[0] = 0;
 	prompt = 0;
 }
+
 ConsoleServer::~ConsoleServer()
 {
 	if (prompt)
@@ -49,6 +50,7 @@ ConsoleServer::~ConsoleServer()
 		std::free(prompt);
 	}
 }
+
 void ConsoleServer::SetTransportProvider(TransportInterface *transportInterface, unsigned short port)
 {
 	// Replace the current TransportInterface, stopping the old one, if present, and starting the new one.
@@ -77,6 +79,7 @@ void ConsoleServer::SetTransportProvider(TransportInterface *transportInterface,
 		AddCommandParser(transport->GetCommandParser());
 	}
 }
+
 void ConsoleServer::AddCommandParser(CommandParserInterface *commandParserInterface)
 {
 	if (commandParserInterface == 0)
@@ -107,6 +110,7 @@ void ConsoleServer::AddCommandParser(CommandParserInterface *commandParserInterf
 		commandParserInterface->OnTransportChange(transport);
 	}
 }
+
 void ConsoleServer::RemoveCommandParser(CommandParserInterface *commandParserInterface)
 {
 	if (commandParserInterface == 0)
@@ -126,6 +130,7 @@ void ConsoleServer::RemoveCommandParser(CommandParserInterface *commandParserInt
 		}
 	}
 }
+
 void ConsoleServer::Update(void)
 {
 	unsigned i;
@@ -264,7 +269,7 @@ void ConsoleServer::Update(void)
 				if (**parameterList >= '0' && **parameterList <= '9')
 				{
 					commandParserIndex = atoi(*parameterList); // Use specified parser unless it's an invalid number
-					commandParserIndex--;                      // Subtract 1 since we displayed numbers starting at index+1
+					commandParserIndex--; // Subtract 1 since we displayed numbers starting at index+1
 					if (commandParserIndex >= commandParserList.size())
 					{
 						transport->Send(p->systemAddress, "Invalid index.\r\n");
@@ -350,10 +355,12 @@ void ConsoleServer::ListParsers(SystemAddress systemAddress)
 		transport->Send(systemAddress, "%i. %s\r\n", i + 1, commandParserList[i]->GetName());
 	}
 }
+
 void ConsoleServer::ShowPrompt(SystemAddress systemAddress)
 {
 	transport->Send(systemAddress, prompt);
 }
+
 void ConsoleServer::SetPrompt(const char *_prompt)
 {
 	if (prompt)

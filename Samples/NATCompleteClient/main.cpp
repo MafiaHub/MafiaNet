@@ -110,7 +110,8 @@ SystemAddress SelectAmongConnectedSystems(MafiaNet::RakPeerInterface *rakPeer, c
 	{
 		return addresses[0];
 	}
-};
+}
+
 SystemAddress ConnectBlocking(MafiaNet::RakPeerInterface *rakPeer, const char *hostName, const char *defaultAddress, const char *defaultPort)
 {
 	SystemAddress returnvalue = MafiaNet::UNASSIGNED_SYSTEM_ADDRESS;
@@ -190,14 +191,21 @@ SystemAddress ConnectBlocking(MafiaNet::RakPeerInterface *rakPeer, const char *h
 
 	return returnvalue;
 }
+
 struct UPNPFramework : public SampleFramework
 {
 	UPNPFramework() { sampleResult = SUPPORT_UPNP; }
+
 	virtual const char *QueryName(void) { return "UPNPFramework"; }
+
 	virtual bool QueryRequiresServer(void) { return false; }
+
 	virtual const char *QueryFunction(void) { return "Use UPNP to open the router"; }
+
 	virtual const char *QuerySuccess(void) { return "Other systems can now connect to you on the opened port."; }
+
 	virtual bool QueryQuitOnSuccess(void) { return true; }
+
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (sampleResult == FAILED)
@@ -251,7 +259,6 @@ struct UPNPFramework : public SampleFramework
 				Itoa(sockets[0]->GetBoundAddress().GetPort(), iport, 10);
 				char eport[32];
 				strcpy_s(eport, iport);
-
 
 				// Version 1.5
 				// 				int r = UPNP_AddPortMapping(urls.controlURL, data.first.servicetype,
@@ -313,6 +320,7 @@ struct UPNPFramework : public SampleFramework
 		// unused parameters
 		(void) packet;
 	}
+
 	virtual void Update(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		// unused parameters
@@ -323,12 +331,14 @@ struct UPNPFramework : public SampleFramework
 			return;
 		}
 	}
+
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		// unused parameters
 		(void) rakPeer;
 	}
 };
+
 struct NatTypeDetectionFramework : public SampleFramework
 {
 	// Set to FAILED to skip this test
@@ -337,11 +347,17 @@ struct NatTypeDetectionFramework : public SampleFramework
 		sampleResult = SUPPORT_NAT_TYPE_DETECTION;
 		ntdc = 0;
 	}
+
 	virtual const char *QueryName(void) { return "NatTypeDetectionFramework"; }
+
 	virtual bool QueryRequiresServer(void) { return true; }
+
 	virtual const char *QueryFunction(void) { return "Determines router type to avoid NAT punch attempts that cannot\nsucceed."; }
+
 	virtual const char *QuerySuccess(void) { return "If our NAT type is Symmetric, we can skip NAT punch to other symmetric NATs."; }
+
 	virtual bool QueryQuitOnSuccess(void) { return false; }
+
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (sampleResult == FAILED)
@@ -395,6 +411,7 @@ struct NatTypeDetectionFramework : public SampleFramework
 			sampleResult = SUCCEEDED;
 		}
 	}
+
 	virtual void Update(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		// unused parameters
@@ -411,6 +428,7 @@ struct NatTypeDetectionFramework : public SampleFramework
 			sampleResult = FAILED;
 		}
 	}
+
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		// unused parameters
@@ -434,11 +452,17 @@ struct NatPunchthoughClientFramework : public SampleFramework, public NatPunchth
 		sampleResult = SUPPORT_NAT_PUNCHTHROUGH;
 		npClient = 0;
 	}
+
 	virtual const char *QueryName(void) { return "NatPunchthoughClientFramework"; }
+
 	virtual bool QueryRequiresServer(void) { return true; }
+
 	virtual const char *QueryFunction(void) { return "Causes two systems to try to connect to each other at the same\ntime, to get through routers."; }
+
 	virtual const char *QuerySuccess(void) { return "We can now communicate with the other system, including connecting."; }
+
 	virtual bool QueryQuitOnSuccess(void) { return true; }
+
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (sampleResult == FAILED)
@@ -461,7 +485,6 @@ struct NatPunchthoughClientFramework : public SampleFramework, public NatPunchth
 		npClient = new NatPunchthroughClient;
 		npClient->SetDebugInterface(this);
 		rakPeer->AttachPlugin(npClient);
-
 
 		char guid[128];
 		printf("Enter RakNetGuid of the remote system, which should have already connected\nto the server.\nOr press enter to just listen.\n");
@@ -554,6 +577,7 @@ struct NatPunchthoughClientFramework : public SampleFramework, public NatPunchth
 			}
 		}
 	}
+
 	virtual void Update(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		// unused parameters
@@ -570,6 +594,7 @@ struct NatPunchthoughClientFramework : public SampleFramework, public NatPunchth
 			sampleResult = FAILED;
 		}
 	}
+
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		// unused parameters
@@ -592,11 +617,17 @@ struct Router2Framework : public SampleFramework
 		sampleResult = SUPPORT_ROUTER2;
 		router2 = 0;
 	}
+
 	virtual const char *QueryName(void) { return "Router2Framework"; }
+
 	virtual bool QueryRequiresServer(void) { return false; }
+
 	virtual const char *QueryFunction(void) { return "Connect to a peer we cannot directly connect to using the\nbandwidth of a shared peer."; }
+
 	virtual const char *QuerySuccess(void) { return "Router2 assumes we will now connect to the other system."; }
+
 	virtual bool QueryQuitOnSuccess(void) { return true; }
+
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (sampleResult == FAILED)
@@ -647,11 +678,13 @@ struct Router2Framework : public SampleFramework
 
 		timeout = MafiaNet::GetTimeMS() + 5000;
 	}
+
 	virtual void ProcessPacket(Packet *packet)
 	{
 		// unused parameters
 		(void) packet;
 	}
+
 	virtual void Update(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		// unused parameters
@@ -668,6 +701,7 @@ struct Router2Framework : public SampleFramework
 			sampleResult = FAILED;
 		}
 	}
+
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		// unused parameters
@@ -676,9 +710,11 @@ struct Router2Framework : public SampleFramework
 		delete router2;
 		router2 = 0;
 	}
+
 	Router2 *router2;
 	MafiaNet::TimeMS timeout;
 };
+
 struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientResultHandler
 {
 	// Set to FAILED to skip this test
@@ -687,11 +723,17 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 		sampleResult = SUPPORT_UDP_PROXY;
 		udpProxy = 0;
 	}
+
 	virtual const char *QueryName(void) { return "UDPProxyClientFramework"; }
+
 	virtual bool QueryRequiresServer(void) { return true; }
+
 	virtual const char *QueryFunction(void) { return "Connect to a peer using a shared server connection."; }
+
 	virtual const char *QuerySuccess(void) { return "We can now communicate with the other system, including connecting, within 5 seconds."; }
+
 	virtual bool QueryQuitOnSuccess(void) { return false; }
+
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (sampleResult == FAILED)
@@ -736,11 +778,13 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 
 		timeout = MafiaNet::GetTimeMS() + 5000;
 	}
+
 	virtual void ProcessPacket(Packet *packet)
 	{
 		// unused parameters
 		(void) packet;
 	}
+
 	virtual void Update(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		// unused parameters
@@ -757,6 +801,7 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 			sampleResult = FAILED;
 		}
 	}
+
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		// unused parameters
@@ -779,6 +824,7 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 		SLNET_VERIFY(proxyClientPlugin->GetRakPeerInterface()->Connect(proxyIPAddress, proxyPort, 0, 0) == CONNECTION_ATTEMPT_STARTED);
 		sampleResult = SUCCEEDED;
 	}
+
 	virtual void OnForwardingNotification(const char *proxyIPAddress, unsigned short proxyPort,
 	                                      SystemAddress proxyCoordinator, SystemAddress sourceAddress, SystemAddress targetAddress, RakNetGUID targetGuid, MafiaNet::UDPProxyClient *proxyClientPlugin)
 	{
@@ -792,6 +838,7 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 
 		sampleResult = SUCCEEDED;
 	}
+
 	virtual void OnNoServersOnline(SystemAddress proxyCoordinator, SystemAddress sourceAddress, SystemAddress targetAddress, RakNetGUID targetGuid, MafiaNet::UDPProxyClient *proxyClientPlugin)
 	{
 		// unused parameters
@@ -804,6 +851,7 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 		printf("Failure: No servers logged into coordinator.\n");
 		sampleResult = FAILED;
 	}
+
 	virtual void OnRecipientNotConnected(SystemAddress proxyCoordinator, SystemAddress sourceAddress, SystemAddress targetAddress, RakNetGUID targetGuid, MafiaNet::UDPProxyClient *proxyClientPlugin)
 	{
 		// unused parameters
@@ -816,6 +864,7 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 		printf("Failure: Recipient not connected to coordinator.\n");
 		sampleResult = FAILED;
 	}
+
 	virtual void OnAllServersBusy(SystemAddress proxyCoordinator, SystemAddress sourceAddress, SystemAddress targetAddress, RakNetGUID targetGuid, MafiaNet::UDPProxyClient *proxyClientPlugin)
 	{
 		// unused parameters
@@ -828,6 +877,7 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 		printf("Failure: No servers have available forwarding ports.\n");
 		sampleResult = FAILED;
 	}
+
 	virtual void OnForwardingInProgress(const char *proxyIPAddress, unsigned short proxyPort, SystemAddress proxyCoordinator, SystemAddress sourceAddress, SystemAddress targetAddress, RakNetGUID targetGuid, MafiaNet::UDPProxyClient *proxyClientPlugin)
 	{
 		// unused parameters
@@ -846,9 +896,9 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 	MafiaNet::TimeMS timeout;
 	bool isListening;
 };
+
 void PrintPacketMessages(Packet *packet, RakPeerInterface *rakPeer)
 {
-
 	switch (packet->data[0])
 	{
 	case ID_DISCONNECTION_NOTIFICATION:
@@ -909,6 +959,7 @@ enum FeatureList
 	_UDPProxyClientFramework,
 	FEATURE_LIST_COUNT
 };
+
 int main(void)
 {
 	MafiaNet::RakPeerInterface *rakPeer = MafiaNet::RakPeerInterface::GetInstance();
@@ -1037,7 +1088,6 @@ int main(void)
 					printf("Passed %s\n", samples[(int) currentStage]->QueryName());
 					if (samples[(int) currentStage]->QueryQuitOnSuccess())
 					{
-
 						printf("Press any key to quit.\n");
 						while (!_kbhit())
 						{

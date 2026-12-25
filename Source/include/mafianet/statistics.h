@@ -17,7 +17,6 @@
 /// \brief A structure that holds all statistical data returned by RakNet.
 ///
 
-
 #ifndef __RAK_NET_STATISTICS_H
 #define __RAK_NET_STATISTICS_H
 

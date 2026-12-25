@@ -36,21 +36,21 @@ namespace detail
 // Record kinds, the byte after ID_ECS_REPLICATION.
 enum class Kind : uint8_t
 {
-	Hello = 1,   // client -> server: u64 protocol hash
+	Hello = 1, // client -> server: u64 protocol hash
 	HelloResult, // server -> client: u8 accepted, u64 server hash
-	Update,      // server -> client, reliable ordered: despawns, changes, authority
-	Mutation,    // server -> client, unreliable: u32 tick, u32 required update tick, u32 index, entities
-	Ack,         // client -> server, reliable: mutation indices
-	Message,     // either way: varuint message index, payload
+	Update, // server -> client, reliable ordered: despawns, changes, authority
+	Mutation, // server -> client, unreliable: u32 tick, u32 required update tick, u32 index, entities
+	Ack, // client -> server, reliable: mutation indices
+	Message, // either way: varuint message index, payload
 	OwnerUpdate, // client -> server, unreliable: u32 sequence, owned entities' Writer::Owner values
-	OwnerAck,    // server -> client, reliable: owner update sequences
-	Input,       // client -> server, unreliable: varuint input index, varuint entity, u32 newest tick, framed inputs,
-	             // each with its view lag (1 / OriginFraction ticks)
-	Tick,        // server -> client, unreliable: u32 tick (heartbeat for the timeline)
-	InputLead,   // server -> client, unreliable: i32 smallest lead of the client's inputs lately
-	Tokens,      // server -> client, reliable ordered (update channel): u32 tick, (id, string) definitions
-	Alive,       // client -> server, unreliable, every AliveIntervalMs: its replication loop runs
-	Snapshot,    // server -> client, reliable ordered (update channel), once: the initial spawns were all sent
+	OwnerAck, // server -> client, reliable: owner update sequences
+	Input, // client -> server, unreliable: varuint input index, varuint entity, u32 newest tick, framed inputs,
+	// each with its view lag (1 / OriginFraction ticks)
+	Tick, // server -> client, unreliable: u32 tick (heartbeat for the timeline)
+	InputLead, // server -> client, unreliable: i32 smallest lead of the client's inputs lately
+	Tokens, // server -> client, reliable ordered (update channel): u32 tick, (id, string) definitions
+	Alive, // client -> server, unreliable, every AliveIntervalMs: its replication loop runs
+	Snapshot, // server -> client, reliable ordered (update channel), once: the initial spawns were all sent
 };
 
 // How often a client tells the server its replication loop runs (Kind::Alive), so a client
@@ -75,10 +75,12 @@ constexpr uint32_t MinMutationMessageBytes = 256;
 void WriteFramed(BitStream &out, BitStream &payload);
 bool ReadFramed(BitStream &in, BitStream &payload);
 Reliability ReliabilityOf(Channel channel);
+
 inline bool TickNewer(uint32_t a, uint32_t b)
 {
 	return static_cast<int32_t>(a - b) > 0;
 }
+
 // Bumped when the records change shape without the registered components changing (part of the
 // protocol hash, so peers of different versions refuse each other).
 constexpr uint8_t WireVersion = 6;
@@ -88,16 +90,19 @@ constexpr uint8_t WireVersion = 6;
 // from the message's tick).
 constexpr unsigned OriginFraction = 16;
 constexpr unsigned OriginFractionBits = 4;
+
 struct OriginTime
 {
 	uint32_t tick = 0;
 	uint8_t fraction = 0;
 };
+
 // a - b in units (wrap-safe on the tick).
 inline int64_t OriginDiff(OriginTime a, OriginTime b)
 {
 	return static_cast<int64_t>(static_cast<int32_t>(a.tick - b.tick)) * OriginFraction + (static_cast<int64_t>(a.fraction) - static_cast<int64_t>(b.fraction));
 }
+
 inline OriginTime OriginAdd(OriginTime a, int64_t units)
 {
 	const int64_t total = static_cast<int64_t>(a.fraction) + units;
@@ -116,6 +121,7 @@ struct SlewedClock
 {
 	double value = 0;
 	bool started = false;
+
 	// Advances by \a dtTicks at a rate within \a slew of 1, towards \a target. \return the rate.
 	double Advance(double target, double dtTicks, double slew, double resyncTicks, bool &snapped)
 	{
@@ -155,6 +161,7 @@ inline uint64_t PopCount(uint64_t mask)
 	}
 	return count;
 }
+
 void BeginRecord(BitStream &out, Kind kind);
 
 // -------------------------------------------------------------------------------------------
@@ -174,7 +181,9 @@ struct Encoded
 {
 	std::vector<unsigned char> bytes;
 	BitSize_t bits = 0;
+
 	bool operator==(const Encoded &other) const { return bits == other.bits && bytes == other.bytes; }
+
 	static Encoded From(const BitStream &bits);
 };
 
@@ -230,14 +239,17 @@ inline void AppendBits(BitStream &out, const unsigned char *data, BitSize_t bits
 		out.WriteBits(data, bits, false);
 	}
 }
+
 inline void AppendStream(BitStream &out, const BitStream &in)
 {
 	AppendBits(out, in.GetData(), in.GetNumberOfBitsUsed());
 }
+
 inline void AppendEncoded(BitStream &out, const Encoded &bits)
 {
 	AppendBits(out, bits.bytes.data(), bits.bits);
 }
+
 // Reads \a bits bits at the read offset into \a out.
 bool ReadEncoded(BitStream &in, BitSize_t bits, Encoded &out);
 
@@ -253,8 +265,11 @@ public:
 		acc = 0;
 		accBits = 0;
 	}
+
 	BitSize_t Bits() const { return static_cast<BitSize_t>(bytes.size() * 8 + accBits); }
+
 	void Bit(bool bit) { Put(bit ? 1u : 0u, 1); }
+
 	// As WriteBitsU: little-endian bytes, the last one's low bits.
 	void Value(uint64_t value, unsigned bits)
 	{
@@ -268,8 +283,10 @@ public:
 			Put((value >> k) & ((1u << (bits - k)) - 1), bits - k);
 		}
 	}
+
 	// As WriteGap.
 	void Gap(uint64_t gap);
+
 	// As AppendEncoded.
 	void Append(const Encoded &bits)
 	{
@@ -284,6 +301,7 @@ public:
 			Put(static_cast<uint64_t>(bits.bytes[full]) >> (8 - rest), rest);
 		}
 	}
+
 	// What was written, as an Encoded value.
 	void Into(Encoded &out) const
 	{
@@ -294,6 +312,7 @@ public:
 			out.bytes.push_back(static_cast<unsigned char>(acc << (8 - accBits)));
 		}
 	}
+
 	// Appends what was written to \a out.
 	void Into(BitStream &out)
 	{
@@ -321,10 +340,12 @@ private:
 		}
 		acc &= (uint64_t(1) << accBits) - 1;
 	}
+
 	std::vector<unsigned char> bytes;
 	uint64_t acc = 0;
 	unsigned accBits = 0;
 };
+
 // Entropy coding of a record's payload (ServerConfig::compressMessages): the bit count, the
 // coded size, the range-coded bytes. Decompressing refuses malformed input.
 void CompressBits(const unsigned char *data, BitSize_t bits, BitStream &out);
@@ -348,10 +369,12 @@ void WriteGap(BitStream &out, uint64_t gap);
 void WriteNetworkId(FastBitWriter &out, uint64_t id);
 bool ReadGap(BitStream &in, uint64_t &gap);
 unsigned BitsFor(uint64_t maxValue);
+
 inline uint64_t ZigZag(int64_t v)
 {
 	return (static_cast<uint64_t>(v) << 1) ^ static_cast<uint64_t>(v >> 63);
 }
+
 inline int64_t UnZigZag(uint64_t v)
 {
 	return static_cast<int64_t>(v >> 1) ^ -static_cast<int64_t>(v & 1);
@@ -363,13 +386,13 @@ inline int64_t UnZigZag(uint64_t v)
 
 enum class LaneKind : uint8_t
 {
-	Fixed,   // an unsigned integer of `bits` bits
-	Signed,  // a signed integer (zigzag var-bits)
+	Fixed, // an unsigned integer of `bits` bits
+	Signed, // a signed integer (zigzag var-bits)
 	Float32, // raw IEEE bits
 	Float64,
 	Entity, // a network id
-	Blob,   // an encoded subtree (strings, collections, opaque types, hand-written codecs)
-	Token   // a std::string as its id in the server's token table (ecs::Token)
+	Blob, // an encoded subtree (strings, collections, opaque types, hand-written codecs)
+	Token // a std::string as its id in the server's token table (ecs::Token)
 };
 
 enum class LaneSource : uint8_t
@@ -388,18 +411,18 @@ enum class LaneSource : uint8_t
 	F32,
 	F64,
 	RangedInt, // an integer member with a Flecs range: value - min in `bits`
-	QuantF32,  // a bounded quantized float: (value - min) / precision in `bits`
+	QuantF32, // a bounded quantized float: (value - min) / precision in `bits`
 	QuantF64,
 	ScaledF32, // an unbounded quantized float: value / precision, signed
 	ScaledF64,
 	QuatIndex, // smallest-three: the index of the largest component (first of four lanes)
-	QuatPart,  // smallest-three: one of the three others
+	QuatPart, // smallest-three: one of the three others
 	EntityRef,
 	BlobReflect, // the subtree at `offset` of reflected type `type`
-	BlobCodec,   // the whole value through its Codec trait
+	BlobCodec, // the whole value through its Codec trait
 	TokenString, // a std::string member with ecs::Token
-	BlobVector   // a reflected std::vector (ecs::ReflectVector) at `offset` of opaque type `type`:
-	             // its elements framed one by one, so changes travel per element
+	BlobVector // a reflected std::vector (ecs::ReflectVector) at `offset` of opaque type `type`:
+	// its elements framed one by one, so changes travel per element
 };
 
 // ecs::Token strings by id. The server gives every distinct string an id (0: the empty string);
@@ -407,10 +430,12 @@ enum class LaneSource : uint8_t
 constexpr uint64_t MaxTokens = 1u << 20;
 // Passes between two sweeps of the server's token table.
 constexpr uint32_t TokenSweepInterval = 64;
+
 struct TokenTable
 {
 	explicit TokenTable(bool assignsIds = false)
 	    : assigns(assignsIds) {}
+
 	bool assigns; // the server's: unknown strings get ids
 	std::unordered_map<std::string, uint32_t> ids;
 	std::vector<std::string> strings{std::string()};
@@ -420,6 +445,7 @@ struct TokenTable
 	std::vector<uint32_t> lastUsed{0};
 	std::vector<uint32_t> freed, reused;
 	uint64_t reuses = 0;
+
 	// A string's id; on a client, an unknown string gets one no definition has.
 	uint32_t Id(const std::string &text)
 	{
@@ -460,6 +486,7 @@ struct TokenTable
 		lastUsed[id] = tick;
 		return id;
 	}
+
 	// The server: ids no recorded value has used for more than \a quarantine passes are freed
 	// (marked: the ids in \a used). A freed id is reused for a new string only once no client can
 	// decode a value that carries it as the old one: the server never uses baselines that old.
@@ -481,7 +508,9 @@ struct TokenTable
 			}
 		}
 	}
+
 	std::size_t Live() const { return ids.size(); }
+
 	const std::string *Find(uint64_t id) const
 	{
 		if (id == 0)
@@ -490,6 +519,7 @@ struct TokenTable
 		}
 		return id < strings.size() && !strings[id].empty() ? &strings[static_cast<std::size_t>(id)] : nullptr;
 	}
+
 	// A client: a definition the server sent.
 	bool Define(uint64_t id, std::string text)
 	{
@@ -519,14 +549,15 @@ struct Lane
 	ecs_primitive_kind_t primitive = static_cast<ecs_primitive_kind_t>(0); // RangedInt's storage
 	uint32_t offset = 0;
 	double min = 0, precision = 1;
-	uint64_t max = 0;         // largest quantized value (Fixed lanes)
+	uint64_t max = 0; // largest quantized value (Fixed lanes)
 	flecs::entity_t type = 0; // BlobReflect's type
 };
 
 struct Lanes
 {
-	std::vector<uint64_t> v;    // one per lane (a Blob lane: its index in blobs)
+	std::vector<uint64_t> v; // one per lane (a Blob lane: its index in blobs)
 	std::vector<Encoded> blobs; // the encoded subtrees, in lane order
+
 	bool operator==(const Lanes &other) const { return v == other.v && blobs == other.blobs; }
 };
 
@@ -589,8 +620,11 @@ public:
 	~Scratch();
 	Scratch(const Scratch &) = delete;
 	Scratch &operator=(const Scratch &) = delete;
+
 	void *Get() { return pointer; }
+
 	const void *Get() const { return pointer; }
+
 	// Copies \a source (a value of the type) into this one; false when the type cannot be copied.
 	bool Assign(const void *source);
 
@@ -622,6 +656,7 @@ public:
 	~TypedScratch();
 	TypedScratch(const TypedScratch &) = delete;
 	TypedScratch &operator=(const TypedScratch &) = delete;
+
 	void *Get() { return pointer; }
 
 private:
@@ -668,7 +703,7 @@ struct Rule
 // A component with the PredictLocal trait (client: recorded and rolled back with the prediction).
 struct LocalRule
 {
-	ValueType value;        // its id and type info (no codec)
+	ValueType value; // its id and type info (no codec)
 	bool singleton = false; // flecs::Singleton: kept for the component's own entity
 };
 
@@ -730,9 +765,12 @@ struct EntityRecord
 	// generation (sent with its spawn, and wherever the id travels alone).
 	uint32_t netId = 0;
 	uint32_t netGeneration = 0;
+
 	NetworkId Id() const { return NetworkId::Of(netId, netGeneration); }
+
 	// Rules added since the last pass (their histories start afresh).
 	uint64_t addedSincePass = 0;
+
 	// Mutation bodies encoded during the current pass, by component mask and baseline ticks:
 	// clients that acknowledged the same ticks get the same bytes. Client passes run in parallel:
 	// readers scan what is published (an atomic tick and count) without a lock; a miss encodes
@@ -744,6 +782,7 @@ struct EntityRecord
 		Encoded bits;
 		std::vector<uint32_t> ruleBits; // per rule, with ServerConfig::componentStats
 	};
+
 	struct EncodeCache
 	{
 		static constexpr unsigned Slots = 8;
@@ -751,7 +790,9 @@ struct EntityRecord
 		std::atomic<uint64_t> published{0}; // tick << 8 | count
 		std::array<EncodedBody, Slots> slots;
 	};
+
 	std::unique_ptr<EncodeCache> encoded = std::make_unique<EncodeCache>();
+
 	// The clients that know the entity: a changed value is offered to them only.
 	// With each client's shard (ClientRecord::shard): offering is split by shard over threads
 	// without reading the client records.
@@ -760,10 +801,12 @@ struct EntityRecord
 		ClientRecord *client;
 		uint32_t shard;
 	};
+
 	std::vector<Knower> knownBy;
 	// Per rule: the quantized values by the tick they were set (the newest is the current one);
 	// ticks within the delta window, plus the newest older one. Cleared when the component goes.
 	std::vector<std::deque<std::pair<uint32_t, Lanes>>> history;
+
 	// Per LagCompensate rule: its values on the time clients present them at (ticks), oldest
 	// first, within LagCompensate::ticks plus the newest older one (ecs::Rewind). \a owner: set by
 	// the owner update being applied, dated by its origin time once that is known.
@@ -774,6 +817,7 @@ struct EntityRecord
 		bool owner = false;
 		bool absent = false; // the component was removed at this time
 	};
+
 	// A vector, not a deque: MSVC's std::deque move is not noexcept, so a vector of deques of
 	// move-only samples would be copied when it grows (and does not compile). The window is short.
 	std::vector<std::vector<RewindSample>> rewind;
@@ -786,6 +830,7 @@ class PrivateBodies
 {
 public:
 	static constexpr std::size_t KeptBodies = 1024, KeptBodyBytes = 1024;
+
 	static std::deque<EntityRecord::EncodedBody> &Storage()
 	{
 		thread_local std::deque<EntityRecord::EncodedBody> bodies;
@@ -795,6 +840,7 @@ public:
 	PrivateBodies() = default;
 	PrivateBodies(const PrivateBodies &) = delete;
 	PrivateBodies &operator=(const PrivateBodies &) = delete;
+
 	~PrivateBodies()
 	{
 		while (bodies.size() > KeptBodies)
@@ -809,6 +855,7 @@ public:
 			}
 		}
 	}
+
 	EntityRecord::EncodedBody &Next()
 	{
 		if (used == bodies.size())
@@ -826,8 +873,8 @@ private:
 // What one client knows about one entity.
 struct KnownEntity
 {
-	uint64_t mask = 0;          // components the client has
-	uint32_t ackedTick = 0;     // every change up to this tick has reached the client
+	uint64_t mask = 0; // components the client has
+	uint32_t ackedTick = 0; // every change up to this tick has reached the client
 	uint32_t prevAckedTick = 0; // the acknowledged tick before ackedTick (0: none)
 	// Baselines before this tick are not used (the client may not hold the server's values for
 	// owner-written components it wrote itself).
@@ -838,17 +885,17 @@ struct KnownEntity
 	uint32_t sentTick = 0;
 	uint32_t burstStart = 0;
 	uint32_t burstBase = 0;
-	uint32_t epochSent = 0;     // the authority epoch the client was told about
-	bool owned = false;         // the client was told it owns the entity
-	bool paused = false;        // out of view but kept by the client (RetainOnClients)
-	uint8_t tierInterval = 1;   // its proximity tier's send interval for this client (rankTiers)
-	uint32_t netId = 0;         // the entity's network id (staggers due ticks without a lookup)
+	uint32_t epochSent = 0; // the authority epoch the client was told about
+	bool owned = false; // the client was told it owns the entity
+	bool paused = false; // out of view but kept by the client (RetainOnClients)
+	uint8_t tierInterval = 1; // its proximity tier's send interval for this client (rankTiers)
+	uint32_t netId = 0; // the entity's network id (staggers due ticks without a lookup)
 	bool hasParentSent = false; // the parent the client was told about (its network id)
 	uint32_t parentSent = 0;
 	// Queued in the client's send wheel for dueTick (values it has not acknowledged).
 	bool queued = false;
 	uint32_t dueTick = 0;
-	bool held = false;     // its due tick came between two mutation messages (ClientRecord::mutationStride)
+	bool held = false; // its due tick came between two mutation messages (ClientRecord::mutationStride)
 	float accumulated = 0; // priority accumulated while a budget deferred it
 };
 
@@ -895,8 +942,10 @@ struct ClientRecord
 	// pass (snapshotTaken); spawns queued later do not hold the snapshot back.
 	bool snapshotTaken = false;
 	std::unordered_set<flecs::entity_t> snapshotPending;
+
 	// Whether the server replicates to it now: authorized, and admitted when admission is required.
 	bool Served(const ServerConfig &config) const { return authorized && (admitted || !config.requireAdmission); }
+
 	// This pass: the components inserted per entity (not mutations yet), and whether anything was
 	// sent (else a heartbeat goes).
 	std::unordered_map<flecs::entity_t, uint64_t> insertedNow;
@@ -906,8 +955,8 @@ struct ClientRecord
 	uint32_t mtuCheckedTick = 0; // the tick of the next check
 	std::unordered_map<flecs::entity_t, KnownEntity> known;
 	std::map<uint32_t, PendingMutation> pending; // by mutation index (16 bits on the wire)
-	std::vector<uint32_t> acksReceived;          // mutation indices acknowledged since the last pass
-	uint32_t shard = 0;                          // which offering job feeds it (OfferShards)
+	std::vector<uint32_t> acksReceived; // mutation indices acknowledged since the last pass
+	uint32_t shard = 0; // which offering job feeds it (OfferShards)
 	uint32_t nextMutationIndex = 1;
 	uint32_t lastUpdateTick = 0;
 	std::vector<std::unique_ptr<OutgoingMessage>> outgoing;
@@ -920,14 +969,14 @@ struct ClientRecord
 	bool audienceDirty = false;
 	// A fingerprint of the visible set at the last diff (unchanged: no diff needed).
 	uint64_t viewFingerprint = 0;
-	bool tiersStale = false;   // entities were spawned since the tiers were last assigned
+	bool tiersStale = false; // entities were spawned since the tiers were last assigned
 	SpatialPoint tierFacing{}; // the observer's direction when the tiers were last assigned
-	SpatialPoint tierFocus{};  // the observer's position when the tiers were last assigned
+	SpatialPoint tierFocus{}; // the observer's position when the tiers were last assigned
 	SpatialPoint tierCamera{}; // and its camera's (its position without one)
-	uint32_t tierScale = 1;    // ClientBudget::tierScale, the adaptive rate and
-	float tierRate = 1;        // ServerConfig::adaptiveTierScaleMax the tiers were last
-	uint32_t tierMost = 0;     // assigned with
-	bool tiered = false;       // the known entities hold tier intervals (reset when tiers stop)
+	uint32_t tierScale = 1; // ClientBudget::tierScale, the adaptive rate and
+	float tierRate = 1; // ServerConfig::adaptiveTierScaleMax the tiers were last
+	uint32_t tierMost = 0; // assigned with
+	bool tiered = false; // the known entities hold tier intervals (reset when tiers stop)
 	// The adaptive tier scale (ServerConfig::adaptiveTierScaleMax): the share of the tiers' full
 	// update rate the client gets, the calm samples since its connection was last congested (never:
 	// UINT32_MAX), the tick of the next sample, whether one was taken since the scale was turned on,
@@ -990,14 +1039,16 @@ struct ServerSide
 	std::vector<std::pair<flecs::entity_t, uint32_t>> despawned; // since the last pass, with their network ids
 	// Network ids: by id, the entity; freed ids wait out a quarantine (release tick, id).
 	std::unordered_map<uint32_t, flecs::entity_t> entityByNetId;
+
 	// Freed indices, oldest first: given again from \c tick on, with \c generation.
 	struct FreedNetId
 	{
 		uint32_t tick = 0, index = 0, generation = 0;
 	};
+
 	std::deque<FreedNetId> freedNetIds;
 	uint32_t nextNetId = 1;
-	uint32_t nextShard = 0;               // clients are dealt to offering shards in turn
+	uint32_t nextShard = 0; // clients are dealt to offering shards in turn
 	std::vector<flecs::entity_t> unnamed; // tracked since the last pass, NetworkId not set yet
 	// Ids handed out for entities referenced before they are replicated: the client's placeholder
 	// becomes the entity when it is (replicon's entity mapping). Freed when such an entity dies.
@@ -1026,7 +1077,7 @@ struct ServerSide
 	// replicated children of each replicated parent (EntityRecord::parent the other way).
 	std::unordered_set<flecs::entity_t> parentDirty;
 	std::unordered_map<flecs::entity_t, std::vector<flecs::entity_t>> children;
-	bool shareEncodings = false;                       // more than one authorized client this pass
+	bool shareEncodings = false; // more than one authorized client this pass
 	bool anySendInterval = false, anyPriority = false; // this pass
 	// Rule masks by option.
 	uint64_t ownerOnlyMask = 0, ownerWriterMask = 0, onceMask = 0, tagMask = 0, amongMask = 0;
@@ -1109,6 +1160,7 @@ struct PresentTiming
 			}
 		}
 	}
+
 	// The largest lateness seen (the server time estimated here when a value arrived, less its
 	// origin time), forgotten slowly: a jitter buffer's peak.
 	double latePeak = 0;
@@ -1152,6 +1204,7 @@ struct RemoteEntity
 	bool wasPresented = false;
 	// Its first values are placed, not moved to (false after the game moved it itself).
 	bool placeNext = true;
+
 	// Per rule of a Predicted entity, with ClientConfig::correctionTicks: the last rollback's
 	// error, from what was shown before it (from) to the prediction after it (to), both at
 	// simulation tick `tick`. Presented as the prediction plus that error, shrinking to nothing.
@@ -1160,6 +1213,7 @@ struct RemoteEntity
 		std::shared_ptr<Scratch> from, to;
 		uint32_t tick = 0;
 	};
+
 	std::vector<Correction> corrections;
 };
 
@@ -1201,7 +1255,7 @@ struct ClientSide
 	ClientStatus::State state = ClientStatus::State::Disconnected;
 	PeerGuid server{};
 	SystemAddress serverAddress;
-	std::unordered_map<uint64_t, RemoteEntity> remote;      // by the index of their network id
+	std::unordered_map<uint64_t, RemoteEntity> remote; // by the index of their network id
 	std::unordered_map<flecs::entity_t, uint64_t> serverOf; // local -> the index of its server id (remote's key)
 	uint32_t lastUpdateTick = 0;
 	bool receivedUpdate = false;
@@ -1249,8 +1303,8 @@ struct ClientSide
 	// The interpolation clock was set, not advanced: what entities presented was on another time.
 	bool presentationRebase = false;
 	flecs::entity_t presenting = 0; // the entity being presented (hand-written traits apply to it)
-	uint64_t presentSerial = 0;     // the last PresentSample::serial given
-	uint64_t presentLookups = 0;    // entities a presented value named (ReadContext::MapEntity)
+	uint64_t presentSerial = 0; // the last PresentSample::serial given
+	uint64_t presentLookups = 0; // entities a presented value named (ReadContext::MapEntity)
 	SlewedClock interpolationClock, originClock;
 	double lastClockMs = 0, frameTicks = 0;
 	std::vector<DeferredDespawn> despawning;
@@ -1262,6 +1316,7 @@ struct ClientSide
 
 	// Prediction.
 	std::vector<RollbackCheck> rollbackChecks;
+
 	// Entities this client spawned in its prediction (PreSpawned), until the server's spawn of the
 	// same key adopts them or they time out; adopted ones are kept a while to tell a replay's
 	// second spawn of them.
@@ -1273,10 +1328,12 @@ struct ClientSide
 		bool adopted = false;
 		std::vector<LaneHistory> predicted; // per rule, by simulation tick
 	};
+
 	std::vector<PreSpawn> preSpawned;
 	// Spawned again by a replay (their key is known): deleted once the replay is over, never from
 	// the observer that finds them (the game is still setting their components).
 	std::vector<flecs::entity_t> preSpawnRepeats;
+
 	// PredictLocal: per entity that is part of the prediction (and per singleton component), per
 	// local rule, its values by simulation tick, oldest first, within maxRollbackTicks. `absent`:
 	// the entity did not have the component from that tick on.
@@ -1286,13 +1343,16 @@ struct ClientSide
 		std::unique_ptr<Scratch> value; // storage, reused
 		bool absent = false;
 	};
+
 	struct LocalEntity
 	{
 		std::vector<std::vector<LocalSample>> rules;
 		uint32_t seen = 0; // the generation it was last recorded in
 	};
+
 	std::unordered_map<flecs::entity_t, LocalEntity> localHistory;
 	uint32_t localGeneration = 0;
+
 	// Frame interpolation (ClientConfig::frameInterpolation): per presented entity and interpolated
 	// rule, what the last tick showed and what the one before did. `blended`: PresentFrame wrote
 	// Interpolated<T> since, and the next tick puts its own value back first.
@@ -1303,11 +1363,13 @@ struct ClientSide
 		bool hasPrevious = false, hasCurrent = false, blended = false;
 		uint32_t seen = 0; // the generation (tick) it was last shown in
 	};
+
 	struct FrameEntity
 	{
 		std::vector<FrameSample> samples;
 		uint32_t seen = 0; // the generation (tick) it was last shown in
 	};
+
 	std::unordered_map<flecs::entity_t, FrameEntity> frames;
 	uint32_t frameGeneration = 0;
 	bool framesBlended = false;
@@ -1356,8 +1418,10 @@ public:
 		const Packet *held = nullptr;
 		bool announced = false; // its `closing` was handed out
 	};
+
 	explicit SharedPeerTap(bool server)
 	    : server(server) {}
+
 	PluginReceiveResult OnReceive(Packet *packet) override;
 	void OnPacketDeallocated(const Packet *packet) override;
 	// What ReceivePhase handles now, in the order it was received.
@@ -1385,8 +1449,8 @@ struct State
 	Role role = Role::None;
 	RakPeerInterface *peer = nullptr;
 	std::unique_ptr<SharedPeerTap> tap; // sharedPeer: attached to peer while the role runs
-	bool presenting = false;            // the PresentPredicted system is enabled
-	bool delaying = false;              // the DelayInputs system is enabled (ClientConfig::inputDelayTicks)
+	bool presenting = false; // the PresentPredicted system is enabled
+	bool delaying = false; // the DelayInputs system is enabled (ClientConfig::inputDelayTicks)
 	State() = default;
 	State(const State &) = delete;
 	State &operator=(const State &) = delete;
@@ -1400,6 +1464,7 @@ struct State
 	// stopped once the outermost returns (stopRequested): until then its state stays.
 	uint32_t active = 0;
 	bool stopRequested = false;
+
 	bool Running() const { return role != Role::None && !stopRequested; }
 
 	static ReadContext MakeReadContext(flecs::world_t *world, ClientSide *client, uint32_t tick, ServerSide *server = nullptr)
@@ -1419,9 +1484,12 @@ struct State
 		context.lookup = true;
 		return context;
 	}
+
 	// The grid's private members (VisibleOf, RefreshObservers) are reached through State.
 	static const std::vector<NetworkID> *VisibleOf(InterestGrid &grid, PeerGuid guid) { return grid.VisibleOf(guid); }
+
 	static void RefreshObservers(InterestGrid &grid, const std::vector<PeerGuid> &guids, ParallelExecutor &executor) { grid.RefreshObservers(guids, executor); }
+
 	static bool ScopeOf(const InterestGrid &grid, NetworkID id, SpatialScope &out) { return grid.ScopeOf(id, out); }
 };
 
@@ -1435,7 +1503,7 @@ void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex,
 // The origin time read beside owner-written values, in ticks; \a dated false (and the message's
 // tick) when there is none.
 bool ReadOrigin(BitStream &in, uint32_t tick, double &origin, bool &dated);
-}
+} // namespace ecs_client_detail
 
 // Singleton holding the replication runtime of a world.
 struct Runtime
@@ -1448,13 +1516,16 @@ struct Runtime
 bool BuildProtocol(flecs::world &world, State &state, std::string &error);
 // Stops the role now, or once the replication calls under way returned.
 void StopRole(flecs::world &world, State &state);
+
 // A replication call that runs game observers: a role they remove is stopped when it returns.
 struct ActiveCall
 {
 	ActiveCall(flecs::world &world, std::shared_ptr<State> state)
 	    : world(world), state(std::move(state)) { ++this->state->active; }
+
 	ActiveCall(const ActiveCall &) = delete;
 	ActiveCall &operator=(const ActiveCall &) = delete;
+
 	~ActiveCall()
 	{
 		if (--state->active == 0 && state->stopRequested)
@@ -1462,9 +1533,11 @@ struct ActiveCall
 			StopRole(world, *state);
 		}
 	}
+
 	flecs::world &world;
 	std::shared_ptr<State> state;
 };
+
 std::shared_ptr<State> StateOf(flecs::world &world);
 std::shared_ptr<State> FindState(const flecs::world &world);
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, PeerGuid to);
@@ -1472,6 +1545,7 @@ void SendBits(State &state, const BitStream &bits, Reliability reliability, char
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, const RakNetGUID &to);
 // Emits a received message as a Flecs event of its type on \a entity (which has \a component).
 void EmitMessage(flecs::world &world, const MessageType &type, const void *message, flecs::entity_t entity, flecs::id_t component);
+
 template <class Fn>
 void ForEachWith(flecs::world_t *world, flecs::id_t id, Fn &&fn)
 {
@@ -1484,6 +1558,7 @@ void ForEachWith(flecs::world_t *world, flecs::id_t id, Fn &&fn)
 		}
 	}
 }
+
 // The entities with \a id, collected (safe to change them afterwards).
 std::vector<flecs::entity_t> CollectWith(flecs::world_t *world, flecs::id_t id);
 
@@ -1528,6 +1603,6 @@ void ClientTakeDespawns(flecs::world &world, State &state);
 void ClientPresentPredicted(flecs::world &world, State &state);
 // Corrections were turned off: what Predicted entities presented goes.
 void ClientWithdrawPredicted(flecs::world &world, State &state);
-}
-}
-}
+} // namespace detail
+} // namespace ecs
+} // namespace MafiaNet

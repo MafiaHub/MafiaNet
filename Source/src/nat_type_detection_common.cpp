@@ -31,14 +31,14 @@ bool MafiaNet::CanConnect(NATTypeDetectionResult type1, NATTypeDetectionResult t
 	bool connectionGraph[NAT_TYPE_COUNT][NAT_TYPE_COUNT] =
 	    {
 	        // None,	Full Cone,	Address Restricted,		Port Restricted,	Symmetric,	Unknown,	InProgress,	Supports_UPNP
-	        {true, true, true, true, true, false, false, true},       // None
-	        {true, true, true, true, true, false, false, true},       // Full Cone
-	        {true, true, true, true, true, false, false, true},       // Address restricted
-	        {true, true, true, true, false, false, false, true},      // Port restricted
-	        {true, true, true, false, false, false, false, true},     // Symmetric
+	        {true, true, true, true, true, false, false, true}, // None
+	        {true, true, true, true, true, false, false, true}, // Full Cone
+	        {true, true, true, true, true, false, false, true}, // Address restricted
+	        {true, true, true, true, false, false, false, true}, // Port restricted
+	        {true, true, true, false, false, false, false, true}, // Symmetric
 	        {false, false, false, false, false, false, false, false}, // Unknown
 	        {false, false, false, false, false, false, false, false}, // InProgress
-	        {true, true, true, true, true, false, false, true}        // Supports_UPNP
+	        {true, true, true, true, true, false, false, true} // Supports_UPNP
 	    };
 
 	return connectionGraph[(int) type1][(int) type2];
@@ -98,7 +98,6 @@ const char *MafiaNet::NATTypeDetectionResultToStringFriendly(NATTypeDetectionRes
 	}
 	return "Error, unknown enum in NATTypeDetectionResult";
 }
-
 
 RakNetSocket2 *MafiaNet::CreateNonblockingBoundSocket(const char *bindAddr, RNS2EventHandler *eventHandler)
 {

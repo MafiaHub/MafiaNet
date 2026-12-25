@@ -71,6 +71,7 @@ RelayPluginEnums RelayPlugin::AddParticipantOnServer(const std::string &key, con
 
 	return RPE_ADD_CLIENT_SUCCESS;
 }
+
 void RelayPlugin::RemoveParticipantOnServer(const RakNetGUID &guid)
 {
 	const auto participant = guidToStrHash.find(guid);
@@ -88,6 +89,7 @@ void RelayPlugin::SetAcceptAddParticipantRequests(bool accept)
 {
 	acceptAddParticipantRequests = accept;
 }
+
 void RelayPlugin::AddParticipantRequestFromClient(const std::string &key, const RakNetGUID &relayPluginServerGuid)
 {
 	BitStream bsOut;
@@ -96,6 +98,7 @@ void RelayPlugin::AddParticipantRequestFromClient(const std::string &key, const 
 	bsOut.WriteCompressed(key);
 	SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, relayPluginServerGuid, false);
 }
+
 void RelayPlugin::RemoveParticipantRequestFromClient(const RakNetGUID &relayPluginServerGuid)
 {
 	BitStream bsOut;
@@ -103,6 +106,7 @@ void RelayPlugin::RemoveParticipantRequestFromClient(const RakNetGUID &relayPlug
 	bsOut.WriteCasted<MessageID>(RPE_REMOVE_CLIENT_REQUEST_FROM_CLIENT);
 	SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, relayPluginServerGuid, false);
 }
+
 // Send a message to a server running RelayPlugin, to forward a message to the system identified by \a key
 void RelayPlugin::SendToParticipant(const RakNetGUID &relayPluginServerGuid, const std::string &key, BitStream *bitStream, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel)
 {
@@ -116,6 +120,7 @@ void RelayPlugin::SendToParticipant(const RakNetGUID &relayPluginServerGuid, con
 	bsOut.Write(bitStream);
 	SendUnified(&bsOut, priority, reliability, orderingChannel, relayPluginServerGuid, false);
 }
+
 void RelayPlugin::SendGroupMessage(const RakNetGUID &relayPluginServerGuid, BitStream *bitStream, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel)
 {
 	BitStream bsOut;
@@ -127,6 +132,7 @@ void RelayPlugin::SendGroupMessage(const RakNetGUID &relayPluginServerGuid, BitS
 	bsOut.Write(bitStream);
 	SendUnified(&bsOut, priority, reliability, orderingChannel, relayPluginServerGuid, false);
 }
+
 void RelayPlugin::LeaveGroup(const RakNetGUID &relayPluginServerGuid)
 {
 	BitStream bsOut;
@@ -134,6 +140,7 @@ void RelayPlugin::LeaveGroup(const RakNetGUID &relayPluginServerGuid)
 	bsOut.WriteCasted<MessageID>(RPE_LEAVE_GROUP_REQUEST_FROM_CLIENT);
 	SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, relayPluginServerGuid, false);
 }
+
 void RelayPlugin::GetGroupList(const RakNetGUID &relayPluginServerGuid)
 {
 	BitStream bsOut;
@@ -141,6 +148,7 @@ void RelayPlugin::GetGroupList(const RakNetGUID &relayPluginServerGuid)
 	bsOut.WriteCasted<MessageID>(RPE_GET_GROUP_LIST_REQUEST_FROM_CLIENT);
 	SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, relayPluginServerGuid, false);
 }
+
 // The send parameters of a message to relay are bytes its sender wrote: out of range, the message is
 // dropped, since they index the reliability layer's per-priority and per-channel state.
 static bool ReadSendParameters(BitStream &bsIn, MafiaNet::Priority &priority, MafiaNet::Reliability &reliability, char &orderingChannel)
@@ -159,6 +167,7 @@ static bool ReadSendParameters(BitStream &bsIn, MafiaNet::Priority &priority, Ma
 	reliability = (MafiaNet::Reliability) reliabilityIn;
 	return true;
 }
+
 PluginReceiveResult RelayPlugin::OnReceive(Packet *packet)
 {
 	if (packet->data[0] == ID_RELAY_PLUGIN && packet->length >= sizeof(MessageID) * 2)
@@ -274,6 +283,7 @@ RelayPlugin::RP_Group *RelayPlugin::JoinGroup(RP_Group *room, StrAndGuidAndRoom 
 
 	return room;
 }
+
 void RelayPlugin::JoinGroupRequest(const RakNetGUID &relayPluginServerGuid, const std::string &groupName)
 {
 	BitStream bsOut;
@@ -282,6 +292,7 @@ void RelayPlugin::JoinGroupRequest(const RakNetGUID &relayPluginServerGuid, cons
 	bsOut.WriteCompressed(groupName);
 	SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, relayPluginServerGuid, false);
 }
+
 RelayPlugin::RP_Group *RelayPlugin::JoinGroup(RakNetGUID userGuid, const std::string &roomName)
 {
 	StrAndGuidAndRoom **strAndGuidSender = FindParticipant(userGuid);
@@ -322,6 +333,7 @@ RelayPlugin::RP_Group *RelayPlugin::JoinGroup(RakNetGUID userGuid, const std::st
 
 	return 0;
 }
+
 void RelayPlugin::LeaveGroup(StrAndGuidAndRoom **strAndGuidSender)
 {
 	if (strAndGuidSender == 0)
@@ -357,6 +369,7 @@ void RelayPlugin::LeaveGroup(StrAndGuidAndRoom **strAndGuidSender)
 		}
 	}
 }
+
 void RelayPlugin::NotifyUsersInRoom(RP_Group *room, int msg, const std::string &message)
 {
 	for (size_t i = 0; i < room->usersInRoom.size(); i++)
@@ -369,6 +382,7 @@ void RelayPlugin::NotifyUsersInRoom(RP_Group *room, int msg, const std::string &
 		SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, room->usersInRoom[i].guid, false);
 	}
 }
+
 void RelayPlugin::SendMessageToRoom(StrAndGuidAndRoom **strAndGuidSender, BitStream *message, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel)
 {
 	if ((*strAndGuidSender)->currentRoom.empty())
@@ -401,6 +415,7 @@ void RelayPlugin::SendMessageToRoom(StrAndGuidAndRoom **strAndGuidSender, BitStr
 		}
 	}
 }
+
 void RelayPlugin::SendChatRoomsList(RakNetGUID target)
 {
 	BitStream bsOut;
@@ -414,6 +429,7 @@ void RelayPlugin::SendChatRoomsList(RakNetGUID target)
 	}
 	SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, target, false);
 }
+
 void RelayPlugin::OnGroupMessageFromClient(Packet *packet)
 {
 	BitStream bsIn(packet->data, packet->length, false);
@@ -438,6 +454,7 @@ void RelayPlugin::OnGroupMessageFromClient(Packet *packet)
 		SendMessageToRoom(strAndGuidSender, &bsData, priority, reliability, orderingChannel);
 	}
 }
+
 void RelayPlugin::OnJoinGroupRequestFromClient(Packet *packet)
 {
 	BitStream bsIn(packet->data, packet->length, false);
@@ -464,6 +481,7 @@ void RelayPlugin::OnJoinGroupRequestFromClient(Packet *packet)
 
 	SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, packet->guid, false);
 }
+
 void RelayPlugin::OnLeaveGroupRequestFromClient(Packet *packet)
 {
 	BitStream bsIn(packet->data, packet->length, false);

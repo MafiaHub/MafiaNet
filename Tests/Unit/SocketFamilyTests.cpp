@@ -116,6 +116,7 @@ StartupResult StartOnce(SocketDescriptor descriptor)
 	return result;
 }
 } // namespace socket_family_tests_detail
+
 using namespace socket_family_tests_detail;
 
 // A specific IPv4 address can never be dual-stack: with requireDualStack,
@@ -171,6 +172,7 @@ bool StartWildcard(RakPeerInterface *peer, unsigned short family)
 struct PeerGuard
 {
 	RakPeerInterface *peer = RakPeerInterface::GetInstance();
+
 	~PeerGuard()
 	{
 		peer->Shutdown(0);
@@ -178,6 +180,7 @@ struct PeerGuard
 	}
 };
 } // namespace socket_family_tests_detail
+
 using namespace socket_family_tests_detail;
 
 // Startup reports a family the host lacks as SOCKET_FAMILY_NOT_SUPPORTED; Connect() to an address the started

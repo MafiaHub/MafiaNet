@@ -15,6 +15,7 @@
 #include "mafianet/voice.h"
 
 using namespace MafiaNet;
+
 namespace rak_voice_relay_delivery_tests_detail
 {
 constexpr MessageID fillerId = ID_USER_PACKET_ENUM + 51;
@@ -43,6 +44,7 @@ class RelayWire final : public PluginInterface2
 {
 public:
 	bool UsesReliabilityLayer() const override { return true; }
+
 	void OnInternalPacket(InternalPacket *p, unsigned, SystemAddress, TimeMS, int send) override
 	{
 		if (!send || p->data == nullptr || p->data[0] != ID_RAKVOICE_RELAY_DATA)
@@ -57,6 +59,7 @@ public:
 			blocks.insert(p->refCountedData->sharedDataBlock);
 		}
 	}
+
 	unsigned copies = 0, immediate = 0, withLifetime = 0;
 	std::set<const unsigned char *> blocks;
 };
@@ -166,6 +169,7 @@ SimulatedNetwork::LinkRule SlowLink(SimulatedBottleneck &fifo)
 	return rule;
 }
 } // namespace rak_voice_relay_delivery_tests_detail
+
 using namespace rak_voice_relay_delivery_tests_detail;
 
 TEST(RakVoiceRelayDelivery, ListenersShareOneCopyOfAFrame)

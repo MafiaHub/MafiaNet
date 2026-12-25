@@ -33,7 +33,8 @@ void SendProbe(RakPeer *from, const RakNetGUID &to, Reliability reliability)
 	probe.Write((uint32_t) 0xC0FFEE);
 	ASSERT_NE(0u, from->Send(&probe, Priority::High, reliability, 0, to, false));
 }
-}
+} // namespace network_simulator_tests_detail
+
 using namespace network_simulator_tests_detail;
 
 TEST(NetworkSimulator, ActiveOnlyWhileSomethingIsSet)

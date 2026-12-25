@@ -30,7 +30,6 @@ using namespace MafiaNet;
 #include "mafianet/linux_adapter.h"
 #include "mafianet/osx_adapter.h"
 
-
 int main(void)
 {
 	char serverIP[64];

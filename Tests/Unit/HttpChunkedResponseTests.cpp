@@ -47,6 +47,7 @@ public:
 		request->userData = nullptr;
 		sentRequests.push_back(request);
 	}
+
 	void Receive(const std::string &text)
 	{
 		// As TCPInterface hands it over: the bytes and one terminator.
@@ -59,6 +60,7 @@ public:
 		packet.bitSize = packet.length * 8;
 		OnReceive(&packet);
 	}
+
 	// The body of the response, if there is one.
 	bool Response(std::string &body)
 	{
@@ -75,7 +77,8 @@ public:
 
 	SystemAddress server;
 };
-}
+} // namespace http_chunked_response_tests_detail
+
 using namespace http_chunked_response_tests_detail;
 
 TEST(HttpChunkedResponse, WholeBodyInOneSegmentIsRead)

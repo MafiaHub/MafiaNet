@@ -17,7 +17,6 @@
 /// \brief Connection graph plugin, version 2. Tells new systems about existing and new connections
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_ConnectionGraph2 == 1
 

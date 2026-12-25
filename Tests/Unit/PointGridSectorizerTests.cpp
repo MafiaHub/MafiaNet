@@ -28,6 +28,7 @@ namespace point_grid_sectorizer_tests_detail
 {
 // Opaque entity pointers for the grid: addresses into a static array.
 int dummies[1024];
+
 void *E(int i)
 {
 	return &dummies[i];
@@ -38,7 +39,8 @@ unsigned int CountOf(const std::vector<void *> &list, void *ptr)
 {
 	return (unsigned int) std::count(list.begin(), list.end(), ptr);
 }
-}
+} // namespace point_grid_sectorizer_tests_detail
+
 using namespace point_grid_sectorizer_tests_detail;
 
 // 100x100 world of 10x10 cells -> a 10x10 grid.
@@ -145,7 +147,7 @@ TEST_F(PointGridSectorizerTest, ReAddingExistingEntryRelocatesIt)
 
 TEST_F(PointGridSectorizerTest, OutOfBoundsPositionsClampToEdgeCells)
 {
-	grid.AddEntry(E(4), -50.0f, 50.0f);  // clamps to x cell 0
+	grid.AddEntry(E(4), -50.0f, 50.0f); // clamps to x cell 0
 	grid.AddEntry(E(5), 150.0f, 150.0f); // clamps to cell (9,9)
 
 	grid.GetEntries(hits, 0.0f, 50.0f, 9.0f, 59.0f);
@@ -232,7 +234,7 @@ TEST_F(PointGridSectorizerTest, ClearEmptiesGridAndLeavesItUsable)
 // NaN to int is UB and saturates differently per platform.)
 TEST_F(PointGridSectorizerTest, ExtremeAndNonFinitePositionsClamp)
 {
-	grid.AddEntry(E(10), 1.0e30f, 1.0e30f);   // far past max -> cell (9,9)
+	grid.AddEntry(E(10), 1.0e30f, 1.0e30f); // far past max -> cell (9,9)
 	grid.AddEntry(E(11), -1.0e30f, -1.0e30f); // far past min -> cell (0,0)
 	const float nan = std::numeric_limits<float>::quiet_NaN();
 	grid.AddEntry(E(12), nan, nan); // non-finite -> defined: cell (0,0)
@@ -269,7 +271,7 @@ TEST(PointGridSectorizerLifecycle, DegenerateInitFailsCleanlyAndRecovers)
 	PointGridSectorizer degenerate;
 	std::vector<void *> hits;
 
-	EXPECT_FALSE(degenerate.Init(10.0f, 10.0f, 0.0f, 0.0f, 0.0f, 50.0f));    // zero-width world
+	EXPECT_FALSE(degenerate.Init(10.0f, 10.0f, 0.0f, 0.0f, 0.0f, 50.0f)); // zero-width world
 	EXPECT_FALSE(degenerate.Init(-5.0f, 10.0f, 0.0f, 0.0f, 100.0f, 100.0f)); // negative cell size
 
 	degenerate.AddEntry(E(0), 5.0f, 5.0f);
@@ -294,11 +296,11 @@ TEST(PointGridSectorizerLifecycle, CellCountOverflowingIntIsRejected)
 
 TEST_F(PointGridSectorizerTest, AddAndMoveReportCellTransitions)
 {
-	EXPECT_TRUE(grid.MoveEntry(E(0), 5.0f, 5.0f));   // insert
-	EXPECT_FALSE(grid.MoveEntry(E(0), 7.0f, 7.0f));  // same cell
+	EXPECT_TRUE(grid.MoveEntry(E(0), 5.0f, 5.0f)); // insert
+	EXPECT_FALSE(grid.MoveEntry(E(0), 7.0f, 7.0f)); // same cell
 	EXPECT_TRUE(grid.MoveEntry(E(0), 55.0f, 55.0f)); // cross cell
 	EXPECT_FALSE(grid.AddEntry(E(0), 56.0f, 56.0f)); // same cell via AddEntry
-	EXPECT_TRUE(grid.AddEntry(E(1), 5.0f, 5.0f));    // insert via AddEntry
+	EXPECT_TRUE(grid.AddEntry(E(1), 5.0f, 5.0f)); // insert via AddEntry
 
 	PointGridSectorizer uninitialized;
 	EXPECT_FALSE(uninitialized.MoveEntry(E(0), 5.0f, 5.0f)); // pre-Init -> no transition
@@ -324,7 +326,7 @@ TEST_F(PointGridSectorizerTest, RandomizedStressMatchesReferenceModel)
 	unsigned int rng = 0x12345678u; // deterministic LCG
 	for (int iter = 0; iter < 30000; ++iter)
 	{
-		rng = rng * 1664525u + 1013904223u;
+		rng = rng * 1'664'525u + 1'013'904'223u;
 		const int target = (int) ((rng >> 8) % stressEntities);
 		const float px = (float) ((rng >> 4) % 120) - 10.0f; // includes out-of-bounds
 		const float py = (float) ((rng >> 12) % 120) - 10.0f;
@@ -397,7 +399,7 @@ TEST(GridSectorizer, GetEntriesFillsVectorPerOverlappedCell)
 {
 	GridSectorizer sectorizer;
 	sectorizer.Init(10.0f, 10.0f, 0.0f, 0.0f, 100.0f, 100.0f);
-	sectorizer.AddEntry(E(0), 1.0f, 1.0f, 4.0f, 4.0f);     // one cell
+	sectorizer.AddEntry(E(0), 1.0f, 1.0f, 4.0f, 4.0f); // one cell
 	sectorizer.AddEntry(E(1), 15.0f, 15.0f, 25.0f, 16.0f); // two cells
 	sectorizer.AddEntry(E(2), 85.0f, 85.0f, 95.0f, 95.0f); // far away
 

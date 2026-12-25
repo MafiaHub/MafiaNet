@@ -15,7 +15,6 @@
 
 // TODO - see PLplot plplot.sourceforge.net/download.phpd for visualization
 
-
 #include <cstdio>
 #include <cstring>
 #include <stdlib.h>
@@ -33,6 +32,7 @@ enum HistoryObject
 	HO_SIN_WAVE,
 	HO_COS_WAVE,
 };
+
 static const int numGraphColumns = 79;
 static const int numGraphRows = 5;
 
@@ -42,7 +42,6 @@ void PrintGraph(std::deque<StatisticsHistory::TimeAndValue> &histogram, SHValueT
 	{
 		return;
 	}
-
 
 	SHValueType range = highest - lowest;
 	bool drawPoint[numGraphRows][numGraphColumns];
@@ -89,6 +88,7 @@ void PrintGraph(std::deque<StatisticsHistory::TimeAndValue> &histogram, SHValueT
 	}
 	printf("\n\n");
 }
+
 int main(void)
 {
 	printf("Tests StatisticsHistory in single player.\n");
@@ -121,7 +121,6 @@ int main(void)
 			tav->ResizeSampleSet(numGraphColumns, histogram, StatisticsHistory::DC_CONTINUOUS);
 			PrintGraph(histogram, 1, -1);
 
-
 			// Show cos wave
 			statisticsHistory.GetHistoryForKey(HO_COS_WAVE, "Waveform", &tav, curTime);
 			tav->ResizeSampleSet(numGraphColumns, histogram, StatisticsHistory::DC_CONTINUOUS);
@@ -137,7 +136,6 @@ int main(void)
 
 		RakSleep(30);
 	}
-
 
 	return 1;
 }

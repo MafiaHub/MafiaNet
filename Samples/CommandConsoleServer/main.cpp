@@ -16,7 +16,6 @@
 /// \file
 /// \brief Test the command console implementations
 
-
 #include "../sample_session.h"
 #include "mafianet/tcp_interface.h"
 #include "mafianet/console_server.h"
@@ -29,7 +28,6 @@
 #include "mafianet/transport2.h"
 #include "mafianet/linux_strings.h"
 #include <stdio.h>
-
 
 void TestTCPInterface(void);
 void TestCommandServer(MafiaNet::TransportInterface *ti, unsigned short port, MafiaNet::RakPeerInterface *rakPeer);

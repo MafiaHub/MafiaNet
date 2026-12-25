@@ -30,8 +30,9 @@ struct State;
 struct ClientSide;
 struct ServerSide;
 struct TokenTable;
-}
+} // namespace detail
 class ReadContext;
+
 namespace detail
 {
 const TokenTable *TokensOf(const ReadContext &context);
@@ -41,7 +42,7 @@ RAK_DLL_EXPORT bool ReadVarUInt(BitStream &in, uint64_t &value);
 // one. False for what is no id.
 RAK_DLL_EXPORT void WriteNetworkId(BitStream &out, uint64_t id);
 RAK_DLL_EXPORT bool ReadNetworkId(BitStream &in, uint64_t &id);
-}
+} // namespace detail
 
 /// Handed to a codec's write function.
 struct WriteContext
@@ -76,6 +77,7 @@ private:
 /// client; 0 for an entity the other peer cannot name). Reflected flecs::entity_t members are
 /// written this way automatically.
 RAK_DLL_EXPORT void WriteEntity(BitStream &out, flecs::entity_t entity, const WriteContext &context);
+
 /// Reads an entity reference written with WriteEntity() and maps it to a local entity.
 inline bool ReadEntity(BitStream &in, ReadContext &context, flecs::entity_t &entity)
 {
@@ -176,8 +178,11 @@ struct VectorReflection
 		}
 		return 0;
 	}
+
 	static size_t Count(const void *data) { return static_cast<const std::vector<T> *>(data)->size(); }
+
 	static void Resize(void *data, size_t size) { static_cast<std::vector<T> *>(data)->resize(size); }
+
 	static void *EnsureElement(void *data, size_t element)
 	{
 		auto &vector = *static_cast<std::vector<T> *>(data);
@@ -188,7 +193,7 @@ struct VectorReflection
 		return &vector[element];
 	}
 };
-}
+} // namespace detail
 
 /// Registers Flecs reflection for std::vector<T> (an opaque collection of T), so components with
 /// std::vector<T> members replicate from their reflection. T needs reflection itself.
@@ -205,5 +210,5 @@ void ReflectVector(flecs::world &world)
 	desc.type.ensure_element = &detail::VectorReflection<T>::EnsureElement;
 	ecs_opaque_init(world.c_ptr(), &desc);
 }
-}
-}
+} // namespace ecs
+} // namespace MafiaNet

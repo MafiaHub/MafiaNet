@@ -29,6 +29,7 @@ PacketFileLogger::PacketFileLogger()
 {
 	packetLogFile = 0;
 }
+
 PacketFileLogger::~PacketFileLogger()
 {
 	if (packetLogFile)
@@ -37,6 +38,7 @@ PacketFileLogger::~PacketFileLogger()
 		fclose(packetLogFile);
 	}
 }
+
 void PacketFileLogger::StartLog(const char *filenamePrefix)
 {
 	// Open file for writing

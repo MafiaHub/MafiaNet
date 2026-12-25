@@ -24,6 +24,7 @@ enum class DelegationChange
 	Migrated,
 	Dormant
 };
+
 struct DelegationCandidate
 {
 	PeerGuid guid = UNASSIGNED_PEER_GUID;
@@ -31,10 +32,12 @@ struct DelegationCandidate
 	/// Simulation weight already carried, and the most it may carry. 0 capacity = unlimited.
 	uint32_t load = 0, capacity = 0;
 };
+
 struct DelegationStatistics
 {
 	uint64_t simulated = 0, dormant = 0, handovers = 0, refusals = 0, forced = 0, declines = 0, elections = 0;
 };
+
 /// Applied to the incumbent's squared distance when ranking (about 15% nearer on distance): a challenger must beat that to take over.
 constexpr float kDelegationStickyDiscount = 0.72f;
 /// Candidates are already filtered for eligibility. `declined` holds guids passed over, the incumbent included.

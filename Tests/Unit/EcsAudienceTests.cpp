@@ -43,7 +43,7 @@ struct Protocol
 		world.component<Health>().member<int32_t>("points").add<ecs::Replicate>().add<ecs::VisibleAmong>(world.id<Team>());
 	}
 };
-}
+} // namespace audience_test
 
 using namespace audience_test;
 
@@ -76,6 +76,7 @@ protected:
 	}
 
 	flecs::world &Red() { return *clients[0].world; }
+
 	flecs::world &Blue() { return *clients[1].world; }
 
 	static bool Sees(flecs::world &client, flecs::entity entity)
@@ -85,7 +86,8 @@ protected:
 
 	static int32_t Points(flecs::world &client, flecs::entity entity) { return Mirror(client, entity).get<Health>().points; }
 };
-}
+} // namespace ecs_audience_tests_detail
+
 using namespace ecs_audience_tests_detail;
 
 TEST_F(EcsAudience, TheTeamGetsTheComponentAndTheOthersDoNot)
@@ -242,7 +244,7 @@ protected:
 		ASSERT_TRUE(Spawned(Red(), soldier)) << "not kept by the client";
 	}
 };
-}
+} // namespace ecs_audience_tests_detail
 
 TEST_F(EcsAudienceRetained, AnEntityOutOfViewGetsNoComponentForANewAudience)
 {
@@ -290,7 +292,7 @@ struct Wallet
 {
 	int32_t coins = 0;
 };
-}
+} // namespace audience_test
 
 TEST(EcsAudienceProtocol, AnOwnerOnlyComponentHasNoOtherAudience)
 {

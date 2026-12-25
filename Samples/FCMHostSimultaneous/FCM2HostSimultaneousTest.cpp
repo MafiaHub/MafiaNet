@@ -97,13 +97,11 @@ int main()
 					printf("%i. ID_CONNECTION_REQUEST_ACCEPTED from %s. guid=%s.\n", i, MafiaNet::to_string(packet->systemAddress).c_str(), MafiaNet::to_string(packet->guid).c_str());
 					break;
 
-
 				case ID_CONNECTION_LOST:
 					// Couldn't deliver a reliable packet - i.e. the other system was abnormally
 					// terminated
 					printf("%i. ID_CONNECTION_LOST\n", i);
 					break;
-
 
 				case ID_FCM2_NEW_HOST:
 					if (packet->systemAddress == MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
@@ -162,7 +160,6 @@ int main()
 				quit = true;
 			}
 		}
-
 
 		RakSleep(30);
 	}

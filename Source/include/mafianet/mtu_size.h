@@ -12,7 +12,6 @@
 /// \brief \b [Internal] Defines the default maximum transfer unit.
 ///
 
-
 #ifndef MAXIMUM_MTU_SIZE
 
 /// \li \em 17914 16 Mbit/Sec Token Ring
@@ -53,7 +52,6 @@
 /// clamps to its own MAXIMUM_MTU_SIZE before replying, and both sides clamp
 /// what they are told (RakPeer::AssignSystemAddressToRemoteSystemList).
 #define MAXIMUM_MTU_SIZE 1400
-
 
 #define MINIMUM_MTU_SIZE 400
 

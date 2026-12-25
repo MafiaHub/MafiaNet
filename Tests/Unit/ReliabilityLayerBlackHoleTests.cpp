@@ -65,7 +65,7 @@ TEST_F(RelLayerBlackHole, RecoversWhenTheForwardPathBlackHolesLargeDatagrams)
 	std::vector<unsigned char> msg = PatternMessage(8000, 7);
 	SendFromA(msg);
 
-	ASSERT_TRUE(PumpUntilReceived(1, 150000));
+	ASSERT_TRUE(PumpUntilReceived(1, 150'000));
 	EXPECT_EQ(msg, received[0]);
 	EXPECT_LE(a.GetCurrentMtuBytes(), 1100 + UDP_HEADER_SIZE);
 }
@@ -89,7 +89,7 @@ TEST_F(RelLayerBlackHole, PreservesOrderedDeliveryAcrossAStepDown)
 		SendFromA(messages[i]);
 	}
 
-	ASSERT_TRUE(PumpUntilReceived(messages.size(), 150000));
+	ASSERT_TRUE(PumpUntilReceived(messages.size(), 150'000));
 	ASSERT_EQ(messages.size(), received.size());
 	for (size_t i = 0; i < messages.size(); i++)
 	{
@@ -106,7 +106,7 @@ TEST_F(RelLayerBlackHole, RecoversEvenWhenOnlyTheBottomRungFits)
 	std::vector<unsigned char> msg = PatternMessage(5000, 31);
 	SendFromA(msg);
 
-	ASSERT_TRUE(PumpUntilReceived(1, 150000));
+	ASSERT_TRUE(PumpUntilReceived(1, 150'000));
 	EXPECT_EQ(msg, received[0]);
 	EXPECT_EQ(576, a.GetCurrentMtuBytes());
 }
@@ -122,7 +122,7 @@ TEST_F(RelLayerBlackHole, DeliversTheAckReceiptForAReSplitMessage)
 	ASSERT_TRUE(a.Send((char *) &msg[0], BYTES_TO_BITS((BitSize_t) msg.size()),
 	                   MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrderedWithAckReceipt, 0, true, TEST_MTU, now, receiptSerial));
 
-	ASSERT_TRUE(PumpUntilReceived(1, 150000));
+	ASSERT_TRUE(PumpUntilReceived(1, 150'000));
 	EXPECT_EQ(msg, received[0]);
 
 	// The receipt surfaces in the sender's own receive queue.
@@ -160,7 +160,7 @@ TEST_F(RelLayerBlackHole, PreservesSubByteBitLengthAcrossAReSplit)
 	ASSERT_TRUE(a.Send((char *) &msg[0], oddBits,
 	                   MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 0, true, TEST_MTU, now, 0));
 
-	ASSERT_TRUE(PumpUntilReceived(1, 150000));
+	ASSERT_TRUE(PumpUntilReceived(1, 150'000));
 	EXPECT_EQ(oddBits, receivedBits[0]);
 }
 
@@ -197,8 +197,8 @@ TEST_F(RelLayerBlackHole, AFalsePositiveStepDownDoesNotBlockTheOrderedChannel)
 	const std::vector<unsigned char> fourth = PatternMessage(60, 43);
 
 	bool dropFirst = true; // a -> b: lose every datagram that carries `first`
-	bool dropAcks = true;  // b -> a: lose everything, so `big` looks black-holed
-	int dropOnce = 0;      // a -> b: lose this many datagrams that carry `third`
+	bool dropAcks = true; // b -> a: lose everything, so `big` looks black-holed
+	int dropOnce = 0; // a -> b: lose this many datagrams that carry `third`
 	auto carries = [](const std::vector<char> &datagram, const std::vector<unsigned char> &message)
 	{
 		return std::search(datagram.begin(), datagram.end(), message.begin() + 1, message.end(),
@@ -331,7 +331,7 @@ TEST_F(RelLayerBlackHole, TwentyPercentLossEachWayNeverStepsDown)
 		SendFromA(PatternMessage(i % 2 == 0 ? 1330 : 2600, (unsigned char) i), MafiaNet::Reliability::Reliable);
 		PumpFor(50);
 	}
-	ASSERT_TRUE(PumpUntilReceived(count, 600000)) << received.size() << " of " << count << " delivered";
+	ASSERT_TRUE(PumpUntilReceived(count, 600'000)) << received.size() << " of " << count << " delivered";
 	EXPECT_EQ(0u, StepDowns(a));
 	EXPECT_EQ(TEST_MTU, a.GetCurrentMtuBytes());
 }
@@ -345,7 +345,7 @@ TEST_F(RelLayerBlackHole, ALoneLargePacketInABlackHoleStillStepsDown)
 	std::vector<unsigned char> msg = PatternMessage(1330, 53);
 	SendFromA(msg);
 
-	ASSERT_TRUE(PumpUntilReceived(1, 150000));
+	ASSERT_TRUE(PumpUntilReceived(1, 150'000));
 	EXPECT_EQ(msg, received[0]);
 	// 1400 -> 1280, which is still over the 1100-byte ceiling, -> 1024.
 	EXPECT_EQ(2u, StepDowns(a));
@@ -366,7 +366,7 @@ TEST_F(RelLayerBlackHole, AStepDownLeavesNoHoleInTheReceiveWindow)
 
 	const std::vector<unsigned char> big = PatternMessage(8000, 7);
 	SendFromA(big, MafiaNet::Reliability::Reliable);
-	ASSERT_TRUE(PumpUntilReceived(1, 150000));
+	ASSERT_TRUE(PumpUntilReceived(1, 150'000));
 	ASSERT_EQ(2u, StepDowns(a)); // 1400 -> 1280 -> 1024
 
 	// Well past the bound: every one must still be delivered.
@@ -395,7 +395,7 @@ TEST_F(RelLayerBlackHole, ARepeatedlyReSplitMessageLeavesNoHoleInTheReceiveWindo
 
 	const std::vector<unsigned char> big = PatternMessage(5000, 31);
 	SendFromA(big, MafiaNet::Reliability::Reliable);
-	ASSERT_TRUE(PumpUntilReceived(1, 150000));
+	ASSERT_TRUE(PumpUntilReceived(1, 150'000));
 	ASSERT_EQ(576, a.GetCurrentMtuBytes());
 
 	const size_t later = 200;
@@ -425,7 +425,7 @@ TEST_F(RelLayerBlackHole, AStepDownLeavesNoPartialMessageBehind)
 	SendFromA(big);
 	PumpFor(100);
 	ASSERT_EQ(1u, b.GetPartialSplitMessagesForTesting()) << "the scenario needs the tail to arrive";
-	ASSERT_TRUE(PumpUntilReceived(1, 150000));
+	ASSERT_TRUE(PumpUntilReceived(1, 150'000));
 	PumpFor(1000);
 	EXPECT_EQ(big, received[0]);
 	EXPECT_EQ(1u, received.size());
@@ -526,4 +526,5 @@ TEST_F(RelLayerFalsePositive, DeliversAReliableSequencedMessageOnceFromTheOrderi
 }
 
 } // namespace reliability_layer_black_hole_tests_detail
+
 using namespace reliability_layer_black_hole_tests_detail;

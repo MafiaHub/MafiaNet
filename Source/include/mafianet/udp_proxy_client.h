@@ -16,7 +16,6 @@
 /// \file
 /// \brief A RakNet plugin performing networking to communicate with UDPProxyCoordinator. Ultimately used to tell UDPProxyServer to forward UDP packets.
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_UDPProxyClient == 1
 
@@ -42,6 +41,7 @@ class UDPProxyClient;
 struct UDPProxyClientResultHandler
 {
 	UDPProxyClientResultHandler() {}
+
 	virtual ~UDPProxyClientResultHandler() {}
 
 	/// Called when our forwarding request was completed. We can now connect to \a targetAddress by using \a proxyAddress instead
@@ -104,7 +104,6 @@ struct UDPProxyClientResultHandler
 	virtual void OnForwardingInProgress(const char *proxyIPAddress, unsigned short proxyPort, SystemAddress proxyCoordinator, SystemAddress sourceAddress, SystemAddress targetAddress, RakNetGUID targetGuid, MafiaNet::UDPProxyClient *proxyClientPlugin) = 0;
 };
 
-
 /// \brief Communicates with UDPProxyCoordinator, in order to find a UDPProxyServer to forward our datagrams.
 /// \details When NAT Punchthrough fails, it is possible to use a non-NAT system to forward messages from us to the recipient, and vice-versa.<BR>
 /// The class to forward messages is UDPForwarder, and it is triggered over the network via the UDPProxyServer plugin.<BR>
@@ -154,11 +153,13 @@ public:
 		unsigned short ping;
 		SystemAddress serverAddress;
 	};
+
 	struct SenderAndTargetAddress
 	{
 		SystemAddress senderClientAddress;
 		SystemAddress targetClientAddress;
 	};
+
 	struct PingServerGroup
 	{
 		SenderAndTargetAddress sata;
@@ -168,6 +169,7 @@ public:
 		bool AreAllServersPinged(void) const;
 		void SendPingedServersToCoordinator(RakPeerInterface *rakPeer);
 	};
+
 	std::vector<PingServerGroup *> pingServerGroups;
 
 protected:
@@ -176,7 +178,7 @@ protected:
 	UDPProxyClientResultHandler *resultHandler;
 };
 
-} // End namespace
+} // namespace MafiaNet
 
 #endif
 

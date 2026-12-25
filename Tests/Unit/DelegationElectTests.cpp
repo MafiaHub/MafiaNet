@@ -15,6 +15,7 @@ DelegationCandidate At(uint64_t guid, float distance, uint32_t load = 0, uint32_
 	return candidate;
 }
 } // namespace delegation_elect_tests_detail
+
 using namespace delegation_elect_tests_detail;
 
 TEST(DelegationElect, Rules)
@@ -28,6 +29,7 @@ TEST(DelegationElect, Rules)
 		std::vector<uint64_t> declined;
 		uint64_t expected; // 0 = unassigned
 	};
+
 	const std::vector<Row> rows = {
 	    {"nobody in acquire range", true, 0, {At(1, 101), At(2, 300)}, {}, 0},
 	    {"no candidates", true, 0, {}, {}, 0},

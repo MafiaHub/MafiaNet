@@ -17,7 +17,6 @@
 /// \brief \b [Internal] Random number generator
 ///
 
-
 #ifndef __RAND_SYNC_H
 #define __RAND_SYNC_H
 
@@ -58,6 +57,5 @@ protected:
 	RakNetRandom rnr;
 };
 } // namespace MafiaNet
-
 
 #endif

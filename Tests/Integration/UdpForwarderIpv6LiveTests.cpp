@@ -78,7 +78,8 @@ int BindLoopbackV6(unsigned short *portOut)
 	*portOut = ntohs(a.sin6_port);
 	return s;
 }
-}
+} // namespace udp_forwarder_ipv6_live_tests_detail
+
 using namespace udp_forwarder_ipv6_live_tests_detail;
 
 class UdpForwarderIpv6Live : public ::testing::Test

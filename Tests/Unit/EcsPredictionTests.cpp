@@ -61,7 +61,7 @@ struct Protocol
 		world.component<Once>().add<ecs::Input>().set(ecs::Codec::Of<Once>([](const Once &once, BitStream &out, const ecs::WriteContext &)
 		                                                                   { out.Write(once.value); }, [](Once &once, BitStream &in, ecs::ReadContext &)
 		                                                                   { return once.value == 0 && in.Read(once.value); }, "once"));
-		world.component<Glide>().member<float>("x").range(-100000, 100000).set(ecs::Quantize{0.01}).add<ecs::Replicate>().add<ecs::Predict>();
+		world.component<Glide>().member<float>("x").range(-100'000, 100'000).set(ecs::Quantize{0.01}).add<ecs::Replicate>().add<ecs::Predict>();
 	}
 };
 
@@ -87,7 +87,7 @@ void AddDriver(flecs::world &world)
 	world.system<Move>("Drive").with<ecs::Controlled>().kind(flecs::OnUpdate).each([](flecs::iter &it, size_t, Move &move)
 	                                                                               { move = Move{1, it.world().get<ecs::Timeline>().simulationTick}; });
 }
-}
+} // namespace prediction_test
 
 using namespace prediction_test;
 
@@ -97,11 +97,14 @@ class EcsTime : public EcsNet
 {
 protected:
 	void Register(flecs::world &world) override { world.import <Protocol>(); }
+
 	void SetUp() override { StartServer(); }
+
 	void SendOnceInputs(flecs::entity avatar, const std::vector<int32_t> &values, size_t padded = SIZE_MAX);
 	size_t BufferedInputs();
 };
-}
+} // namespace ecs_prediction_tests_detail
+
 using namespace ecs_prediction_tests_detail;
 
 TEST_F(EcsTime, TimelineSyncsToTheServerTick)
@@ -408,7 +411,7 @@ TEST_F(EcsTime, RemoteEntitiesAreInterpolatedBehindTheServer)
 		const auto &timeline = client.get<ecs::Timeline>();
 		EXPECT_NEAR(timeline.interpolationTick, presented, 1.0);
 		EXPECT_LT(presented, mirror.get<Position>().x); // behind the newest received value
-		EXPECT_GE(presented, previous);                 // smooth: never goes back
+		EXPECT_GE(presented, previous); // smooth: never goes back
 		previous = presented;
 	}
 }
@@ -469,7 +472,8 @@ protected:
 		EXPECT_NEAR(confirmed + ahead, predicted, 2.0f);
 	}
 };
-}
+} // namespace ecs_prediction_tests_detail
+
 using namespace ecs_prediction_tests_detail;
 
 TEST_F(EcsPrediction, CorrectPredictionsNeverRollBack)
@@ -642,7 +646,8 @@ Drift EcsTimeStretch::RunLatencyRise(flecs::world &client, bool honorScale)
 	drift.lowestScale = lowest;
 	return drift;
 }
-}
+} // namespace ecs_prediction_tests_detail
+
 using namespace ecs_prediction_tests_detail;
 
 TEST_F(EcsTimeStretch, StretchingTimeFollowsALatencyRiseWithoutRepeatingTicks)

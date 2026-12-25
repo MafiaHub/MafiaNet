@@ -17,7 +17,6 @@
 /// \brief Forwards UDP datagrams. Independent of RakNet's protocol.
 ///
 
-
 #include "mafianet/native_feature_includes.h"
 #if _RAKNET_SUPPORT_UDPForwarder == 1
 
@@ -99,7 +98,6 @@ public:
 	/// \param[in] destination Where to forward to
 	void StopForwarding(SystemAddress source, SystemAddress destination);
 
-
 	struct ForwardEntry
 	{
 		ForwardEntry();
@@ -112,7 +110,6 @@ public:
 		short socketFamily;
 		bool dualStack;
 	};
-
 
 protected:
 	friend RAK_THREAD_DECLARATION(UpdateUDPForwarderGlobal);
@@ -140,6 +137,7 @@ protected:
 		UDPForwarderResult result;
 		unsigned int inputId;
 	};
+
 	std::deque<StartForwardingOutputStruct> startForwardingOutput;
 	SimpleMutex startForwardingOutputMutex;
 
@@ -148,6 +146,7 @@ protected:
 		SystemAddress source;
 		SystemAddress destination;
 	};
+
 	// User thread (StopForwarding) to the forwarder thread.
 	LockedQueue<StopForwardingStruct> stopForwardingCommands;
 	unsigned int nextInputId;
@@ -161,7 +160,7 @@ protected:
 	std::atomic<uint32_t> threadRunning{0};
 };
 
-} // End namespace
+} // namespace MafiaNet
 
 #endif
 

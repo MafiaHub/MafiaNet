@@ -81,7 +81,6 @@ bool CSendFileTo::SendMail(HWND hWndParent, const char *strAttachmentFilePath, c
 			strcpy_s(fullPath, strAttachmentFilePath);
 		}
 
-
 		// All slashes have to be \\ and not /
 		int len = (unsigned int) strlen(fullPath);
 		int i;
@@ -93,7 +92,6 @@ bool CSendFileTo::SendMail(HWND hWndParent, const char *strAttachmentFilePath, c
 			}
 		}
 	}
-
 
 	MapiFileDesc fileDesc;
 	if (strAttachmentFileName && strAttachmentFilePath)

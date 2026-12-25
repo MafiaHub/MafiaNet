@@ -32,6 +32,7 @@ public:
 	using TelnetTransport::TelnetClient;
 
 	size_t Clients() const { return remoteClients.size(); }
+
 	bool Type(TelnetClient &client, const std::string &text)
 	{
 		bool gotLine = false;
@@ -41,6 +42,7 @@ public:
 		}
 		return gotLine;
 	}
+
 	// A client as AddClient makes one, with every byte of its buffers set, as reused memory is.
 	static std::unique_ptr<TelnetClient> DirtyClient()
 	{
@@ -51,7 +53,8 @@ public:
 		return client;
 	}
 };
-}
+} // namespace telnet_transport_line_tests_detail
+
 using namespace telnet_transport_line_tests_detail;
 
 TEST(TelnetTransportLine, LineIsReassembled)

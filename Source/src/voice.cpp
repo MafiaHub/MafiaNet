@@ -374,7 +374,6 @@ RakNetGUID RakVoice::ReadRelayOriginBytes(const unsigned char *data, unsigned le
 	return origin;
 }
 
-
 void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int count)
 {
 	// Forward the payload untouched. The origin GUID is already in the header, written by
@@ -814,7 +813,7 @@ int RakVoice::GetBufferSizeBytes(void) const
 bool RakVoice::IsInitialized(void) const
 {
 	std::lock_guard<std::recursive_mutex> lock(codecMutex);
-	return (bufferedOutput != nullptr);
+	return bufferedOutput != nullptr;
 }
 
 RakPeerInterface *RakVoice::GetRakPeerInterface(void) const

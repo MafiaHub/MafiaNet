@@ -42,7 +42,7 @@ int main(void)
 	unsigned char byteBlock[4096];
 	MafiaNet::TimeMS time, quitTime, nextStatsTime;
 	unsigned int packetsPerSecond = 0; // unnecessary assignment - added to workaround false-positive of C4701
-	unsigned int bytesPerPacket = 0;   // unnecessary assignment - added to workaround false-positive of C4701
+	unsigned int bytesPerPacket = 0; // unnecessary assignment - added to workaround false-positive of C4701
 	unsigned int num, index, bytesInPackets;
 	MafiaNet::TimeMS lastSendTime;
 	int sendMode = 0; // unnecessary assignment - added to workaround false-positive of C4701
@@ -347,7 +347,6 @@ int main(void)
 		// As the source, we start sending packets when the connection is completed.
 		if (systemType == 2 && connectionCompleted)
 		{
-
 			// Number of packets to send is (float)(packetsPerSecond * (time - lastSendTime)) / 1000.0f;
 			num = (packetsPerSecond * (unsigned int) (time - lastSendTime)) / 1000;
 			byteBlock[0] = 255; // Relay all data with an identifier of 255

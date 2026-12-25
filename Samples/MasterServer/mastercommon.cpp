@@ -32,6 +32,7 @@ GameServerRule::GameServerRule()
 	stringValue = 0;
 	intValue = -1;
 }
+
 GameServerRule::~GameServerRule()
 {
 	if (key)
@@ -51,10 +52,12 @@ GameServer::GameServer()
 	failedPingResponses = 0;
 	lastUpdateTime = GetTime();
 }
+
 GameServer::~GameServer()
 {
 	Clear();
 }
+
 void GameServer::Clear()
 {
 	unsigned i;
@@ -64,6 +67,7 @@ void GameServer::Clear()
 	}
 	serverRules.clear();
 }
+
 bool GameServer::FindKey(char *key)
 {
 	unsigned i;
@@ -83,10 +87,12 @@ bool GameServer::FindKey(char *key)
 GameServerList::GameServerList()
 {
 }
+
 GameServerList::~GameServerList()
 {
 	Clear();
 }
+
 void GameServerList::Clear(void)
 {
 	unsigned i;
@@ -96,6 +102,7 @@ void GameServerList::Clear(void)
 	}
 	serverList.clear();
 }
+
 void GameServerList::SortOnKey(char *key, bool ascending)
 {
 	unsigned i;
@@ -108,7 +115,6 @@ void GameServerList::SortOnKey(char *key, bool ascending)
 	QuickSort(0, static_cast<int>(serverList.size()) - 1, ascending);
 }
 
-
 void GameServerList::QuickSort(int low, int high, bool ascending)
 {
 	int pivot;
@@ -119,6 +125,7 @@ void GameServerList::QuickSort(int low, int high, bool ascending)
 		QuickSort(pivot + 1, high, ascending);
 	}
 }
+
 int EQ(GameServer *left, GameServer *right)
 {
 	if (left->keyIndex == -1 || right->keyIndex == -1)
@@ -135,6 +142,7 @@ int EQ(GameServer *left, GameServer *right)
 		return left->serverRules[left->keyIndex]->intValue == right->serverRules[right->keyIndex]->intValue;
 	}
 }
+
 int LT(GameServer *left, GameServer *right)
 {
 	if (left->keyIndex == -1)
@@ -155,10 +163,12 @@ int LT(GameServer *left, GameServer *right)
 		return left->serverRules[left->keyIndex]->intValue < right->serverRules[right->keyIndex]->intValue;
 	}
 }
+
 int LTEQ(GameServer *left, GameServer *right)
 {
 	return LT(left, right) || EQ(left, right);
 }
+
 int GT(GameServer *left, GameServer *right)
 {
 	if (left->keyIndex == -1)
@@ -179,10 +189,12 @@ int GT(GameServer *left, GameServer *right)
 		return left->serverRules[left->keyIndex]->intValue > right->serverRules[right->keyIndex]->intValue;
 	}
 }
+
 int GTEQ(GameServer *left, GameServer *right)
 {
 	return GT(left, right) || EQ(left, right);
 }
+
 int GameServerList::Partition(int low, int high, bool ascending)
 {
 	int left, right, pivot;
@@ -254,18 +266,22 @@ MasterCommon::MasterCommon()
 {
 	//	rakPeer = RakNetworkFactory::GetRakPeerInterface();
 }
+
 void MasterCommon::ClearServerList(void)
 {
 	gameServerList.Clear();
 }
+
 void MasterCommon::SortServerListOnKey(char *ruleIdentifier, bool ascending)
 {
 	gameServerList.SortOnKey(ruleIdentifier, ascending);
 }
+
 unsigned int MasterCommon::GetServerListSize(void)
 {
 	return static_cast<unsigned int>(gameServerList.serverList.size());
 }
+
 int MasterCommon::GetServerListRuleAsInt(int serverIndex, char *ruleIdentifier, bool *identifierFound)
 {
 	int keyIndex;
@@ -292,6 +308,7 @@ int MasterCommon::GetServerListRuleAsInt(int serverIndex, char *ruleIdentifier, 
 	*identifierFound = true;
 	return gameServerList.serverList[serverIndex]->serverRules[keyIndex]->intValue;
 }
+
 const char *MasterCommon::GetServerListRuleAsString(int serverIndex, char *ruleIdentifier, bool *identifierFound)
 {
 	int keyIndex;
@@ -356,6 +373,7 @@ void MasterCommon::AddDefaultRulesToServer(GameServer *gameServer, SystemAddress
 	gameServerRule->intValue = 9999;
 	gameServer->serverRules.push_back(gameServerRule);
 }
+
 void MasterCommon::HandlePong(Packet *packet)
 {
 	// Find the server specified by packet
@@ -384,6 +402,7 @@ void MasterCommon::HandlePong(Packet *packet)
 #endif
 	}
 }
+
 bool MasterCommon::UpdateServerRule(GameServer *gameServer, char *ruleIdentifier, char *stringData, int intData)
 {
 	GameServerRule *gameServerRule;
@@ -452,6 +471,7 @@ bool MasterCommon::UpdateServerRule(GameServer *gameServer, char *ruleIdentifier
 
 	return false;
 }
+
 bool MasterCommon::RemoveServerRule(GameServer *gameServer, char *ruleIdentifier)
 {
 	if (gameServer->FindKey(ruleIdentifier))
@@ -469,6 +489,7 @@ void MasterCommon::SerializeSystemAddress(SystemAddress *playerID, BitStream *ou
 	outputBitStream->Write(playerID->address.addr4.sin_addr.s_addr);
 	outputBitStream->Write(playerID->GetPort());
 }
+
 void MasterCommon::SerializeRule(GameServerRule *gameServerRule, BitStream *outputBitStream)
 {
 	StringCompressor::Instance()->EncodeString(gameServerRule->key, 256, outputBitStream);
@@ -484,6 +505,7 @@ void MasterCommon::SerializeRule(GameServerRule *gameServerRule, BitStream *outp
 		outputBitStream->WriteCompressed(gameServerRule->intValue);
 	}
 }
+
 void MasterCommon::DeserializeSystemAddress(SystemAddress *playerID, BitStream *inputBitStream)
 {
 	*playerID = UNASSIGNED_SYSTEM_ADDRESS;
@@ -493,6 +515,7 @@ void MasterCommon::DeserializeSystemAddress(SystemAddress *playerID, BitStream *
 	inputBitStream->Read(port);
 	playerID->SetPortHostOrder(port);
 }
+
 GameServerRule *MasterCommon::DeserializeRule(BitStream *inputBitStream)
 {
 	char output[256];
@@ -546,6 +569,7 @@ GameServerRule *MasterCommon::DeserializeRule(BitStream *inputBitStream)
 
 	return newRule;
 }
+
 void MasterCommon::SerializeServer(GameServer *gameServer, BitStream *outputBitStream)
 {
 	unsigned serverIndex;
@@ -580,6 +604,7 @@ void MasterCommon::SerializeServer(GameServer *gameServer, BitStream *outputBitS
 		SerializeRule(gameServer->serverRules[serverIndex], outputBitStream);
 	}
 }
+
 GameServer *MasterCommon::DeserializeServer(BitStream *inputBitStream)
 {
 	unsigned serverIndex;

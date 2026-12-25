@@ -60,7 +60,7 @@ TEST(SimulatedSoak, ReconnectDuringFragmentedTransfer)
 		const auto reconnectStart = net.Now();
 		ASSERT_TRUE(net.Connect(client, server, 1000));
 		// The old datagrams are still in flight when the new session starts.
-		ASSERT_LT(net.Now() - reconnectStart, 1000000u);
+		ASSERT_LT(net.Now() - reconnectStart, 1'000'000u);
 		SimulatedNetwork::LinkRule lossy;
 		lossy.lossPercent = 8;
 		lossy.delayMs = 10;

@@ -65,5 +65,4 @@ protected:
 
 #endif
 
-
 #endif // _RAKNET_SUPPORT_*

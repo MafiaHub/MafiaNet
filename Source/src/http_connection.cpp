@@ -88,10 +88,12 @@ bool HTTPConnection::HasBadResponse(int *code, std::string *data)
 	badResponses.pop_front();
 	return true;
 }
+
 void HTTPConnection::CloseConnection()
 {
 	connectionState = CS_DISCONNECTING;
 }
+
 void HTTPConnection::Update(void)
 {
 	SystemAddress sa;
@@ -119,7 +121,6 @@ void HTTPConnection::Update(void)
 		CloseConnection();
 		sa = tcp->HasLostConnection();
 	}
-
 
 	switch (connectionState)
 	{
@@ -208,10 +209,12 @@ void HTTPConnection::Update(void)
 	//	if (connectionState==CS_PROCESSING && currentProcessingCommand.data.IsEmpty()==false)
 	//		outgoingCommand.push_front(currentProcessingCommand);
 }
+
 bool HTTPConnection::HasRead(void) const
 {
 	return !results.empty();
 }
+
 std::string HTTPConnection::Read(void)
 {
 	if (results.empty())
@@ -228,10 +231,12 @@ std::string HTTPConnection::Read(void)
 	}
 	return resultStr;
 }
+
 SystemAddress HTTPConnection::GetServerAddress(void) const
 {
 	return server;
 }
+
 void HTTPConnection::ProcessTCPPacket(Packet *packet)
 {
 	RakAssert(packet);
@@ -315,7 +320,6 @@ void HTTPConnection::ProcessTCPPacket(Packet *packet)
 				// No processing needed
 			}
 
-
 			//}
 		}
 	}
@@ -331,7 +335,6 @@ int HTTPConnection::GetState(void) const
 	return connectionState;
 }
 
-
 HTTPConnection::~HTTPConnection(void)
 {
 	if (tcp)
@@ -339,6 +342,5 @@ HTTPConnection::~HTTPConnection(void)
 		tcp->CloseConnection(server);
 	}
 }
-
 
 #endif // _RAKNET_SUPPORT_*

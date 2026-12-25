@@ -25,7 +25,8 @@ std::string_view describe(const ConnectionFailed &failed)
 		return "The connection was refused";
 	}
 }
-}
+} // namespace client_detail
+
 using namespace client_detail;
 
 int main(int argc, char **argv)

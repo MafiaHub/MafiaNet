@@ -37,7 +37,6 @@
 
 #include "mafianet/gets.h"
 
-
 int main()
 {
 	MafiaNet::Packet *packet;

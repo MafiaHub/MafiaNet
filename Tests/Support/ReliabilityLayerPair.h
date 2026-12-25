@@ -81,7 +81,7 @@ struct ReliabilityLayerPair
 	// (10 s, 30 s in Debug) is measured from the real clock at Reset() while
 	// `now` runs ahead in 10 ms steps: a sender whose unacked messages outlive
 	// it would go dead and stop sending.
-	static constexpr MafiaNet::TimeMS kNeverTimeOutMs = 1000000;
+	static constexpr MafiaNet::TimeMS kNeverTimeOutMs = 1'000'000;
 
 	MafiaNet::ReliabilityLayer a, b;
 	CapturingSocket aSock, bSock;
@@ -106,6 +106,7 @@ struct ReliabilityLayerPair
 		a.SetTimeoutTime(kNeverTimeOutMs);
 		ReanchorClock();
 	}
+
 	void ResetB()
 	{
 		b.SetEncryptionMode(MafiaNet::EncryptionMode::Plaintext);
@@ -126,6 +127,7 @@ struct ReliabilityLayerPair
 	}
 
 	void UpdateA() { a.Update(&aSock, bAddr, MAXIMUM_MTU_SIZE, now, 0, handlers, &rnr, updateBitStream); }
+
 	void UpdateB() { b.Update(&bSock, aAddr, MAXIMUM_MTU_SIZE, now, 0, handlers, &rnr, updateBitStream); }
 
 	// Hands one datagram a sent to b, and one b sent to a.
@@ -134,6 +136,7 @@ struct ReliabilityLayerPair
 		b.HandleSocketReceiveFromConnectedPlayer(datagram.data(), (unsigned int) datagram.size(), aAddr, handlers,
 		                                         MAXIMUM_MTU_SIZE, &bSock, &rnr, now, updateBitStream);
 	}
+
 	void DeliverToA(std::vector<char> &datagram)
 	{
 		a.HandleSocketReceiveFromConnectedPlayer(datagram.data(), (unsigned int) datagram.size(), bAddr, handlers,
@@ -166,12 +169,14 @@ public:
 		clock = nullptr;
 		MafiaNet::SetTimeSourceOverride(&ScopedTimeSource::Read);
 	}
+
 	~ScopedTimeSource()
 	{
 		MafiaNet::SetTimeSourceOverride(nullptr);
 		clock = nullptr;
 		alive = false;
 	}
+
 	ScopedTimeSource(const ScopedTimeSource &) = delete;
 	ScopedTimeSource &operator=(const ScopedTimeSource &) = delete;
 
@@ -179,7 +184,8 @@ public:
 	void Follow(const CCTimeType *source) { clock = source; }
 
 private:
-	static constexpr MafiaNet::TimeUS kEpochUs = 1000000000;
+	static constexpr MafiaNet::TimeUS kEpochUs = 1'000'000'000;
+
 	static MafiaNet::TimeUS Read() { return clock ? MafiaNet::TimeUS{*clock} : kEpochUs; }
 
 	inline static const CCTimeType *clock = nullptr;
@@ -191,7 +197,9 @@ private:
 struct SimulatedClockPair : private ScopedTimeSource, ReliabilityLayerPair
 {
 	static_assert(CC_TIME_TYPE_BYTES == 8, "now is in microseconds");
+
 	SimulatedClockPair() { Follow(&now); }
+
 	~SimulatedClockPair() { Follow(nullptr); }
 };
 
@@ -201,7 +209,7 @@ namespace RelPairTest
 {
 
 const int TEST_MTU = MAXIMUM_MTU_SIZE;
-const MafiaNet::TimeMS TEST_TIMEOUT_MS = 1000000;
+const MafiaNet::TimeMS TEST_TIMEOUT_MS = 1'000'000;
 
 using MafiaNetTest::CapturingSocket;
 
@@ -235,6 +243,7 @@ protected:
 		std::vector<char> bytes;
 		int mtuAtSend;
 	};
+
 	std::vector<LoggedDatagram> aToBLog;
 
 	// When set, also drop every a->b datagram for which this returns true.
@@ -244,7 +253,7 @@ protected:
 	std::vector<std::vector<char>> injectToB;
 
 	std::vector<std::vector<unsigned char>> received; // complete messages b got
-	std::vector<MafiaNet::BitSize_t> receivedBits;    // their exact bit lengths
+	std::vector<MafiaNet::BitSize_t> receivedBits; // their exact bit lengths
 
 	ReliabilityLayerPair()
 	    : updateBitStream(MAXIMUM_MTU_SIZE), now(0), aToBDropOverBytes(MAXIMUM_MTU_SIZE), aToBLossPercent(0), lcgState(0x12345678), bToALossPercent(0), bToALcgState(0x9E3779B9)
@@ -320,7 +329,7 @@ protected:
 		}
 		if (aToBLossPercent > 0)
 		{
-			lcgState = lcgState * 1664525u + 1013904223u;
+			lcgState = lcgState * 1'664'525u + 1'013'904'223u;
 			if ((int) (lcgState % 100u) < aToBLossPercent)
 			{
 				return true;
@@ -335,7 +344,7 @@ protected:
 		{
 			return false;
 		}
-		bToALcgState = bToALcgState * 1664525u + 1013904223u;
+		bToALcgState = bToALcgState * 1'664'525u + 1'013'904'223u;
 		return (int) ((bToALcgState >> 8) % 100u) < bToALossPercent;
 	}
 

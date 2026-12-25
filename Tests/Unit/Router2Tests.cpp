@@ -41,6 +41,7 @@ protected:
 			ASSERT_TRUE(net.Connect(relay, sender));
 		}
 	}
+
 	void TearDown() override
 	{
 		if (sender)
@@ -79,6 +80,7 @@ protected:
 	RakPeer *relays[2] = {nullptr, nullptr};
 };
 } // namespace router2_tests_detail
+
 using namespace router2_tests_detail;
 
 TEST_F(Router2Sender, DebugCallbacksReceiveTheFullUnsignedEndpointGuid)
@@ -87,7 +89,9 @@ TEST_F(Router2Sender, DebugCallbacksReceiveTheFullUnsignedEndpointGuid)
 	{
 		std::string diagnostic;
 		std::string failure;
+
 		void ShowDiagnostic(const char *message) override { diagnostic = message; }
+
 		void ShowFailure(const char *message) override { failure = message; }
 	} messages;
 
@@ -200,6 +204,7 @@ protected:
 			ASSERT_NE(peer, nullptr);
 		}
 	}
+
 	void TearDown() override
 	{
 		if (endpoint)
@@ -221,6 +226,7 @@ protected:
 			net.Step();
 		}
 	}
+
 	unsigned short PortOf(RakPeer *peer) { return endpoint->GetSystemAddressFromGuid(peer->GetMyGUID()).GetPort(); }
 
 	Router2 router;

@@ -18,7 +18,8 @@ namespace allocation_counter_detail
 {
 std::atomic<bool> counting{false};
 std::atomic<uint64_t> blocks{0}, bytes{0};
-}
+} // namespace allocation_counter_detail
+
 using namespace allocation_counter_detail;
 
 bool CountsAllocations()
@@ -56,10 +57,12 @@ void *operator new(std::size_t size)
 	}
 	return p;
 }
+
 void operator delete(void *p) noexcept
 {
 	std::free(p);
 }
+
 void operator delete(void *p, std::size_t) noexcept
 {
 	std::free(p);

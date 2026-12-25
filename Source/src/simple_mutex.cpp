@@ -16,17 +16,13 @@
 /// \file
 ///
 
-
 #include "mafianet/simple_mutex.h"
 #include "mafianet/assert.h"
 
 using namespace MafiaNet;
 
-
 SimpleMutex::SimpleMutex() //: isInitialized(false)
 {
-
-
 	// Prior implementation of Initializing in Lock() was not threadsafe
 	Init();
 }
@@ -38,7 +34,6 @@ SimpleMutex::~SimpleMutex()
 #ifdef _WIN32
 	//	CloseHandle(hMutex);
 	DeleteCriticalSection(&criticalSection);
-
 
 #else
 	pthread_mutex_destroy(&hMutex);
@@ -87,7 +82,6 @@ void SimpleMutex::Lock(void)
 	RakAssert(d==WAIT_OBJECT_0);
 	*/
 	EnterCriticalSection(&criticalSection);
-
 
 #else
 	int error = pthread_mutex_lock(&hMutex);

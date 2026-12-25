@@ -11,7 +11,6 @@
 /// \file format_string.h
 ///
 
-
 #ifndef __FORMAT_STRING_H
 #define __FORMAT_STRING_H
 

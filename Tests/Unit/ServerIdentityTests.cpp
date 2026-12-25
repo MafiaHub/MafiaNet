@@ -74,12 +74,14 @@ struct IdentityKey
 		crypto_sign_ed25519_seed_keypair(key.publicKey, key.secretKey, seed);
 		return key;
 	}
+
 	static IdentityKey Generate()
 	{
 		IdentityKey key;
 		GenerateIdentityKeyPair(key.publicKey, key.secretKey);
 		return key;
 	}
+
 	PublicKey Pin() const
 	{
 		PublicKey pin;
@@ -181,6 +183,7 @@ struct Reply2
 		identityOffset = BITS_TO_BYTES(bs.GetReadOffset());
 		return identity.Deserialize(&bs) && BITS_TO_BYTES(bs.GetReadOffset()) == bytes.size();
 	}
+
 	// The same reply with a different identity block.
 	std::vector<unsigned char> WithIdentity(const IdentityBlock &block) const
 	{
@@ -280,6 +283,7 @@ struct HeldHandshake
 	void Release() { net.SetLink(server, client, SimulatedNetwork::LinkRule()); }
 };
 } // namespace server_identity_tests_detail
+
 using namespace server_identity_tests_detail;
 
 // ============================================================ session_crypto helpers
@@ -718,6 +722,7 @@ TEST(ServerIdentity, TamperedReply2IsAMismatchForAPinnedClient)
 		size_t (*offset)(const Reply2 &);
 		uint8_t mask;
 	};
+
 	const Region regions[] = {
 	    {"server crypt info public key", [](const Reply2 &r)
 	     { return r.serverInfoOffset + 1 + 7; }, 0x01},
@@ -1133,6 +1138,7 @@ bool BothConnected(RakPeer *a, const SystemAddress &aToB, RakPeer *b, const Syst
 	return a->GetConnectionState(aToB) == IS_CONNECTED && b->GetConnectionState(bToA) == IS_CONNECTED;
 }
 } // namespace server_identity_tests_detail
+
 using namespace server_identity_tests_detail;
 
 // The lower GUID's handshake wins; the higher peer answers it as responder and proves its identity.

@@ -29,10 +29,12 @@ struct Position
 {
 	float x = 0, y = 0;
 };
+
 struct Steer
 {
 	int32_t value = 0;
 };
+
 struct Move
 {
 	int32_t dx = 0;
@@ -49,7 +51,7 @@ struct Protocol
 		world.component<Move>().member<int32_t>("dx").add<ecs::Input>();
 	}
 };
-}
+} // namespace loopback_test
 
 using namespace loopback_test;
 

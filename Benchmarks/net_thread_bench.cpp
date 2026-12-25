@@ -31,6 +31,7 @@
 #endif
 
 using namespace MafiaNet;
+
 namespace net_thread_bench_detail
 {
 using Clock = std::chrono::steady_clock;
@@ -74,8 +75,8 @@ std::map<uint64_t, uint64_t> ThreadCpuNs()
 		if (thread_info(list[i], THREAD_IDENTIFIER_INFO, (thread_info_t) &id, &idCount) == KERN_SUCCESS &&
 		    thread_info(list[i], THREAD_BASIC_INFO, (thread_info_t) &basic, &basicCount) == KERN_SUCCESS)
 		{
-			const uint64_t us = (uint64_t) basic.user_time.seconds * 1000000 + (uint64_t) basic.user_time.microseconds +
-			                    (uint64_t) basic.system_time.seconds * 1000000 + (uint64_t) basic.system_time.microseconds;
+			const uint64_t us = (uint64_t) basic.user_time.seconds * 1'000'000 + (uint64_t) basic.user_time.microseconds +
+			                    (uint64_t) basic.system_time.seconds * 1'000'000 + (uint64_t) basic.system_time.microseconds;
 			threads[id.thread_id] = us * 1000;
 		}
 		mach_port_deallocate(mach_task_self(), list[i]);
@@ -189,7 +190,7 @@ void RakPeer_NetworkThreadCpu(benchmark::State &state)
 		}
 	};
 	// One second into the steady state before measuring.
-	const auto period = std::chrono::microseconds(1000000 / hz);
+	const auto period = std::chrono::microseconds(1'000'000 / hz);
 	auto next = Clock::now();
 	for (int i = 0; i < hz; ++i)
 	{
@@ -223,6 +224,8 @@ void RakPeer_NetworkThreadCpu(benchmark::State &state)
 	}
 	state.counters["server_msgs_per_s"] = static_cast<double>(received) / wallSeconds;
 }
+
 BENCHMARK(RakPeer_NetworkThreadCpu)->ArgName("connections")->Arg(100)->Arg(400)->Unit(benchmark::kMillisecond)->UseRealTime()->Iterations(1);
-}
+} // namespace net_thread_bench_detail
+
 using namespace net_thread_bench_detail;

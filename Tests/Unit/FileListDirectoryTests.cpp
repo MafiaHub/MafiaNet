@@ -32,6 +32,7 @@ namespace file_list_directory_tests_detail
 struct TempTree
 {
 	std::filesystem::path root;
+
 	TempTree()
 	{
 		// One directory per test: ctest may run these in parallel, and a
@@ -45,7 +46,9 @@ struct TempTree
 		Write("sub/b.bin", 20);
 		Write("sub/deeper/c.bin", 30);
 	}
+
 	~TempTree() { std::filesystem::remove_all(root); }
+
 	void Write(const char *rel, size_t size)
 	{
 		std::ofstream out(root / rel, std::ios::binary);
@@ -64,6 +67,7 @@ std::set<std::string> Names(const FileList &list)
 	return names;
 }
 } // namespace file_list_directory_tests_detail
+
 using namespace file_list_directory_tests_detail;
 
 TEST(FileOperations, WritesBinaryFileAndCreatesMissingParents)
@@ -273,6 +277,7 @@ struct RecordingProgress : FileListProgress
 {
 	std::vector<std::string> directories;
 	std::vector<unsigned int> remaining;
+
 	void OnDirectory(FileList *, char *dir, unsigned int directoriesRemaining) override
 	{
 		directories.push_back(dir);
@@ -280,6 +285,7 @@ struct RecordingProgress : FileListProgress
 	}
 };
 } // namespace file_list_directory_tests_detail
+
 using namespace file_list_directory_tests_detail;
 
 TEST(FileListDirectory, GetCallbacksFillsAStdVectorWithoutDuplicates)
@@ -377,6 +383,7 @@ TEST(FileListDirectory, SerializeRoundTripPreservesOrderAndContents)
 {
 	// Serialize encodes names through the shared StringCompressor, which RakPeer normally owns.
 	StringCompressor::AddReference();
+
 	struct Release
 	{
 		~Release() { StringCompressor::RemoveReference(); }

@@ -75,7 +75,7 @@ TEST(InterestGrid, SeededMovesAndRemovalMatchDistanceOracle)
 	std::set<NetworkID> previous;
 	uint32_t seed = 12345;
 	auto next = [&]
-	{ seed=1664525u*seed+1013904223u;return seed; };
+	{ seed=1'664'525u*seed+1'013'904'223u;return seed; };
 	auto point = [&]
 	{ return SpatialPoint{static_cast<float>(int(next() % 63) - 31), static_cast<float>(int(next() % 63) - 31)}; };
 	for (unsigned i = 0; i < 2000; ++i)
@@ -174,14 +174,19 @@ namespace MafiaNet
 struct InterestGridTestAccess
 {
 	static void Require(InterestGrid &grid, NetworkID id, PeerGuid guid) { grid.Require(id, guid); }
+
 	static void Listen(InterestGrid &grid, std::function<void(NetworkID, bool)> listener) { grid.SetTrackingListener(std::move(listener)); }
+
 	static void RefreshObservers(InterestGrid &grid, const std::vector<PeerGuid> &guids, ParallelExecutor &executor) { grid.RefreshObservers(guids, executor); }
+
 	static void VisitEveryMove(InterestGrid &grid) { grid.VisitEveryMove(); }
+
 	static std::vector<NetworkID> VisibleOf(const InterestGrid &grid, PeerGuid guid)
 	{
 		const auto *visible = grid.VisibleOf(guid);
 		return visible ? *visible : std::vector<NetworkID>{};
 	}
+
 	static std::set<PeerGuid> Near(const InterestGrid &grid, SpatialPoint center, float range)
 	{
 		std::vector<std::pair<PeerGuid, SpatialPoint>> out;
@@ -194,7 +199,7 @@ struct InterestGridTestAccess
 		return guids;
 	}
 };
-}
+} // namespace MafiaNet
 
 namespace interest_grid_tests_detail
 {
@@ -204,7 +209,8 @@ std::vector<NetworkID> Visible(InterestGrid &grid, PeerGuid guid)
 	grid.GetVisible(guid, out);
 	return out;
 }
-}
+} // namespace interest_grid_tests_detail
+
 using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, CategoryLimitKeepsTheNearest)
@@ -842,6 +848,7 @@ struct PathRun
 	std::vector<std::vector<NetworkID>> views;
 	InterestStatistics delta;
 };
+
 PathRun RunPathScene(const std::function<void(InterestGrid &)> &force)
 {
 	InterestGrid grid;
@@ -849,7 +856,7 @@ PathRun RunPathScene(const std::function<void(InterestGrid &)> &force)
 	uint32_t seed = 12345;
 	auto next = [&seed](uint32_t bound)
 	{
-		seed = seed * 1664525u + 1013904223u;
+		seed = seed * 1'664'525u + 1'013'904'223u;
 		return (seed >> 8) % bound;
 	};
 	for (NetworkID id = 1; id <= 400; ++id)
@@ -897,7 +904,8 @@ PathRun RunPathScene(const std::function<void(InterestGrid &)> &force)
 	run.delta.alwaysVisiblePulls = after.alwaysVisiblePulls - before.alwaysVisiblePulls;
 	return run;
 }
-}
+} // namespace interest_grid_tests_detail
+
 using namespace interest_grid_tests_detail;
 
 // Rebuilds without parity features take a separate plain path; forcing the general path must not change any result.
@@ -974,7 +982,7 @@ TEST(InterestGrid, IncrementalDirtyingMatchesFullRebuilds)
 		uint32_t state = seed;
 		auto next = [&]
 		{
-			state = 1664525u * state + 1013904223u;
+			state = 1'664'525u * state + 1'013'904'223u;
 			return state >> 8;
 		};
 		auto point = [&]
@@ -1250,12 +1258,14 @@ std::set<int> SubscribedCells(InterestGrid &grid, PeerGuid guid)
 	}
 	return cells;
 }
+
 std::set<NetworkID> VisibleSet(InterestGrid &grid, PeerGuid guid)
 {
 	const auto visible = Visible(grid, guid);
 	return {visible.begin(), visible.end()};
 }
-}
+} // namespace interest_grid_tests_detail
+
 using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, ObserverMoveKeepingItsCellsKeepsSubscriptionsAndRebuilds)
@@ -1383,6 +1393,7 @@ struct RefreshedObserver
 	InterestGrid grid;
 	const PeerGuid camera{1};
 	SpatialPoint position{112.5f, 112.5f};
+
 	void SetUp(unsigned maxStale, float fraction)
 	{
 		ASSERT_TRUE(grid.Configure({{0, 0}, {1000, 1000}, 25}));
@@ -1391,7 +1402,9 @@ struct RefreshedObserver
 		ASSERT_TRUE(grid.Track(1, {{130, 112.5f}}));
 		Visible(grid, camera);
 	}
+
 	uint64_t Rebuilt() const { return grid.GetStatistics().observersRebuilt; }
+
 	// Reports the unchanged position (the observer turns stale) and reads it until its refresh slot rebuilds it, so the
 	// next three calls are off its slot.
 	void PassSlot()
@@ -1408,6 +1421,7 @@ struct RefreshedObserver
 		}
 		FAIL() << "no refresh slot within 4 calls";
 	}
+
 	// True when the next read rebuilds the observer.
 	bool NextReadRebuilds()
 	{
@@ -1416,7 +1430,8 @@ struct RefreshedObserver
 		return Rebuilt() != before;
 	}
 };
-}
+} // namespace interest_grid_tests_detail
+
 using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, ObserverRefreshRebuildsSmallOwnMovesOnceEveryMaxStaleCalls)
@@ -1778,6 +1793,7 @@ struct HeldObjects
 {
 	InterestGrid grid, fresh;
 	const PeerGuid camera{1};
+
 	void SetUp(unsigned maxStale, unsigned visibleLimit = 0)
 	{
 		for (InterestGrid *g : {&grid, &fresh})
@@ -1791,6 +1807,7 @@ struct HeldObjects
 		Move(2, {560, 500});
 		Visible(grid, camera);
 	}
+
 	void Move(NetworkID id, SpatialPoint p)
 	{
 		for (InterestGrid *g : {&grid, &fresh})
@@ -1805,12 +1822,15 @@ struct HeldObjects
 			}
 		}
 	}
+
 	uint64_t Rebuilt() const { return grid.GetStatistics().observersRebuilt; }
+
 	std::vector<NetworkID> Fresh()
 	{
 		fresh.InvalidateObserver(camera);
 		return Visible(fresh, camera);
 	}
+
 	// Reads until a refresh slot rebuilds the observer (moving nothing), so the next three calls are off its slot.
 	void PassSlot()
 	{
@@ -1827,7 +1847,8 @@ struct HeldObjects
 		FAIL() << "no refresh slot within 4 calls";
 	}
 };
-}
+} // namespace interest_grid_tests_detail
+
 using namespace interest_grid_tests_detail;
 
 TEST(InterestGrid, HeldObjectsMovingInsideLeaveWaitForTheRefreshSlot)
@@ -1944,7 +1965,7 @@ TEST(InterestGrid, DeferredMovesMatchAFreshEvaluationAfterEachRebuild)
 		uint32_t state = seed;
 		auto next = [&]
 		{
-			state = 1664525u * state + 1013904223u;
+			state = 1'664'525u * state + 1'013'904'223u;
 			return state >> 8;
 		};
 		auto point = [&]
@@ -2099,10 +2120,12 @@ public:
 	{
 		std::atomic<unsigned int> next{0};
 		std::vector<std::thread> threads;
+
 		// Joined however this returns, so a failed thread start cannot leave a joinable thread behind.
 		struct Joiner
 		{
 			std::vector<std::thread> &threads;
+
 			~Joiner()
 			{
 				for (std::thread &thread : threads)
@@ -2111,6 +2134,7 @@ public:
 				}
 			}
 		} joiner{threads};
+
 		for (int t = 0; t < 4; t++)
 		{
 			threads.emplace_back([&]
@@ -2122,6 +2146,7 @@ public:
 	}
 };
 } // namespace interest_grid_tests_detail
+
 using namespace interest_grid_tests_detail;
 
 // A rebuild on an executor considers each object once, so none may be taken for another: not after removals, and not
@@ -2185,7 +2210,7 @@ TEST(InterestGrid, RefreshObserversOnAnExecutorMatchesGetVisible)
 		uint32_t state = seed;
 		auto next = [&]
 		{
-			state = 1664525u * state + 1013904223u;
+			state = 1'664'525u * state + 1'013'904'223u;
 			return state >> 8;
 		};
 		auto point = [&]
@@ -2424,7 +2449,7 @@ TEST(InterestGrid, StampedMovesMatchAVisitPerMove)
 		uint32_t state = seed;
 		auto next = [&]
 		{
-			state = 1664525u * state + 1013904223u;
+			state = 1'664'525u * state + 1'013'904'223u;
 			return state >> 8;
 		};
 		auto point = [&]

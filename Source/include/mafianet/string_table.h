@@ -17,7 +17,6 @@
 /// \brief A simple class to encode and decode known strings based on a lookup table.  Similar to the StringCompressor class.
 ///
 
-
 #ifndef __STRING_TABLE_H
 #define __STRING_TABLE_H
 
@@ -92,7 +91,6 @@ protected:
 	/// Sorted lexicographically by byte value. The position of a string is its index on the wire.
 	std::vector<std::string> orderedStringList;
 };
-}
-
+} // namespace MafiaNet
 
 #endif

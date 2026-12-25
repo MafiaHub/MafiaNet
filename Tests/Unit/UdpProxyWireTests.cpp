@@ -34,7 +34,8 @@ static SystemAddress Address(const char *text)
 	EXPECT_TRUE(address.FromString(text));
 	return address;
 }
-}
+} // namespace udp_proxy_wire_tests_detail
+
 using namespace udp_proxy_wire_tests_detail;
 
 // "Ping these servers" that announces 65535 servers and lists one: the client pinged that one
@@ -80,6 +81,7 @@ class OpenCoordinator : public UDPProxyCoordinator
 {
 public:
 	size_t Requests() const { return forwardingRequestList.size(); }
+
 	size_t LargestPingList() const
 	{
 		size_t largest = 0;
@@ -97,14 +99,20 @@ struct Results : UDPProxyClientResultHandler
 	{
 		events.push_back(std::string("success ") + serverIp);
 	}
+
 	void OnForwardingNotification(const char *serverIp, unsigned short, SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override
 	{
 		events.push_back(std::string("notification ") + serverIp);
 	}
+
 	void OnNoServersOnline(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("noservers"); }
+
 	void OnRecipientNotConnected(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("notconnected"); }
+
 	void OnAllServersBusy(SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("allbusy"); }
+
 	void OnForwardingInProgress(const char *, unsigned short, SystemAddress, SystemAddress, SystemAddress, RakNetGUID, UDPProxyClient *) override { events.push_back("inprogress"); }
+
 	std::vector<std::string> events;
 };
 
@@ -136,6 +144,7 @@ protected:
 		             { return false; },
 		             500); // the logins
 	}
+
 	void TearDown() override
 	{
 		for (int i = 0; i < 2; i++)
@@ -164,7 +173,7 @@ protected:
 	RakPeer *serverPeers[2] = {nullptr, nullptr};
 	RakPeer *clientPeers[2] = {nullptr, nullptr};
 };
-}
+} // namespace udp_proxy_wire_tests_detail
 
 // A client answers "ping these servers" with a list that announces 65535 servers and holds none:
 // each was inserted, with whatever the last read left, at the front of the request's list.

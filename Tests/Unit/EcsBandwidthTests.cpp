@@ -34,7 +34,7 @@ Sample Noisy(uint32_t frame, uint32_t index)
 {
 	Sample sample;
 	sample.value = frame;
-	uint32_t x = frame * 2654435761u ^ index * 40503u;
+	uint32_t x = frame * 2'654'435'761u ^ index * 40503u;
 	for (uint32_t &p : sample.padding)
 	{
 		x ^= x << 13;
@@ -60,7 +60,7 @@ struct Protocol
 		world.component<Level>().member<uint8_t>("value").add<ecs::Replicate>();
 	}
 };
-}
+} // namespace bandwidth_test
 
 using namespace bandwidth_test;
 
@@ -100,7 +100,8 @@ protected:
 
 	std::unique_ptr<std::map<flecs::entity_t, int>> counts;
 };
-}
+} // namespace ecs_bandwidth_tests_detail
+
 using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsBandwidth, BudgetDefersButEveryEntityKeepsUpdating)
@@ -230,7 +231,8 @@ protected:
 		return byServer;
 	}
 };
-}
+} // namespace ecs_bandwidth_tests_detail
+
 using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsRates, FarEntitiesChangeLessOften)
@@ -287,7 +289,8 @@ protected:
 		StartServer(config);
 	}
 };
-}
+} // namespace ecs_bandwidth_tests_detail
+
 using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsTiers, ProximityRanksSetTheRates)
@@ -361,7 +364,8 @@ protected:
 		StartServer(config);
 	}
 };
-}
+} // namespace ecs_bandwidth_tests_detail
+
 using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsTraffic, CountsEachComponentsValuesAndBits)
@@ -540,6 +544,7 @@ public:
 	using Cache = ecs::detail::EntityRecord::EncodeCache;
 	static constexpr std::size_t Clients = Cache::Slots + 4;
 	static constexpr uint32_t Entities = 12;
+
 	void TestBody() override {}
 
 	// The mutation bytes each client was sent.
@@ -657,7 +662,7 @@ private:
 
 	std::vector<flecs::entity> entities;
 };
-}
+} // namespace ecs_bandwidth_tests_detail
 
 TEST(EcsEncodeCache, MoreBaselinesThanSharedEncodingsConverge)
 {
@@ -769,7 +774,8 @@ protected:
 		return client;
 	}
 };
-}
+} // namespace ecs_bandwidth_tests_detail
+
 using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsScoredTiers, WhatTheClientFacesRanksFirst)
@@ -879,7 +885,8 @@ protected:
 	// Moves \a entity to (x, y) without changing what the observer sees.
 	void Walk(flecs::entity entity, float x, float y) { entity.set(ecs::Spatial{{x, y}}); }
 };
-}
+} // namespace ecs_bandwidth_tests_detail
+
 using namespace ecs_bandwidth_tests_detail;
 
 TEST_F(EcsRankRefresh, WithoutRefreshAnApproachingEntityKeepsItsTier)
@@ -1147,9 +1154,10 @@ protected:
 	struct Outcome
 	{
 		double nearby = 0, distant = 0; // updates received a frame, per entity
-		double expiredShare = 0;        // of the mutation messages sent
-		double messages = 0;            // mutation messages sent a frame
-		float lowest = 0, highest = 0;  // the tier scale
+		double expiredShare = 0; // of the mutation messages sent
+		double messages = 0; // mutation messages sent a frame
+		float lowest = 0, highest = 0; // the tier scale
+
 		double Total() const { return nearby * 4 + distant * 36; }
 	};
 
@@ -1225,15 +1233,15 @@ protected:
 	flecs::world *client = nullptr;
 	uint32_t frame = 0;
 };
-}
+} // namespace ecs_bandwidth_tests_detail
 
 // On links that carry about three quarters and half of the updates, the adaptive scale loses few
 // messages, delivers about as many updates as sending everything and losing the rest does, keeps
 // the near tier's rate, and holds steady instead of swinging between too much and too little.
 TEST_F(EcsAdaptiveTiers, SettlesAtWhatTheLinkCarriesFarTierFirst)
 {
-	StartCrowd(1, 3, 400000);
-	for (const int link : {400000, 250000})
+	StartCrowd(1, 3, 400'000);
+	for (const int link : {400'000, 250'000})
 	{
 		SCOPED_TRACE(link);
 		serverPeer->SetPerConnectionOutgoingBandwidthLimit(link);
@@ -1264,7 +1272,7 @@ TEST_F(EcsAdaptiveTiers, SettlesAtWhatTheLinkCarriesFarTierFirst)
 TEST_F(EcsAdaptiveTiers, AByteBudgetIsSpentEveryPass)
 {
 	config.mutationBytesPerPass = 300;
-	StartCrowd(2, 4, 100000);
+	StartCrowd(2, 4, 100'000);
 	SetAdaptive(4);
 	const Outcome congested = Measure();
 	EXPECT_GT(congested.highest, 1.0f);
@@ -1274,7 +1282,7 @@ TEST_F(EcsAdaptiveTiers, AByteBudgetIsSpentEveryPass)
 // An entity that is not ranked goes every pass, a congested client's too.
 TEST_F(EcsAdaptiveTiers, AnUnrankedEntityStillGoesEveryPass)
 {
-	StartCrowd(2, 4, 220000);
+	StartCrowd(2, 4, 220'000);
 	SetAdaptive(4);
 	flecs::entity unranked = server.entity().add<ecs::Replicated>().set(Sample{});
 	ASSERT_TRUE(RunUntil([&]
@@ -1308,11 +1316,11 @@ TEST_F(EcsAdaptiveTiers, AnEntityDueMoreOftenThanMessagesGoKeepsItsInterval)
 // link: a client whose link carries everything by then stays at its tiers' full rate.
 TEST_F(EcsAdaptiveTiers, TurningItOnForgetsWhatExpiredBefore)
 {
-	StartCrowd(1, 3, 100000);
+	StartCrowd(1, 3, 100'000);
 	for (int round = 0; round < 2; ++round)
 	{
 		SCOPED_TRACE(round);
-		serverPeer->SetPerConnectionOutgoingBandwidthLimit(100000);
+		serverPeer->SetPerConnectionOutgoingBandwidthLimit(100'000);
 		const uint64_t before = Expired();
 		for (int i = 0; i < 200; ++i)
 		{
@@ -1341,7 +1349,7 @@ TEST_F(EcsAdaptiveTiers, TurningItOnForgetsWhatExpiredBefore)
 // back-off from before does not last over the gap.
 TEST_F(EcsAdaptiveTiers, TiersComingBackStartFromNow)
 {
-	StartCrowd(1, 3, 100000);
+	StartCrowd(1, 3, 100'000);
 	flecs::entity owner = ClientEntity(0);
 	// Known without the observer too.
 	for (flecs::entity e : crowd)
@@ -1352,7 +1360,7 @@ TEST_F(EcsAdaptiveTiers, TiersComingBackStartFromNow)
 	for (const bool clearTiers : {true, false})
 	{
 		SCOPED_TRACE(clearTiers ? "tiers cleared" : "observer removed");
-		serverPeer->SetPerConnectionOutgoingBandwidthLimit(100000);
+		serverPeer->SetPerConnectionOutgoingBandwidthLimit(100'000);
 		SetAdaptive(4);
 		for (int i = 0; i < 200; ++i)
 		{
@@ -1489,7 +1497,7 @@ TEST_F(EcsAdaptiveTiers, TheNearTierGivesWayLast)
 // passes, not two half as full, at the same rates; and one a pass again once it stayed calm.
 TEST_F(EcsAdaptiveTiers, ACongestedClientGetsItsUpdatesInFewerMessages)
 {
-	StartCrowd(2, 4, 220000);
+	StartCrowd(2, 4, 220'000);
 	SetAdaptive(4);
 	const Outcome congested = Measure();
 	EXPECT_LT(congested.messages, 0.55);

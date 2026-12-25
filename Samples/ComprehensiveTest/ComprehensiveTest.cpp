@@ -18,7 +18,7 @@
 
 #include "mafianet/bit_stream.h"
 #include <stdlib.h> // For atoi
-#include <cstring>  // For strlen
+#include <cstring> // For strlen
 #include "mafianet/rand.h"
 #include "mafianet/statistics.h"
 #include "mafianet/message_identifiers.h"
@@ -70,7 +70,7 @@ int main(void)
 		peers[i]->Connect("127.0.0.1", 60000 + (randomMT() % NUM_PEERS), 0, 0);
 	}
 
-	MafiaNet::TimeMS endTime = MafiaNet::GetTimeMS() + 600000;
+	MafiaNet::TimeMS endTime = MafiaNet::GetTimeMS() + 600'000;
 	while (MafiaNet::GetTimeMS() < endTime)
 	{
 		nextAction = frandomMT();
@@ -252,7 +252,6 @@ int main(void)
 		usleep(0);
 #endif
 	}
-
 
 	for (unsigned short i = 0; i < NUM_PEERS; i++)
 	{

@@ -85,9 +85,13 @@ struct NatTypeDetectionServerFramework : public SampleFramework
 		isSupported = NatTypeDetectionServerFramework_Supported;
 		ntds = 0;
 	}
+
 	virtual const char *QueryName(void) { return "NatTypeDetectionServer"; }
+
 	virtual const char *QueryRequirements(void) { return "Requires 4 IP addresses"; }
+
 	virtual const char *QueryFunction(void) { return "Determines router type to filter by connectable systems.\nOne instance needed, multiple instances may exist to spread workload."; }
+
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (isSupported == SUPPORTED)
@@ -107,12 +111,14 @@ struct NatTypeDetectionServerFramework : public SampleFramework
 			ntds->Startup(rakPeer->GetLocalIP(1), rakPeer->GetLocalIP(2), rakPeer->GetLocalIP(3));
 		}
 	}
+
 	virtual void ProcessPacket(MafiaNet::RakPeerInterface *rakPeer, Packet *packet)
 	{
 		// unused parameters
 		(void) rakPeer;
 		(void) packet;
 	}
+
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (ntds)
@@ -125,6 +131,7 @@ struct NatTypeDetectionServerFramework : public SampleFramework
 
 	NatTypeDetectionServer *ntds;
 };
+
 struct NatPunchthroughServerFramework : public SampleFramework, public NatPunchthroughServerDebugInterface_Printf
 {
 	NatPunchthroughServerFramework()
@@ -132,9 +139,13 @@ struct NatPunchthroughServerFramework : public SampleFramework, public NatPuncht
 		isSupported = NatPunchthroughServerFramework_Supported;
 		nps = 0;
 	}
+
 	virtual const char *QueryName(void) { return "NatPunchthroughServerFramework"; }
+
 	virtual const char *QueryRequirements(void) { return "None"; }
+
 	virtual const char *QueryFunction(void) { return "Coordinates NATPunchthroughClient."; }
+
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (isSupported == SUPPORTED)
@@ -146,12 +157,14 @@ struct NatPunchthroughServerFramework : public SampleFramework, public NatPuncht
 #endif
 		}
 	}
+
 	virtual void ProcessPacket(MafiaNet::RakPeerInterface *rakPeer, Packet *packet)
 	{
 		// unused parameters
 		(void) rakPeer;
 		(void) packet;
 	}
+
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (nps)
@@ -164,6 +177,7 @@ struct NatPunchthroughServerFramework : public SampleFramework, public NatPuncht
 
 	NatPunchthroughServer *nps;
 };
+
 struct RelayPluginFramework : public SampleFramework
 {
 	RelayPluginFramework()
@@ -171,9 +185,13 @@ struct RelayPluginFramework : public SampleFramework
 		relayPlugin = nullptr;
 		isSupported = RelayPlugin_Supported;
 	}
+
 	virtual const char *QueryName(void) { return "RelayPlugin"; }
+
 	virtual const char *QueryRequirements(void) { return "None."; }
+
 	virtual const char *QueryFunction(void) { return "Relays messages between named connections."; }
+
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (isSupported == SUPPORTED)
@@ -183,12 +201,14 @@ struct RelayPluginFramework : public SampleFramework
 			relayPlugin->SetAcceptAddParticipantRequests(true);
 		}
 	}
+
 	virtual void ProcessPacket(MafiaNet::RakPeerInterface *rakPeer, Packet *packet)
 	{
 		// unused parameters
 		(void) rakPeer;
 		(void) packet;
 	}
+
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (relayPlugin)
@@ -201,6 +221,7 @@ struct RelayPluginFramework : public SampleFramework
 
 	RelayPlugin *relayPlugin;
 };
+
 struct UDPProxyCoordinatorFramework : public SampleFramework
 {
 	UDPProxyCoordinatorFramework()
@@ -208,9 +229,13 @@ struct UDPProxyCoordinatorFramework : public SampleFramework
 		udppc = 0;
 		isSupported = UDPProxyCoordinatorFramework_Supported;
 	}
+
 	virtual const char *QueryName(void) { return "UDPProxyCoordinator"; }
+
 	virtual const char *QueryRequirements(void) { return "Bandwidth to handle a few hundred bytes per game session."; }
+
 	virtual const char *QueryFunction(void) { return "Coordinates UDPProxyClient to find available UDPProxyServer.\nExactly one instance required."; }
+
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (isSupported == SUPPORTED)
@@ -229,12 +254,14 @@ struct UDPProxyCoordinatorFramework : public SampleFramework
 			udppc->SetRemoteLoginPassword(password);
 		}
 	}
+
 	virtual void ProcessPacket(MafiaNet::RakPeerInterface *rakPeer, Packet *packet)
 	{
 		// unused parameters
 		(void) rakPeer;
 		(void) packet;
 	}
+
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (udppc)
@@ -247,6 +274,7 @@ struct UDPProxyCoordinatorFramework : public SampleFramework
 
 	UDPProxyCoordinator *udppc;
 };
+
 SystemAddress SelectAmongConnectedSystems(MafiaNet::RakPeerInterface *rakPeer, const char *hostName)
 {
 	std::vector<SystemAddress> addresses;
@@ -281,7 +309,8 @@ SystemAddress SelectAmongConnectedSystems(MafiaNet::RakPeerInterface *rakPeer, c
 	{
 		return addresses[0];
 	}
-};
+}
+
 SystemAddress ConnectBlocking(MafiaNet::RakPeerInterface *rakPeer, const char *hostName)
 {
 	SystemAddress returnvalue = MafiaNet::UNASSIGNED_SYSTEM_ADDRESS;
@@ -329,6 +358,7 @@ SystemAddress ConnectBlocking(MafiaNet::RakPeerInterface *rakPeer, const char *h
 
 	return returnvalue;
 }
+
 struct UDPProxyServerFramework : public SampleFramework, public UDPProxyServerResultHandler
 {
 	UDPProxyServerFramework()
@@ -336,9 +366,13 @@ struct UDPProxyServerFramework : public SampleFramework, public UDPProxyServerRe
 		udpps = 0;
 		isSupported = UDPProxyServerFramework_Supported;
 	}
+
 	virtual const char *QueryName(void) { return "UDPProxyServer"; }
+
 	virtual const char *QueryRequirements(void) { return "Bandwidth to handle forwarded game traffic."; }
+
 	virtual const char *QueryFunction(void) { return "Allows game clients to forward network traffic transparently.\nOne or more instances required, can be added at runtime."; }
+
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (isSupported == SUPPORTED)
@@ -395,12 +429,14 @@ struct UDPProxyServerFramework : public SampleFramework, public UDPProxyServerRe
 			}
 		}
 	}
+
 	virtual void ProcessPacket(MafiaNet::RakPeerInterface *rakPeer, Packet *packet)
 	{
 		// unused parameters
 		(void) rakPeer;
 		(void) packet;
 	}
+
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (udpps)
@@ -418,6 +454,7 @@ struct UDPProxyServerFramework : public SampleFramework, public UDPProxyServerRe
 
 		printf("%s logged into UDPProxyCoordinator.\n", QueryName());
 	}
+
 	virtual void OnAlreadyLoggedIn(const std::string &usedPassword, MafiaNet::UDPProxyServer *proxyServerPlugin)
 	{
 		// unused parameters
@@ -425,6 +462,7 @@ struct UDPProxyServerFramework : public SampleFramework, public UDPProxyServerRe
 
 		printf("%s already logged into UDPProxyCoordinator.\n", QueryName());
 	}
+
 	virtual void OnNoPasswordSet(const std::string &usedPassword, MafiaNet::UDPProxyServer *proxyServerPlugin)
 	{
 		// unused parameters
@@ -435,6 +473,7 @@ struct UDPProxyServerFramework : public SampleFramework, public UDPProxyServerRe
 		delete udpps;
 		udpps = 0;
 	}
+
 	virtual void OnWrongPassword(const std::string &usedPassword, MafiaNet::UDPProxyServer *proxyServerPlugin)
 	{
 		// unused parameters
@@ -448,6 +487,7 @@ struct UDPProxyServerFramework : public SampleFramework, public UDPProxyServerRe
 
 	UDPProxyServer *udpps;
 };
+
 int main(int argc, char **argv)
 {
 	MafiaNet::RakPeerInterface *rakPeer = MafiaNet::RakPeerInterface::GetInstance();

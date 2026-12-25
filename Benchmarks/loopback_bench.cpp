@@ -15,6 +15,7 @@
 #include "mafianet/peer_handle.h"
 
 using namespace MafiaNet;
+
 namespace loopback_bench_detail
 {
 using Clock = std::chrono::steady_clock;
@@ -76,7 +77,7 @@ void RakPeer_LoopbackRate(benchmark::State &state)
 				state.SkipWithError("loopback transfer timed out");
 				return;
 			}
-			if (bursts < burstsPerSecond && elapsed >= std::chrono::microseconds(1000000) * bursts / burstsPerSecond)
+			if (bursts < burstsPerSecond && elapsed >= std::chrono::microseconds(1'000'000) * bursts / burstsPerSecond)
 			{
 				for (int i = 0; i < burst; ++i)
 				{
@@ -107,6 +108,8 @@ void RakPeer_LoopbackRate(benchmark::State &state)
 	state.counters["offered_B_per_s"] = bytes;
 	state.SetBytesProcessed(state.iterations() * bytes);
 }
+
 BENCHMARK(RakPeer_LoopbackRate)->ArgName("bursts_per_s")->Arg(10)->Arg(50)->Arg(100)->MeasureProcessCPUTime()->UseRealTime()->Iterations(1);
-}
+} // namespace loopback_bench_detail
+
 using namespace loopback_bench_detail;

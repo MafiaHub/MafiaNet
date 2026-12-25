@@ -25,6 +25,7 @@ struct TypeMapping
 	char inputType;
 	const char *type;
 };
+
 const int NUM_TYPE_MAPPINGS = 7;
 TypeMapping typeMappings[NUM_TYPE_MAPPINGS] =
     {
@@ -36,6 +37,7 @@ TypeMapping typeMappings[NUM_TYPE_MAPPINGS] =
         {'g', "double precision"},
         {'a', "bytea"},
 };
+
 unsigned int GetTypeMappingIndex(char c)
 {
 	unsigned int i;
@@ -48,10 +50,12 @@ unsigned int GetTypeMappingIndex(char c)
 	}
 	return (unsigned int) -1;
 }
+
 const char *VariadicSQLParser::GetTypeMappingAtIndex(int i)
 {
 	return typeMappings[i].type;
 }
+
 void VariadicSQLParser::GetTypeMappingIndices(const char *format, std::vector<IndexAndType> &indices)
 {
 	bool previousCharWasPercentSign;
@@ -77,6 +81,7 @@ void VariadicSQLParser::GetTypeMappingIndices(const char *format, std::vector<In
 		previousCharWasPercentSign = format[i] == '%';
 	}
 }
+
 void VariadicSQLParser::ExtractArguments(va_list argptr, const std::vector<IndexAndType> &indices, char ***argumentBinary, int **argumentLengths)
 {
 	if (indices.empty())
@@ -167,6 +172,7 @@ void VariadicSQLParser::ExtractArguments(va_list argptr, const std::vector<Index
 		}
 	}
 }
+
 void VariadicSQLParser::FreeArguments(const std::vector<IndexAndType> &indices, char **argumentBinary, int *argumentLengths)
 {
 	if (indices.empty())

@@ -98,7 +98,8 @@ protected:
 	SimulatedNetwork net;
 	RakPeer *peers[kPeerNum] = {};
 };
-}
+} // namespace eight_peer_tests_detail
+
 using namespace eight_peer_tests_detail;
 
 TEST_F(EightPeerSim, FullMeshConnectsWithoutFailures)

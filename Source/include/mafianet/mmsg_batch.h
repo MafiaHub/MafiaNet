@@ -29,8 +29,8 @@
 
 #include <cstdint>
 #include <string.h> // memcpy
-#include <stdio.h>  // RAKNET_DEBUG_PRINTF defaults to printf
-#include <errno.h>  // error numbers classified by ClassifySendmmsgErrno
+#include <stdio.h> // RAKNET_DEBUG_PRINTF defaults to printf
+#include <errno.h> // error numbers classified by ClassifySendmmsgErrno
 
 /// Diagnostics for dropped datagrams, debug builds only. RAKNET_DEBUG_PRINTF
 /// resolves to a plain printf in *every* configuration, and both call sites
@@ -81,9 +81,9 @@ static const unsigned MMSG_ERROR_BACKOFF_MAX_MS = 10;
 template <typename TransmitFn>
 int DriveBatchedSend(unsigned total, TransmitFn transmit)
 {
-	unsigned sent = 0;   // messages actually accepted by the socket
+	unsigned sent = 0; // messages actually accepted by the socket
 	unsigned offset = 0; // next message to attempt; may run ahead of `sent`
-	int firstError = 0;  // first permanent per-message error seen, if any
+	int firstError = 0; // first permanent per-message error seen, if any
 	while (offset < total)
 	{
 		int r = transmit(offset, total - offset);
@@ -153,8 +153,10 @@ public:
 
 private:
 	static_assert(MMSG_BATCH_MAX <= 64, "one bit a datagram");
+
 	// The lowest \a n bits.
 	static uint64_t First(unsigned n) { return n < 64 ? (uint64_t{1} << n) - 1 : ~uint64_t{0}; }
+
 	const RNS2_SendParameters *sends;
 	unsigned count;
 	uint64_t reported = 0, accepted = 0;
@@ -319,6 +321,7 @@ public:
 		RakAssert(ThreadBatchLive() == false && "RNS2SendBatch is not reentrant");
 		ThreadBatchLive() = true;
 	}
+
 	~RNS2SendBatch()
 	{
 		Flush();

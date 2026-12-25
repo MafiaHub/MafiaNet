@@ -38,7 +38,8 @@ struct NullSocket : public RakNetSocket2
 		return sendParameters->length;
 	}
 };
-}
+} // namespace reliability_layer_fuzz_detail
+
 using namespace reliability_layer_fuzz_detail;
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
@@ -54,7 +55,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	// directly (mode Required without keys drops every datagram).
 	layer.SetEncryptionMode(EncryptionMode::Plaintext);
 	layer.Reset(true, MAXIMUM_MTU_SIZE);
-	layer.SetTimeoutTime(1000000);
+	layer.SetTimeoutTime(1'000'000);
 	CCTimeType now = GetTimeUS();
 
 	size_t offset = 0;

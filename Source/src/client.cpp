@@ -127,7 +127,7 @@ public:
 		return true;
 	}
 };
-}
+} // namespace detail
 
 using detail::ClientState;
 
@@ -143,14 +143,17 @@ Result<Client> Client::connect(const char *host, unsigned short port, std::strin
 
 Client::Client(Peer peer)
     : state_(std::make_shared<ClientState>(std::move(peer))) {}
+
 Client::Handlers &Client::handlers()
 {
 	return state_->handlers;
 }
+
 Dispatcher &Client::messages()
 {
 	return state_->messages;
 }
+
 RakPeerInterface &Client::transport()
 {
 	return *state_->peer.get();
@@ -208,11 +211,14 @@ void Client::poll()
 		return;
 	}
 	state->polling = true;
+
 	struct Reset
 	{
 		bool &flag;
+
 		~Reset() { flag = false; }
 	} reset{state->polling};
+
 	while (auto packet = state->peer.receive())
 	{
 		if (packet->length && state->handle(*packet))
@@ -222,4 +228,4 @@ void Client::poll()
 		state->messages.dispatch(packet);
 	}
 }
-}
+} // namespace MafiaNet

@@ -22,6 +22,7 @@ struct EphemeralKeyPairTestAccess
 	{
 		return EphemeralKeyPair(secretKey, nonce);
 	}
+
 	static const uint8_t *SecretKey(const EphemeralKeyPair &pair) { return pair.SecretKey(); }
 };
 } // namespace MafiaNet

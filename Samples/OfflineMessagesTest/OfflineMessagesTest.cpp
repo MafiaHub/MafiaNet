@@ -18,7 +18,7 @@
 
 #include "mafianet/bit_stream.h"
 #include <stdlib.h> // For atoi
-#include <cstring>  // For strlen
+#include <cstring> // For strlen
 #include <stdio.h>
 #include "mafianet/message_identifiers.h"
 #include "mafianet/get_time.h"

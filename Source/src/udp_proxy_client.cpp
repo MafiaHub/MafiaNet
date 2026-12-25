@@ -28,21 +28,23 @@
 using namespace MafiaNet;
 static const int DEFAULT_UNRESPONSIVE_PING_TIME_COORDINATOR = 1000;
 
-
 STATIC_FACTORY_DEFINITIONS(UDPProxyClient, UDPProxyClient);
 
 UDPProxyClient::UDPProxyClient()
 {
 	resultHandler = 0;
 }
+
 UDPProxyClient::~UDPProxyClient()
 {
 	Clear();
 }
+
 void UDPProxyClient::SetResultHandler(UDPProxyClientResultHandler *rh)
 {
 	resultHandler = rh;
 }
+
 bool UDPProxyClient::RequestForwarding(SystemAddress proxyCoordinator, SystemAddress sourceAddress, RakNetGUID targetGuid, MafiaNet::TimeMS timeoutOnNoDataMS, MafiaNet::BitStream *serverSelectionBitstream)
 {
 	// Return false if not connected
@@ -79,6 +81,7 @@ bool UDPProxyClient::RequestForwarding(SystemAddress proxyCoordinator, SystemAdd
 
 	return true;
 }
+
 bool UDPProxyClient::RequestForwarding(SystemAddress proxyCoordinator, SystemAddress sourceAddress, SystemAddress targetAddressAsSeenFromCoordinator, MafiaNet::TimeMS timeoutOnNoDataMS, MafiaNet::BitStream *serverSelectionBitstream)
 {
 	// Return false if not connected
@@ -115,6 +118,7 @@ bool UDPProxyClient::RequestForwarding(SystemAddress proxyCoordinator, SystemAdd
 
 	return true;
 }
+
 void UDPProxyClient::Update(void)
 {
 	unsigned int idx1 = 0;
@@ -137,6 +141,7 @@ void UDPProxyClient::Update(void)
 		}
 	}
 }
+
 PluginReceiveResult UDPProxyClient::OnReceive(Packet *packet)
 {
 	if (packet->data[0] == ID_UNCONNECTED_PONG)
@@ -270,10 +275,12 @@ PluginReceiveResult UDPProxyClient::OnReceive(Packet *packet)
 	}
 	return RR_CONTINUE_PROCESSING;
 }
+
 void UDPProxyClient::OnRakPeerShutdown(void)
 {
 	Clear();
 }
+
 void UDPProxyClient::OnPingServers(Packet *packet)
 {
 	MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
@@ -343,6 +350,7 @@ void UDPProxyClient::PingServerGroup::SendPingedServersToCoordinator(RakPeerInte
 	}
 	rakPeer->Send(&outgoingBs, MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 0, coordinatorAddressForPings, false);
 }
+
 void UDPProxyClient::Clear(void)
 {
 	for (unsigned int i = 0; i < pingServerGroups.size(); i++)
@@ -351,6 +359,5 @@ void UDPProxyClient::Clear(void)
 	}
 	pingServerGroups.clear();
 }
-
 
 #endif // _RAKNET_SUPPORT_*

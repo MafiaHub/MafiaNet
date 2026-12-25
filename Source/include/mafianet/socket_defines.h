@@ -27,24 +27,20 @@
 #define accept__ accept
 #define connect__ connect
 
-
 #define socket__ socket
 
 #define bind__ bind
 #define getsockname__ getsockname
 #define getsockopt__ getsockopt
 
-
 #define ioctlsocket__ ioctlsocket
 #define listen__ listen
 #define recv__ recv
 #define recvfrom__ recvfrom
 
-
 #define sendto__ sendto
 
 #define send__ send
-
 
 #define setsockopt__ setsockopt
 

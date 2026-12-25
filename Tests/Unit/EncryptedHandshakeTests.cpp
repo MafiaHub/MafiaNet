@@ -115,6 +115,7 @@ struct Capture
 		SystemAddress to;
 		std::vector<char> bytes;
 	};
+
 	std::vector<Datagram> datagrams;
 
 	void Attach(SimulatedNetwork &net)
@@ -122,6 +123,7 @@ struct Capture
 		net.SetTap([this](const SystemAddress &from, const SystemAddress &to, const char *data, int length)
 		           { datagrams.push_back({from, to, std::vector<char>(data, data + length)}); });
 	}
+
 	bool AnyContains(const std::vector<unsigned char> &needle) const
 	{
 		for (const Datagram &d : datagrams)
@@ -154,6 +156,7 @@ bool KeysOf(RakPeer *peer, const SystemAddress &remote, SessionKeys *out)
 	return peer->GetSessionKeysForTesting(remote, out);
 }
 } // namespace encrypted_handshake_tests_detail
+
 using namespace encrypted_handshake_tests_detail;
 
 TEST(EncryptedHandshake, DefaultPeersConnectEncrypted)
@@ -295,7 +298,7 @@ TEST(EncryptedHandshake, InjectedForgedDatagramsDoNotBreakConnection)
 	uint32_t lcg = 12345;
 	auto next = [&lcg]
 	{
-		lcg = lcg * 1664525u + 1013904223u;
+		lcg = lcg * 1'664'525u + 1'013'904'223u;
 		return lcg >> 8;
 	};
 	for (int i = 0; i < 500; ++i)
@@ -343,7 +346,7 @@ TEST(EncryptedHandshake, Request2WithoutValidChallengeAllocatesNothing)
 		std::snprintf(host, sizeof(host), "10.%d.%d.%d", 100 + i / 65536, (i / 256) % 256, i % 256);
 		const SystemAddress forger(host, (unsigned short) (1024 + i));
 		forgers.push_back(forger);
-		challenge = challenge * 6364136223846793005ull + 1442695040888963407ull;
+		challenge = challenge * 6'364'136'223'846'793'005ull + 1'442'695'040'888'963'407ull;
 		BitStream request;
 		WriteRequest2(request, challenge, info, net.AddressOf(server), 1200, RakNetGUID(0x1000 + (uint64_t) i));
 		net.InjectDatagram(forger, server, request.GetData(), (int) request.GetNumberOfBytesUsed());
@@ -577,6 +580,7 @@ RakPeer *StartAttemptToNowhere(SimulatedNetwork &net, SystemAddress *target)
 	return client;
 }
 } // namespace encrypted_handshake_tests_detail
+
 using namespace encrypted_handshake_tests_detail;
 
 // REPLY_2 echoes the nonce of the client's crypt info, and the client drops a REPLY_2 whose echo does not
