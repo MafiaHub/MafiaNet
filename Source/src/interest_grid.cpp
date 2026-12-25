@@ -1325,6 +1325,8 @@ bool InterestGrid::SetObserverPosition(PeerGuid guid, SpatialPoint p)
 void InterestGrid::SetOrdered(bool ordered)
 {
 	impl->CheckWritable();
+	if (ordered && !impl->ordered)
+		impl->DirtyAll();
 	impl->ordered = ordered;
 }
 bool InterestGrid::SetObserverCamera(PeerGuid guid, SpatialPoint camera)

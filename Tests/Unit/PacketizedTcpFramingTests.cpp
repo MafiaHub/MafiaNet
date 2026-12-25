@@ -69,6 +69,7 @@ public:
 		while (Packet *packet = Receive())
 		{
 			EXPECT_EQ(packet->systemAddress, peer);
+			EXPECT_EQ(packet->bitSize, BYTES_TO_BITS(packet->length));
 			out.emplace_back(packet->data, packet->data + packet->length);
 			DeallocatePacket(packet);
 		}

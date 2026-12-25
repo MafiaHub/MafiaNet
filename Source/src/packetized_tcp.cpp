@@ -267,7 +267,7 @@ void PacketizedTCP::OnBytesReceived(const SystemAddress &systemAddress, std::vec
 	                         sizeof(unsigned int) * 2 +
 	                         sizeof(unsigned int) +
 	                         PROGRESS_CHUNK_SIZE;
-	outgoingPacket->bitSize = BYTES_TO_BITS(length);
+	outgoingPacket->bitSize = BYTES_TO_BITS(outgoingPacket->length);
 	outgoingPacket->guid = UNASSIGNED_RAKNET_GUID;
 	outgoingPacket->systemAddress = systemAddress;
 	outgoingPacket->deleteData = false;
