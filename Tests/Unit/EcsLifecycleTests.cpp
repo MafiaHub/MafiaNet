@@ -126,3 +126,17 @@ TEST(EcsLifecycle, StoppingTheClientDeletesItsObservers)
 	EXPECT_EQ(before, CountObservers(world));
 	RakPeerInterface::DestroyInstance(peer);
 }
+
+// As tracked as an enabled one: the start takes every entity that has Replicated.
+TEST(EcsLifecycle, ADisabledEntityReplicatedBeforeTheServerStartsIsTracked)
+{
+	RakPeerInterface *peer = RakPeerInterface::GetInstance();
+	flecs::world world;
+	world.import <Protocol>();
+	flecs::entity entity = world.entity().add<ecs::Replicated>().set(Health{1});
+	entity.disable();
+	world.set(ecs::Server{peer});
+	EXPECT_NE(0u, ecs::GetNetworkId(world, entity).value);
+	world.remove<ecs::Server>();
+	RakPeerInterface::DestroyInstance(peer);
+}
