@@ -455,6 +455,8 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		client.fullScan = true; });
 	Observe(world, ecs_pair(world.id<OwnedBy>(), EcsWildcard), {flecs::OnAdd, flecs::OnRemove}, Watch::Replicated, weak, [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
 	        { side.ownerDirty.insert(entity); });
+	// Read every pass (disabled entities too, as the world has them).
+	server.delegatedQuery = MakeQuery(world.query_builder<>("DelegatedQuery").with<Delegated>().query_flags(EcsQueryMatchDisabled));
 	ecs_set_scope(wptr, previousScope);
 }
 
@@ -1218,8 +1220,8 @@ void Delegate(flecs::world &world, ServerSide &server)
 	const TimeMS now = GetTimeMS();
 	// Collected first: electing changes Owner, which must not happen while iterating tables.
 	std::vector<flecs::entity_t> delegated;
-	ForEachWith(w, world.id<Delegated>(), [&](flecs::entity_t entity)
-	            { delegated.push_back(entity); });
+	ForEachMatch(w, server.delegatedQuery, [&](const ecs_iter_t &it, int32_t row)
+	             { delegated.push_back(it.entities[row]); });
 	if (delegated.empty())
 	{
 		return;

@@ -1076,6 +1076,7 @@ struct ServerSide
 	// write to an owner-written component drops it).
 	flecs::entity_t applyingOwnerEntity = 0;
 	flecs::entity_t observerScope = 0; // the parent of replication's observers
+	flecs::entity_t delegatedQuery = 0; // Delegated entities (cached)
 	std::unique_ptr<InterestGrid> grid;
 	std::unordered_set<flecs::entity_t> interestDirty;
 	std::unordered_set<flecs::entity_t> observerDirty;
@@ -1289,6 +1290,7 @@ struct ClientSide
 	uint32_t ownerSeq = 0;
 	std::map<uint32_t, PendingOwnerUpdate> ownerPending;
 	flecs::entity_t observerScope = 0; // the parent of replication's observers
+	flecs::entity_t predictedQuery = 0; // Predicted remote entities (cached)
 
 	// Timeline: the measured tick duration, and an anchor (a server tick as received at a local
 	// time, in ms) advanced at that rate and corrected by every received tick.
@@ -1572,6 +1574,33 @@ void ForEachWith(flecs::world_t *world, flecs::id_t id, Fn &&fn)
 		for (int32_t i = 0; i < it.count; ++i)
 		{
 			fn(it.entities[i]);
+		}
+	}
+}
+
+// A cached query that lives in a role's observer scope (deleted with it at stop), kept as its
+// entity: \a builder is a configured flecs::query_builder.
+template <class Builder>
+flecs::entity_t MakeQuery(Builder &&builder)
+{
+	return builder.cache_kind(flecs::QueryCacheAuto).build().entity().id();
+}
+
+// Iterates the query of query entity \a query (MakeQuery): \a fn(iter, row).
+template <class Fn>
+void ForEachMatch(flecs::world_t *world, flecs::entity_t query, Fn &&fn)
+{
+	const EcsPoly *poly = query ? ecs_get_pair(world, query, EcsPoly, EcsQuery) : nullptr;
+	if (!poly)
+	{
+		return;
+	}
+	ecs_iter_t it = ecs_query_iter(world, static_cast<ecs_query_t *>(poly->poly));
+	while (ecs_query_next(&it))
+	{
+		for (int32_t i = 0; i < it.count; ++i)
+		{
+			fn(it, i);
 		}
 	}
 }

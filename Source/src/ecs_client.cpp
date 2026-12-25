@@ -1682,12 +1682,10 @@ void KeepPacket(flecs::world &world, const Packet &packet)
 std::vector<std::pair<uint64_t, flecs::entity_t>> PredictedEntities(flecs::world &world, ClientSide &client)
 {
 	std::vector<std::pair<uint64_t, flecs::entity_t>> entities;
-	ForEachWith(world.c_ptr(), world.id<Predicted>(), [&](flecs::entity_t entity)
-	            {
-		auto server = client.serverOf.find(entity);
-		if (server != client.serverOf.end() && flecs::entity(world, entity).has<Remote>()){
-			entities.emplace_back(server->second, entity);
-} });
+	ForEachMatch(world.c_ptr(), client.predictedQuery, [&](const ecs_iter_t &it, int32_t row)
+	             {
+		const auto *remote = static_cast<const Remote *>(ecs_field_w_size(&it, sizeof(Remote), 1));
+		entities.emplace_back(NetworkId{remote[row].networkId}.Index(), it.entities[row]); });
 	return entities;
 }
 
@@ -3174,6 +3172,8 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		flecs::world w = it.world();
 		const auto *timeline = w.try_get<Timeline>();
 		locked->client->despawnRequests.emplace_back(it.entity(row).id(), timeline ? timeline->simulationTick : 0u); });
+	// Read every frame (disabled entities too: unborn ones during a replay, predicted despawns).
+	state->client->predictedQuery = MakeQuery(world.query_builder<>("PredictedQuery").with<Predicted>().with<const Remote>().query_flags(EcsQueryMatchDisabled));
 	ecs_set_scope(world.c_ptr(), previousScope);
 }
 } // namespace ecs_client_detail
