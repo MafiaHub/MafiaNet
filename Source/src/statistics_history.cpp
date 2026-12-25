@@ -366,7 +366,8 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentStandardDeviation(voi
 	SHValueType recentMean = GetRecentAverage();
 	SHValueType squareOfMean = recentMean * recentMean;
 	SHValueType meanOfSquares = GetRecentSumOfSquares() / (SHValueType) values.size();
-	return meanOfSquares - squareOfMean;
+	// Roundoff can make the variance slightly negative for nearly constant samples.
+	return std::sqrt(std::max(meanOfSquares - squareOfMean, 0.0));
 }
 SHValueType StatisticsHistory::TimeAndValueQueue::GetLongTermAverage(void) const
 {
@@ -559,36 +560,31 @@ void StatisticsHistory::TimeAndValueQueue::MergeSets(const TimeAndValueQueue *lh
 void StatisticsHistory::TimeAndValueQueue::ResizeSampleSet(int maxSamples, std::deque<StatisticsHistory::TimeAndValue> &histogram, SHDataCategory dataCategory, Time timeClipStart, Time timeClipEnd)
 {
 	histogram.clear();
-	if (maxSamples == 0)
+	if (maxSamples <= 0)
 		return;
-	Time timeRange = GetTimeRange();
+	const Time timeRange = GetTimeRange();
 	if (timeRange == 0)
 		return;
-	if (maxSamples == 1)
-	{
-		StatisticsHistory::TimeAndValue tav;
-		tav.time = timeRange;
-		tav.val = GetRecentSum();
-		histogram.push_back(tav);
-		return;
-	}
-	Time interval = timeRange / maxSamples;
-	if (interval == 0)
-		interval = 1;
-	size_t dataIndex;
-	Time timeBoundary;
-	StatisticsHistory::TimeAndValue currentSum;
-	SHValueType numSamples;
-	Time endTime;
 
-	numSamples = 0;
-	endTime = values.back().time;
-	dataIndex = 0;
-	currentSum.val = 0;
-	currentSum.time = values[0].time + interval / 2;
-	timeBoundary = values[0].time + interval;
-	while (timeBoundary <= endTime)
+	// Distribute leftover ticks across buckets so the last boundary reaches the final sample.
+	const Time bucketCount = std::min(timeRange, static_cast<Time>(maxSamples));
+	const Time interval = timeRange / bucketCount;
+	const Time remainder = timeRange % bucketCount;
+	Time extra = 0;
+	Time start = values.front().time;
+	size_t dataIndex = 0;
+	for (Time i = 0; i < bucketCount; ++i)
 	{
+		extra += remainder;
+		Time width = interval;
+		if (extra >= bucketCount)
+		{
+			++width;
+			extra -= bucketCount;
+		}
+		const Time timeBoundary = start + width;
+		StatisticsHistory::TimeAndValue currentSum = {start + width / 2, 0};
+		SHValueType numSamples = 0;
 		while (dataIndex < values.size() && values[dataIndex].time <= timeBoundary)
 		{
 			currentSum.val += values[dataIndex].val;
@@ -615,21 +611,18 @@ void StatisticsHistory::TimeAndValueQueue::ResizeSampleSet(int maxSamples, std::
 		}
 
 		histogram.push_back(currentSum);
-		currentSum.time = timeBoundary + interval / 2;
-		timeBoundary += interval;
-		currentSum.val = 0;
-		numSamples = 0;
+		start = timeBoundary;
 	}
-
 
 	if (timeClipStart != 0 && !histogram.empty())
 	{
-		timeClipStart = histogram.front().time + timeClipStart;
-		if (histogram.back().time < timeClipStart)
+		if (timeClipStart > histogram.back().time - histogram.front().time)
 		{
 			histogram.clear();
+			return;
 		}
-		else if (histogram.size() >= 2 && histogram.front().time < timeClipStart)
+		timeClipStart = histogram.front().time + timeClipStart;
+		if (histogram.size() >= 2 && histogram.front().time < timeClipStart)
 		{
 			StatisticsHistory::TimeAndValue tav;
 
@@ -656,12 +649,13 @@ void StatisticsHistory::TimeAndValueQueue::ResizeSampleSet(int maxSamples, std::
 
 	if (timeClipEnd != 0 && !histogram.empty())
 	{
-		timeClipEnd = histogram.back().time - timeClipEnd;
-		if (histogram.front().time > timeClipEnd)
+		if (timeClipEnd > histogram.back().time - histogram.front().time)
 		{
 			histogram.clear();
+			return;
 		}
-		else if (histogram.size() >= 2 && histogram.back().time > timeClipEnd)
+		timeClipEnd = histogram.back().time - timeClipEnd;
+		if (histogram.size() >= 2 && histogram.back().time > timeClipEnd)
 		{
 			StatisticsHistory::TimeAndValue tav;
 
@@ -707,16 +701,13 @@ SHValueType StatisticsHistory::TimeAndValueQueue::Interpolate(StatisticsHistory:
 {
 	if (t2.time == t1.time)
 		return (t1.val + t2.val) / 2;
-	//	if (t2.time > t1.time)
-	//	{
-	SHValueType slope = (t2.val - t1.val) / ((SHValueType) t2.time - (SHValueType) t1.time);
-	return t1.val + slope * ((SHValueType) time - (SHValueType) t1.time);
-	// 	}
-	// 	else
-	// 	{
-	// 		SHValueType slope = (t1.val - t2.val) / (SHValueType) (t1.time - t2.time);
-	// 		return t2.val + slope * (SHValueType) (time - t2.time);
-	// 	}
+	// Subtract ticks before conversion. End clipping passes the endpoints in reverse order.
+	const auto offset = [origin = t1.time](Time tick)
+	{
+		return tick >= origin ? static_cast<SHValueType>(tick - origin) : -static_cast<SHValueType>(origin - tick);
+	};
+	const SHValueType slope = (t2.val - t1.val) / offset(t2.time);
+	return t1.val + slope * offset(time);
 }
 void StatisticsHistory::TimeAndValueQueue::Clear(void)
 {

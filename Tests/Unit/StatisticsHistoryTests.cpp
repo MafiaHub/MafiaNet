@@ -182,6 +182,71 @@ TEST(StatisticsHistory, GetUniqueKeyListReplacesTheVectorWithEachKeyOnce)
 	EXPECT_EQ((std::vector<std::string>{"a", "b", "c"}), names);
 }
 
+TEST(StatisticsHistory, RecentStandardDeviationUsesSampleUnits)
+{
+	StatisticsHistory history;
+	ASSERT_TRUE(history.AddObject(StatisticsHistory::TrackedObjectData(1, 0, nullptr)));
+	const Time base = Base();
+	ASSERT_TRUE(history.AddValueByObjectID(1, "k", 1, base, true));
+	StatisticsHistory::TimeAndValueQueue *queue = nullptr;
+	ASSERT_EQ(StatisticsHistory::SH_OK, history.GetHistoryForKey(1, "k", &queue, base));
+	EXPECT_EQ(0, queue->GetRecentStandardDeviation());
+	ASSERT_TRUE(history.AddValueByObjectID(1, "k", 5, base + 10, true));
+	EXPECT_EQ(2, queue->GetRecentStandardDeviation());
+}
+
+TEST(StatisticsHistory, SingleBucketRespectsDataCategory)
+{
+	StatisticsHistory history;
+	ASSERT_TRUE(history.AddObject(StatisticsHistory::TrackedObjectData(1, 0, nullptr)));
+	ASSERT_TRUE(history.AddValueByObjectID(1, "k", 2, 100, true));
+	ASSERT_TRUE(history.AddValueByObjectID(1, "k", 6, 110, true));
+	StatisticsHistory::TimeAndValueQueue *queue = nullptr;
+	ASSERT_EQ(StatisticsHistory::SH_OK, history.GetHistoryForKey(1, "k", &queue, 110));
+	std::deque<StatisticsHistory::TimeAndValue> histogram;
+	queue->ResizeSampleSet(1, histogram, StatisticsHistory::DC_CONTINUOUS);
+	ASSERT_EQ(1u, histogram.size());
+	EXPECT_EQ(105u, histogram.front().time);
+	EXPECT_EQ(4, histogram.front().val);
+	queue->ResizeSampleSet(1, histogram, StatisticsHistory::DC_DISCRETE);
+	ASSERT_EQ(1u, histogram.size());
+	EXPECT_EQ(8, histogram.front().val);
+}
+
+TEST(StatisticsHistory, UnevenBucketsIncludeTheLastSample)
+{
+	StatisticsHistory::TimeAndValueQueue queue;
+	queue.values = {{100, 2}, {105, 3}, {111, 7}};
+	std::deque<StatisticsHistory::TimeAndValue> histogram;
+	queue.ResizeSampleSet(2, histogram, StatisticsHistory::DC_DISCRETE);
+	ASSERT_EQ(2u, histogram.size());
+	EXPECT_EQ(5, histogram.front().val);
+	EXPECT_EQ(7, histogram.back().val);
+	queue.ResizeSampleSet(2, histogram, StatisticsHistory::DC_CONTINUOUS);
+	ASSERT_EQ(2u, histogram.size());
+	EXPECT_EQ(7, histogram.back().val);
+}
+
+TEST(StatisticsHistory, ClipBeyondTheEntireHistogramClearsIt)
+{
+	StatisticsHistory::TimeAndValueQueue queue;
+	queue.values = {{10, 1}, {20, 2}};
+	std::deque<StatisticsHistory::TimeAndValue> histogram;
+	queue.ResizeSampleSet(2, histogram, StatisticsHistory::DC_DISCRETE, 0, 30);
+	EXPECT_TRUE(histogram.empty());
+	queue.ResizeSampleSet(2, histogram, StatisticsHistory::DC_DISCRETE, std::numeric_limits<Time>::max(), 0);
+	EXPECT_TRUE(histogram.empty());
+}
+
+TEST(StatisticsHistory, InterpolationPreservesSmallOffsetsAtLargeTimes)
+{
+	const Time end = std::numeric_limits<Time>::max();
+	const StatisticsHistory::TimeAndValue first = {end - 4, 2};
+	const StatisticsHistory::TimeAndValue last = {end, 10};
+	EXPECT_EQ(4, StatisticsHistory::TimeAndValueQueue::Interpolate(first, last, end - 3));
+	EXPECT_EQ(4, StatisticsHistory::TimeAndValueQueue::Interpolate(last, first, end - 3));
+}
+
 TEST(StatisticsHistory, ResizeSampleSetFillsADeque)
 {
 	StatisticsHistory::TimeAndValueQueue queue;
