@@ -635,6 +635,11 @@ private:
 	void *pointer = nullptr;
 };
 
+// The reflection of \a type (null when it has none or is not alive).
+const EcsType *TypeOf(flecs::world_t *world, flecs::entity_t type);
+// The primitive kind a primitive, enum or bitmask is stored as; 0 for anything else.
+ecs_primitive_kind_t ScalarKind(flecs::world_t *world, flecs::entity_t type);
+
 // Copies a value of \a type (one Flecs can copy) over another.
 inline void CopyValue(const ValueType &type, void *destination, const void *source)
 {

@@ -104,6 +104,35 @@ TypedScratch::~TypedScratch()
 	}
 }
 
+const EcsType *TypeOf(flecs::world_t *world, flecs::entity_t type)
+{
+	return type && ecs_is_alive(world, type) ? ecs_get(world, type, EcsType) : nullptr;
+}
+
+// The primitive kind a primitive, enum or bitmask is stored as; 0 for anything else.
+ecs_primitive_kind_t ScalarKind(flecs::world_t *world, flecs::entity_t type)
+{
+	const EcsType *meta = TypeOf(world, type);
+	if (!meta)
+	{
+		return static_cast<ecs_primitive_kind_t>(0);
+	}
+	switch (meta->kind)
+	{
+	case EcsPrimitiveType:
+		return ecs_get(world, type, EcsPrimitive)->kind;
+	case EcsEnumType:
+	{
+		const EcsEnum *e = ecs_get(world, type, EcsEnum);
+		return e && e->underlying_type ? ScalarKind(world, e->underlying_type) : EcsI32;
+	}
+	case EcsBitmaskType:
+		return EcsU32;
+	default:
+		return static_cast<ecs_primitive_kind_t>(0);
+	}
+}
+
 namespace ecs_values_detail
 {
 // -------------------------------------------------------------------------------------------
@@ -141,35 +170,6 @@ std::string NameOf(flecs::world_t *world, flecs::entity_t type)
 		return symbol;
 	}
 	return std::string(flecs::entity(world, type).path().c_str());
-}
-
-const EcsType *TypeOf(flecs::world_t *world, flecs::entity_t type)
-{
-	return type && ecs_is_alive(world, type) ? ecs_get(world, type, EcsType) : nullptr;
-}
-
-// The primitive kind a primitive, enum or bitmask is stored as; 0 for anything else.
-ecs_primitive_kind_t ScalarKind(flecs::world_t *world, flecs::entity_t type)
-{
-	const EcsType *meta = TypeOf(world, type);
-	if (!meta)
-	{
-		return static_cast<ecs_primitive_kind_t>(0);
-	}
-	switch (meta->kind)
-	{
-	case EcsPrimitiveType:
-		return ecs_get(world, type, EcsPrimitive)->kind;
-	case EcsEnumType:
-	{
-		const EcsEnum *e = ecs_get(world, type, EcsEnum);
-		return e && e->underlying_type ? ScalarKind(world, e->underlying_type) : EcsI32;
-	}
-	case EcsBitmaskType:
-		return EcsU32;
-	default:
-		return static_cast<ecs_primitive_kind_t>(0);
-	}
 }
 
 ecs_size_t SizeOf(flecs::world_t *world, flecs::entity_t type)

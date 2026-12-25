@@ -252,34 +252,6 @@ namespace ecs_lanes_detail
 
 constexpr int MaxDepth = 32;
 
-const EcsType *MetaOf(flecs::world_t *world, flecs::entity_t type)
-{
-	return type && ecs_is_alive(world, type) ? ecs_get(world, type, EcsType) : nullptr;
-}
-
-ecs_primitive_kind_t PrimitiveOf(flecs::world_t *world, flecs::entity_t type)
-{
-	const EcsType *meta = MetaOf(world, type);
-	if (!meta)
-	{
-		return static_cast<ecs_primitive_kind_t>(0);
-	}
-	switch (meta->kind)
-	{
-	case EcsPrimitiveType:
-		return ecs_get(world, type, EcsPrimitive)->kind;
-	case EcsEnumType:
-	{
-		const EcsEnum *e = ecs_get(world, type, EcsEnum);
-		return e && e->underlying_type ? PrimitiveOf(world, e->underlying_type) : EcsI32;
-	}
-	case EcsBitmaskType:
-		return EcsU32;
-	default:
-		return static_cast<ecs_primitive_kind_t>(0);
-	}
-}
-
 const Quantize *QuantizeOf(flecs::world_t *world, flecs::entity_t entity)
 {
 	return entity && ecs_is_alive(world, entity) ? flecs::entity(world, entity).try_get<Quantize>() : nullptr;
@@ -289,13 +261,13 @@ const Quantize *QuantizeOf(flecs::world_t *world, flecs::entity_t entity)
 // std::vector registered with ecs::ReflectVector), else 0.
 flecs::entity_t VectorElementOf(flecs::world_t *world, flecs::entity_t type)
 {
-	const EcsType *meta = MetaOf(world, type);
+	const EcsType *meta = TypeOf(world, type);
 	if (!meta || meta->kind != EcsOpaqueType)
 	{
 		return 0;
 	}
 	const EcsOpaque *opaque = ecs_get(world, type, EcsOpaque);
-	const EcsType *as = opaque ? MetaOf(world, opaque->as_type) : nullptr;
+	const EcsType *as = opaque ? TypeOf(world, opaque->as_type) : nullptr;
 	if (!as || as->kind != EcsVectorType || !opaque->serialize || !opaque->ensure_element || !opaque->resize)
 	{
 		return 0;
@@ -335,7 +307,7 @@ struct Builder
 	// A scalar (or anything else) at \a offset. \a quantize and the range come from the member.
 	bool Scalar(flecs::entity_t type, uint32_t offset, const Quantize *quantize, const ecs_member_value_range_t *range, int depth)
 	{
-		const EcsType *meta = MetaOf(world, type);
+		const EcsType *meta = TypeOf(world, type);
 		if (!meta)
 		{
 			return Fail("no reflection data (describe it with .member<>() or set an ecs::Codec)");
@@ -392,7 +364,7 @@ struct Builder
 		default:
 			return Fail("unsupported reflection kind");
 		}
-		const ecs_primitive_kind_t kind = PrimitiveOf(world, type);
+		const ecs_primitive_kind_t kind = ScalarKind(world, type);
 		Lane lane;
 		lane.offset = offset;
 		lane.primitive = kind;
@@ -562,7 +534,7 @@ struct Builder
 			}
 			for (int32_t i = 0; i < 4; ++i)
 			{
-				if (members[i].count > 1 || PrimitiveOf(world, members[i].type) != EcsF32)
+				if (members[i].count > 1 || ScalarKind(world, members[i].type) != EcsF32)
 				{
 					return Fail("ecs::SmallestThree needs a struct of four float members");
 				}
