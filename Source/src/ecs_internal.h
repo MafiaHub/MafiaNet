@@ -1068,7 +1068,6 @@ struct ServerSide
 	// becomes the entity when it is (replicon's entity mapping). Freed when such an entity dies.
 	std::unordered_map<flecs::entity_t, NetworkId> reservedNetIds;
 	std::unordered_map<PeerGuid, ClientRecord> clients;
-	std::unordered_map<flecs::entity_t, PeerGuid> clientByEntity;
 	uint32_t tick = 0;
 	// When the last pass ran, and how long after the one before it (0: not known yet).
 	TimeMS lastPassMs = 0, passMs = 0;
@@ -1621,6 +1620,9 @@ void ServerSend(flecs::world &world, State &state);
 // PredictedDespawn on a world that is not a client: the entities with it are deleted (end of frame).
 void DeleteDespawned(flecs::world &world);
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid);
+// The record of the connection whose ConnectedClient entity is \a entity, or null: read from the
+// entity's ConnectedClient, the guid the records are kept by.
+ClientRecord *ConnectionOf(flecs::world_t *world, ServerSide &side, flecs::entity_t entity);
 // The GUID's record is a closed connection waiting for its closure (shared peer).
 bool ServerClientClosed(const State &state, PeerGuid guid);
 NetworkId AllocateNetId(ServerSide &side);

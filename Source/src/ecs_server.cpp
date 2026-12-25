@@ -371,18 +371,15 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 				relationships.push_back(rule.among);
 			}
 		}
-		auto markAudience = [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
+		auto markAudience = [wptr](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
 		{
 			if (side.entities.count(entity))
 			{
 				side.structureDirty.insert(entity);
 			}
-			if (auto client = side.clientByEntity.find(entity); client != side.clientByEntity.end())
+			if (ClientRecord *client = ConnectionOf(wptr, side, entity))
 			{
-				if (auto record = side.clients.find(client->second); record != side.clients.end())
-				{
-					record->second.audienceDirty = true;
-				}
+				client->audienceDirty = true;
 			}
 		};
 		for (flecs::entity_t relationship : relationships)
@@ -444,15 +441,14 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		record->second.hasOrigin = record->second.hasOriginFloor = false;
 		side.corrections.insert(entity); });
 	// Admission: the client's view is checked again in full at its next pass.
-	Observe(world, world.id<Admitted>(), {flecs::OnAdd, flecs::OnRemove}, Watch::Any, weak, [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t event)
+	Observe(world, world.id<Admitted>(), {flecs::OnAdd, flecs::OnRemove}, Watch::Any, weak, [wptr](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t event)
 	        {
-		auto guid = side.clientByEntity.find(entity);
-		if (guid == side.clientByEntity.end()){
+		ClientRecord *client = ConnectionOf(wptr, side, entity);
+		if (!client){
 			return;
 }
-		ClientRecord &client = side.clients[guid->second];
-		client.admitted = event == flecs::OnAdd;
-		client.fullScan = true; });
+		client->admitted = event == flecs::OnAdd;
+		client->fullScan = true; });
 	Observe(world, ecs_pair(world.id<OwnedBy>(), EcsWildcard), {flecs::OnAdd, flecs::OnRemove}, Watch::Replicated, weak, [](State &, ServerSide &side, flecs::entity_t entity, flecs::entity_t)
 	        { side.ownerDirty.insert(entity); });
 	// Read every pass (disabled entities too, as the world has them).
@@ -486,7 +482,6 @@ void Accept(flecs::world &world, State &state, const Packet &packet)
 		record.rakGuid.systemIndex = static_cast<SystemIndex>(index);
 		record.address.systemIndex = static_cast<SystemIndex>(index);
 	}
-	server.clientByEntity[entity.id()] = guid;
 	server.clients.emplace(guid, std::move(record));
 	// Set once the connection is indexed: observers of ConnectedClient find the entity by guid
 	// (FindClient).
@@ -618,7 +613,6 @@ void Drop(flecs::world &world, State &state, PeerGuid guid)
 	}
 	ForgetKnown(server, found->second);
 	server.observerDirty.erase(entity);
-	server.clientByEntity.erase(entity);
 	server.clients.erase(found);
 	if (ecs_is_alive(world.c_ptr(), entity))
 	{
@@ -1137,28 +1131,29 @@ void SyncInterest(flecs::world &world, ServerSide &server)
 
 	for (flecs::entity_t entity : server.observerDirty)
 	{
-		auto guid = server.clientByEntity.find(entity);
-		if (guid == server.clientByEntity.end())
+		const ClientRecord *client = ConnectionOf(w, server, entity);
+		if (!client)
 		{
 			continue;
 		}
+		const PeerGuid guid = client->guid;
 		const InterestObserver *observer = ecs_is_alive(w, entity) ? flecs::entity(w, entity).try_get<InterestObserver>() : nullptr;
 		if (!observer)
 		{
-			grid.RemoveObserver(guid->second);
+			grid.RemoveObserver(guid);
 			continue;
 		}
-		grid.SetObserverRadius(guid->second, observer->position, observer->enterRadius, observer->leaveRadius);
+		grid.SetObserverRadius(guid, observer->position, observer->enterRadius, observer->leaveRadius);
 		if (observer->camera)
 		{
-			grid.SetObserverCamera(guid->second, *observer->camera);
+			grid.SetObserverCamera(guid, *observer->camera);
 		}
 		else
 		{
-			grid.ClearObserverCamera(guid->second);
+			grid.ClearObserverCamera(guid);
 		}
-		grid.SetObserverDimension(guid->second, observer->dimension);
-		grid.SetObserverLimits(guid->second, observer->visibleLimit, 0);
+		grid.SetObserverDimension(guid, observer->dimension);
+		grid.SetObserverLimits(guid, observer->visibleLimit, 0);
 	}
 	server.observerDirty.clear();
 }
@@ -1176,7 +1171,7 @@ std::unordered_set<flecs::entity_t> SyncOwners(flecs::world &world, ServerSide &
 			continue;
 		}
 		flecs::entity_t client = ecs_is_alive(w, entity) ? ecs_get_target(w, entity, world.id<OwnedBy>(), 0) : 0;
-		if (client && !server.clientByEntity.count(client))
+		if (client && !ConnectionOf(w, server, client))
 		{
 			client = 0; // not a connected client: the server keeps it
 		}
@@ -3236,6 +3231,29 @@ bool ServerClientClosed(const State &state, PeerGuid guid)
 {
 	auto found = state.server->clients.find(guid);
 	return found != state.server->clients.end() && found->second.closed;
+}
+
+ClientRecord *ConnectionOf(flecs::world_t *world, ServerSide &side, flecs::entity_t entity)
+{
+	if (!entity)
+	{
+		return nullptr;
+	}
+	if (ecs_is_alive(world, entity))
+	{
+		const auto *connected = flecs::entity(world, entity).try_get<ConnectedClient>();
+		auto found = connected ? side.clients.find(connected->guid) : side.clients.end();
+		return found != side.clients.end() && found->second.entity == entity ? &found->second : nullptr;
+	}
+	// Deleted by the game before replication handled the end of its connection: nothing to read.
+	for (auto &entry : side.clients)
+	{
+		if (entry.second.entity == entity)
+		{
+			return &entry.second;
+		}
+	}
+	return nullptr;
 }
 
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid)

@@ -421,8 +421,8 @@ bool QueueServerMessage(flecs::world &world, flecs::entity_t type, const void *m
 	auto &server = *state->server;
 	if (target.mode == ToClients::Mode::Direct)
 	{
-		auto client = server.clientByEntity.find(target.client);
-		if (client == server.clientByEntity.end() || !server.clients[client->second].authorized)
+		const ClientRecord *client = ConnectionOf(world.c_ptr(), server, target.client);
+		if (!client || !client->authorized)
 		{
 			return false;
 		}
@@ -1263,13 +1263,7 @@ static ClientRecord *ClientOf(flecs::world &world, flecs::entity_t client)
 	{
 		return nullptr;
 	}
-	auto guid = state->server->clientByEntity.find(client);
-	if (guid == state->server->clientByEntity.end())
-	{
-		return nullptr;
-	}
-	auto found = state->server->clients.find(guid->second);
-	return found == state->server->clients.end() ? nullptr : &found->second;
+	return ConnectionOf(world.c_ptr(), *state->server, client);
 }
 
 static bool LiveOn(const ClientRecord &client, flecs::entity_t entity)
