@@ -550,7 +550,16 @@ struct Lane
 	uint32_t offset = 0;
 	double min = 0, precision = 1;
 	uint64_t max = 0; // largest quantized value (Fixed lanes)
-	flecs::entity_t type = 0; // BlobReflect's type
+	flecs::entity_t type = 0; // a Blob lane's type
+	// Read from the reflection when the lanes are built (the protocol is frozen from then on), so
+	// encoding and decoding look nothing up. Type info pointers are stable; the opaque callbacks are
+	// copied, not pointed to (component storage moves).
+	const ecs_type_info_t *info = nullptr; // a Blob lane's type
+	flecs::entity_t element = 0; // BlobVector's element type
+	const ecs_type_info_t *elementInfo = nullptr;
+	ecs_meta_serialize_t serialize = nullptr; // BlobVector's opaque callbacks
+	void *(*ensureElement)(void *dst, size_t elem) = nullptr;
+	void (*resize)(void *dst, size_t count) = nullptr;
 };
 
 struct Lanes

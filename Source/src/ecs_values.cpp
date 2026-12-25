@@ -694,8 +694,8 @@ bool Encode(flecs::world_t *world, flecs::entity_t type, const void *p, BitStrea
 		const ecs_member_t *members = Members(world, type, count);
 		for (int32_t m = 0; m < count; ++m)
 		{
-			const ecs_size_t size = SizeOf(world, members[m].type);
 			const int32_t elements = members[m].count > 1 ? members[m].count : 1;
+			const ecs_size_t size = members[m].size / elements; // Flecs keeps the member's whole size
 			for (int32_t e = 0; e < elements; ++e)
 			{
 				if (!Encode(world, members[m].type, bytes + members[m].offset + e * size, out, context, depth + 1))
@@ -778,8 +778,8 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 		const ecs_member_t *members = Members(world, type, count);
 		for (int32_t m = 0; m < count; ++m)
 		{
-			const ecs_size_t size = SizeOf(world, members[m].type);
 			const int32_t elements = members[m].count > 1 ? members[m].count : 1;
+			const ecs_size_t size = members[m].size / elements; // Flecs keeps the member's whole size
 			for (int32_t e = 0; e < elements; ++e)
 			{
 				if (!Decode(world, members[m].type, bytes + members[m].offset + e * size, in, context, depth + 1))
