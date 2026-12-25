@@ -52,6 +52,35 @@ protected:
 }
 using namespace ecs_admission_tests_detail;
 
+TEST_F(Admission, AdmissionRechecksExistingSpatialHierarchies)
+{
+	ecs::ServerConfig config;
+	config.requireAdmission = true;
+	config.interest = {{0, 0}, {1000, 1000}, 50};
+	Connect(config);
+	auto viewer = ClientEntity(0);
+	viewer.set(ecs::InterestObserver{{100, 100}, 100, 120});
+	auto root = server.entity().add<ecs::Replicated>().set(Health{1}).set(ecs::Spatial{{100, 100}});
+	auto child = server.entity().add<ecs::Replicated>().set(Health{2}).child_of(root);
+	auto leaf = server.entity().add<ecs::Replicated>().set(Health{3}).child_of(child);
+	auto &client = *clients[0].world;
+	Frames(5);
+	ASSERT_FALSE(Spawned(client, leaf));
+	viewer.add<ecs::Admitted>();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, root) && Spawned(client, child) && Spawned(client, leaf); }));
+	viewer.remove<ecs::Admitted>();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return !Spawned(client, root) && !Spawned(client, child) && !Spawned(client, leaf); }));
+	root.set(ecs::Spatial{{900, 900}});
+	viewer.add<ecs::Admitted>();
+	Frames(10);
+	EXPECT_FALSE(Spawned(client, leaf));
+	root.set(ecs::Spatial{{100, 100}});
+	EXPECT_TRUE(RunUntil([&]
+	                     { return Spawned(client, leaf); }));
+}
+
 TEST_F(Admission, NothingReachesAClientBeforeItIsAdmitted)
 {
 	ecs::ServerConfig config;
