@@ -592,6 +592,33 @@ TEST_F(EcsPresentation, ATeleportShowsNothingInBetween)
 	EXPECT_TRUE(arrived);
 }
 
+TEST_F(EcsPresentation, AGroupOfDeferredDespawnsKeepsOnlyThoseStillWaitingInOrder)
+{
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Synced(); }));
+	auto &queue = Internal(client).despawning;
+	std::vector<flecs::entity> mirrors;
+	for (uint64_t id = 1; id <= 6; ++id)
+	{
+		mirrors.push_back(client.entity());
+		auto &entry = queue.emplace_back();
+		entry.networkId = id;
+		entry.remote.local = mirrors.back().id();
+		entry.at = client.get<ecs::Timeline>().serverTick + (id % 2 == 0 ? 5.0 : -10000.0);
+	}
+	Frame();
+	ASSERT_EQ(3u, queue.size());
+	for (std::size_t i = 0; i < queue.size(); ++i)
+	{
+		EXPECT_EQ(2 * i + 2, queue[i].networkId);
+		EXPECT_FALSE(mirrors[2 * i].is_alive());
+		EXPECT_TRUE(mirrors[2 * i + 1].is_alive());
+	}
+	Frames(30);
+	EXPECT_TRUE(queue.empty());
+}
+
 TEST_F(EcsPresentation, ADespawnWaitsForWhatIsPresented)
 {
 	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Track{});

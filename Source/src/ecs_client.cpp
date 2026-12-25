@@ -2378,7 +2378,10 @@ void InterpolateRemote(flecs::world &world, State &state)
 	}
 	// Despawned entities stay until what is presented reaches their despawn, or cannot: the
 	// despawn is further from the server's tick, either way, than the values kept.
-	for (std::size_t i = 0; i < client.despawning.size();)
+	// Keep presentation and deletion in arrival order. Move each survivor at most once,
+	// even when a whole group reaches its despawn on the same frame.
+	std::size_t kept = 0;
+	for (std::size_t i = 0; i < client.despawning.size(); ++i)
 	{
 		DeferredDespawn &deferred = client.despawning[i];
 		const bool alive = ecs_is_alive(w, deferred.remote.local);
@@ -2386,16 +2389,17 @@ void InterpolateRemote(flecs::world &world, State &state)
 		                     Present(world, state, deferred.remote, timeline.interpolationTick) < deferred.at;
 		if (waiting)
 		{
-			++i;
-			continue;
+			if (kept != i)
+				client.despawning[kept] = std::move(deferred);
+			++kept;
 		}
-		if (alive)
+		else if (alive)
 		{
 			DetachChildren(w, client, deferred.remote.local, deferred.networkId);
 			ecs_delete(w, deferred.remote.local);
 		}
-		client.despawning.erase(client.despawning.begin() + static_cast<std::ptrdiff_t>(i));
 	}
+	client.despawning.resize(kept);
 }
 
 // -------------------------------------------------------------------------------------------
