@@ -3083,15 +3083,9 @@ void ServerStop(flecs::world &world, State &state)
 {
 	auto server = std::move(state.server);
 	state.role = Role::None;
-	for (flecs::entity_t entity : CollectWith(world.c_ptr(), world.id<NetworkId>()))
-	{
-		flecs::entity(world, entity).remove<NetworkId>();
-	}
+	world.remove_all<NetworkId>();
 	// Ownership waiting for a connection: replication ends every connection here.
-	for (flecs::entity_t entity : CollectWith(world.c_ptr(), world.id<OwnerGuid>()))
-	{
-		flecs::entity(world, entity).remove<OwnerGuid>();
-	}
+	world.remove_all<OwnerGuid>();
 	for (flecs::entity_t observer : server->observers)
 	{
 		if (ecs_is_alive(world.c_ptr(), observer))
