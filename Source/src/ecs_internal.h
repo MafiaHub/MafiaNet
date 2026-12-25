@@ -1284,13 +1284,13 @@ struct ClientSide
 	flecs::id_t applyingComponent = 0;
 
 	// Owner writes.
-	std::unordered_set<uint64_t> controlled;
 	uint32_t ownerClock = 0;
 	uint32_t ownerSeq = 0;
 	std::map<uint32_t, PendingOwnerUpdate> ownerPending;
 	flecs::entity_t observerScope = 0; // the parent of replication's observers
 	flecs::entity_t predictedQuery = 0; // Predicted remote entities (cached)
 	flecs::entity_t simulateQuery = 0; // the systems a rollback replays (cached, in pipeline order)
+	flecs::entity_t controlledQuery = 0; // Controlled remote entities (cached)
 	flecs::entity_t despawnTickQuery = 0; // PredictedDespawnTick (cached; the entities are disabled)
 
 	// Timeline: the measured tick duration, and an anchor (a server tick as received at a local

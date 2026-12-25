@@ -143,7 +143,6 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.lastClockMs = 0;
 	client.frameTicks = 0;
 	client.serverOf.clear();
-	client.controlled.clear();
 	client.buffered.clear();
 	client.acks.clear();
 	client.outgoing.clear();
@@ -979,7 +978,6 @@ void Despawn(flecs::world &world, ClientSide &client, uint64_t networkId, uint32
 	}
 	RemoteEntity &remote = found->second;
 	client.serverOf.erase(remote.local);
-	client.controlled.erase(networkId);
 	if (remote.hasParent)
 	{
 		ForgetOrphan(client, remote.parent, networkId);
@@ -1080,14 +1078,6 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, uint32_t t
 					rule.interpolate.withdraw(entity);
 				}
 			}
-		}
-		if (owned)
-		{
-			client.controlled.insert(networkId);
-		}
-		else
-		{
-			client.controlled.erase(networkId);
 		}
 		if (owned && !wasControlled)
 		{
@@ -1689,6 +1679,17 @@ std::vector<std::pair<uint64_t, flecs::entity_t>> PredictedEntities(flecs::world
 	return entities;
 }
 
+// The server ids of the remote entities this client controls (Controlled).
+std::vector<uint64_t> ControlledEntities(flecs::world_t *w, const ClientSide &client)
+{
+	std::vector<uint64_t> entities;
+	ForEachMatch(w, client.controlledQuery, [&](const ecs_iter_t &it, int32_t row)
+	             {
+		const auto *remote = static_cast<const Remote *>(ecs_field_w_size(&it, sizeof(Remote), 1));
+		entities.push_back(NetworkId{remote[row].networkId}.Index()); });
+	return entities;
+}
+
 // Records the Predict components of \a local for \a tick into \a histories.
 void RecordPredicted(flecs::world &world, State &state, flecs::entity_t local, std::vector<LaneHistory> &histories, uint32_t tick)
 {
@@ -1977,7 +1978,7 @@ void RecordInputs(flecs::world &world, State &state, uint32_t tick)
 	const WriteContext context{world.c_ptr(), tick};
 	// Where the others are presented now (InputStatus::viewTick).
 	const double viewTick = world.get<Timeline>().interpolationTick;
-	for (uint64_t serverEntity : client.controlled)
+	for (uint64_t serverEntity : ControlledEntities(world.c_ptr(), client))
 	{
 		auto found = client.remote.find(serverEntity);
 		if (found == client.remote.end() || !ecs_is_alive(world.c_ptr(), found->second.local))
@@ -2002,7 +2003,7 @@ void RestoreInputs(flecs::world &world, State &state, uint32_t tick)
 {
 	auto &client = *state.client;
 	ReadContext context = State::MakeReadContext(world.c_ptr(), &client, tick);
-	for (uint64_t serverEntity : client.controlled)
+	for (uint64_t serverEntity : ControlledEntities(world.c_ptr(), client))
 	{
 		auto found = client.remote.find(serverEntity);
 		if (found == client.remote.end() || !ecs_is_alive(world.c_ptr(), found->second.local))
@@ -2028,7 +2029,7 @@ static void RestoreNewestInputs(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
-	const std::vector<uint64_t> controlled(client.controlled.begin(), client.controlled.end()); // observers run below
+	const std::vector<uint64_t> controlled = ControlledEntities(w, client); // observers run below
 	for (uint64_t serverEntity : controlled)
 	{
 		auto found = client.remote.find(serverEntity);
@@ -2399,7 +2400,7 @@ void Rollback(flecs::world &world, State &state)
 		std::vector<LiveInput> liveInputs;
 		{
 			const WriteContext live{w, current};
-			for (uint64_t serverEntity : client.controlled)
+			for (uint64_t serverEntity : ControlledEntities(world.c_ptr(), client))
 			{
 				if (auto controlled = client.remote.find(serverEntity); controlled != client.remote.end() && ecs_is_alive(w, controlled->second.local))
 				{
@@ -2935,7 +2936,7 @@ void SendOwnerWrites(flecs::world &world, State &state)
 	std::vector<uint64_t> sent;
 	BitStream payload;
 	const WriteContext context{w, world.get<Timeline>().simulationTick};
-	for (uint64_t serverEntity : client.controlled)
+	for (uint64_t serverEntity : ControlledEntities(world.c_ptr(), client))
 	{
 		auto found = client.remote.find(serverEntity);
 		if (found == client.remote.end() || !ecs_is_alive(w, found->second.local))
@@ -3029,7 +3030,7 @@ void SendInputs(flecs::world &world, State &state)
 	const uint32_t newest = world.get<Timeline>().simulationTick + (state.delaying ? client.config.inputDelayTicks : 0);
 	const uint32_t count = std::max<uint32_t>(1, std::min<uint32_t>(client.config.inputRedundancy, static_cast<uint32_t>(MaxInputsPerMessage)));
 	BitStream value;
-	for (uint64_t serverEntity : client.controlled)
+	for (uint64_t serverEntity : ControlledEntities(world.c_ptr(), client))
 	{
 		auto found = client.remote.find(serverEntity);
 		if (found == client.remote.end())
@@ -3188,6 +3189,7 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 	                                             .without(flecs::Disabled)
 	                                             .up(flecs::ChildOf)
 	                                             .order_by(0, &PipelineOrder));
+	state->client->controlledQuery = MakeQuery(world.query_builder<>("ControlledQuery").with<Controlled>().with<const Remote>().query_flags(EcsQueryMatchDisabled));
 	state->client->despawnTickQuery = MakeQuery(world.query_builder<>("DespawnTickQuery").with<const PredictedDespawnTick>().query_flags(EcsQueryMatchDisabled));
 	state->client->predictedQuery = MakeQuery(world.query_builder<>("PredictedQuery").with<Predicted>().with<const Remote>().query_flags(EcsQueryMatchDisabled));
 	ecs_set_scope(world.c_ptr(), previousScope);
@@ -3593,7 +3595,7 @@ void ClientDelayInputs(flecs::world &world, State &state)
 	const uint32_t tick = timeline.simulationTick, ahead = tick + client.config.inputDelayTicks;
 	const uint32_t capacity = InputCapacity(client);
 	const WriteContext context{w, ahead};
-	const std::vector<uint64_t> controlled(client.controlled.begin(), client.controlled.end()); // observers run below
+	const std::vector<uint64_t> controlled = ControlledEntities(w, client); // observers run below
 	for (uint64_t serverEntity : controlled)
 	{
 		auto found = client.remote.find(serverEntity);

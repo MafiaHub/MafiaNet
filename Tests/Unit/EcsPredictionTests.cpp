@@ -161,6 +161,29 @@ TEST_F(EcsTime, InputsArriveOnTheEntityForTheTickTheyWereStampedWith)
 	EXPECT_EQ(fresh, matching);
 }
 
+// A controlled entity the client disabled (a despawn it predicted does) is still controlled: its
+// inputs keep going.
+TEST_F(EcsTime, ADisabledControlledEntityKeepsSendingItsInputs)
+{
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	flecs::world &client = AddClient({}, &AddDriver);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, avatar); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return avatar.has<ecs::InputStatus>(); }));
+	Frames(100);
+	Mirror(client, avatar).disable();
+	Frames(20);
+	int fresh = 0;
+	for (int i = 0; i < 50; ++i)
+	{
+		Frame();
+		fresh += avatar.get<ecs::InputStatus>().fresh ? 1 : 0;
+	}
+	EXPECT_GE(fresh, 48);
+}
+
 TEST_F(EcsTime, InputsForAnEntityTheClientDoesNotOwnAreIgnored)
 {
 	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
