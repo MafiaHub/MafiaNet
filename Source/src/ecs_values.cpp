@@ -741,8 +741,7 @@ bool Encode(flecs::world_t *world, flecs::entity_t type, const void *p, BitStrea
 			return false;
 		}
 		WriteVarUInt(out, writer.count);
-		writer.data.ResetReadPointer();
-		out.Write(writer.data);
+		AppendStream(out, writer.data);
 		return true;
 	}
 	default:

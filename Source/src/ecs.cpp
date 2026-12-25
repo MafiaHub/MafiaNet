@@ -447,8 +447,7 @@ bool QueueServerMessage(flecs::world &world, flecs::entity_t type, const void *m
 		}
 		auto outgoing = std::make_unique<OutgoingMessage>();
 		outgoing->channel = messageType.options.channel;
-		body.ResetReadPointer();
-		outgoing->bits.Write(body);
+		AppendStream(outgoing->bits, body);
 		client.outgoing.push_back(std::move(outgoing));
 	}
 	return true;
