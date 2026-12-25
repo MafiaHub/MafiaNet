@@ -3410,10 +3410,7 @@ void ServerSend(flecs::world &world, State &state)
 	SyncInterest(world, server);
 	Delegate(world, server);
 	// CorrectOwner commands were applied when added (see InstallObservers); the tags go now.
-	for (flecs::entity_t entity : CollectWith(w, world.id<CorrectOwner>()))
-	{
-		flecs::entity(w, entity).remove<CorrectOwner>();
-	}
+	world.remove_all<CorrectOwner>();
 	ResolvePendingOwners(world, server);
 	const std::unordered_set<flecs::entity_t> authorityChanged = SyncOwners(world, server);
 
