@@ -437,6 +437,7 @@ struct Builder
 			lane.kind = LaneKind::Blob;
 			lane.source = LaneSource::BlobReflect;
 			lane.type = type;
+			lane.info = ecs_get_type_info(world, type);
 			break;
 		}
 		case EcsEntity:

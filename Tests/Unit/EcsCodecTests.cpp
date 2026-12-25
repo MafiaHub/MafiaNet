@@ -45,6 +45,13 @@ struct Route
 	std::vector<Segment> segments;
 };
 
+// A primitive string member (flecs::String, a char *): a blob lane of its own. The component has
+// no hooks of its own: the test frees what each world holds.
+struct Caption
+{
+	char *text = nullptr;
+};
+
 // One member of every kind reflection describes.
 struct Everything
 {
@@ -103,6 +110,7 @@ struct Protocol
 		world.component<Segment>().member<int32_t>("ids", 3).member<float>("weight");
 		ecs::ReflectVector<Segment>(world);
 		world.component<Route>().member<std::vector<Segment>>("segments").add<ecs::Replicate>();
+		world.component<Caption>().member(flecs::String, "text").add<ecs::Replicate>();
 		world.component<Everything>()
 		    .member<bool>("flag")
 		    .member<char>("letter")
@@ -220,6 +228,26 @@ TEST_F(EcsCodec, AnArrayMemberOfACollectionElementRoundTrips)
 			EXPECT_EQ(sent.segments[i].ids[k], got.segments[i].ids[k]);
 		}
 		EXPECT_FLOAT_EQ(sent.segments[i].weight, got.segments[i].weight);
+	}
+}
+
+TEST_F(EcsCodec, APrimitiveStringMemberRoundTrips)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Caption{ecs_os_strdup("caption")});
+	flecs::world &client = AddClient();
+	const bool spawned = RunUntil([&]
+	                              { return Spawned(client, entity) && Mirror(client, entity).has<Caption>(); });
+	const char *got = spawned ? Mirror(client, entity).get<Caption>().text : nullptr;
+	EXPECT_TRUE(spawned);
+	EXPECT_STREQ("caption", got ? got : "(none)");
+	for (flecs::entity holder : {entity, spawned ? Mirror(client, entity) : flecs::entity()})
+	{
+		if (holder.is_valid() && holder.has<Caption>())
+		{
+			Caption &caption = holder.ensure<Caption>();
+			ecs_os_free(caption.text);
+			caption.text = nullptr;
+		}
 	}
 }
 
