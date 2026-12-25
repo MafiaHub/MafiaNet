@@ -70,7 +70,9 @@ protected:
 			server.progress();
 			client.progress();
 			if (condition())
+			{
 				return true;
+			}
 			RakSleep(16);
 		}
 		return condition();

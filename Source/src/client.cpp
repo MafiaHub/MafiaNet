@@ -34,7 +34,9 @@ public:
 	{
 		auto &handler = std::get<Client::Handler<Event>>(handlers);
 		if (handler)
+		{
 			handler(event);
+		}
 	}
 
 	// The connect outcomes RakPeer reports for an outstanding Connect(), other than acceptance.
@@ -89,7 +91,9 @@ public:
 			}
 			const auto reason = failure(id, packet.length);
 			if (!reason)
+			{
 				return false;
+			}
 			phase = Phase::Ended;
 			auto sent = *reason == ConnectionFailure::Rejected ? DecodeReason(packet.data + 1, packet.length - 1) : Reason{};
 			emit<ConnectionFailed>({*reason, std::move(sent.detail), sent.code});
@@ -97,7 +101,9 @@ public:
 		}
 		if ((phase != Phase::Connected && phase != Phase::Closing) || packet.guid != server ||
 		    (id != ID_DISCONNECTION_NOTIFICATION && id != ID_CONNECTION_LOST))
+		{
 			return false;
+		}
 		ServerDisconnected event{id == ID_CONNECTION_LOST ? LeaveReason::ConnectionLost : LeaveReason::Disconnected, {}, 0};
 		if (phase == Phase::Closing)
 		{
@@ -112,7 +118,9 @@ public:
 			event.code = sent.code;
 			// This peer closed the connection because the server flooded it (InboundRateLimit, FloodAction::Disconnect).
 			if (packet.disconnectCause == DisconnectCause::InboundFlood)
+			{
 				event.reason = LeaveReason::InboundFlood;
+			}
 		}
 		phase = Phase::Ended;
 		emit<ServerDisconnected>(event);
@@ -127,7 +135,9 @@ Result<Client> Client::connect(const char *host, unsigned short port, std::strin
 {
 	auto started = Peer::client().connect(host, port).session(session).start();
 	if (!started)
+	{
 		return Result<Client>::err(started.error());
+	}
 	return Result<Client>::ok(Client(std::move(*started)));
 }
 
@@ -154,17 +164,23 @@ bool Client::connected() const
 std::optional<int> Client::ping() const
 {
 	if (!connected())
+	{
 		return std::nullopt;
+	}
 	const int ping = state_->peer->GetAveragePing(state_->server);
 	if (ping < 0)
+	{
 		return std::nullopt;
+	}
 	return ping;
 }
 
 bool Client::disconnect(uint32_t code, std::string_view text)
 {
 	if (!connected())
+	{
 		return false;
+	}
 	BitStream body;
 	const std::string reason = detail::EncodeReason(code, text);
 	body.Write(reason.data(), static_cast<unsigned int>(reason.size()));
@@ -178,7 +194,9 @@ bool Client::disconnect(uint32_t code, std::string_view text)
 uint32_t Client::send_encoded(const BitStream &bits, Reliability reliability, Priority priority, char channel)
 {
 	if (!connected())
+	{
 		return 0;
+	}
 	return state_->peer->Send(&bits, priority, reliability, channel, state_->server, false);
 }
 
@@ -186,7 +204,9 @@ void Client::poll()
 {
 	const auto state = state_;
 	if (state->polling)
+	{
 		return;
+	}
 	state->polling = true;
 	struct Reset
 	{
@@ -196,7 +216,9 @@ void Client::poll()
 	while (auto packet = state->peer.receive())
 	{
 		if (packet->length && state->handle(*packet))
+		{
 			continue;
+		}
 		state->messages.dispatch(packet);
 	}
 }

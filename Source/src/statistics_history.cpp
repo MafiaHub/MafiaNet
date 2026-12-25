@@ -33,9 +33,13 @@ STATIC_FACTORY_DEFINITIONS(StatisticsHistoryPlugin, StatisticsHistoryPlugin);
 int StatisticsHistory::TrackedObjectComp(const uint64_t &key, StatisticsHistory::TrackedObject *const &data)
 {
 	if (key < data->trackedObjectData.objectId)
+	{
 		return -1;
+	}
 	if (key == data->trackedObjectData.objectId)
+	{
 		return 0;
+	}
 	return 1;
 }
 
@@ -48,7 +52,9 @@ static int CompareNaNLast(SHValueType a, SHValueType b)
 	const bool aIsNaN = std::isnan(a);
 	const bool bIsNaN = std::isnan(b);
 	if (aIsNaN == bIsNaN)
+	{
 		return 0;
+	}
 	return aIsNaN ? 1 : -1;
 }
 
@@ -56,15 +62,25 @@ static int TimeAndValueQueueCompAsc(StatisticsHistory::TimeAndValueQueue *const 
 {
 	const int nanOrder = CompareNaNLast(key->sortValue, data->sortValue);
 	if (nanOrder != 0)
+	{
 		return nanOrder;
+	}
 	if (key->sortValue < data->sortValue)
+	{
 		return -1;
+	}
 	if (key->sortValue > data->sortValue)
+	{
 		return 1;
+	}
 	if (key->key < data->key)
+	{
 		return -1;
+	}
 	if (key->key > data->key)
+	{
 		return 1;
+	}
 	return 0;
 }
 
@@ -72,15 +88,25 @@ static int TimeAndValueQueueCompDesc(StatisticsHistory::TimeAndValueQueue *const
 {
 	const int nanOrder = CompareNaNLast(key->sortValue, data->sortValue);
 	if (nanOrder != 0)
+	{
 		return nanOrder;
+	}
 	if (key->sortValue > data->sortValue)
+	{
 		return -1;
+	}
 	if (key->sortValue < data->sortValue)
+	{
 		return 1;
+	}
 	if (key->key > data->key)
+	{
 		return -1;
+	}
 	if (key->key < data->key)
+	{
 		return 1;
+	}
 	return 0;
 }
 StatisticsHistory::TrackedObjectData::TrackedObjectData() {}
@@ -111,7 +137,9 @@ std::vector<std::unique_ptr<StatisticsHistory::TrackedObject>>::const_iterator S
 	const auto position = std::lower_bound(objects.begin(), objects.end(), objectId, [](const std::unique_ptr<TrackedObject> &entry, uint64_t id)
 	                                       { return TrackedObjectComp(id, entry.get()) > 0; });
 	if (position != objects.end() && (*position)->trackedObjectData.objectId == objectId)
+	{
 		return position;
+	}
 	return objects.end();
 }
 bool StatisticsHistory::AddObject(TrackedObjectData tod)
@@ -119,7 +147,9 @@ bool StatisticsHistory::AddObject(TrackedObjectData tod)
 	const auto position = std::lower_bound(objects.begin(), objects.end(), tod.objectId, [](const std::unique_ptr<TrackedObject> &entry, uint64_t id)
 	                                       { return TrackedObjectComp(id, entry.get()) > 0; });
 	if (position != objects.end() && (*position)->trackedObjectData.objectId == tod.objectId)
+	{
 		return false;
+	}
 	TrackedObject *to = new TrackedObject;
 	to->trackedObjectData = tod;
 	objects.emplace(position, to);
@@ -129,9 +159,13 @@ bool StatisticsHistory::RemoveObject(uint64_t objectId, void **userData)
 {
 	unsigned int idx = GetObjectIndex(objectId);
 	if (idx == (unsigned int) -1)
+	{
 		return false;
+	}
 	if (userData)
+	{
 		*userData = objects[idx]->trackedObjectData.userData;
+	}
 	RemoveObjectAtIndex(idx);
 	return true;
 }
@@ -155,7 +189,9 @@ bool StatisticsHistory::AddValueByObjectID(uint64_t objectId, const std::string 
 {
 	unsigned int idx = GetObjectIndex(objectId);
 	if (idx == (unsigned int) -1)
+	{
 		return false;
+	}
 	AddValueByIndex(idx, key, val, curTime, combineEqualTimes);
 	return true;
 }
@@ -196,22 +232,32 @@ void StatisticsHistory::AddValueByIndex(unsigned int index, const std::string &k
 	queue->longTermSum += tav.val;
 	queue->longTermCount = queue->longTermCount + 1;
 	if (queue->longTermLowest > tav.val)
+	{
 		queue->longTermLowest = tav.val;
+	}
 	if (queue->longTermHighest < tav.val)
+	{
 		queue->longTermHighest = tav.val;
+	}
 }
 StatisticsHistory::SHErrorCode StatisticsHistory::GetHistoryForKey(uint64_t objectId, const std::string &key, StatisticsHistory::TimeAndValueQueue **values, Time curTime) const
 {
 	if (values == 0)
+	{
 		return SH_INVALID_PARAMETER;
+	}
 
 	unsigned int idx = GetObjectIndex(objectId);
 	if (idx == (unsigned int) -1)
+	{
 		return SH_UKNOWN_OBJECT;
+	}
 	TrackedObject *to = objects[idx].get();
 	const auto queue = to->dataQueues.find(key);
 	if (queue == to->dataQueues.end())
+	{
 		return SH_UKNOWN_KEY;
+	}
 	*values = queue->second.get();
 	(*values)->CullExpiredValues(curTime);
 	return SH_OK;
@@ -220,7 +266,9 @@ bool StatisticsHistory::GetHistorySorted(uint64_t objectId, SHSortOperation sort
 {
 	unsigned int idx = GetObjectIndex(objectId);
 	if (idx == (unsigned int) -1)
+	{
 		return false;
+	}
 	TrackedObject *to = objects[idx].get();
 	Time curTime = GetTime();
 
@@ -243,34 +291,56 @@ bool StatisticsHistory::GetHistorySorted(uint64_t objectId, SHSortOperation sort
 		tavq->CullExpiredValues(curTime);
 
 		if (sortType == SH_SORT_BY_RECENT_SUM_ASCENDING || sortType == SH_SORT_BY_RECENT_SUM_DESCENDING)
+		{
 			tavq->sortValue = tavq->GetRecentSum();
+		}
 		else if (sortType == SH_SORT_BY_LONG_TERM_SUM_ASCENDING || sortType == SH_SORT_BY_LONG_TERM_SUM_DESCENDING)
+		{
 			tavq->sortValue = tavq->GetLongTermSum();
+		}
 		else if (sortType == SH_SORT_BY_RECENT_SUM_OF_SQUARES_ASCENDING || sortType == SH_SORT_BY_RECENT_SUM_OF_SQUARES_DESCENDING)
+		{
 			tavq->sortValue = tavq->GetRecentSumOfSquares();
+		}
 		else if (sortType == SH_SORT_BY_RECENT_AVERAGE_ASCENDING || sortType == SH_SORT_BY_RECENT_AVERAGE_DESCENDING)
+		{
 			tavq->sortValue = tavq->GetRecentAverage();
+		}
 		else if (sortType == SH_SORT_BY_LONG_TERM_AVERAGE_ASCENDING || sortType == SH_SORT_BY_LONG_TERM_AVERAGE_DESCENDING)
+		{
 			tavq->sortValue = tavq->GetLongTermAverage();
+		}
 		else if (sortType == SH_SORT_BY_RECENT_HIGHEST_ASCENDING || sortType == SH_SORT_BY_RECENT_HIGHEST_DESCENDING)
+		{
 			tavq->sortValue = tavq->GetRecentHighest();
+		}
 		else if (sortType == SH_SORT_BY_RECENT_LOWEST_ASCENDING || sortType == SH_SORT_BY_RECENT_LOWEST_DESCENDING)
+		{
 			tavq->sortValue = tavq->GetRecentLowest();
+		}
 		else if (sortType == SH_SORT_BY_LONG_TERM_HIGHEST_ASCENDING || sortType == SH_SORT_BY_LONG_TERM_HIGHEST_DESCENDING)
+		{
 			tavq->sortValue = tavq->GetLongTermHighest();
+		}
 		else
+		{
 			tavq->sortValue = tavq->GetLongTermLowest();
+		}
 
 		sortedQueues.push_back(tavq);
 	}
 
 	// Keys are unique within an object, so the order is total.
 	if (ascending)
+	{
 		std::sort(sortedQueues.begin(), sortedQueues.end(), [](TimeAndValueQueue *a, TimeAndValueQueue *b)
 		          { return TimeAndValueQueueCompAsc(a, b) < 0; });
+	}
 	else
+	{
 		std::sort(sortedQueues.begin(), sortedQueues.end(), [](TimeAndValueQueue *a, TimeAndValueQueue *b)
 		          { return TimeAndValueQueueCompDesc(a, b) < 0; });
+	}
 
 	values.insert(values.end(), sortedQueues.begin(), sortedQueues.end());
 	return true;
@@ -302,7 +372,9 @@ void StatisticsHistory::GetUniqueKeyList(std::vector<std::string> &keys)
 		for (const auto &entry : to->dataQueues)
 		{
 			if (std::find(keys.begin(), keys.end(), entry.first) == keys.end())
+			{
 				keys.push_back(entry.first);
+			}
 		}
 	}
 }
@@ -334,9 +406,13 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetLongTermSum(void) const
 SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentAverage(void) const
 {
 	if (!values.empty())
+	{
 		return recentSum / (SHValueType) values.size();
+	}
 	else
+	{
 		return 0;
+	}
 }
 SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentLowest(void) const
 {
@@ -344,7 +420,9 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentLowest(void) const
 	for (const TimeAndValue &value : values)
 	{
 		if (value.val < out)
+		{
 			out = value.val;
+		}
 	}
 	return out;
 }
@@ -354,14 +432,18 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentHighest(void) const
 	for (const TimeAndValue &value : values)
 	{
 		if (value.val > out)
+		{
 			out = value.val;
+		}
 	}
 	return out;
 }
 SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentStandardDeviation(void) const
 {
 	if (values.empty())
+	{
 		return 0;
+	}
 
 	SHValueType recentMean = GetRecentAverage();
 	SHValueType squareOfMean = recentMean * recentMean;
@@ -372,7 +454,9 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetRecentStandardDeviation(voi
 SHValueType StatisticsHistory::TimeAndValueQueue::GetLongTermAverage(void) const
 {
 	if (longTermCount == 0)
+	{
 		return 0;
+	}
 	return longTermSum / longTermCount;
 }
 SHValueType StatisticsHistory::TimeAndValueQueue::GetLongTermLowest(void) const
@@ -386,7 +470,9 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetLongTermHighest(void) const
 Time StatisticsHistory::TimeAndValueQueue::GetTimeRange(void) const
 {
 	if (values.size() < 2)
+	{
 		return 0;
+	}
 	return values.back().time - values.front().time;
 }
 SHValueType StatisticsHistory::TimeAndValueQueue::GetSumSinceTime(Time t) const
@@ -395,7 +481,9 @@ SHValueType StatisticsHistory::TimeAndValueQueue::GetSumSinceTime(Time t) const
 	for (size_t i = values.size(); i > 0; --i)
 	{
 		if (values[i - 1].time >= t)
+		{
 			sum += values[i - 1].val;
+		}
 	}
 	return sum;
 }
@@ -469,13 +557,21 @@ void StatisticsHistory::TimeAndValueQueue::MergeSets(const TimeAndValueQueue *lh
 		output->longTermSum = lhs->longTermSum + rhs->longTermSum;
 		output->longTermCount = lhs->longTermCount + rhs->longTermCount;
 		if (lhs->longTermLowest < rhs->longTermLowest)
+		{
 			output->longTermLowest = lhs->longTermLowest;
+		}
 		else
+		{
 			output->longTermLowest = rhs->longTermLowest;
+		}
 		if (lhs->longTermHighest > rhs->longTermHighest)
+		{
 			output->longTermHighest = lhs->longTermHighest;
+		}
 		else
+		{
 			output->longTermHighest = rhs->longTermHighest;
+		}
 	}
 	else
 	{
@@ -499,7 +595,9 @@ void StatisticsHistory::TimeAndValueQueue::MergeSets(const TimeAndValueQueue *lh
 				newTimeAndValue.time = rhs->values[rhsIndex].time;
 				lastTimeAndValueRhs = rhs->values[rhsIndex];
 				if (rhsIndex > 0 && rhs->values[rhsIndex].time != rhs->values[rhsIndex - 1].time && rhsDataCategory == StatisticsHistory::DC_CONTINUOUS)
+				{
 					lastSlopeRhs = (rhs->values[rhsIndex].val - rhs->values[rhsIndex - 1].val) / (SHValueType) (rhs->values[rhsIndex].time - rhs->values[rhsIndex - 1].time);
+				}
 				rhsIndex++;
 			}
 			else if (lhs->values[lhsIndex].time < rhs->values[rhsIndex].time)
@@ -509,7 +607,9 @@ void StatisticsHistory::TimeAndValueQueue::MergeSets(const TimeAndValueQueue *lh
 				newTimeAndValue.time = lhs->values[lhsIndex].time;
 				lastTimeAndValueLhs = lhs->values[lhsIndex];
 				if (lhsIndex > 0 && lhs->values[lhsIndex].time != lhs->values[lhsIndex - 1].time && lhsDataCategory == StatisticsHistory::DC_CONTINUOUS)
+				{
 					lastSlopeLhs = (lhs->values[lhsIndex].val - lhs->values[lhsIndex - 1].val) / (SHValueType) (lhs->values[lhsIndex].time - lhs->values[lhsIndex - 1].time);
+				}
 				lhsIndex++;
 			}
 			else
@@ -519,9 +619,13 @@ void StatisticsHistory::TimeAndValueQueue::MergeSets(const TimeAndValueQueue *lh
 				lastTimeAndValueRhs = rhs->values[rhsIndex];
 				lastTimeAndValueLhs = lhs->values[lhsIndex];
 				if (rhsIndex > 0 && rhs->values[rhsIndex].time != rhs->values[rhsIndex - 1].time && rhsDataCategory == StatisticsHistory::DC_CONTINUOUS)
+				{
 					lastSlopeRhs = (rhs->values[rhsIndex].val - rhs->values[rhsIndex - 1].val) / (SHValueType) (rhs->values[rhsIndex].time - rhs->values[rhsIndex - 1].time);
+				}
 				if (lhsIndex > 0 && lhs->values[lhsIndex].time != lhs->values[lhsIndex - 1].time && lhsDataCategory == StatisticsHistory::DC_CONTINUOUS)
+				{
 					lastSlopeLhs = (lhs->values[lhsIndex].val - lhs->values[lhsIndex - 1].val) / (SHValueType) (lhs->values[lhsIndex].time - lhs->values[lhsIndex - 1].time);
+				}
 				lhsIndex++;
 				rhsIndex++;
 			}
@@ -561,10 +665,14 @@ void StatisticsHistory::TimeAndValueQueue::ResizeSampleSet(int maxSamples, std::
 {
 	histogram.clear();
 	if (maxSamples <= 0)
+	{
 		return;
+	}
 	const Time timeRange = GetTimeRange();
 	if (timeRange == 0)
+	{
 		return;
+	}
 
 	// Distribute leftover ticks across buckets so the last boundary reaches the final sample.
 	const Time bucketCount = std::min(timeRange, static_cast<Time>(maxSamples));
@@ -700,7 +808,9 @@ void StatisticsHistory::TimeAndValueQueue::CullExpiredValues(Time curTime)
 SHValueType StatisticsHistory::TimeAndValueQueue::Interpolate(StatisticsHistory::TimeAndValue t1, StatisticsHistory::TimeAndValue t2, Time time)
 {
 	if (t2.time == t1.time)
+	{
 		return (t1.val + t2.val) / 2;
+	}
 	// Subtract ticks before conversion. End clipping passes the endpoints in reverse order.
 	const auto offset = [origin = t1.time](Time tick)
 	{
@@ -739,7 +849,9 @@ unsigned int StatisticsHistory::GetObjectIndex(uint64_t objectId) const
 {
 	const auto position = FindObject(objectId);
 	if (position == objects.end())
+	{
 		return (unsigned int) -1;
+	}
 	return (unsigned int) (position - objects.begin());
 }
 StatisticsHistoryPlugin::StatisticsHistoryPlugin()
@@ -776,7 +888,9 @@ bool StatisticsHistoryPlugin::UpdateAt(Time curTime)
 {
 	// A clock that stepped backwards samples at once rather than stalling until it catches up.
 	if (hasSampled && curTime >= lastSampleTime && curTime - lastSampleTime < sampleIntervalMs)
+	{
 		return false;
+	}
 	hasSampled = true;
 	lastSampleTime = curTime;
 

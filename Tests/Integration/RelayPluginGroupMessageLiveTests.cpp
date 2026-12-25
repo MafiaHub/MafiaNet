@@ -49,9 +49,13 @@ public:
 	{
 		// Unsplit payload: ID_RELAY_PLUGIN, RPE_GROUP_MSG_FROM_SERVER, sender name, data.
 		if (isSend || internalPacket->splitPacketCount > 0 || internalPacket->dataBitLength < 16)
+		{
 			return;
+		}
 		if (internalPacket->data[0] != ID_RELAY_PLUGIN || internalPacket->data[1] != RPE_GROUP_MSG_FROM_SERVER)
+		{
 			return;
+		}
 		const unsigned int bytes = BITS_TO_BYTES(internalPacket->dataBitLength);
 		std::lock_guard<std::mutex> lock(mutex);
 		seen.push_back({internalPacket->reliability, internalPacket->orderingChannel, internalPacket->data[bytes - 1]});
@@ -74,13 +78,19 @@ bool PumpUntil(std::vector<Peer *> peers, Pred pred, std::vector<unsigned char> 
 			for (auto pkt : peers[i]->incoming())
 			{
 				if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+				{
 					(*peers[i])->AcceptSession(pkt->guid, nullptr, 0);
+				}
 				if (clientRelayEvents && i > 0 && pkt->length >= 2 && pkt->data[0] == ID_RELAY_PLUGIN)
+				{
 					clientRelayEvents->push_back(pkt->data[1]);
+				}
 			}
 		}
 		if (pred())
+		{
 			return true;
+		}
 		RakSleep(30);
 	}
 	return pred();
@@ -137,7 +147,9 @@ TEST_F(RelayPluginGroupMessageLive, GroupMessageKeepsRequestedReliabilityAndChan
 	{
 		size_t n = 0;
 		for (unsigned char x : relayEvents)
+		{
 			n += (x == e);
+		}
 		return n;
 	};
 

@@ -204,7 +204,9 @@ TEST(SocketFamilyConnect, Ipv4LoopbackOnIpv6OnlyPeerStarts)
 	if (!StartWildcard(guard.peer, AF_INET6))
 	{
 		if (std::getenv("MAFIANET_REQUIRE_IPV6") != nullptr)
+		{
 			FAIL() << "no IPv6 socket but MAFIANET_REQUIRE_IPV6 is set";
+		}
 		GTEST_SKIP() << "no IPv6 on this host";
 	}
 	EXPECT_EQ(guard.peer->Connect("127.0.0.1", 60000, nullptr, 0), CONNECTION_ATTEMPT_STARTED);

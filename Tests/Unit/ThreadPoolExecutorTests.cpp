@@ -35,7 +35,9 @@ TEST(ThreadPoolExecutor, CallsEveryIndexExactlyOnce)
 		ParallelRun(pool, count, [&](unsigned int index)
 		            { ++calls[index]; });
 		for (unsigned int i = 0; i < count; ++i)
+		{
 			ASSERT_EQ(1, calls[i].load()) << "count " << count << " index " << i;
+		}
 	}
 }
 
@@ -47,7 +49,9 @@ TEST(ThreadPoolExecutor, WithoutWorkersRunsEverythingOnTheCaller)
 	ParallelRun(pool, 16, [&](unsigned int index)
 	            { ran[index] = std::this_thread::get_id(); });
 	for (const std::thread::id &id : ran)
+	{
 		EXPECT_EQ(caller, id);
+	}
 }
 
 // Every lane (three workers and the caller) holds an iteration at once: the loop is really spread.
@@ -63,8 +67,9 @@ TEST(ThreadPoolExecutor, RunsIterationsOnTheWorkersAndTheCallerAtOnce)
 		std::unique_lock<std::mutex> lock(mutex);
 		++inside;
 		arrived.notify_all();
-		if (!arrived.wait_for(lock, std::chrono::seconds(30), [&] { return inside == 4; }))
-			allInside = false; });
+		if (!arrived.wait_for(lock, std::chrono::seconds(30), [&] { return inside == 4; })){
+			allInside = false;
+} });
 	EXPECT_TRUE(allInside);
 }
 
@@ -79,8 +84,9 @@ TEST(ThreadPoolExecutor, NestedParallelForRunsInlineOnTheIterationsThread)
 		ParallelRun(pool, 8, [&](unsigned int)
 		    {
 			++inner;
-			if (std::this_thread::get_id() != outer)
-				++mismatches; }); });
+			if (std::this_thread::get_id() != outer){
+				++mismatches;
+} }); });
 	EXPECT_EQ(64, inner.load());
 	EXPECT_EQ(0, mismatches.load());
 }
@@ -101,8 +107,9 @@ TEST(ThreadPoolExecutor, NestedThroughAnotherPoolStillRunsInline)
 			ParallelRun(a, 8, [&](unsigned int)
 			    {
 				++inner;
-				if (std::this_thread::get_id() != outer)
-					++mismatches; }); }); });
+				if (std::this_thread::get_id() != outer){
+					++mismatches;
+} }); }); });
 	EXPECT_EQ(128, inner.load());
 	EXPECT_EQ(0, mismatches.load());
 }
@@ -138,7 +145,9 @@ TEST(ThreadPoolExecutor, ConcurrentCallerRunsInlineWhileThePoolIsBusy)
 	changed.notify_all();
 	first.join();
 	for (const std::thread::id &id : ran)
+	{
 		EXPECT_EQ(caller, id);
+	}
 }
 
 // An iteration that throws does not stop the others; the exception is rethrown once all have returned.
@@ -149,11 +158,14 @@ TEST(ThreadPoolExecutor, RethrowsAThrownExceptionAfterEveryIterationReturned)
 	EXPECT_THROW(ParallelRun(pool, 100, [&](unsigned int index)
 	                         {
 		++calls[index];
-		if (index % 10 == 3)
-			throw std::runtime_error("iteration"); }),
+		if (index % 10 == 3){
+			throw std::runtime_error("iteration");
+} }),
 	             std::runtime_error);
 	for (unsigned int i = 0; i < 100; ++i)
+	{
 		EXPECT_EQ(1, calls[i].load()) << i;
+	}
 	// The pool is still usable afterwards.
 	std::atomic<int> after{0};
 	ParallelRun(pool, 10, [&](unsigned int)

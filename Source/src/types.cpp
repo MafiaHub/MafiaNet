@@ -58,31 +58,43 @@ AddressOrGUID::AddressOrGUID(Packet *packet)
 unsigned long AddressOrGUID::ToInteger(const AddressOrGUID &aog)
 {
 	if (aog.rakNetGuid != UNASSIGNED_RAKNET_GUID)
+	{
 		return RakNetGUID::ToUint32(aog.rakNetGuid);
+	}
 	return SystemAddress::ToInteger(aog.systemAddress);
 }
 void AddressOrGUID::ToString(bool writePort, char *dest) const
 {
 	if (rakNetGuid != UNASSIGNED_RAKNET_GUID)
+	{
 		return rakNetGuid.ToString(dest);
+	}
 	return systemAddress.ToString(writePort, dest);
 }
 void AddressOrGUID::ToString(bool writePort, char *dest, size_t destLength) const
 {
 	if (rakNetGuid != UNASSIGNED_RAKNET_GUID)
+	{
 		return rakNetGuid.ToString(dest, destLength);
+	}
 	return systemAddress.ToString(writePort, dest, destLength);
 }
 
 bool MafiaNet::SplitHostAndPort(const char *str, char portDelineator, char *host, size_t hostSize, char *port, size_t portSize)
 {
 	if (str == nullptr || host == nullptr || port == nullptr || hostSize == 0 || portSize == 0)
+	{
 		return false;
+	}
 	size_t hostLength = 0;
 	while (str[hostLength] != '\0' && (portDelineator == '\0' || str[hostLength] != portDelineator))
+	{
 		++hostLength;
+	}
 	if (hostLength >= hostSize)
+	{
 		return false;
+	}
 	memcpy(host, str, hostLength);
 	host[hostLength] = '\0';
 
@@ -92,7 +104,9 @@ bool MafiaNet::SplitHostAndPort(const char *str, char portDelineator, char *host
 		const char *portStart = str + hostLength + 1; // skip the delimiter
 		const size_t portLength = strlen(portStart);
 		if (portLength >= portSize)
+		{
 			return false;
+		}
 		memcpy(port, portStart, portLength + 1);
 	}
 	return true;
@@ -108,7 +122,9 @@ bool MafiaNet::NonNumericHostString(const char *host)
 		// IPV6: fe80::7c:31f7:fec4:27de%14
 		if ((host[i] >= 'g' && host[i] <= 'z') ||
 		    (host[i] >= 'G' && host[i] <= 'Z'))
+		{
 			return true;
+		}
 		++i;
 	}
 	return false;
@@ -128,9 +144,13 @@ SocketDescriptor::SocketDescriptor(unsigned short _port, const char *_hostAddres
 	blockingSocket = true;
 	port = _port;
 	if (_hostAddress)
+	{
 		strcpy_s(hostAddress, _hostAddress);
+	}
 	else
+	{
 		hostAddress[0] = 0;
+	}
 	extraSocketOptions = 0;
 	socketFamily = AF_UNSPEC;
 	requireDualStack = false;
@@ -147,11 +167,17 @@ SystemAddress &SystemAddress::operator=(const SystemAddress &input) = default;
 bool SystemAddress::EqualsExcludingPort(const SystemAddress &right) const
 {
 	if (address.addr4.sin_family != right.address.addr4.sin_family)
+	{
 		return false;
+	}
 	if (address.addr4.sin_family == AF_INET)
+	{
 		return address.addr4.sin_addr.s_addr == right.address.addr4.sin_addr.s_addr;
+	}
 	if (address.addr4.sin_family == AF_INET6)
+	{
 		return memcmp(address.addr6.sin6_addr.s6_addr, right.address.addr6.sin6_addr.s6_addr, sizeof(address.addr6.sin6_addr.s6_addr)) == 0;
+	}
 	return false;
 }
 unsigned short SystemAddress::GetPort(void) const
@@ -193,11 +219,17 @@ bool SystemAddress::operator<(const SystemAddress &right) const
 	const bool leftIsV4 = address.addr4.sin_family == AF_INET;
 	const bool rightIsV4 = right.address.addr4.sin_family == AF_INET;
 	if (leftIsV4 != rightIsV4)
+	{
 		return leftIsV4;
+	}
 	if (address.addr4.sin_port != right.address.addr4.sin_port)
+	{
 		return address.addr4.sin_port < right.address.addr4.sin_port;
+	}
 	if (leftIsV4)
+	{
 		return address.addr4.sin_addr.s_addr < right.address.addr4.sin_addr.s_addr;
+	}
 	return memcmp(address.addr6.sin6_addr.s6_addr, right.address.addr6.sin6_addr.s6_addr, sizeof(address.addr6.sin6_addr.s6_addr)) < 0;
 }
 int SystemAddress::size(void)
@@ -208,19 +240,25 @@ unsigned long SystemAddress::ToInteger(const SystemAddress &sa)
 {
 	unsigned int lastHash = SuperFastHashIncremental((const char *) &sa.address.addr4.sin_port, sizeof(sa.address.addr4.sin_port), sizeof(sa.address.addr4.sin_port));
 	if (sa.address.addr4.sin_family == AF_INET)
+	{
 		return SuperFastHashIncremental((const char *) &sa.address.addr4.sin_addr.s_addr, sizeof(sa.address.addr4.sin_addr.s_addr), lastHash);
+	}
 	return SuperFastHashIncremental((const char *) &sa.address.addr6.sin6_addr.s6_addr, sizeof(sa.address.addr6.sin6_addr.s6_addr), lastHash);
 }
 unsigned char SystemAddress::GetIPVersion(void) const
 {
 	if (address.addr4.sin_family == AF_INET)
+	{
 		return 4;
+	}
 	return 6;
 }
 unsigned int SystemAddress::GetIPPROTO(void) const
 {
 	if (address.addr4.sin_family == AF_INET)
+	{
 		return IPPROTO_IP;
+	}
 	return IPPROTO_IPV6;
 }
 void SystemAddress::SetToLoopback(void)
@@ -244,15 +282,21 @@ bool SystemAddress::IsLoopback(void) const
 	{
 		// unsigned long l = htonl(address.addr4.sin_addr.s_addr);
 		if (htonl(address.addr4.sin_addr.s_addr) == 2130706433)
+		{
 			return true;
+		}
 		if (address.addr4.sin_addr.s_addr == 0)
+		{
 			return true;
+		}
 	}
 	else
 	{
 		const static char localhost[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
 		if (memcmp(&address.addr6.sin6_addr, localhost, 16) == 0)
+		{
 			return true;
+		}
 	}
 	return false;
 }
@@ -264,7 +308,9 @@ void SystemAddress::ToString_New(bool writePort, char *dest, char portDelineator
 void SystemAddress::ToString_New(bool writePort, char *dest, size_t destLength, char portDelineator) const
 {
 	if (dest == nullptr || destLength == 0)
+	{
 		return;
+	}
 
 	// Format into a local buffer that always fits, then copy only if the whole result fits in dest.
 	// inet_ntop (unlike getnameinfo) needs no WSAStartup on Windows, so this works before any Startup().
@@ -279,14 +325,20 @@ void SystemAddress::ToString_New(bool writePort, char *dest, size_t destLength, 
 		if (address.addr4.sin_family == AF_INET)
 		{
 			if (inet_ntop(AF_INET, &address.addr4.sin_addr, text, INET6_ADDRSTRLEN) == nullptr)
+			{
 				text[0] = '\0';
+			}
 		}
 		else
 		{
 			if (inet_ntop(AF_INET6, &address.addr6.sin6_addr, text, INET6_ADDRSTRLEN) == nullptr)
+			{
 				text[0] = '\0';
+			}
 			else if (address.addr6.sin6_scope_id != 0)
+			{
 				snprintf(text + strlen(text), sizeof(text) - strlen(text), "%%%lu", static_cast<unsigned long>(address.addr6.sin6_scope_id));
+			}
 		}
 
 		if (writePort)
@@ -298,9 +350,13 @@ void SystemAddress::ToString_New(bool writePort, char *dest, size_t destLength, 
 
 	const size_t length = strlen(text);
 	if (length < destLength)
+	{
 		memcpy(dest, text, length + 1);
+	}
 	else
+	{
 		dest[0] = '\0'; // too small: an empty string rather than a truncated address
+	}
 }
 void SystemAddress::ToString(bool writePort, char *dest, char portDelineator) const
 {
@@ -372,17 +428,25 @@ bool SystemAddress::IsLANAddress(void)
 bool SystemAddress::IsIPv4Mapped(void) const
 {
 	if (address.addr4.sin_family != AF_INET6)
+	{
 		return false;
+	}
 	const unsigned char *b = address.addr6.sin6_addr.s6_addr;
 	for (int i = 0; i < 10; ++i)
+	{
 		if (b[i] != 0)
+		{
 			return false;
+		}
+	}
 	return b[10] == 0xff && b[11] == 0xff;
 }
 void SystemAddress::UnmapIPv4(void)
 {
 	if (!IsIPv4Mapped())
+	{
 		return;
+	}
 	const unsigned short port = address.addr4.sin_port;
 	unsigned char v4[4];
 	memcpy(v4, address.addr6.sin6_addr.s6_addr + 12, 4);
@@ -493,15 +557,21 @@ bool SystemAddress::FromString(const char *str, char portDelineator, int ipVersi
 
 	// #med - missing error checking, if portPart is non-numeric and/or exceeds max allowed port value
 	if (!SplitHostAndPort(str, portDelineator, ipPart, sizeof(ipPart), portPart, sizeof(portPart)))
+	{
 		return false;
+	}
 
 	// A loopback literal in the other family means the loopback of the requested one. Applied to the host part
 	// once it is split from the port, so "127.0.0.1|5" with ipVersion 6 is "::1" port 5.
 	// TODO - what about 255.255.255.255?
 	if (ipVersion == 4 && strcmp(ipPart, IPV6_LOOPBACK) == 0)
+	{
 		strcpy_s(ipPart, IPV4_LOOPBACK);
+	}
 	else if (ipVersion == 6 && strcmp(ipPart, IPV4_LOOPBACK) == 0)
+	{
 		strcpy_s(ipPart, IPV6_LOOPBACK);
+	}
 
 	// needed for getaddrinfo
 	WSAStartupSingleton::AddRef();
@@ -512,11 +582,17 @@ bool SystemAddress::FromString(const char *str, char portDelineator, int ipVersi
 	memset(&hints, 0, sizeof hints);
 	hints.ai_socktype = SOCK_DGRAM;
 	if (ipVersion == 6)
+	{
 		hints.ai_family = AF_INET6;
+	}
 	else if (ipVersion == 4)
+	{
 		hints.ai_family = AF_INET;
+	}
 	else
+	{
 		hints.ai_family = AF_UNSPEC;
+	}
 	int error = getaddrinfo(ipPart, "", &hints, &servinfo);
 	if (servinfo == 0 && error != 0)
 	{
@@ -626,26 +702,36 @@ bool RakNetGUID::operator<(const RakNetGUID &right) const
 void RakNetGUID::ToString(char *dest) const
 {
 	if (*this == UNASSIGNED_RAKNET_GUID)
+	{
 		strcpy(dest, "UNASSIGNED_RAKNET_GUID");
+	}
 	else
+	{
 		// dest has no size in this legacy overload. The output is bounded by the value
 		// itself: UINT64_MAX is 20 decimal digits, plus the terminator.
 		snprintf(dest, 21, "%" PRINTF_64_BIT_MODIFIER "u", (long long unsigned int) g);
+	}
 	// sprintf_s(dest, destLength, "%u.%u.%u.%u.%u.%u", g[0], g[1], g[2], g[3], g[4], g[5]);
 }
 void RakNetGUID::ToString(char *dest, size_t destLength) const
 {
 	if (*this == UNASSIGNED_RAKNET_GUID)
+	{
 		strcpy_s(dest, destLength, "UNASSIGNED_RAKNET_GUID");
+	}
 	else
+	{
 		//sprintf_s(dest, destLength, "%u.%u.%u.%u.%u.%u", g[0], g[1], g[2], g[3], g[4], g[5]);
 		sprintf_s(dest, destLength, "%" PRINTF_64_BIT_MODIFIER "u", (long long unsigned int) g);
+	}
 	// sprintf_s(dest, destLength, "%u.%u.%u.%u.%u.%u", g[0], g[1], g[2], g[3], g[4], g[5]);
 }
 bool RakNetGUID::FromString(const char *source)
 {
 	if (source == 0)
+	{
 		return false;
+	}
 
 #if defined(WIN32)
 	g = _strtoui64(source, nullptr, 10);

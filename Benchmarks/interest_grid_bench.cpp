@@ -21,7 +21,9 @@ void InterestGridWorkload(benchmark::State &state)
 	InterestGrid grid;
 	grid.Configure({{0, 0}, {1024, 1024}, 16});
 	for (NetworkID i = 0; i < 50000; ++i)
+	{
 		grid.Track(i, {{static_cast<float>(i % 250) * 4, static_cast<float>(i / 250) * 5}});
+	}
 	std::vector<NetworkID> visible;
 	for (unsigned i = 0; i < 20; ++i)
 	{
@@ -45,7 +47,9 @@ void InterestGridWorkload(benchmark::State &state)
 			break;
 		case 3:
 			for (unsigned i = 0; i < 20; ++i)
+			{
 				grid.SetObserverPosition(PeerGuid{i + 1}, {alternate ? 300.f : 700.f, 150});
+			}
 			break;
 		}
 		for (unsigned i = 0; i < 20; ++i)
@@ -131,7 +135,9 @@ struct Crowd
 	{
 		unsigned side = 1;
 		while (side * side < count)
+		{
 			++side;
+		}
 		const float cell = sideLength / static_cast<float>(side);
 		uint32_t hash = (i + 1) * 2654435761u ^ salt;
 		hash ^= hash >> 15;
@@ -154,7 +160,9 @@ struct Crowd
 		}
 		// Drivers ride with their vehicle.
 		for (unsigned i = 0; i < vehicles; ++i)
+		{
 			steps[i] = steps[players + i];
+		}
 	}
 	static NetworkID Id(unsigned i) { return i + 1; }
 	static PeerGuid Observer(unsigned i) { return PeerGuid{i + 1}; }
@@ -165,9 +173,13 @@ struct Crowd
 			auto &p = positions[i];
 			auto &s = steps[i];
 			if (p.x + s.x < 0 || p.x + s.x > world)
+			{
 				s.x = -s.x;
+			}
 			if (p.y + s.y < 0 || p.y + s.y > world)
+			{
 				s.y = -s.y;
+			}
 			p.x += s.x;
 			p.y += s.y;
 		}
@@ -180,9 +192,13 @@ void InterestGridCrowdWithDrivers(benchmark::State &state)
 	grid.Configure({{0, 0}, {kCrowdWorld, kCrowdWorld}, 50});
 	Crowd crowd;
 	for (unsigned i = 0; i < crowd.positions.size(); ++i)
+	{
 		grid.Track(Crowd::Id(i), {crowd.positions[i]});
+	}
 	for (unsigned i = 0; i < kCrowdVehicles; ++i)
+	{
 		grid.SetDependency(Crowd::Id(i), Crowd::Id(kCrowdObservers + i));
+	}
 	std::vector<NetworkID> visible;
 	for (unsigned i = 0; i < kCrowdObservers; ++i)
 	{
@@ -194,11 +210,15 @@ void InterestGridCrowdWithDrivers(benchmark::State &state)
 	{
 		crowd.Step();
 		for (unsigned i = 0; i < crowd.positions.size(); ++i)
+		{
 			grid.SetPosition(Crowd::Id(i), crowd.positions[i]);
+		}
 		if (state.range(0))
 		{
 			for (unsigned i = 0; i < kCrowdObservers; ++i)
+			{
 				grid.SetObserverPosition(Crowd::Observer(i), crowd.positions[i]);
+			}
 		}
 		for (unsigned i = 0; i < kCrowdObservers; ++i)
 		{
@@ -243,9 +263,13 @@ void InterestGridObserverUpdates(benchmark::State &state)
 			auto &p = positions[i];
 			auto &s = steps[i];
 			if (p.x + s.x < 0 || p.x + s.x > kCrowdWorld)
+			{
 				s.x = -s.x;
+			}
 			if (p.y + s.y < 0 || p.y + s.y > kCrowdWorld)
+			{
 				s.y = -s.y;
+			}
 			p.x += s.x;
 			p.y += s.y;
 			grid.SetObserverPosition(Crowd::Observer(i), p);

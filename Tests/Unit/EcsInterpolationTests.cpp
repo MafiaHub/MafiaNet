@@ -179,8 +179,12 @@ protected:
 	bool Synced()
 	{
 		for (auto &client : clients)
+		{
 			if (!client.world->get<ecs::Timeline>().synced)
+			{
 				return false;
+			}
+		}
 		return true;
 	}
 
@@ -194,9 +198,10 @@ protected:
 		flecs::entity entity = server.entity().add<ecs::Replicated>().set(Pose{});
 		EXPECT_TRUE(RunUntil([&]
 		                     {
-			for (auto &client : clients)
-				if (!Spawned(*client.world, entity))
+			for (auto &client : clients){
+				if (!Spawned(*client.world, entity)){
 					return false;
+}}
 			return Synced(); }));
 		entity.add<ecs::OwnedBy>(ClientEntity(0));
 		EXPECT_TRUE(RunUntil([&]
@@ -210,7 +215,9 @@ protected:
 		now += 1;
 		flecs::entity mirror = Mirror(*clients[owner].world, entity);
 		if (mirror.is_valid() && mirror.is_alive() && mirror.has<ecs::Controlled>())
+		{
 			mirror.set(Pose{now});
+		}
 		Frame();
 	}
 
@@ -251,7 +258,9 @@ TEST(EcsPresentTiming, TheSmallestEligibleGapExpiresWithItsFirstOrigin)
 {
 	ecs::detail::PresentTiming timing;
 	for (double origin : {0.0, 0.125, 0.375, 3.375, 6.375, 9.375, 12.375, 15.375})
+	{
 		timing.Record(origin);
+	}
 	EXPECT_DOUBLE_EQ(0.25, timing.minimumGap);
 	timing.Record(18.375);
 	EXPECT_DOUBLE_EQ(0.25, timing.minimumGap);
@@ -323,7 +332,9 @@ TEST_F(EcsPresentation, OwnerStateIsPresentedAtASteadySpeedDespiteUplinkJitter)
 	uplink.jitterMs = 30;
 	net.SetLink(clients[0].peer, serverPeer, uplink);
 	for (int i = 0; i < 300; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	// The owner moved one unit a frame: so does what the observer presents, whenever each value
 	// happened to arrive.
 	const double worst = WorstStep<Pose>(observer, entity, 300, [&]
@@ -344,7 +355,9 @@ TEST_F(EcsPresentation, ALateOwnerIsPresentedFurtherBack)
 	uplink.delayMs = 50;
 	net.SetLink(clients[0].peer, serverPeer, uplink);
 	for (int i = 0; i < 400; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	// Its values are 5 ticks old when they reach the server, and up to 2 more when the pass that
 	// relays them reaches the observer (whole frames here): it is presented that much further back
 	// (plus its interval, less the delay everything has), and what the server writes is not.
@@ -369,7 +382,9 @@ TEST_F(EcsPresentation, LostOwnerUpdatesLeaveTheMotionMonotonic)
 	uplink.lossPercent = 20;
 	net.SetLink(clients[0].peer, serverPeer, uplink);
 	for (int i = 0; i < 300; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	float previous = Mirror(observer, entity).get<ecs::Interpolated<Pose>>().value.x;
 	const float first = previous;
 	for (int i = 0; i < 300; ++i)
@@ -395,7 +410,9 @@ TEST_F(EcsPresentation, OriginTimesOutOfBoundsAreClampedAndCounted)
 	flecs::world &observer = AddClient();
 	flecs::entity entity = AddOwned();
 	for (int i = 0; i < 50; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	const uint64_t forwards = ServerStats(0).originAdjusted;
 	EXPECT_GT(forwards, 20u);
 	// The values were applied, dated no later than the pass that carried them.
@@ -406,7 +423,9 @@ TEST_F(EcsPresentation, OriginTimesOutOfBoundsAreClampedAndCounted)
 
 	offset = -1000;
 	for (int i = 0; i < 50; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	EXPECT_GT(ServerStats(0).originAdjusted, forwards + 20);
 	EXPECT_NEAR(now, entity.get<Pose>().x, 3.0f);
 	// An origin time is at most ServerConfig::maxOwnerLagTicks before its pass, and never before
@@ -414,7 +433,9 @@ TEST_F(EcsPresentation, OriginTimesOutOfBoundsAreClampedAndCounted)
 	const auto &list = Remote(observer, entity).present.at(ecs::detail::FindState(observer)->ruleByComponent.at(observer.id<Pose>()));
 	EXPECT_GE(list.back().origin, static_cast<double>(list.back().tick) - 32.0);
 	for (std::size_t i = 1; i < list.size(); ++i)
+	{
 		EXPECT_GT(list[i].origin, list[i - 1].origin);
+	}
 }
 
 TEST_F(EcsPresentation, ValuesWithoutAnOwnerClockAreDatedByTheServer)
@@ -428,7 +449,9 @@ TEST_F(EcsPresentation, ValuesWithoutAnOwnerClockAreDatedByTheServer)
 	flecs::world &observer = AddClient();
 	flecs::entity entity = AddOwned();
 	for (int i = 0; i < 50; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	EXPECT_NEAR(now, entity.get<Pose>().x, 3.0f);
 	const auto &newest = Remote(observer, entity).present.at(ecs::detail::FindState(observer)->ruleByComponent.at(observer.id<Pose>())).back();
 	EXPECT_DOUBLE_EQ(static_cast<double>(newest.tick), newest.origin);
@@ -444,7 +467,9 @@ TEST_F(EcsPresentation, AServerWriteIsDatedByTheServer)
 	uplink.delayMs = 30;
 	net.SetLink(clients[0].peer, serverPeer, uplink);
 	for (int i = 0; i < 100; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	const uint32_t rule = ecs::detail::FindState(observer)->ruleByComponent.at(observer.id<Pose>());
 	{
 		const auto &newest = Remote(observer, entity).present.at(rule).back();
@@ -476,12 +501,16 @@ TEST_F(EcsPresentation, ANewOwnerWhoseClockIsBehindIsNotHeldBack)
 	uplink.delayMs = 40;
 	net.SetLink(clients[1].peer, serverPeer, uplink);
 	for (int i = 0; i < 60; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	entity.add<ecs::OwnedBy>(ClientEntity(1));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(*clients[1].world, entity).has<ecs::Controlled>(); }));
 	for (int i = 0; i < 100; ++i)
+	{
 		OwnerFrame(entity, 1);
+	}
 	EXPECT_EQ(0u, ServerStats(1).originAdjusted);
 	const auto &newest = Remote(observer, entity).present.at(ecs::detail::FindState(observer)->ruleByComponent.at(observer.id<Pose>())).back();
 	EXPECT_NEAR(static_cast<double>(newest.tick) - 5.0, newest.origin, 1.5); // its uplink, and a frame
@@ -576,7 +605,9 @@ TEST_F(EcsPresentation, AMoveAfterARestTakesItsOwnTimeOnly)
 		Frame();
 		const float presented = Mirror(client, entity).get<ecs::Interpolated<Track>>().value.x;
 		if (presented > 0 && presented < 100)
+		{
 			moving.push_back(presented);
+		}
 	}
 	EXPECT_FLOAT_EQ(100, Mirror(client, entity).get<ecs::Interpolated<Track>>().value.x);
 	ASSERT_FALSE(moving.empty());
@@ -639,8 +670,9 @@ TEST_F(EcsPresentation, ADespawnWaitsForWhatIsPresented)
 	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Track{});
 	server.system("Advance").kind<ecs::SimulatePhase>().run([entity](flecs::iter &it)
 	                                                        {
-		if (entity.is_alive())
-			entity.set(Track{static_cast<float>(it.world().get<ecs::ReplicationTick>().value + 1)}); });
+		if (entity.is_alive()){
+			entity.set(Track{static_cast<float>(it.world().get<ecs::ReplicationTick>().value + 1)});
+} });
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Synced() && Spawned(client, entity); }));
@@ -810,14 +842,18 @@ TEST_F(EcsPresentation, AnEntityThisClientNoLongerControlsIsPresentedFromItsNewO
 	AddClient();
 	flecs::entity entity = AddOwned();
 	for (int i = 0; i < 60; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	entity.add<ecs::OwnedBy>(ClientEntity(1));
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Mirror(*clients[1].world, entity).has<ecs::Controlled>(); }));
 	flecs::entity mirror = Mirror(first, entity);
 	EXPECT_FALSE(mirror.has<ecs::Controlled>());
 	for (int i = 0; i < 80; ++i)
+	{
 		OwnerFrame(entity, 1);
+	}
 	float previous = mirror.get<ecs::Interpolated<Pose>>().value.x;
 	for (int i = 0; i < 60; ++i)
 	{
@@ -857,7 +893,9 @@ protected:
 		ASSERT_TRUE(RunUntil([&]
 		                     { return Mirror(*clients[0].world, entity).has<ecs::Controlled>(); }));
 		for (int i = 0; i < 100; ++i)
+		{
 			Step();
+		}
 	}
 
 	void Step()
@@ -899,7 +937,9 @@ TEST_F(EcsExtrapolation, AStalledEntityGoesOnForItsLimitThenComesBack)
 	{
 		Step();
 		if (i == 5)
+		{
 			last = entity.get<Coast>().x; // the last value that got through
+		}
 		const float shown = Shown();
 		EXPECT_LE(std::fabs(shown - previous), 1.3f) << "frame " << i; // out and back at its speed
 		previous = shown;
@@ -947,9 +987,13 @@ TEST_F(EcsExtrapolation, ValuesTooCloseInTimeGiveNoDirection)
 	{
 		// Its values stop arriving two frames after the server began pushing its times.
 		if (ServerStats(0).originAdjusted > adjusted + 8)
+		{
 			Uplink(false);
+		}
 		else
+		{
 			newest = now;
+		}
 		Step();
 		furthest = std::max(furthest, Shown());
 	}
@@ -1060,7 +1104,9 @@ TEST_F(EcsPresentation, AServerCatchingUpItsTicksAtOnceRestartsThePresentation)
 	flecs::entity mirror = Mirror(client, entity);
 	const uint32_t resyncs = client.get<ecs::Timeline>().interpolationResyncs;
 	for (int burst = 0; burst < 60; ++burst)
+	{
 		server.progress();
+	}
 	Frames(20);
 	EXPECT_EQ(resyncs + 1, client.get<ecs::Timeline>().interpolationResyncs);
 	ASSERT_TRUE(Authorized(client));
@@ -1154,8 +1200,9 @@ TEST_F(EcsPresentation, TheValueAServerCatchingUpEndsOnIsShown)
 	bool moving = true;
 	server.system("Advance").kind<ecs::SimulatePhase>().run([entity, &value, &moving](flecs::iter &)
 	                                                        {
-		if (moving)
-			entity.set(Track{value += 1}); });
+		if (moving){
+			entity.set(Track{value += 1});
+} });
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Synced() && Spawned(client, entity); }));
@@ -1166,7 +1213,9 @@ TEST_F(EcsPresentation, TheValueAServerCatchingUpEndsOnIsShown)
 	downlink.dark = true;
 	net.SetLink(serverPeer, clients[0].peer, downlink);
 	for (int burst = 0; burst < 99; ++burst)
+	{
 		server.progress();
+	}
 	net.SetLink(serverPeer, clients[0].peer, SimulatedNetwork::LinkRule{});
 	server.progress();
 	moving = false;
@@ -1183,7 +1232,9 @@ TEST(EcsPresentationValues, AnOwnerSupersededByAnotherIsNotPresentedAgain)
 	ClientSide client;
 	RemoteEntity remote;
 	for (uint32_t i = 0; i < 10; ++i)
+	{
 		RecordPresent(client, remote, 0, 1, Lanes{}, 100 + i, 98.0 + i, true, true);
+	}
 	RecordPresent(client, remote, 0, 1, Lanes{}, 111, 100.0, true, true); // another owner, on its time base
 	ASSERT_EQ(1u, client.stats.presentedHandoffs);
 	ASSERT_EQ(100.0, remote.present[0].back().origin);
@@ -1245,8 +1296,9 @@ TEST_F(EcsPresentation, AnEntityKeptForItsDespawnStillNamesItself)
 	entity.set(Tether{0, entity.id()});
 	server.system("Advance").kind<ecs::SimulatePhase>().run([entity](flecs::iter &)
 	                                                        {
-		if (entity.is_alive())
-			entity.set(Tether{entity.get<Tether>().x + 1, entity.id()}); });
+		if (entity.is_alive()){
+			entity.set(Tether{entity.get<Tether>().x + 1, entity.id()});
+} });
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Synced() && Spawned(client, entity); }));
@@ -1281,7 +1333,9 @@ TEST_F(EcsPresentation, PresentationIsDroppedByTheClientThatTakesControl)
 	flecs::world &other = AddClient();
 	flecs::entity entity = AddOwned();
 	for (int i = 0; i < 40; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	flecs::entity mirror = Mirror(other, entity);
 	ASSERT_TRUE(mirror.has<ecs::Presentation>());
 	entity.add<ecs::OwnedBy>(ClientEntity(1));
@@ -1298,16 +1352,22 @@ TEST_F(EcsPresentation, AnOwnerUpdateCutShortStillDatesWhatItSet)
 	AddClient();
 	flecs::entity entity = AddOwned();
 	for (int i = 0; i < 20; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	auto state = FindState(server);
 	const auto &record = state->server->entities.at(entity.id());
 	uint64_t poseRule = 0, coastRule = 0;
 	for (uint32_t i = 0; i < state->rules.size(); ++i)
 	{
 		if (state->rules[i].value.id == server.id<Pose>())
+		{
 			poseRule = i;
+		}
 		if (state->rules[i].value.id == server.id<Coast>())
+		{
 			coastRule = i;
+		}
 	}
 	const uint32_t stampTick = state->server->tick;
 	const uint64_t rejected = ServerStats(0).rejected;
@@ -1349,13 +1409,19 @@ TEST_F(EcsPresentation, AnOwnerUpdateForAnotherGenerationOfTheIndexSetsNothing)
 	AddClient();
 	flecs::entity entity = AddOwned();
 	for (int i = 0; i < 20; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	auto state = FindState(server);
 	const auto &record = state->server->entities.at(entity.id());
 	uint64_t poseRule = 0;
 	for (uint32_t i = 0; i < state->rules.size(); ++i)
+	{
 		if (state->rules[i].value.id == server.id<Pose>())
+		{
 			poseRule = i;
+		}
+	}
 	const ecs::NetworkId id = entity.get<ecs::NetworkId>();
 	auto send = [&](ecs::NetworkId named, float x, uint32_t sequence)
 	{
@@ -1408,7 +1474,9 @@ TEST_F(EcsPresentation, ATeleportPassedInALongFrameIsStillPlaced)
 	for (int i = 0; i < 6; ++i)
 	{
 		if (i == 1)
+		{
 			entity.set(Warp{before + 1000});
+		}
 		net.Step(frameMs);
 		server.progress();
 	}
@@ -1482,7 +1550,9 @@ TEST_F(EcsPresentation, ASmoothPathDoesNotCurveOutOfAQuarterTickStep)
 		Frame();
 	};
 	for (int i = 0; i < 60; ++i)
+	{
 		step(1);
+	}
 	flecs::entity mirror = Mirror(observer, entity);
 	float previous = mirror.get<ecs::Interpolated<Swerve>>().value.x, highest = previous, lowest = 0;
 	step(0.25);
@@ -1513,7 +1583,9 @@ TEST_F(EcsPresentation, ANewOwnerDatingItsValuesEarlierIsBlendedInto)
 	flecs::world &observer = AddClient();
 	flecs::entity entity = AddOwned();
 	for (int i = 0; i < 60; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	flecs::entity mirror = Mirror(observer, entity);
 	entity.add<ecs::OwnedBy>(ClientEntity(1));
 	float previous = mirror.get<ecs::Interpolated<Pose>>().value.x;
@@ -1563,8 +1635,9 @@ TEST_F(EcsPresentation, PresentationSaysHowAnEntityIsShown)
 	bool creeping = true;
 	server.system("Creep").kind<ecs::SimulatePhase>().run([entity, &creeping](flecs::iter &)
 	                                                      {
-		if (creeping)
-			entity.set(Warp{entity.get<Warp>().x + 0.5f}); });
+		if (creeping){
+			entity.set(Warp{entity.get<Warp>().x + 0.5f});
+} });
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Synced() && Spawned(client, entity); }));
@@ -1657,7 +1730,9 @@ TEST_F(EcsPresentation, AnOwnedEntityAtRestComingIntoViewIsNotHeldBack)
 	flecs::world &observer = AddClient();
 	flecs::entity entity = AddOwned();
 	for (int i = 0; i < 50; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	// The owner parks it; much later it comes into the observer's view, its values 300 ticks old.
 	entity.add<ecs::HiddenFrom>(ClientEntity(1));
 	Frames(300);
@@ -1667,7 +1742,9 @@ TEST_F(EcsPresentation, AnOwnedEntityAtRestComingIntoViewIsNotHeldBack)
 	Frames(5);
 	// An old value is a rest, not a slow link: once the entity moves it is presented as any other.
 	for (int i = 0; i < 100; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	EXPECT_LT(Remote(observer, entity).extraDelay, 3.0);
 	EXPECT_LT(WorstStep<Pose>(observer, entity, 100, [&]
 	                          { OwnerFrame(entity); }),
@@ -1683,13 +1760,16 @@ TEST_F(EcsPresentation, ServerWrittenValuesOfAnOwnedEntityKeepTheServersTime)
 	bool advance = true;
 	server.system("Advance").kind<ecs::SimulatePhase>().run([entity, &advance](flecs::iter &it)
 	                                                        {
-		if (advance)
-			entity.set(Track{static_cast<float>(it.world().get<ecs::ReplicationTick>().value + 1)}); });
+		if (advance){
+			entity.set(Track{static_cast<float>(it.world().get<ecs::ReplicationTick>().value + 1)});
+} });
 	SimulatedNetwork::LinkRule uplink;
 	uplink.delayMs = 30;
 	net.SetLink(clients[0].peer, serverPeer, uplink);
 	for (int i = 0; i < 300; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	// Track holds the tick it was written at: what is presented of it is the presented tick,
 	// whatever the age of the owner's values that travel with it.
 	for (int i = 0; i < 50; ++i)
@@ -1701,7 +1781,9 @@ TEST_F(EcsPresentation, ServerWrittenValuesOfAnOwnedEntityKeepTheServersTime)
 	// And it ends on the last value, not on an older one.
 	advance = false;
 	for (int i = 0; i < 40; ++i)
+	{
 		OwnerFrame(entity);
+	}
 	EXPECT_FLOAT_EQ(entity.get<Track>().x, Mirror(observer, entity).get<ecs::Interpolated<Track>>().value.x);
 }
 
@@ -1731,8 +1813,9 @@ static void CountSets(flecs::world &client, flecs::entity_t mirror, int &count)
 {
 	client.observer<const T>().event(flecs::OnSet).each([mirror, &count](flecs::entity e, const T &)
 	                                                    {
-		if (e.id() == mirror)
-			++count; });
+		if (e.id() == mirror){
+			++count;
+} });
 }
 
 TEST_F(EcsPresentation, AnEntityAtRestIsNotSetAgain)
@@ -1741,8 +1824,9 @@ TEST_F(EcsPresentation, AnEntityAtRestIsNotSetAgain)
 	bool moving = false;
 	server.system("Move").kind<ecs::SimulatePhase>().run([entity, &moving](flecs::iter &)
 	                                                     {
-		if (moving)
-			entity.set(Track{entity.get<Track>().x + 1}); });
+		if (moving){
+			entity.set(Track{entity.get<Track>().x + 1});
+} });
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Synced() && Spawned(client, entity); }));
@@ -1822,23 +1906,31 @@ TEST_F(EcsExtrapolation, AStalledEntityIsSetUntilItIsBackOnItsLastValue)
 	{
 		Step();
 		if (i == 5)
+		{
 			last = entity.get<Coast>().x; // the last value that got through
+		}
 	}
 	EXPECT_GT(sets, 8); // out and back
 	EXPECT_EQ(0.0f, How().extrapolatedTicks);
 	sets = 0;
 	for (int i = 0; i < 20; ++i)
+	{
 		Step();
+	}
 	EXPECT_EQ(0, sets);
 	EXPECT_EQ(0.0f, How().extrapolatedTicks);
 	EXPECT_FLOAT_EQ(last, Shown());
 	EXPECT_EQ("coasting", mirror.get<ecs::Interpolated<Coast>>().value.label);
 	Uplink(true);
 	for (int i = 0; i < 30; ++i)
+	{
 		Step();
+	}
 	sets = 0;
 	for (int i = 0; i < 20; ++i)
+	{
 		Step();
+	}
 	EXPECT_EQ(20, sets);
 	EXPECT_EQ("coasting", mirror.get<ecs::Interpolated<Coast>>().value.label);
 }

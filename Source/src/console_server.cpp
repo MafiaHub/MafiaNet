@@ -45,7 +45,9 @@ ConsoleServer::ConsoleServer()
 ConsoleServer::~ConsoleServer()
 {
 	if (prompt)
+	{
 		std::free(prompt);
+	}
 }
 void ConsoleServer::SetTransportProvider(TransportInterface *transportInterface, unsigned short port)
 {
@@ -61,11 +63,15 @@ void ConsoleServer::SetTransportProvider(TransportInterface *transportInterface,
 		// The transport stays installed so Start can be retried, but the
 		// console is unreachable until it is: say so.
 		if (!transport->Start(port, true))
+		{
 			RAKNET_DEBUG_PRINTF("ConsoleServer: the transport failed to start on port %u\n", (unsigned) port);
+		}
 
 		unsigned i;
 		for (i = 0; i < commandParserList.size(); i++)
+		{
 			commandParserList[i]->OnTransportChange(transport);
+		}
 
 		//  The transport itself might have a command parser - for example password for the RakNet transport
 		AddCommandParser(transport->GetCommandParser());
@@ -74,14 +80,18 @@ void ConsoleServer::SetTransportProvider(TransportInterface *transportInterface,
 void ConsoleServer::AddCommandParser(CommandParserInterface *commandParserInterface)
 {
 	if (commandParserInterface == 0)
+	{
 		return;
+	}
 
 	// Non-duplicate insertion
 	unsigned i;
 	for (i = 0; i < commandParserList.size(); i++)
 	{
 		if (commandParserList[i] == commandParserInterface)
+		{
 			return;
+		}
 
 		if (_stricmp(commandParserList[i]->GetName(), commandParserInterface->GetName()) == 0)
 		{
@@ -93,12 +103,16 @@ void ConsoleServer::AddCommandParser(CommandParserInterface *commandParserInterf
 
 	commandParserList.push_back(commandParserInterface);
 	if (transport)
+	{
 		commandParserInterface->OnTransportChange(transport);
+	}
 }
 void ConsoleServer::RemoveCommandParser(CommandParserInterface *commandParserInterface)
 {
 	if (commandParserInterface == 0)
+	{
 		return;
+	}
 
 	// Overwrite the element we are removing from the back of the list and delete the back of the list
 	unsigned i;
@@ -140,7 +154,9 @@ void ConsoleServer::Update(void)
 	if (newOrLostConnectionId != UNASSIGNED_SYSTEM_ADDRESS)
 	{
 		for (i = 0; i < commandParserList.size(); i++)
+		{
 			commandParserList[i]->OnConnectionLost(newOrLostConnectionId, transport);
+		}
 	}
 
 	while (p)
@@ -210,9 +226,13 @@ void ConsoleServer::Update(void)
 						if (commandParserList[i]->GetRegisteredCommand(parameterList[1], &rc2))
 						{
 							if (rc2.parameterCount == MafiaNet::CommandParserInterface::VARIABLE_NUMBER_OF_PARAMETERS)
+							{
 								transport->Send(p->systemAddress, "(Variable parms): %s %s\r\n", rc2.command, rc2.commandHelp);
+							}
 							else
+							{
 								transport->Send(p->systemAddress, "(%i parms): %s %s\r\n", rc2.parameterCount, rc2.command, rc2.commandHelp);
+							}
 							commandParsed = true;
 							break;
 						}
@@ -275,9 +295,13 @@ void ConsoleServer::Update(void)
 						{
 							commandParsed = true;
 							if (rc.parameterCount == CommandParserInterface::VARIABLE_NUMBER_OF_PARAMETERS || rc.parameterCount == numParameters - 2)
+							{
 								commandParserList[commandParserIndex]->OnCommand(rc.command, numParameters - 2, parameterList + 2, transport, p->systemAddress, copy);
+							}
 							else
+							{
 								transport->Send(p->systemAddress, "Invalid parameter count.\r\n(%i parms): %s %s\r\n", rc.parameterCount, rc.command, rc.commandHelp);
+							}
 						}
 					}
 				}
@@ -294,9 +318,13 @@ void ConsoleServer::Update(void)
 						commandParsed = true;
 
 						if (rc.parameterCount == CommandParserInterface::VARIABLE_NUMBER_OF_PARAMETERS || rc.parameterCount == numParameters - 1)
+						{
 							commandParserList[i]->OnCommand(rc.command, numParameters - 1, parameterList + 1, transport, p->systemAddress, copy);
+						}
 						else
+						{
 							transport->Send(p->systemAddress, "Invalid parameter count.\r\n(%i parms): %s %s\r\n", rc.parameterCount, rc.command, rc.commandHelp);
+						}
 					}
 				}
 			}
@@ -329,7 +357,9 @@ void ConsoleServer::ShowPrompt(SystemAddress systemAddress)
 void ConsoleServer::SetPrompt(const char *_prompt)
 {
 	if (prompt)
+	{
 		std::free(prompt);
+	}
 	if (_prompt && _prompt[0])
 	{
 		size_t len = strlen(_prompt);
@@ -337,7 +367,9 @@ void ConsoleServer::SetPrompt(const char *_prompt)
 		strcpy_s(prompt, len + 1, _prompt);
 	}
 	else
+	{
 		prompt = 0;
+	}
 }
 
 #endif // _RAKNET_SUPPORT_*

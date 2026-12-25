@@ -66,7 +66,9 @@ int main(void)
 	// Initialize the peers
 	SocketDescriptor sd(60000, 0);
 	while (IRNS2_Berkley::IsPortInUse(sd.port, sd.hostAddress, sd.socketFamily, SOCK_DGRAM) == true)
+	{
 		sd.port++;
+	}
 	StartupResult sr = rakPeer->Startup(8, &sd, 1);
 	RakAssert(sr == RAKNET_STARTED);
 	printf("Started on port %i\n", sd.port);
@@ -89,23 +91,33 @@ int main(void)
 	for (;;)
 	{
 		if (_kbhit())
+		{
 			ch = _getch();
+		}
 
 		if (ch == 's' || ch == 'S')
 		{
 			ch = 0;
 			if (readyEventPlugin.SetEvent(0, true))
+			{
 				printf("This system is signaled\n");
+			}
 			else
+			{
 				printf("This system is signaled FAILED\n");
+			}
 		}
 		if (ch == 'u' || ch == 'U')
 		{
 			ch = 0;
 			if (readyEventPlugin.SetEvent(0, false))
+			{
 				printf("This system is unsignaled\n");
+			}
 			else
+			{
 				printf("This system is unsignaled FAILED\n");
+			}
 		}
 		if (ch == 'c' || ch == 'C')
 		{
@@ -113,12 +125,16 @@ int main(void)
 			printf("Which IP? (Press enter for 127.0.0.1)");
 			Gets(str, sizeof(str));
 			if (str[0] == 0)
+			{
 				strcpy_s(str, "127.0.0.1");
+			}
 			char port[64];
 			printf("Which port? (Press enter for 60000)");
 			Gets(port, sizeof(port));
 			if (port[0] == 0)
+			{
 				strcpy_s(port, "60000");
+			}
 			const int intRemotePort = atoi(port);
 			if ((intRemotePort < 0) || (intRemotePort > std::numeric_limits<unsigned short>::max()))
 			{
@@ -149,16 +165,26 @@ int main(void)
 			printf("\n");
 			PrintConnections();
 			if (readyEventPlugin.IsEventSet(0))
+			{
 				printf("Signaled=True, ");
+			}
 			else
+			{
 				printf("Signaled=False, ");
+			}
 
 			if (readyEventPlugin.IsEventCompleted(0))
+			{
 				printf("Completed=True\n");
+			}
 			else if (readyEventPlugin.IsEventCompletionProcessing(0))
+			{
 				printf("Completed=InProgress\n");
+			}
 			else
+			{
 				printf("Completed=False\n");
+			}
 
 			std::vector<SystemAddress> addresses;
 			std::vector<RakNetGUID> guids;
@@ -293,7 +319,9 @@ void PrintConnections()
 		{
 			systemAddress = rakPeer->GetSystemAddressFromIndex(j);
 			if (systemAddress != UNASSIGNED_SYSTEM_ADDRESS)
+			{
 				printf("%i ", systemAddress.GetPort());
+			}
 		}
 
 		printf("\n");

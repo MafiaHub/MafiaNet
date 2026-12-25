@@ -49,7 +49,9 @@ public:
 	{
 		std::lock_guard<std::mutex> lock(mutex);
 		if (items.empty())
+		{
 			return std::nullopt;
+		}
 		std::optional<T> front(std::move(items.front()));
 		items.pop_front();
 		return front;

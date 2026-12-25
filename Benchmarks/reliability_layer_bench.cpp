@@ -79,14 +79,18 @@ struct LayerPair
 		now += 10000;
 		a.Update(&aSock, bAddr, MAXIMUM_MTU_SIZE, now, 0, handlers, &rnr, updateBitStream);
 		for (auto &d : aSock.sent)
+		{
 			b.HandleSocketReceiveFromConnectedPlayer(d.data(), (unsigned int) d.size(), aAddr, handlers,
 			                                         MAXIMUM_MTU_SIZE, &bSock, &rnr, now, updateBitStream);
+		}
 		aSock.sent.clear();
 
 		b.Update(&bSock, aAddr, MAXIMUM_MTU_SIZE, now, 0, handlers, &rnr, updateBitStream);
 		for (auto &d : bSock.sent)
+		{
 			a.HandleSocketReceiveFromConnectedPlayer(d.data(), (unsigned int) d.size(), bAddr, handlers,
 			                                         MAXIMUM_MTU_SIZE, &aSock, &rnr, now, updateBitStream);
+		}
 		bSock.sent.clear();
 
 		int received = 0;
@@ -118,8 +122,10 @@ static void SmallReliableOrdered(benchmark::State &state, bool encrypted)
 	for (auto _ : state)
 	{
 		for (int i = 0; i < perTick; ++i)
+		{
 			pair.a.Send(message.data(), BYTES_TO_BITS((BitSize_t) message.size()), Priority::High,
 			            Reliability::ReliableOrdered, 0, true, MAXIMUM_MTU_SIZE, pair.now, 0);
+		}
 		delivered += pair.Tick();
 	}
 	state.SetItemsProcessed(delivered);
@@ -154,9 +160,13 @@ static void SplitMessage(benchmark::State &state, bool encrypted)
 		            Reliability::ReliableOrdered, 0, true, MAXIMUM_MTU_SIZE, pair.now, 0);
 		int got = 0;
 		for (int tick = 0; got == 0 && tick < 10000; ++tick)
+		{
 			got = pair.Tick();
+		}
 		if (got == 0)
+		{
 			state.SkipWithError("message not delivered");
+		}
 	}
 	state.SetBytesProcessed(state.iterations() * state.range(0));
 }

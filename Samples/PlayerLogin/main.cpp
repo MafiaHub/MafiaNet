@@ -14,9 +14,13 @@ void admit(const ConnectionRequest &request)
 {
 	ConnectionSlot slot;
 	if (request.payload() == "guest-demo")
+	{
 		slot = ConnectionSlot::Public;
+	}
 	else if (request.payload() == "staff-demo")
+	{
 		slot = ConnectionSlot::Reserved;
+	}
 	else
 	{
 		request.reject(Login::unknownTicket, "Unknown ticket");
@@ -60,10 +64,12 @@ int main()
 	                                         {
 		if (auto connection = server.connection(sender))
 		{
-			if (message.revision == Login::worldRevision)
+			if (message.revision == Login::worldRevision){
 				connection->accept_player();
-			else
+}
+			else{
 				connection->disconnect(Login::wrongRevision, "Update the game to join this server");
+}
 		} });
 	server.messages().register_message<Login::Welcome>(Login::welcomeId);
 	server.on<PlayerJoined>([](Player player)
@@ -84,7 +90,9 @@ int main()
 		if (now >= nextQueueUpdate)
 		{
 			for (const auto &request : server.pending_requests())
+			{
 				admit(request);
+			}
 			nextQueueUpdate = now + 1s;
 		}
 	}

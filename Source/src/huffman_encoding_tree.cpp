@@ -45,7 +45,9 @@ void HuffmanEncodingTree::FreeMemory(void)
 {
 	nodes.clear();
 	for (int i = 0; i < 256; i++)
+	{
 		encodingTable[i].encoding.reset();
+	}
 	root = nullptr;
 }
 
@@ -79,7 +81,9 @@ void HuffmanEncodingTree::GenerateFromFrequencyTable(unsigned int frequencyTable
 		node->weight = frequencyTable[counter];
 
 		if (node->weight == 0)
+		{
 			node->weight = 1; // 0 weights are illegal
+		}
 
 		leafList[counter] = node; // Used later to generate the encryption table
 
@@ -132,9 +136,13 @@ void HuffmanEncodingTree::GenerateFromFrequencyTable(unsigned int frequencyTable
 		do
 		{
 			if (currentNode->parent->left == currentNode) // We're storing the paths in reverse order.since we are going from the leaf to the root
+			{
 				tempPath[tempPathLength++] = false;
+			}
 			else
+			{
 				tempPath[tempPathLength++] = true;
+			}
 
 			currentNode = currentNode->parent;
 		}
@@ -145,9 +153,13 @@ void HuffmanEncodingTree::GenerateFromFrequencyTable(unsigned int frequencyTable
 		while (tempPathLength-- > 0)
 		{
 			if (tempPath[tempPathLength]) // Write 1's and 0's because writing a bool will write the BitStream TYPE_CHECKING validation bits if that is defined along with the actual data bit, which is not what we want
+			{
 				bitStream.Write1();
+			}
 			else
+			{
 				bitStream.Write0();
+			}
 		}
 
 		// Read data from the bitstream, which is written to the encoding table in bits and bitlength. Note this function allocates the encodingTable[counter].encoding buffer
@@ -176,11 +188,13 @@ void HuffmanEncodingTree::EncodeArray(const unsigned char *input, size_t sizeInB
 		unsigned char remainingBits = (unsigned char) (8 - (output->GetNumberOfBitsUsed() % 8));
 
 		for (counter = 0; counter < 256; counter++)
+		{
 			if (encodingTable[counter].bitLength > remainingBits)
 			{
 				output->WriteBits(encodingTable[counter].encoding.get(), remainingBits, false); // Data is left aligned
 				break;
 			}
+		}
 
 #ifdef _DEBUG
 		RakAssert(counter != 256); // Given 256 elements, we should always be able to find an input that would be >= 7 bits
@@ -192,9 +206,13 @@ void HuffmanEncodingTree::EncodeArray(const unsigned char *input, size_t sizeInB
 size_t HuffmanEncodingTree::DecodeArray(MafiaNet::BitStream *input, BitSize_t sizeInBits, size_t maxCharsToWrite, unsigned char *output)
 {
 	if (sizeInBits == 0)
+	{
 		return 0;
+	}
 	if (root == nullptr)
+	{
 		return DECODE_ERROR;
+	}
 
 	// size_t, not int: the count may exceed maxCharsToWrite and must never turn negative in the caller.
 	size_t outputWriteIndex = 0;
@@ -204,18 +222,26 @@ size_t HuffmanEncodingTree::DecodeArray(MafiaNet::BitStream *input, BitSize_t si
 	for (BitSize_t counter = 0; counter < sizeInBits; counter++)
 	{
 		if (input->ReadBit() == false) // left!
+		{
 			currentNode = currentNode->left;
+		}
 		else
+		{
 			currentNode = currentNode->right;
+		}
 
 		// The bits came from the network. A tree built by GenerateFromFrequencyTable() is full, but never follow a missing branch.
 		if (currentNode == nullptr)
+		{
 			return DECODE_ERROR;
+		}
 
 		if (currentNode->left == nullptr && currentNode->right == nullptr) // Leaf
 		{
 			if (outputWriteIndex < maxCharsToWrite)
+			{
 				output[outputWriteIndex] = currentNode->value;
+			}
 
 			outputWriteIndex++;
 
@@ -230,9 +256,13 @@ size_t HuffmanEncodingTree::DecodeArray(MafiaNet::BitStream *input, BitSize_t si
 bool HuffmanEncodingTree::DecodeArray(unsigned char *input, BitSize_t sizeInBits, MafiaNet::BitStream *output)
 {
 	if (sizeInBits == 0)
+	{
 		return true;
+	}
 	if (root == nullptr)
+	{
 		return false;
+	}
 
 	MafiaNet::BitStream bitStream(input, BITS_TO_BYTES(sizeInBits), false);
 
@@ -242,12 +272,18 @@ bool HuffmanEncodingTree::DecodeArray(unsigned char *input, BitSize_t sizeInBits
 	for (BitSize_t counter = 0; counter < sizeInBits; counter++)
 	{
 		if (bitStream.ReadBit() == false) // left!
+		{
 			currentNode = currentNode->left;
+		}
 		else
+		{
 			currentNode = currentNode->right;
+		}
 
 		if (currentNode == nullptr)
+		{
 			return false;
+		}
 
 		if (currentNode->left == nullptr && currentNode->right == nullptr) // Leaf
 		{

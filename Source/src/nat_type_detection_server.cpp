@@ -72,7 +72,9 @@ void NatTypeDetectionServer::Startup(
 
 
 	if (s3p4->IsBerkleySocket())
+	{
 		((RNS2_Berkley *) s3p4)->CreateRecvPollingThread(0);
+	}
 }
 void NatTypeDetectionServer::Shutdown()
 {
@@ -89,7 +91,9 @@ void NatTypeDetectionServer::Shutdown()
 	if (s3p4 != 0)
 	{
 		if (s3p4->IsBerkleySocket())
+		{
 			((RNS2_Berkley *) s3p4)->BlockOnStopRecvPollingThread();
+		}
 
 		delete s3p4;
 		s3p4 = 0;
@@ -111,7 +115,9 @@ void NatTypeDetectionServer::Update(void)
 	RNS2RecvStruct *recvStruct;
 	recvStruct = 0;
 	if (auto popped = bufferedPackets.TryPop())
+	{
 		recvStruct = popped->release();
+	}
 	while (recvStruct)
 	{
 		SystemAddress senderAddr = recvStruct->systemAddress;
@@ -168,7 +174,9 @@ void NatTypeDetectionServer::Update(void)
 		DeallocRNS2RecvStruct(recvStruct);
 		recvStruct = 0;
 		if (auto popped = bufferedPackets.TryPop())
+		{
 			recvStruct = popped->release();
+		}
 	}
 
 	/*
@@ -341,7 +349,9 @@ void NatTypeDetectionServer::OnClosedConnection(const SystemAddress &systemAddre
 
 	unsigned int i = GetDetectionAttemptIndex(systemAddress);
 	if (i == (unsigned int) -1)
+	{
 		return;
+	}
 	SwapRemove(natDetectionAttempts, i);
 }
 void NatTypeDetectionServer::OnDetectionRequest(Packet *packet)
@@ -355,7 +365,9 @@ void NatTypeDetectionServer::OnDetectionRequest(Packet *packet)
 	if (isRequest)
 	{
 		if (i != (unsigned int) -1)
+		{
 			return; // Already in progress
+		}
 
 		NATDetectionAttempt nda;
 		nda.detectionState = STATE_NONE;
@@ -369,7 +381,9 @@ void NatTypeDetectionServer::OnDetectionRequest(Packet *packet)
 	else
 	{
 		if (i == (unsigned int) -1)
+		{
 			return; // Unknown
+		}
 		// They are done
 		SwapRemove(natDetectionAttempts, i);
 	}
@@ -379,7 +393,9 @@ unsigned int NatTypeDetectionServer::GetDetectionAttemptIndex(const SystemAddres
 	for (unsigned int i = 0; i < natDetectionAttempts.size(); i++)
 	{
 		if (natDetectionAttempts[i].systemAddress == sa)
+		{
 			return i;
+		}
 	}
 	return (unsigned int) -1;
 }
@@ -388,7 +404,9 @@ unsigned int NatTypeDetectionServer::GetDetectionAttemptIndex(RakNetGUID guid)
 	for (unsigned int i = 0; i < natDetectionAttempts.size(); i++)
 	{
 		if (natDetectionAttempts[i].guid == guid)
+		{
 			return i;
+		}
 	}
 	return (unsigned int) -1;
 }

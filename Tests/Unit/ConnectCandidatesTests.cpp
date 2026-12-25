@@ -35,7 +35,9 @@ void ExpectSame(const std::vector<SystemAddress> &actual, const std::vector<Syst
 {
 	ASSERT_EQ(actual.size(), expected.size());
 	for (size_t i = 0; i < actual.size(); ++i)
+	{
 		EXPECT_TRUE(actual[i] == expected[i]) << "index " << i << ": " << MafiaNet::to_string(actual[i]) << " != " << MafiaNet::to_string(expected[i]);
+	}
 }
 } // namespace connect_candidates_tests_detail
 using namespace connect_candidates_tests_detail;

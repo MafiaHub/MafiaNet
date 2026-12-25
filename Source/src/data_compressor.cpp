@@ -33,13 +33,17 @@ void DataCompressor::Compress(unsigned char *userData, unsigned sizeInBytes, Maf
 	unsigned int i;
 	memset(frequencyTable, 0, 256 * sizeof(unsigned int));
 	for (i = 0; i < sizeInBytes; i++)
+	{
 		++frequencyTable[userData[i]];
+	}
 	HuffmanEncodingTree tree;
 	BitSize_t writeOffset1, writeOffset2, bitsUsed1, bitsUsed2;
 	tree.GenerateFromFrequencyTable(frequencyTable);
 	output->WriteCompressed(sizeInBytes);
 	for (i = 0; i < 256; i++)
+	{
 		output->WriteCompressed(frequencyTable[i]);
+	}
 	output->AlignWriteToByteBoundary();
 	writeOffset1 = output->GetWriteOffset();
 	output->Write((unsigned int) 0); // Dummy value
@@ -63,29 +67,41 @@ unsigned DataCompressor::DecompressAndAllocate(MafiaNet::BitStream *input, std::
 
 	// Everything here is read from the network: fail (never assert) on malformed input.
 	if (input->ReadCompressed(destinationSizeInBytes) == false)
+	{
 		return 0;
+	}
 	for (i = 0; i < 256; i++)
 	{
 		if (input->ReadCompressed(frequencyTable[i]) == false)
+		{
 			return 0;
+		}
 	}
 	input->AlignReadToByteBoundary();
 	if (input->Read(bitsUsed) == false)
+	{
 		return 0;
+	}
 
 	// The payload must actually be present, and every decoded byte costs at least one bit
 	// of it, so a declared size above bitsUsed cannot be honest. This bounds the allocation
 	// by the size of the stream that was received.
 	if (bitsUsed > input->GetNumberOfUnreadBits() || destinationSizeInBytes > bitsUsed)
+	{
 		return 0;
+	}
 	if (destinationSizeInBytes == 0)
+	{
 		return 0;
+	}
 
 	std::unique_ptr<unsigned char[]> buffer(new unsigned char[destinationSizeInBytes]);
 	tree.GenerateFromFrequencyTable(frequencyTable);
 	const size_t decodedBytes = tree.DecodeArray(input, bitsUsed, destinationSizeInBytes, buffer.get());
 	if (decodedBytes == HuffmanEncodingTree::DECODE_ERROR || decodedBytes != destinationSizeInBytes)
+	{
 		return 0;
+	}
 	output = std::move(buffer);
 	return destinationSizeInBytes;
 }

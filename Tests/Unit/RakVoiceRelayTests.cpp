@@ -646,7 +646,9 @@ TEST(RakVoiceDtx, SendsNothingOnceATalkerHasGoneQuiet)
 	{
 		MakeSpeechFrame(frame, i);
 		if (voice.EncodeFrame(channel, frame, packet, sizeof(packet)) > 0)
+		{
 			speechSent++;
+		}
 	}
 	EXPECT_GE(speechSent, 95u) << "speech must not be mistaken for silence";
 
@@ -659,7 +661,9 @@ TEST(RakVoiceDtx, SendsNothingOnceATalkerHasGoneQuiet)
 	{
 		MakeRoomNoiseFrame(frame, seed);
 		if (voice.EncodeFrame(channel, frame, packet, sizeof(packet)) > 0 && i >= 50)
+		{
 			quietSentAfterOnset++;
+		}
 	}
 	EXPECT_EQ(quietSentAfterOnset, 0u);
 
@@ -693,14 +697,18 @@ TEST(RakVoiceDtx, KeepsEveryFrameThroughAPauseBetweenWords)
 		{
 			MakeSpeechFrame(frame, word * 25 + i);
 			if (voice.EncodeFrame(channel, frame, packet, sizeof(packet)) > 0)
+			{
 				sent++;
+			}
 		}
 		// 100ms between words.
 		for (unsigned i = 0; i < 5; i++, total++)
 		{
 			MakeRoomNoiseFrame(frame, seed);
 			if (voice.EncodeFrame(channel, frame, packet, sizeof(packet)) > 0)
+			{
 				sent++;
+			}
 		}
 	}
 
@@ -725,7 +733,9 @@ TEST(RakVoiceDtx, SendsSilenceWhenVadIsOff)
 	{
 		MakeRoomNoiseFrame(frame, seed);
 		if (voice.EncodeFrame(channel, frame, packet, sizeof(packet)) > 0)
+		{
 			sent++;
+		}
 	}
 
 	EXPECT_EQ(sent, 100u);

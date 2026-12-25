@@ -70,16 +70,24 @@ const randombytes_implementation *DefaultRandomImplementation()
 {
 	const char *name = randombytes_implementation_name();
 	if (name == nullptr)
+	{
 		return nullptr;
+	}
 	if (std::strcmp(name, "sysrandom") == 0)
+	{
 		return &randombytes_sysrandom_implementation;
+	}
 #if defined(MAFIANET_HAVE_SODIUM_INTERNAL_RANDOM)
 	if (std::strcmp(name, "internal") == 0)
+	{
 		return &randombytes_internal_implementation;
+	}
 #endif
 #if defined(MAFIANET_HAVE_SODIUM_SALSA20_RANDOM)
 	if (std::strcmp(name, "salsa20") == 0)
+	{
 		return &randombytes_salsa20_implementation;
+	}
 #endif
 	std::fprintf(stderr, "ServerReplyHarness: unknown libsodium default RNG \"%s\"; fixed-stream mode is unavailable\n", name);
 	return nullptr;
@@ -153,7 +161,9 @@ ServerReplyOutcome RunServerReplyInput(const uint8_t *data, size_t size)
 		std::abort();
 	}
 	if (size < 1 || sodium_init() < 0)
+	{
 		return outcome;
+	}
 	FixedRandomScope fixedRandom;
 
 	SimulatedNetwork net(1);
@@ -163,7 +173,9 @@ ServerReplyOutcome RunServerReplyInput(const uint8_t *data, size_t size)
 	PublicKey pin;
 	std::memcpy(pin.serverIdentity, kPinnedIdentity, sizeof(pin.serverIdentity));
 	if (client->Connect("10.0.0.2", 60000, nullptr, 0, (data[0] & 1) ? &pin : nullptr) != CONNECTION_ATTEMPT_STARTED)
+	{
 		return outcome;
+	}
 	outcome.started = true;
 	net.Step(10);
 
@@ -173,11 +185,17 @@ ServerReplyOutcome RunServerReplyInput(const uint8_t *data, size_t size)
 		size_t length = (size_t) data[offset] | ((size_t) data[offset + 1] << 8);
 		offset += 2;
 		if (length > size - offset)
+		{
 			length = size - offset;
+		}
 		if (length > MAXIMUM_MTU_SIZE)
+		{
 			length = MAXIMUM_MTU_SIZE;
+		}
 		if (length > 0)
+		{
 			net.InjectDatagram(server, client, data + offset, (int) length);
+		}
 		offset += length;
 		net.Step(10);
 	}

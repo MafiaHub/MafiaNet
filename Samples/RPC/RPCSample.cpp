@@ -83,7 +83,9 @@ int main(void)
 	puts("Enter the port to listen on");
 	Gets(clientPort, sizeof(clientPort));
 	if (clientPort[0] == 0)
+	{
 		strcpy_s(clientPort, "0");
+	}
 	const int intClientPort = atoi(clientPort);
 	if ((intClientPort < 0) || (intClientPort > std::numeric_limits<unsigned short>::max()))
 	{

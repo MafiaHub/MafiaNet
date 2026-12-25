@@ -72,13 +72,19 @@ void HTTPConnection::Get(const char *path)
 bool HTTPConnection::HasBadResponse(int *code, std::string *data)
 {
 	if (badResponses.empty())
+	{
 		return false;
+	}
 
 	// Always consumed: a caller that passes no data pointer used to see the same response forever.
 	if (code)
+	{
 		*code = badResponses.front().code;
+	}
 	if (data)
+	{
 		*data = badResponses.front().data;
+	}
 	badResponses.pop_front();
 	return true;
 }
@@ -120,7 +126,9 @@ void HTTPConnection::Update(void)
 	case CS_NONE:
 	{
 		if (outgoingCommand.empty())
+		{
 			return;
+		}
 
 		//printf("Connecting\n");
 		server = tcp->Connect(host.c_str(), port, false);
@@ -207,13 +215,17 @@ bool HTTPConnection::HasRead(void) const
 std::string HTTPConnection::Read(void)
 {
 	if (results.empty())
+	{
 		return {};
+	}
 
 	std::string resultStr = std::move(results.front());
 	results.pop_front();
 	const auto body = resultStr.find_first_of("\001\002\003%");
 	if (body != std::string::npos)
+	{
 		resultStr.erase(0, body);
+	}
 	return resultStr;
 }
 SystemAddress HTTPConnection::GetServerAddress(void) const
@@ -323,7 +335,9 @@ int HTTPConnection::GetState(void) const
 HTTPConnection::~HTTPConnection(void)
 {
 	if (tcp)
+	{
 		tcp->CloseConnection(server);
+	}
 }
 
 

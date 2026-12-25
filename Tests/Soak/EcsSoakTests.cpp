@@ -151,7 +151,9 @@ public:
 	{
 		// The worlds go before the peers they replicate over (the network owns the peers).
 		for (Node &node : nodes)
+		{
 			node.world.reset();
+		}
 		replicated = flecs::query<>();
 		server.reset();
 	}
@@ -165,8 +167,12 @@ public:
 			SCOPED_TRACE(testing::Message() << "wave " << wave);
 			Lossy(true);
 			for (Node &node : nodes)
+			{
 				if (!node.world && !node.connecting)
+				{
 					Connect(node);
+				}
+			}
 			Churn(phaseSeconds * 1000 / FrameMs);
 			Quiesce();
 			quiesced.push_back(Soak::Allocations());
@@ -176,7 +182,9 @@ public:
 			std::printf("[ecs soak] wave %d: %zu entities, %d clients; quiesced: new blocks %" PRId64 " (%" PRId64 " bytes); all gone: %" PRId64 " (%" PRId64 " bytes)\n", wave,
 			            Replicated().size(), authorized, quiesced.back().newBlocks, quiesced.back().newBytes, afterWave.back().newBlocks, afterWave.back().newBytes);
 			if (HasFatalFailure())
+			{
 				return;
+			}
 		}
 		const double wallSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count();
 		std::printf("[ecs soak] %zu clients, %d waves, %" PRIu64 " s virtual in %.1f s wall: crashes %u, departures %u, connect retries %u, spawns %u, despawns %u, owner changes %u, "
@@ -206,7 +214,9 @@ public:
 			{
 				int64_t lowest = waves[first].newBlocks;
 				for (size_t i = first + 1; i < first + window; ++i)
+				{
 					lowest = std::min(lowest, waves[i].newBlocks);
+				}
 				return lowest;
 			};
 			const size_t last = afterWave.size() - window;
@@ -214,7 +224,9 @@ public:
 			EXPECT_LE(floor(quiesced, last) - floor(quiesced, warm), std::max<int64_t>(2000, floor(quiesced, warm) / 10)) << "connected blocks grew across waves";
 		}
 		else if (!Soak::CountsOperatorNew())
+		{
 			std::printf("[ecs soak] sanitizer build: operator new is not counted (LSan reports leaks)\n");
+		}
 	}
 
 private:
@@ -240,11 +252,17 @@ private:
 		replicated = w.query_builder().with<ecs::Replicated>().build();
 
 		for (int i = 0; i < 300; ++i)
+		{
 			props.push_back(SpawnProp());
+		}
 		for (int i = 0; i < 40; ++i)
+		{
 			vehicles.push_back(props[static_cast<size_t>(i)].set(Steer{0}).set(Wallet{static_cast<int32_t>(i)}));
+		}
 		for (int i = 0; i < 1500; ++i)
+		{
 			spatials.push_back(SpawnSpatial());
+		}
 
 		ecs::ServerConfig config;
 		config.interest = {{0, 0}, {MapSize, MapSize}, 50};
@@ -297,21 +315,29 @@ private:
 		net.Step(FrameMs);
 		nowMs += FrameMs;
 		if (churn)
+		{
 			ChurnServer();
+		}
 		server->progress();
 		for (Node &node : nodes)
 		{
 			if (!node.world)
 			{
 				if (nowMs >= node.awayUntilMs)
+				{
 					Connect(node);
+				}
 				continue;
 			}
 			if (churn && IsAuthorized(*node.world))
+			{
 				ChurnClient(node);
+			}
 			node.world->progress();
 			if (IsAuthorized(*node.world))
+			{
 				node.connecting = false;
+			}
 			else if (node.connecting)
 			{
 				// A refused or failed attempt (the server may still hold a crashed predecessor at
@@ -336,16 +362,24 @@ private:
 		{
 			const int roll = Int(0, 99);
 			if (roll < 10)
+			{
 				crashAt[static_cast<uint32_t>(Int(frames / 4, frames * 3 / 4))].push_back(i);
+			}
 			else if (roll < 20)
+			{
 				leaveAt[static_cast<uint32_t>(Int(frames / 4, frames * 3 / 4))].push_back(i);
+			}
 		}
 		for (uint32_t frame = 0; frame < frames; ++frame)
 		{
 			for (size_t i : crashAt[frame])
+			{
 				Crash(nodes[i]);
+			}
 			for (size_t i : leaveAt[frame])
+			{
 				Leave(nodes[i]);
+			}
 			Frame(true);
 		}
 	}
@@ -353,7 +387,9 @@ private:
 	void Crash(Node &node)
 	{
 		if (!node.world)
+		{
 			return;
+		}
 		++crashes;
 		node.world.reset(); // no goodbye: the server times the connection out
 		node.peer = net.RestartPeer(node.peer, 1);
@@ -365,7 +401,9 @@ private:
 	void Leave(Node &node)
 	{
 		if (!node.world)
+		{
 			return;
+		}
 		++departures;
 		node.peer->CloseConnection(net.AddressOf(serverPeer), true);
 		node.world.reset();
@@ -378,7 +416,9 @@ private:
 		flecs::world &w = *server;
 		// Values.
 		for (int i = 0; i < 5; ++i)
+		{
 			RandomEntity().set(Health{Int(0, 100)});
+		}
 		// Spatial entities move.
 		for (int i = 0; i < 20; ++i)
 		{
@@ -400,7 +440,9 @@ private:
 			p.y = std::clamp(p.y - steer, 0.0f, MapSize - 1);
 			avatar.set(p).set(ecs::Spatial{{p.x, p.y}});
 			if (frame % 10 == 0 && client.is_alive())
+			{
 				client.set(ecs::InterestObserver{{p.x, p.y}, EnterRadius, LeaveRadius});
+			}
 		}
 		// Spawns and despawns.
 		if (frame % 10 == 0)
@@ -418,9 +460,13 @@ private:
 		{
 			flecs::entity e = RandomEntity();
 			if (e.has<Marked>())
+			{
 				e.remove<Marked>();
+			}
 			else
+			{
 				e.add<Marked>();
+			}
 		}
 		// Per-client overrides.
 		const std::vector<flecs::entity> clients = ClientEntities();
@@ -429,27 +475,39 @@ private:
 			flecs::entity e = props[Index(props.size())];
 			flecs::entity c = clients[Index(clients.size())];
 			if (e.has<ecs::HiddenFrom>(c))
+			{
 				e.remove<ecs::HiddenFrom>(c);
+			}
 			else
+			{
 				e.add<ecs::HiddenFrom>(c);
+			}
 		}
 		if (!clients.empty() && frame % 30 == 0)
 		{
 			flecs::entity e = spatials[Index(spatials.size())];
 			flecs::entity c = clients[Index(clients.size())];
 			if (e.has<ecs::VisibleTo>(c))
+			{
 				e.remove<ecs::VisibleTo>(c);
+			}
 			else
+			{
 				e.add<ecs::VisibleTo>(c);
+			}
 		}
 		// Vehicles change hands.
 		if (!clients.empty() && frame % 50 == 0)
 		{
 			flecs::entity v = vehicles[Index(vehicles.size())];
 			if (Int(0, 2) == 0)
+			{
 				v.remove<ecs::OwnedBy>(flecs::Wildcard);
+			}
 			else
+			{
 				v.add<ecs::OwnedBy>(clients[Index(clients.size())]);
+			}
 			v.set(Wallet{Int(0, 1000)});
 			++ownerChanges;
 		}
@@ -465,11 +523,15 @@ private:
 		for (flecs::entity e : controlled)
 		{
 			if (Int(0, 4) == 0)
+			{
 				e.set(Steer{Int(0, 99) == 0 ? 500 : Int(-100, 100)}); // 1 in 100 is refused
+			}
 			e.set(Drive{static_cast<float>(Int(-1, 1)), static_cast<float>(Int(-1, 1))});
 		}
 		if (Int(0, 49) == 0)
+		{
 			ecs::SendToServer(w, Chat{++node.chatsSent});
+		}
 	}
 
 	// --- Quiesce and checks --------------------------------------------------------------------
@@ -486,10 +548,14 @@ private:
 			rule.reorderDelayMs = 40;
 		}
 		else
+		{
 			rule.delayMs = 5;
+		}
 		net.SetDefaultLink(rule);
 		for (Node &node : nodes)
+		{
 			net.SetLinkBothWays(node.peer, serverPeer, rule);
+		}
 	}
 
 	void Quiesce()
@@ -497,12 +563,14 @@ private:
 		Lossy(false);
 		// The observers settle where the avatars stopped.
 		for (flecs::entity client : ClientEntities())
+		{
 			for (auto &[avatar, owner] : AvatarsOf(client))
 			{
 				(void) owner;
 				const Position p = avatar.get<Position>();
 				client.set(ecs::InterestObserver{{p.x, p.y}, EnterRadius, LeaveRadius});
 			}
+		}
 		bool converged = false;
 		for (uint32_t ms = 0; ms < 60000 && !converged; ms += FrameMs)
 		{
@@ -511,10 +579,14 @@ private:
 		}
 		// A few more frames, so the server's per-client counters reflect the quiet state.
 		for (int i = 0; i < 20; ++i)
+		{
 			Frame(false);
+		}
 		EXPECT_TRUE(converged) << "clients did not converge after the churn";
 		if (!converged)
+		{
 			Mismatches(true);
+		}
 		CheckCounters();
 	}
 
@@ -523,22 +595,36 @@ private:
 	{
 		const flecs::entity owner = e.target<ecs::OwnedBy>();
 		if (owner == client)
+		{
 			return 1;
+		}
 		if (e.has<ecs::HiddenFrom>(client))
+		{
 			return 0;
+		}
 		if (e.has<ecs::VisibleTo>(client))
+		{
 			return 1;
+		}
 		const auto *spatial = e.try_get<ecs::Spatial>();
 		if (!spatial)
+		{
 			return 1;
+		}
 		if (!observer)
+		{
 			return 0;
+		}
 		const float dx = spatial->position.x - observer->position.x, dy = spatial->position.y - observer->position.y;
 		const float distance = std::sqrt(dx * dx + dy * dy);
 		if (distance < EnterRadius * 0.95f)
+		{
 			return 1;
+		}
 		if (distance > LeaveRadius * 1.05f)
+		{
 			return 0;
+		}
 		return -1;
 	}
 
@@ -551,12 +637,16 @@ private:
 		{
 			++count;
 			if (report && reported++ < 20)
+			{
 				ADD_FAILURE() << what;
+			}
 		};
 		const std::vector<flecs::entity> entities = Replicated();
 		std::unordered_set<uint64_t> liveIds;
 		for (flecs::entity e : entities)
+		{
 			liveIds.insert(e.get<ecs::NetworkId>().value);
+		}
 		for (Node &node : nodes)
 		{
 			if (!node.world || !IsAuthorized(*node.world))
@@ -579,35 +669,58 @@ private:
 				const bool mirrored = mirrorId && mirror.is_alive() && mirror.has<ecs::Remote>();
 				const int expected = Expected(e, client, observer);
 				if (expected == 1 && !mirrored)
+				{
 					mismatch("entity " + std::to_string(e.id()) + " missing on client " + std::to_string(client.id()));
+				}
 				if (expected == 0 && mirrored)
+				{
 					mismatch("entity " + std::to_string(e.id()) + " shown to client " + std::to_string(client.id()));
+				}
 				if (!mirrored)
+				{
 					continue;
+				}
 				const bool owned = e.target<ecs::OwnedBy>() == client;
 				if (mirror.get<Health>().value != e.get<Health>().value)
+				{
 					mismatch("health differs on entity " + std::to_string(e.id()));
+				}
 				if (e.has<Position>() && (!mirror.has<Position>() || mirror.get<Position>().x != e.get<Position>().x || mirror.get<Position>().y != e.get<Position>().y))
+				{
 					mismatch("position differs on entity " + std::to_string(e.id()));
+				}
 				if (mirror.has<Marked>() != e.has<Marked>())
+				{
 					mismatch("tag differs on entity " + std::to_string(e.id()));
+				}
 				if (mirror.has<Wallet>() != (owned && e.has<Wallet>()))
+				{
 					mismatch("wallet on the wrong client for entity " + std::to_string(e.id()));
+				}
 				else if (owned && e.has<Wallet>() && mirror.get<Wallet>().coins != e.get<Wallet>().coins)
+				{
 					mismatch("wallet differs on entity " + std::to_string(e.id()));
+				}
 				if (!owned && e.has<Steer>() && (!mirror.has<Steer>() || mirror.get<Steer>().value != e.get<Steer>().value))
+				{
 					mismatch("steering differs on entity " + std::to_string(e.id()));
+				}
 				if (mirror.has<ecs::Controlled>() != owned)
+				{
 					mismatch("Controlled wrong on entity " + std::to_string(e.id()));
+				}
 			}
 			// No orphan: every mirror stands for a live replicated server entity.
 			w.each([&](flecs::entity mirror, const ecs::Remote &remote)
 			       {
-				if (!liveIds.count(remote.networkId))
-					mismatch("orphan mirror " + std::to_string(mirror.id())); });
+				if (!liveIds.count(remote.networkId)){
+					mismatch("orphan mirror " + std::to_string(mirror.id()));
+} });
 			// Every chat message of this connection arrived.
 			if (chatsReceived[client.id()] != node.chatsSent)
+			{
 				mismatch("client " + std::to_string(client.id()) + " sent " + std::to_string(node.chatsSent) + " chats, server got " + std::to_string(chatsReceived[client.id()]));
+			}
 		}
 		return count;
 	}
@@ -615,9 +728,15 @@ private:
 	void CheckCounters()
 	{
 		for (Node &node : nodes)
+		{
 			if (node.world)
+			{
 				if (const auto *stats = node.world->try_get<ecs::ReplicationStats>())
+				{
 					EXPECT_EQ(0u, stats->rejected) << "a client rejected what the server sent";
+				}
+			}
+		}
 		server->each([&](flecs::entity, const ecs::ConnectedClient &, const ecs::ReplicationStats &stats)
 		             { EXPECT_EQ(0u, stats.rejected) << "the server rejected what a client sent"; });
 		uint64_t refused = 0;
@@ -629,10 +748,16 @@ private:
 	void LeaveAndCheckRelease()
 	{
 		for (Node &node : nodes)
+		{
 			if (node.world)
+			{
 				node.peer->CloseConnection(net.AddressOf(serverPeer), true);
+			}
+		}
 		for (uint32_t ms = 0; ms < 3 * TimeoutMs && server->count<ecs::ConnectedClient>() > 0; ms += FrameMs)
+		{
 			Frame(false);
+		}
 		EXPECT_EQ(0, server->count<ecs::ConnectedClient>()) << "client entities left behind";
 		int owned = 0, avatars = 0, overrides = 0;
 		for (flecs::entity e : Replicated())
@@ -653,7 +778,9 @@ private:
 		chatsReceived.clear();
 		// Let the closed connections go before the next wave reconnects.
 		for (int i = 0; i < 100; ++i)
+		{
 			Frame(false);
+		}
 	}
 
 	// --- Helpers -------------------------------------------------------------------------------
@@ -668,7 +795,9 @@ private:
 	{
 		int count = 0;
 		for (Node &node : nodes)
+		{
 			count += node.world && IsAuthorized(*node.world) ? 1 : 0;
+		}
 		return count;
 	}
 
@@ -678,8 +807,9 @@ private:
 		flecs::entity found;
 		server->each([&](flecs::entity e, const ecs::ConnectedClient &connected)
 		             {
-			if (connected.guid == guid)
-				found = e; });
+			if (connected.guid == guid){
+				found = e;
+} });
 		return found;
 	}
 

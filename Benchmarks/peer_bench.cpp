@@ -63,7 +63,9 @@ struct ConnectedPair
 			{
 				++messages;
 				if (bytes)
+				{
 					*bytes += packet->length;
+				}
 			}
 			server->DeallocatePacket(packet);
 		}
@@ -115,8 +117,10 @@ void SendReceive(benchmark::State &state, int messageBytes, int messagesPerItera
 	for (auto _ : state)
 	{
 		for (int i = 0; i < messagesPerIteration; ++i)
+		{
 			pair.client->Send(message.data(), messageBytes, Priority::High, Reliability::ReliableOrdered, 0,
 			                  pair.serverAddress, false);
+		}
 		const int64_t got = pair.DeliverAll(messagesPerIteration, &bytes);
 		if (got != messagesPerIteration)
 		{
@@ -130,7 +134,9 @@ void SendReceive(benchmark::State &state, int messageBytes, int messagesPerItera
 	                       {
 		    RakNetStatistics stats;
 		    return pair.client->GetStatistics(pair.serverAddress, &stats) && stats.messagesInResendBuffer == 0; }, 5000, 1))
+	{
 		state.SkipWithError("final acknowledgements did not arrive");
+	}
 	pair.net.SetTap({});
 	const auto avg = benchmark::Counter::kAvgIterations;
 	state.counters["forward_udp_bytes"] = benchmark::Counter(forwardBytes, avg);
@@ -138,7 +144,9 @@ void SendReceive(benchmark::State &state, int messageBytes, int messagesPerItera
 	state.counters["forward_datagrams"] = benchmark::Counter(forwardPackets, avg);
 	state.counters["reverse_datagrams"] = benchmark::Counter(reversePackets, avg);
 	if (bytes)
+	{
 		state.counters["udp_bytes_per_delivered_byte"] = double(forwardBytes + reverseBytes) / bytes;
+	}
 	state.SetItemsProcessed(delivered);
 	state.SetBytesProcessed(bytes);
 }
@@ -190,7 +198,9 @@ static void RakPeer_SystemListChurn(benchmark::State &state)
 			break;
 		}
 		for (int i = 0; i < state.range(1); ++i)
+		{
 			server->GetSystemList(addresses, guids);
+		}
 		server->CloseConnection(visitorAddress, false);
 		visitor->CloseConnection(serverAddress, false);
 		net.Step(1);
@@ -254,13 +264,19 @@ static void RakPeer_UrgentLatency(benchmark::State &state)
 					delays.push_back(ms + 1 - msg.data[1] * periodMs);
 				}
 				else if (msg.id == ID_USER_PACKET_ENUM + 1)
+				{
 					++bulkReceived;
+				}
 			}
 			pair.net.Inbox(pair.server).clear();
 			if (ms + 1 == probes * periodMs)
+			{
 				bulkDuringWindow = bulkReceived;
+			}
 			if (ms + 1 >= probes * periodMs && delays.size() == probes && bulkSent == bulkReceived)
+			{
 				break;
+			}
 		}
 		if (delays.size() != probes || bulkReceived != bulkSent || (withBulk && !bulkDuringWindow))
 		{

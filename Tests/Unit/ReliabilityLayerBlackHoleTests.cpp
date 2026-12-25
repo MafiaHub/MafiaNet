@@ -85,12 +85,16 @@ TEST_F(RelLayerBlackHole, PreservesOrderedDeliveryAcrossAStepDown)
 	messages.push_back(PatternMessage(2500, 17));
 	messages.push_back(PatternMessage(60, 19));
 	for (size_t i = 0; i < messages.size(); i++)
+	{
 		SendFromA(messages[i]);
+	}
 
 	ASSERT_TRUE(PumpUntilReceived(messages.size(), 150000));
 	ASSERT_EQ(messages.size(), received.size());
 	for (size_t i = 0; i < messages.size(); i++)
+	{
 		EXPECT_EQ(messages[i], received[i]) << "message " << i << " out of order or corrupted";
+	}
 }
 
 TEST_F(RelLayerBlackHole, RecoversEvenWhenOnlyTheBottomRungFits)
@@ -211,7 +215,9 @@ TEST_F(RelLayerBlackHole, AFalsePositiveStepDownDoesNotBlockTheOrderedChannel)
 		for (std::vector<char> &datagram : aSock.sent)
 		{
 			if (dropFirst && carriesFirst(datagram))
+			{
 				continue;
+			}
 			if (dropOnce > 0 && carries(datagram, third))
 			{
 				--dropOnce;
@@ -221,9 +227,13 @@ TEST_F(RelLayerBlackHole, AFalsePositiveStepDownDoesNotBlockTheOrderedChannel)
 		}
 		aSock.sent.clear();
 		if (!dropAcks)
+		{
 			for (std::vector<char> &datagram : bSock.sent)
+			{
 				a.HandleSocketReceiveFromConnectedPlayer(&datagram[0], (unsigned int) datagram.size(), bAddr, handlers, TEST_MTU, &aSock, &rnr, now,
 				                                         updateBitStream);
+			}
+		}
 		bSock.sent.clear();
 		unsigned char *data;
 		MafiaNet::BitSize_t bitSize;
@@ -243,17 +253,23 @@ TEST_F(RelLayerBlackHole, AFalsePositiveStepDownDoesNotBlockTheOrderedChannel)
 	SendFromA(big);
 	// With no ack coming back, `big` is resent until a steps down and re-sends it re-split.
 	for (int i = 0; i < 6000 && a.GetCurrentMtuBytes() == TEST_MTU; ++i)
+	{
 		step();
+	}
 	ASSERT_LT(a.GetCurrentMtuBytes(), TEST_MTU) << "the scenario needs a step-down";
 	// Let the re-split copy arrive too, then heal both directions.
 	for (int i = 0; i < 300; ++i)
+	{
 		step();
+	}
 	ASSERT_TRUE(received.empty()) << "`first` was meant to be lost until now";
 	dropFirst = false;
 	dropAcks = false;
 
 	for (int i = 0; i < 3000 && received.size() < 2; ++i)
+	{
 		step();
+	}
 	ASSERT_EQ(2u, received.size());
 	EXPECT_EQ(first, received[0]);
 	EXPECT_EQ(big, received[1]);
@@ -267,13 +283,19 @@ TEST_F(RelLayerBlackHole, AFalsePositiveStepDownDoesNotBlockTheOrderedChannel)
 	dropOnce = 1;
 	SendFromA(third);
 	for (int i = 0; i < 100 && dropOnce > 0; ++i)
+	{
 		step();
+	}
 	ASSERT_EQ(0, dropOnce);
 	SendFromA(fourth);
 	for (int i = 0; i < 3000 && received.size() < 4; ++i)
+	{
 		step();
+	}
 	for (int i = 0; i < 100; ++i)
+	{
 		step();
+	}
 	ASSERT_EQ(4u, received.size()) << "the ordered channel stalled behind the duplicate";
 	EXPECT_EQ(third, received[2]);
 	EXPECT_EQ(fourth, received[3]);
@@ -353,7 +375,9 @@ TEST_F(RelLayerBlackHole, AStepDownLeavesNoHoleInTheReceiveWindow)
 	{
 		SendFromA(PatternMessage(40, (unsigned char) i), MafiaNet::Reliability::Reliable);
 		if (i % 20 == 19)
+		{
 			PumpFor(100);
+		}
 	}
 	EXPECT_TRUE(PumpUntilReceived(1 + later, 60000)) << received.size() - 1 << " of " << later << " later messages delivered";
 	PumpFor(1000);
@@ -379,7 +403,9 @@ TEST_F(RelLayerBlackHole, ARepeatedlyReSplitMessageLeavesNoHoleInTheReceiveWindo
 	{
 		SendFromA(PatternMessage(40, (unsigned char) i), MafiaNet::Reliability::Reliable);
 		if (i % 20 == 19)
+		{
 			PumpFor(100);
+		}
 	}
 	EXPECT_TRUE(PumpUntilReceived(1 + later, 60000)) << received.size() - 1 << " of " << later << " later messages delivered";
 	PumpFor(1000);
@@ -418,7 +444,9 @@ protected:
 	{
 		bToALossPercent = 100;
 		for (int i = 0; i < 6000 && a.GetCurrentMtuBytes() == TEST_MTU; ++i)
+		{
 			Tick();
+		}
 		ASSERT_LT(a.GetCurrentMtuBytes(), TEST_MTU) << "the scenario needs a step-down";
 		// Let the re-split copy arrive as well, then heal the return path.
 		PumpFor(3000);

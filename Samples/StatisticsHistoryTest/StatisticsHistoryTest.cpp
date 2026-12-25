@@ -39,7 +39,9 @@ static const int numGraphRows = 5;
 void PrintGraph(std::deque<StatisticsHistory::TimeAndValue> &histogram, SHValueType highest, SHValueType lowest)
 {
 	if (histogram.empty())
+	{
 		return;
+	}
 
 
 	SHValueType range = highest - lowest;
@@ -52,9 +54,13 @@ void PrintGraph(std::deque<StatisticsHistory::TimeAndValue> &histogram, SHValueT
 	{
 		double r = (double) numGraphRows * ((histogram[col].val - lowest) / range);
 		if (r - floor(r) > .5)
+		{
 			r = ceil(r);
+		}
 		else
+		{
 			r = floor(r);
+		}
 		numR = (unsigned int) r;
 		for (unsigned int row = 0; row < numR && row < numGraphRows; row++)
 		{
@@ -67,14 +73,20 @@ void PrintGraph(std::deque<StatisticsHistory::TimeAndValue> &histogram, SHValueT
 		for (unsigned int col = 0; col < numGraphColumns; col++)
 		{
 			if (drawPoint[row][col])
+			{
 				printf("|");
+			}
 			else
+			{
 				printf(" ");
+			}
 		}
 		printf("\n");
 	}
 	for (unsigned int col = 0; col < numGraphColumns; col++)
+	{
 		printf("-");
+	}
 	printf("\n\n");
 }
 int main(void)

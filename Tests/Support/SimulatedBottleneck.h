@@ -28,7 +28,9 @@ public:
 	{
 		assert(!rates.empty() && rates.front().start == 0);
 		for (size_t i = 0; i < rates.size(); ++i)
+		{
 			assert(rates[i].bytesPerSecond && (!i || rates[i].start > rates[i - 1].start));
+		}
 	}
 
 	bool Admit(TimeUS now, unsigned bytes, TimeUS &departure)

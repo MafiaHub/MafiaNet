@@ -74,21 +74,33 @@ struct PeerPair
 		SocketDescriptor serverSocket(0, "127.0.0.1");
 		SocketDescriptor clientSocket(0, "127.0.0.1");
 		if (server->Startup(4, &serverSocket, 1) != RAKNET_STARTED || client->Startup(1, &clientSocket, 1) != RAKNET_STARTED)
+		{
 			return false;
+		}
 		server->SetMaximumIncomingConnections(4);
 		const unsigned short port = server->GetMyBoundAddress().GetPort();
 		if (client->Connect("127.0.0.1", port, 0, 0) != CONNECTION_ATTEMPT_STARTED)
+		{
 			return false;
+		}
 
 		const TimeMS entry = GetTimeMS();
 		while ((clientAddress == UNASSIGNED_SYSTEM_ADDRESS || serverAddress == UNASSIGNED_SYSTEM_ADDRESS) && GetTimeMS() - entry < (TimeMS) kConnectTimeoutMs)
 		{
 			for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(server); p; server->DeallocatePacket(p), p = SessionTestHelpers::ReceiveAndAcceptRequests(server))
+			{
 				if (p->data[0] == ID_NEW_INCOMING_CONNECTION)
+				{
 					clientAddress = p->systemAddress;
+				}
+			}
 			for (Packet *p = client->Receive(); p; client->DeallocatePacket(p), p = client->Receive())
+			{
 				if (p->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+				{
 					serverAddress = p->systemAddress;
+				}
+			}
 			RakSleep(5);
 		}
 		return clientAddress != UNASSIGNED_SYSTEM_ADDRESS && serverAddress != UNASSIGNED_SYSTEM_ADDRESS;
@@ -147,9 +159,13 @@ public:
 	{
 		++completions;
 		if (reaction == Reaction::ShutdownPeer)
+		{
 			peer->Shutdown(0);
+		}
 		else
+		{
 			transfer->RemoveReceiver(sender);
+		}
 		return false;
 	}
 
@@ -206,7 +222,9 @@ public:
 	PluginReceiveResult OnReceive(Packet *packet) override
 	{
 		if (packet->data[0] != kProbe)
+		{
 			return RR_CONTINUE_PROCESSING;
+		}
 		++probes;
 		GetRakPeerInterface()->Shutdown(0);
 		return RR_CONTINUE_PROCESSING;
@@ -223,7 +241,9 @@ public:
 	PluginReceiveResult OnReceive(Packet *packet) override
 	{
 		if (packet->data[0] == kProbe)
+		{
 			++probes;
+		}
 		return RR_CONTINUE_PROCESSING;
 	}
 
@@ -278,7 +298,9 @@ TEST(ShutdownDuringDispatch, PluginShutdownStopsThePacket)
 	while (shutting.probes == 0 && GetTimeMS() - entry < (TimeMS) kWaitTimeoutMs)
 	{
 		for (Packet *p = peers.server->Receive(); p; peers.server->DeallocatePacket(p), p = peers.server->Receive())
+		{
 			probeReturned |= p->data[0] == kProbe;
+		}
 		for (Packet *p = peers.client->Receive(); p; peers.client->DeallocatePacket(p), p = peers.client->Receive())
 			;
 		RakSleep(1);
@@ -339,7 +361,9 @@ TEST(ShutdownDuringDispatch, ReturnedPacketOutlivesShutdown)
 	while (!received && GetTimeMS() - again < (TimeMS) kWaitTimeoutMs)
 	{
 		for (Packet *p = peers.server->Receive(); p; peers.server->DeallocatePacket(p), p = peers.server->Receive())
+		{
 			received |= p->data[0] == kProbe;
+		}
 		for (Packet *p = peers.client->Receive(); p; peers.client->DeallocatePacket(p), p = peers.client->Receive())
 			;
 		RakSleep(1);

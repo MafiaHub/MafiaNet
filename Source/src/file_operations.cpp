@@ -30,7 +30,9 @@
 static bool EnsureDirectories(const std::filesystem::path &directory)
 {
 	if (directory.empty())
+	{
 		return true;
+	}
 
 	std::error_code ec;
 #ifdef _WIN32
@@ -38,7 +40,9 @@ static bool EnsureDirectories(const std::filesystem::path &directory)
 	return !ec;
 #else
 	if (std::filesystem::is_directory(directory, ec))
+	{
 		return true;
+	}
 
 	// create_directories uses 0777. Apply the historical 0744 (subject to umask)
 	// when creating each directory, without changing permissions on existing ones.
@@ -47,7 +51,9 @@ static bool EnsureDirectories(const std::filesystem::path &directory)
 	{
 		prefix /= component;
 		if (::mkdir(prefix.c_str(), 0744) != 0 && !std::filesystem::is_directory(prefix, ec))
+		{
 			return false;
+		}
 	}
 	return true;
 #endif
@@ -56,7 +62,9 @@ static bool EnsureDirectories(const std::filesystem::path &directory)
 bool WriteFileWithDirectories(const char *path, char *data, unsigned dataLength)
 {
 	if (!path || !*path)
+	{
 		return false;
+	}
 
 	try
 	{
@@ -74,7 +82,9 @@ bool WriteFileWithDirectories(const char *path, char *data, unsigned dataLength)
 
 		const std::filesystem::path file(path);
 		if (!EnsureDirectories(file.parent_path()))
+		{
 			return false;
+		}
 
 		std::ofstream output(file, std::ios::binary);
 		output.write(data, dataLength);
@@ -95,11 +105,15 @@ bool IsSlash(unsigned char c)
 void AddSlash(char *input)
 {
 	if (input == 0 || input[0] == 0)
+	{
 		return;
+	}
 
 	int lastCharIndex = (int) strlen(input) - 1;
 	if (input[lastCharIndex] == '\\')
+	{
 		input[lastCharIndex] = '/';
+	}
 	else if (input[lastCharIndex] != '/')
 	{
 		input[lastCharIndex + 1] = '/';
@@ -136,7 +150,9 @@ unsigned int GetFileLength(const char *path)
 {
 	FILE *fp;
 	if (fopen_s(&fp, path, "rb") != 0)
+	{
 		return 0;
+	}
 	fseek(fp, 0, SEEK_END);
 	unsigned int fileLength = ftell(fp);
 	fclose(fp);

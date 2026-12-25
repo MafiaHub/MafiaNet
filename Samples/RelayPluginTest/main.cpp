@@ -43,7 +43,9 @@ int main(void)
 	puts("Enter the port to listen on");
 	Gets(listenPort, sizeof(listenPort));
 	if (listenPort[0] == 0)
+	{
 		strcpy_s(listenPort, "1234");
+	}
 	const int intListenPort = atoi(listenPort);
 	if ((intListenPort < 0) || (intListenPort > std::numeric_limits<unsigned short>::max()))
 	{
@@ -69,7 +71,9 @@ int main(void)
 		puts("Enter the port to connect to");
 		Gets(serverPort, sizeof(serverPort));
 		if (serverPort[0] == 0)
+		{
 			strcpy_s(serverPort, "1234");
+		}
 		const int intServerPort = atoi(serverPort);
 		if ((intServerPort < 0) || (intServerPort > std::numeric_limits<unsigned short>::max()))
 		{

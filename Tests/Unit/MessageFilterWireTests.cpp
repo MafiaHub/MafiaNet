@@ -44,7 +44,9 @@ protected:
 	void TearDown() override
 	{
 		if (server)
+		{
 			server->DetachPlugin(&filter);
+		}
 	}
 
 	// Sends \a bs, then a marker, and reports whether the server's application got a timestamped message.
@@ -56,8 +58,12 @@ protected:
 		client->Send(&marker, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(server), false);
 		EXPECT_TRUE(net.RunUntilReceived(server, kMarker, 2000));
 		for (const SimulatedNetwork::Message &m : net.Inbox(server))
+		{
 			if (m.id == ID_TIMESTAMP)
+			{
 				return true;
+			}
+		}
 		return false;
 	}
 

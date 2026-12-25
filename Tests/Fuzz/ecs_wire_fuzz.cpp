@@ -198,13 +198,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		moved.altitude = frames * 0.25;
 		body.set(moved);
 		if (frames % 16 == 0)
+		{
 			a.set(Name{"name " + std::to_string(frames / 16)}); // new token definitions
+		}
 		if (frames % 5 == 0)
+		{
 			a.set(Bag{{1, static_cast<int32_t>(frames), 3, static_cast<int32_t>(frames % 3)}, "bag"}); // vector element deltas
+		}
 		// The client's game steers what it owns: owner updates with their origin time.
 		const flecs::entity mine(client, ecs::FindRemote(client, b));
 		if (mine.is_valid() && mine.is_alive() && mine.has<ecs::Controlled>())
+		{
 			mine.set(Steer{static_cast<int32_t>(frames)});
+		}
 		net.Step(10);
 		server.progress();
 		client.progress();
@@ -215,7 +221,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		frame();
 		const auto *status = client.try_get<ecs::ClientStatus>();
 		if (status && status->state == ecs::ClientStatus::State::Authorized && ecs::FindRemote(client, b))
+		{
 			break;
+		}
 	}
 	std::vector<flecs::entity> connected;
 	server.each([&](flecs::entity e, const ecs::ConnectedClient &)
@@ -226,7 +234,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		e.set(ecs::InterestObserver{{500, 500}, 100, 120});
 	}
 	for (int i = 0; i < 10; ++i)
+	{
 		frame();
+	}
 
 	Packet packet{};
 	std::vector<unsigned char> buffer;
@@ -238,7 +248,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		size_t length = (size_t) data[offset + 1] | ((size_t) data[offset + 2] << 8);
 		offset += 3;
 		if (length > size - offset)
+		{
 			length = size - offset;
+		}
 		buffer.assign(1, static_cast<unsigned char>(ID_ECS_REPLICATION));
 		buffer.insert(buffer.end(), data + offset, data + offset + length);
 		offset += length;
@@ -250,9 +262,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		packet.systemAddress = net.AddressOf(toClient ? serverPeer : clientPeer);
 		ecs::detail::HandlePacket(toClient ? client : server, packet);
 		if (++records % 8 == 0)
+		{
 			frame();
+		}
 	}
 	for (int i = 0; i < 20; ++i)
+	{
 		frame();
+	}
 	return 0;
 }

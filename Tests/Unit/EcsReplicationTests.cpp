@@ -310,7 +310,9 @@ TEST_F(EcsReplication, ConvergesUnderLossJitterAndReordering)
 	lossy.reorderDelayMs = 50;
 	std::vector<flecs::entity> entities;
 	for (int i = 0; i < 40; ++i)
+	{
 		entities.push_back(server.entity().add<ecs::Replicated>().set(Position{0, static_cast<float>(i)}));
+	}
 	flecs::world &client = AddClient();
 	net.SetLinkBothWays(serverPeer, clients[0].peer, lossy);
 	ASSERT_TRUE(RunUntil([&]
@@ -319,12 +321,20 @@ TEST_F(EcsReplication, ConvergesUnderLossJitterAndReordering)
 	for (int frame = 1; frame <= 200; ++frame)
 	{
 		for (size_t i = 0; i < entities.size(); ++i)
+		{
 			if ((frame + static_cast<int>(i)) % 3 == 0 && entities[i].is_alive())
+			{
 				entities[i].set(Position{static_cast<float>(frame), static_cast<float>(i)});
+			}
+		}
 		if (frame == 120)
+		{
 			entities[7].add<Frozen>();
+		}
 		if (frame == 150)
+		{
 			entities[8].destruct();
+		}
 		Frame();
 	}
 	auto converged = [&]
@@ -335,13 +345,19 @@ TEST_F(EcsReplication, ConvergesUnderLossJitterAndReordering)
 			if (i == 8)
 			{
 				if (mirror.is_valid())
+				{
 					return false;
+				}
 				continue;
 			}
 			if (!mirror.is_valid() || !mirror.has<Position>() || mirror.get<Position>().x != entities[i].get<Position>().x)
+			{
 				return false;
+			}
 			if (mirror.has<Frozen>() != entities[i].has<Frozen>())
+			{
 				return false;
+			}
 		}
 		return true;
 	};
@@ -451,7 +467,9 @@ TEST(EcsReplicationPolicy, WhitelistShowsOnlyRevealedEntities)
 	ASSERT_TRUE(clientEntity.is_valid());
 	shown.add<ecs::VisibleTo>(clientEntity);
 	for (int i = 0; i < 100; ++i)
+	{
 		frame();
+	}
 	EXPECT_NE(0u, ecs::FindRemote(client, shown));
 	EXPECT_EQ(0u, ecs::FindRemote(client, other));
 }
@@ -771,13 +789,14 @@ TEST_F(EcsReplication, UnconsumedPacketsAreSurfaced)
 	bool seen = false;
 	ASSERT_TRUE(RunUntil([&]
 	                     {
-		if (const auto *packets = server.try_get<ecs::ReceivedPackets>())
-			for (const auto &packet : packets->packets)
+		if (const auto *packets = server.try_get<ecs::ReceivedPackets>()){
+			for (const auto &packet : packets->packets){
 				if (!packet.data.empty() && packet.data[0] == ID_USER_PACKET_ENUM + 3)
 				{
 					seen = true;
 					EXPECT_EQ(ClientEntity(0).id(), packet.client);
 				}
+}}
 		return seen; }));
 }
 
@@ -803,7 +822,9 @@ TEST_F(EcsReplication, MalformedRecordsAreDroppedWithoutHarm)
 		clients[0].peer->Send(&bits, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(serverPeer), false);
 		serverPeer->Send(&bits, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(clients[0].peer), false);
 		if (i % 20 == 0)
+		{
 			Frame();
+		}
 	}
 	Frames(50);
 	// The session still works.

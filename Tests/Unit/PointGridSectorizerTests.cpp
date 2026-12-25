@@ -174,9 +174,13 @@ TEST_F(PointGridSectorizerTest, SwapRemoveBookkeepingSurvivesInterleavedRemovals
 	const int denseCount = 64;
 	int i;
 	for (i = 0; i < denseCount; ++i)
+	{
 		dense.AddEntry(E(i), 5.0f, 5.0f); // all in cell (0,0)
+	}
 	for (i = 0; i < denseCount; i += 2)
+	{
 		ASSERT_TRUE(dense.RemoveEntry(E(i))) << "interleaved RemoveEntry(" << i << ") failed";
+	}
 
 	dense.GetEntries(hits, 0.0f, 0.0f, 9.0f, 9.0f);
 	EXPECT_EQ(dense.Size(), (unsigned int) denseCount / 2);
@@ -189,14 +193,18 @@ TEST_F(PointGridSectorizerTest, SwapRemoveBookkeepingSurvivesInterleavedRemovals
 
 	// Moves out of a dense cell also use the swap-remove path.
 	for (i = 1; i <= 15; i += 2)
+	{
 		dense.MoveEntry(E(i), 55.0f, 55.0f);
+	}
 	dense.GetEntries(hits, 0.0f, 0.0f, 9.0f, 9.0f);
 	EXPECT_EQ(hits.size(), (unsigned int) denseCount / 2 - 8);
 	dense.GetEntries(hits, 50.0f, 50.0f, 59.0f, 59.0f);
 	EXPECT_EQ(hits.size(), 8u);
 
 	for (i = 0; i < denseCount; ++i)
+	{
 		dense.RemoveEntry(E(i));
+	}
 	dense.GetEntries(hits, 0.0f, 0.0f, 100.0f, 100.0f);
 	EXPECT_EQ(dense.Size(), 0u);
 	EXPECT_EQ(hits.size(), 0u);
@@ -324,20 +332,26 @@ TEST_F(PointGridSectorizerTest, RandomizedStressMatchesReferenceModel)
 		{
 		case 0: // upsert via AddEntry
 			if (grid.AddEntry(E(target), px, py) && !present[target])
+			{
 				++liveCount;
+			}
 			present[target] = true;
 			break;
 		case 1: // upsert via MoveEntry
 			grid.MoveEntry(E(target), px, py);
 			if (!present[target])
+			{
 				++liveCount;
+			}
 			present[target] = true;
 			break;
 		case 2: // remove
 			ASSERT_EQ(grid.RemoveEntry(E(target)), present[target])
 			    << "RemoveEntry disagreed with the model at iteration " << iter;
 			if (present[target])
+			{
 				--liveCount;
+			}
 			present[target] = false;
 			break;
 		}
@@ -362,7 +376,9 @@ TEST_F(PointGridSectorizerTest, RandomizedStressMatchesReferenceModel)
 TEST_F(PointGridSectorizerTest, GetEntriesResetsVectorAndKeepsCapacity)
 {
 	for (int i = 0; i < 64; ++i)
+	{
 		grid.AddEntry(E(i), (float) (i % 10) * 10.0f + 5.0f, (float) (i / 10) * 10.0f + 5.0f);
+	}
 	hits.assign(3, nullptr);
 	grid.GetEntries(hits, 0.0f, 0.0f, 100.0f, 100.0f);
 	ASSERT_EQ(hits.size(), 64u);

@@ -68,11 +68,19 @@ bool PumpUntil(const std::vector<Peer *> &peers, Pred pred)
 	while (GetTimeMS() - start < 10000)
 	{
 		for (Peer *peer : peers)
+		{
 			for (auto pkt : peer->incoming())
+			{
 				if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+				{
 					(*peer)->AcceptSession(pkt->guid, nullptr, 0);
+				}
+			}
+		}
 		if (pred())
+		{
 			return true;
+		}
 		RakSleep(30);
 	}
 	return pred();
@@ -116,7 +124,9 @@ TEST(UdpProxyLive, LoggedInServerSetsUpForwarding)
 	const unsigned short coordinatorPort = coordinatorPeer->GetInternalID().GetPort();
 	ASSERT_NE(coordinatorPort, 0);
 	for (Peer *peer : {&serverPeer, &clientA, &clientB})
+	{
 		ASSERT_EQ((*peer)->Connect("127.0.0.1", coordinatorPort, nullptr, 0), CONNECTION_ATTEMPT_STARTED);
+	}
 	std::vector<Peer *> peers{&coordinatorPeer, &serverPeer, &clientA, &clientB};
 	ASSERT_TRUE(PumpUntil(peers, [&]
 	                      { return coordinatorPeer->NumberOfConnections() == 3 && serverPeer->NumberOfConnections() == 1 &&
@@ -142,7 +152,9 @@ TEST(UdpProxyLive, LoggedInServerSetsUpForwarding)
 	EXPECT_EQ(resultsA.forwardingPort, resultsB.forwardingPort);
 
 	for (Peer *peer : {&clientB, &clientA, &serverPeer, &coordinatorPeer})
+	{
 		(*peer)->Shutdown(100);
+	}
 	clientB->DetachPlugin(&proxyClientB);
 	clientA->DetachPlugin(&proxyClientA);
 	serverPeer->DetachPlugin(&proxyServer);

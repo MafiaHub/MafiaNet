@@ -24,7 +24,9 @@ using namespace base64_tests_detail;
 TEST(Base64, EncodesRfc4648Vectors)
 {
 	for (const auto &[bytes, text] : vectors)
+	{
 		EXPECT_EQ(EncodeBase64(bytes), text);
+	}
 	EXPECT_EQ(EncodeBase64(std::string_view("\xfb\xff\0", 3)), "+/8A");
 }
 
@@ -36,14 +38,18 @@ TEST(Base64, StandardOutputStaysOnOneLineForLongInputs)
 TEST(Base64, DecodesRfc4648Vectors)
 {
 	for (const auto &[bytes, text] : vectors)
+	{
 		EXPECT_EQ(DecodeBase64(text), bytes);
+	}
 	EXPECT_EQ(DecodeBase64("+/8A"), std::string("\xfb\xff\0", 3));
 }
 
 TEST(Base64, RejectsInvalidPaddingAlphabetAndTrailingData)
 {
 	for (const auto text : {"Zg", "Z===", "Zm9v=", "Zh==", "-_8A", "Zg==extra", " Zg==", "Zg==\r\n"})
+	{
 		EXPECT_FALSE(DecodeBase64(text)) << text;
+	}
 	const std::string_view withNul("Zg==\0", 5);
 	EXPECT_FALSE(DecodeBase64(withNul));
 	EXPECT_FALSE(DecodeBase64(withNul, Base64Format::Mime));
@@ -58,7 +64,9 @@ TEST(Base64, MimeWrapsAt76ColumnsIncludingPadding)
 		const auto plain = EncodeBase64(input);
 		std::string expected;
 		for (size_t i = 0; i < plain.size(); i += 76)
+		{
 			expected += plain.substr(i, 76) + "\r\n";
+		}
 		EXPECT_EQ(EncodeBase64(input, Base64Format::Mime), expected) << length;
 		EXPECT_EQ(DecodeBase64(expected, Base64Format::Mime), input) << length;
 	}

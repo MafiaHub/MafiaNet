@@ -57,7 +57,9 @@ DynDNS::DynDNS()
 DynDNS::~DynDNS()
 {
 	if (tcp)
+	{
 		delete tcp;
+	}
 }
 void DynDNS::Stop(void)
 {
@@ -74,7 +76,9 @@ void DynDNS::UpdateHostIPAsynch(const char *dnsHost, const char *newIPAddress, c
 	myIPStr[0] = 0;
 
 	if (tcp == 0)
+	{
 		tcp = new TCPInterface;
+	}
 	connectPhase = CP_IDLE;
 	host = dnsHost;
 
@@ -104,7 +108,9 @@ void DynDNS::UpdateHostIPAsynch(const char *dnsHost, const char *newIPAddress, c
 void DynDNS::Update(void)
 {
 	if (connectPhase == CP_IDLE)
+	{
 		return;
+	}
 
 	serverAddress = tcp->HasFailedConnectionAttempt();
 	if (serverAddress != UNASSIGNED_SYSTEM_ADDRESS)
@@ -155,7 +161,9 @@ void DynDNS::Update(void)
 			{
 				curResult += strlen("Connection: close");
 				while (*curResult && ((*curResult == '\r') || (*curResult == '\n') || (*curResult == ' ')))
+				{
 					curResult++;
+				}
 				for (i = 0; i < 13; i++)
 				{
 					if (strncmp(resultTable[i].code, curResult, strlen(resultTable[i].code)) == 0)
@@ -165,7 +173,9 @@ void DynDNS::Update(void)
 							// Read my external IP into myIPStr
 							// Advance until we hit a number
 							while (*curResult && ((*curResult < '0') || (*curResult > '9')))
+							{
 								curResult++;
+							}
 							if (*curResult)
 							{
 								SystemAddress parser;

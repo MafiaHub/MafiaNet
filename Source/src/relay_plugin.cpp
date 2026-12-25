@@ -44,10 +44,14 @@ RelayPluginEnums RelayPlugin::AddParticipantOnServer(const std::string &key, con
 {
 	ConnectionState cs = rakPeerInterface->GetConnectionState(guid);
 	if (cs != IS_CONNECTED)
+	{
 		return RPE_ADD_CLIENT_TARGET_NOT_CONNECTED;
+	}
 
 	if (strToGuidHash.count(key) != 0)
+	{
 		return RPE_ADD_CLIENT_NAME_ALREADY_IN_USE; // Name already in use
+	}
 
 	// If GUID is already in use, remove existing
 	const auto existing = guidToStrHash.find(guid);
@@ -143,10 +147,14 @@ static bool ReadSendParameters(BitStream &bsIn, MafiaNet::Priority &priority, Ma
 {
 	unsigned char priorityIn, reliabilityIn;
 	if (!bsIn.Read(priorityIn) || !bsIn.Read(reliabilityIn) || !bsIn.Read(orderingChannel))
+	{
 		return false;
+	}
 	if (priorityIn >= MafiaNet::NUMBER_OF_PRIORITIES || reliabilityIn >= MafiaNet::NUMBER_OF_RELIABILITIES ||
 	    static_cast<unsigned char>(orderingChannel) >= NUMBER_OF_ORDERED_STREAMS)
+	{
 		return false;
+	}
 	priority = (MafiaNet::Priority) priorityIn;
 	reliability = (MafiaNet::Reliability) reliabilityIn;
 	return true;
@@ -165,7 +173,9 @@ PluginReceiveResult RelayPlugin::OnReceive(Packet *packet)
 			MafiaNet::Reliability reliability;
 			char orderingChannel;
 			if (!ReadSendParameters(bsIn, priority, reliability, orderingChannel))
+			{
 				return RR_STOP_PROCESSING_AND_DEALLOCATE;
+			}
 			std::string key;
 			bsIn.ReadCompressed(key);
 			BitStream bsData;
@@ -196,9 +206,13 @@ PluginReceiveResult RelayPlugin::OnReceive(Packet *packet)
 			BitStream bsOut;
 			bsOut.WriteCasted<MessageID>(ID_RELAY_PLUGIN);
 			if (acceptAddParticipantRequests)
+			{
 				bsOut.WriteCasted<MessageID>(AddParticipantOnServer(key, packet->guid));
+			}
 			else
+			{
 				bsOut.WriteCasted<MessageID>(RPE_ADD_CLIENT_NOT_ALLOWED);
+			}
 			bsOut.WriteCompressed(key);
 			SendUnified(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, packet->systemAddress, false);
 
@@ -246,7 +260,9 @@ void RelayPlugin::OnClosedConnection(const SystemAddress &systemAddress, RakNetG
 RelayPlugin::RP_Group *RelayPlugin::JoinGroup(RP_Group *room, StrAndGuidAndRoom **strAndGuidSender)
 {
 	if (strAndGuidSender == 0)
+	{
 		return 0;
+	}
 
 	NotifyUsersInRoom(room, RPE_USER_ENTERED_ROOM, (*strAndGuidSender)->str);
 	StrAndGuid sag;
@@ -272,13 +288,19 @@ RelayPlugin::RP_Group *RelayPlugin::JoinGroup(RakNetGUID userGuid, const std::st
 	if (strAndGuidSender)
 	{
 		if (roomName.empty())
+		{
 			return 0;
+		}
 
 		if ((*strAndGuidSender)->currentRoom == roomName)
+		{
 			return 0;
+		}
 
 		if ((*strAndGuidSender)->currentRoom.empty() == false)
+		{
 			LeaveGroup(strAndGuidSender);
+		}
 
 		std::string userName = (*strAndGuidSender)->str;
 
@@ -303,7 +325,9 @@ RelayPlugin::RP_Group *RelayPlugin::JoinGroup(RakNetGUID userGuid, const std::st
 void RelayPlugin::LeaveGroup(StrAndGuidAndRoom **strAndGuidSender)
 {
 	if (strAndGuidSender == 0)
+	{
 		return;
+	}
 
 	std::string userName = (*strAndGuidSender)->str;
 	for (size_t i = 0; i < chatRooms.size(); i++)
@@ -348,7 +372,9 @@ void RelayPlugin::NotifyUsersInRoom(RP_Group *room, int msg, const std::string &
 void RelayPlugin::SendMessageToRoom(StrAndGuidAndRoom **strAndGuidSender, BitStream *message, MafiaNet::Priority priority, MafiaNet::Reliability reliability, char orderingChannel)
 {
 	if ((*strAndGuidSender)->currentRoom.empty())
+	{
 		return;
+	}
 
 	for (size_t i = 0; i < chatRooms.size(); i++)
 	{
@@ -366,7 +392,9 @@ void RelayPlugin::SendMessageToRoom(StrAndGuidAndRoom **strAndGuidSender, BitStr
 			for (size_t j = 0; j < room->usersInRoom.size(); j++)
 			{
 				if (room->usersInRoom[j].guid != (*strAndGuidSender)->guid)
+				{
 					SendUnified(&bsOut, priority, reliability, orderingChannel, room->usersInRoom[j].guid, false);
+				}
 			}
 
 			break;
@@ -395,7 +423,9 @@ void RelayPlugin::OnGroupMessageFromClient(Packet *packet)
 	MafiaNet::Reliability reliability;
 	char orderingChannel;
 	if (!ReadSendParameters(bsIn, priority, reliability, orderingChannel))
+	{
 		return;
+	}
 	BitStream bsData;
 	bsIn.Read(&bsData);
 
@@ -440,6 +470,8 @@ void RelayPlugin::OnLeaveGroupRequestFromClient(Packet *packet)
 	bsIn.IgnoreBytes(sizeof(MessageID) * 2);
 	StrAndGuidAndRoom **strAndGuidSender = FindParticipant(packet->guid);
 	if (strAndGuidSender)
+	{
 		LeaveGroup(strAndGuidSender);
+	}
 }
 #endif // _RAKNET_SUPPORT_*

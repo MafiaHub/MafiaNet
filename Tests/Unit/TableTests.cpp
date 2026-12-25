@@ -59,7 +59,9 @@ std::vector<unsigned> RowIds(const Table &t)
 {
 	std::vector<unsigned> ids;
 	for (const auto &entry : t.GetRows())
+	{
 		ids.push_back(entry.first);
+	}
 	return ids;
 }
 
@@ -72,8 +74,12 @@ std::vector<unsigned> SortedIds(Table &t, Table::SortQuery *queries, unsigned nu
 	{
 		unsigned id = (unsigned) -1;
 		for (const auto &entry : t.GetRows())
+		{
 			if (entry.second.get() == row)
+			{
 				id = entry.first;
+			}
+		}
 		ids.push_back(id);
 	}
 	return ids;
@@ -255,7 +261,9 @@ TEST(Table, GetRowByIndexWalksEveryRowInKeyOrder)
 	Table t;
 	t.AddColumn("v", Table::NUMERIC);
 	for (unsigned id = 100; id > 0; id--)
+	{
 		t.AddRow(id * 3);
+	}
 
 	for (unsigned index = 0; index < 100; index++)
 	{
@@ -307,7 +315,9 @@ TEST(Table, AddRowCopiesAnotherRowsCells)
 	BuildTable(source);
 	Table target;
 	for (unsigned i = 0; i < source.GetColumnCount(); i++)
+	{
 		target.AddColumn(source.ColumnName(i), source.GetColumnType(i));
+	}
 
 	Table::Row *copy = target.AddRow(7, source.GetRowByID(7)->cells, true);
 	ASSERT_NE(nullptr, copy);
@@ -372,7 +382,9 @@ TEST(Table, AddAndRemoveColumnResizeEveryRow)
 	EXPECT_EQ(3u, t.ColumnIndex("extra"));
 	EXPECT_EQ((unsigned) -1, t.ColumnIndex("name"));
 	for (const auto &entry : t.GetRows())
+	{
 		ASSERT_EQ(4u, entry.second->cells.size());
+	}
 	EXPECT_EQ(2.0, t.GetRowByID(7)->cells[1]->i);
 }
 

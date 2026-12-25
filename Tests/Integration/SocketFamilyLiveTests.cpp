@@ -49,9 +49,13 @@ StartupResult StartOnce(SocketDescriptor descriptor, bool *dualStack = nullptr, 
 		std::vector<RakNetSocket2 *> sockets;
 		guard.peer->GetSockets(sockets);
 		if (dualStack != nullptr)
+		{
 			*dualStack = sockets.size() == 1 && sockets[0]->IsDualStack();
+		}
 		if (bound != nullptr)
+		{
 			*bound = guard.peer->GetMyBoundAddress();
+		}
 	}
 	else
 	{
@@ -66,7 +70,9 @@ RakNetSocket2 *StartWildcard(RakPeerInterface *peer, unsigned short family)
 	SocketDescriptor sd(0, nullptr);
 	sd.socketFamily = family;
 	if (peer->Startup(1, &sd, 1) != RAKNET_STARTED)
+	{
 		return nullptr;
+	}
 	std::vector<RakNetSocket2 *> sockets;
 	peer->GetSockets(sockets);
 	return sockets.size() == 1 ? sockets[0] : nullptr;
@@ -150,7 +156,9 @@ TEST(BoundAddressReportingLive, ExplicitIpv6WildcardReportsIpv6Loopback)
 	if (result == SOCKET_FAMILY_NOT_SUPPORTED)
 	{
 		if (std::getenv("MAFIANET_REQUIRE_IPV6") != nullptr)
+		{
 			FAIL() << "no IPv6 socket but MAFIANET_REQUIRE_IPV6 is set";
+		}
 		GTEST_SKIP() << "no IPv6 on this host";
 	}
 	ASSERT_EQ(result, RAKNET_STARTED);
@@ -181,7 +189,9 @@ TEST(UnspecSpecificHostLive, Ipv6LiteralBindsIpv6)
 	if (result == SOCKET_FAMILY_NOT_SUPPORTED)
 	{
 		if (std::getenv("MAFIANET_REQUIRE_IPV6") != nullptr)
+		{
 			FAIL() << "cannot bind ::1 but MAFIANET_REQUIRE_IPV6 is set";
+		}
 		GTEST_SKIP() << "no IPv6 loopback on this host";
 	}
 	ASSERT_EQ(result, RAKNET_STARTED);
@@ -210,7 +220,9 @@ TEST(UnspecSpecificHostLive, Ipv6WildcardLiteralIsDualStack)
 	if (!dualStack)
 	{
 		if (std::getenv("MAFIANET_REQUIRE_IPV6") != nullptr)
+		{
 			FAIL() << "socket is not dual-stack but MAFIANET_REQUIRE_IPV6 is set";
+		}
 		GTEST_SKIP() << "no dual-stack socket on this host";
 	}
 	EXPECT_EQ(MafiaNet::to_string(bound, false), "127.0.0.1");
@@ -224,7 +236,9 @@ TEST(SocketResolveLive, MappedLiteralOnIpv6OnlySocketResolvesToNothing)
 	if (socket == nullptr)
 	{
 		if (std::getenv("MAFIANET_REQUIRE_IPV6") != nullptr)
+		{
 			FAIL() << "no IPv6 socket but MAFIANET_REQUIRE_IPV6 is set";
+		}
 		GTEST_SKIP() << "no IPv6 on this host";
 	}
 	ASSERT_FALSE(socket->IsDualStack());
@@ -244,7 +258,9 @@ TEST(SocketResolveLive, MappedLiteralOnDualStackSocketResolvesToIpv4)
 	if (!socket->IsDualStack())
 	{
 		if (std::getenv("MAFIANET_REQUIRE_IPV6") != nullptr)
+		{
 			FAIL() << "socket is not dual-stack but MAFIANET_REQUIRE_IPV6 is set";
+		}
 		GTEST_SKIP() << "no dual-stack socket on this host";
 	}
 	SystemAddress out[4];

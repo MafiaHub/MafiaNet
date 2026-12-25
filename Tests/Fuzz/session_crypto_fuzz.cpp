@@ -50,17 +50,23 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	uint8_t *plaintext = nullptr;
 	const int opened = receiver.Open(datagram.data(), (int) datagram.size(), &plaintext);
 	if (opened >= 0 && (plaintext < datagram.data() || plaintext + opened > datagram.data() + datagram.size()))
+	{
 		std::abort(); // an accepted datagram's plaintext must lie inside the buffer
+	}
 
 	// 2. Seal the first 512 bytes and open them on the paired cipher.
 	const int plainLen = (int) (size < 512 ? size : 512);
 	std::vector<uint8_t> sealed((size_t) plainLen + DatagramCipher::kMaxOverhead);
 	const int sealedLen = sender.Seal(data, plainLen, sealed.data(), (int) sealed.size());
 	if (sealedLen < 0)
+	{
 		std::abort();
+	}
 	uint8_t *roundTripped = nullptr;
 	const int roundTripLen = roundTripReceiver.Open(sealed.data(), sealedLen, &roundTripped);
 	if (roundTripLen != plainLen || (plainLen > 0 && std::memcmp(roundTripped, data, (size_t) plainLen) != 0))
+	{
 		std::abort();
+	}
 	return 0;
 }

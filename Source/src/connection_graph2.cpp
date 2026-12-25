@@ -49,21 +49,29 @@ bool ConnectionGraph2::GetConnectionListForRemoteSystem(RakNetGUID remoteSystemG
 
 	const std::map<RakNetGUID, SystemAddressAndGuid> &connections = system->second->remoteConnections;
 	if (connections.size() < *outLength)
+	{
 		*outLength = (unsigned int) connections.size();
+	}
 	unsigned int written = 0;
 	for (auto it = connections.begin(); written < *outLength; ++it, ++written)
 	{
 		if (guidOut)
+		{
 			guidOut[written] = it->second.guid;
+		}
 		if (saOut)
+		{
 			saOut[written] = it->second.systemAddress;
+		}
 	}
 	return true;
 }
 bool ConnectionGraph2::ConnectionExists(RakNetGUID g1, RakNetGUID g2)
 {
 	if (g1 == g2)
+	{
 		return false;
+	}
 
 	const auto system = remoteSystems.find(g1);
 	if (system == remoteSystems.end())
@@ -75,12 +83,18 @@ bool ConnectionGraph2::ConnectionExists(RakNetGUID g1, RakNetGUID g2)
 uint16_t ConnectionGraph2::GetPingBetweenSystems(RakNetGUID g1, RakNetGUID g2) const
 {
 	if (g1 == g2)
+	{
 		return 0;
+	}
 
 	if (g1 == rakPeerInterface->GetMyGUID())
+	{
 		return (uint16_t) rakPeerInterface->GetAveragePing(g2);
+	}
 	if (g2 == rakPeerInterface->GetMyGUID())
+	{
 		return (uint16_t) rakPeerInterface->GetAveragePing(g1);
+	}
 
 	const auto system = remoteSystems.find(g1);
 	if (system == remoteSystems.end())
@@ -145,7 +159,9 @@ RakNetGUID ConnectionGraph2::GetLowestAveragePingSystem(void) const
 	}
 
 	if (lowestPingSystem == nullptr)
+	{
 		return rakPeerInterface->GetMyGUID();
+	}
 	return lowestPingSystem->guid;
 }
 
@@ -154,9 +170,13 @@ void ConnectionGraph2::OnClosedConnection(const SystemAddress &systemAddress, Ra
 	// Send notice to all existing connections
 	MafiaNet::BitStream bs;
 	if (lostConnectionReason == LCR_CONNECTION_LOST)
+	{
 		bs.Write((MessageID) ID_REMOTE_CONNECTION_LOST);
+	}
 	else
+	{
 		bs.Write((MessageID) ID_REMOTE_DISCONNECTION_NOTIFICATION);
+	}
 	bs.Write(systemAddress);
 	bs.Write(rakNetGUID);
 	SendUnified(&bs, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, systemAddress, true);
@@ -196,7 +216,9 @@ void ConnectionGraph2::AddParticipant(const SystemAddress &systemAddress, RakNet
 	for (i = 0; i < addresses.size(); i++)
 	{
 		if (addresses[i] == systemAddress)
+		{
 			continue;
+		}
 
 		bs.Write(addresses[i]);
 		bs.Write(guids[i]);
@@ -224,13 +246,17 @@ void ConnectionGraph2::GetParticipantList(std::set<RakNetGUID> &participantList)
 {
 	participantList.clear();
 	for (const auto &entry : remoteSystems)
+	{
 		participantList.insert(participantList.end(), entry.first);
+	}
 }
 void ConnectionGraph2::OnNewConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, bool isIncoming)
 {
 	(void) isIncoming;
 	if (autoProcessNewConnections)
+	{
 		AddParticipant(systemAddress, rakNetGUID);
+	}
 }
 PluginReceiveResult ConnectionGraph2::OnReceive(Packet *packet)
 {
@@ -261,7 +287,9 @@ PluginReceiveResult ConnectionGraph2::OnReceive(Packet *packet)
 				SystemAddressAndGuid saag;
 				// A truncated list ends the loop instead of inserting unread entries.
 				if (bs.Read(saag.systemAddress) == false || bs.Read(saag.guid) == false || bs.Read(saag.sendersPingToThatSystem) == false)
+				{
 					break;
+				}
 				// emplace keeps the first entry for a guid, as the sorted list did.
 				system->second->remoteConnections.emplace(saag.guid, saag);
 			}

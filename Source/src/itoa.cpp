@@ -33,7 +33,9 @@ char *Itoa(int value, char *result, int base)
 	const auto converted = std::to_chars(digits, digits + sizeof(digits), value, base);
 	char *first = digits;
 	if (value < 0 && base != 10)
+	{
 		++first; // Itoa uses the magnitude for nondecimal bases.
+	}
 	*std::copy(first, converted.ptr, result) = '\0';
 	return result;
 }

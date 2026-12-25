@@ -59,10 +59,14 @@ int RaiseSocketBuffer(Get get, Set set, int targetBytes, int minimumBytes, int l
 
 	int request = targetBytes;
 	if (limitBytes > 0 && request > limitBytes)
+	{
 		request = limitBytes; // the kernel would clamp to it anyway, and silently
+	}
 	// Stop at the first accepted request: a clamped one already got the most the OS grants.
 	while (request >= minimumBytes && gains(request) && !set(request))
+	{
 		request /= 2;
+	}
 
 	int result = 0;
 	return get(result) ? result : 0;

@@ -43,7 +43,9 @@ protected:
 		for (RakPeerInterface *peer : {client, server})
 		{
 			if (peer == nullptr)
+			{
 				continue;
+			}
 			peer->Shutdown(100);
 			RakPeerInterface::DestroyInstance(peer);
 		}
@@ -53,7 +55,9 @@ protected:
 	static void Drain(RakPeerInterface *peer)
 	{
 		for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(peer); p != nullptr; p = SessionTestHelpers::ReceiveAndAcceptRequests(peer))
+		{
 			peer->DeallocatePacket(p);
+		}
 	}
 
 	RakPeerInterface *server = nullptr;

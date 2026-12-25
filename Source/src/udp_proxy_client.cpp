@@ -48,12 +48,16 @@ bool UDPProxyClient::RequestForwarding(SystemAddress proxyCoordinator, SystemAdd
 	// Return false if not connected
 	ConnectionState cs = rakPeerInterface->GetConnectionState(proxyCoordinator);
 	if (cs != IS_CONNECTED)
+	{
 		return false;
+	}
 
 	// Pretty much a bug not to set the result handler, as otherwise you won't know if the operation succeeed or not
 	RakAssert(resultHandler != 0);
 	if (resultHandler == 0)
+	{
 		return false;
+	}
 
 	BitStream outgoingBs;
 	outgoingBs.Write((MessageID) ID_UDP_PROXY_GENERAL);
@@ -80,12 +84,16 @@ bool UDPProxyClient::RequestForwarding(SystemAddress proxyCoordinator, SystemAdd
 	// Return false if not connected
 	ConnectionState cs = rakPeerInterface->GetConnectionState(proxyCoordinator);
 	if (cs != IS_CONNECTED)
+	{
 		return false;
+	}
 
 	// Pretty much a bug not to set the result handler, as otherwise you won't know if the operation succeeed or not
 	RakAssert(resultHandler != 0);
 	if (resultHandler == 0)
+	{
 		return false;
+	}
 
 	BitStream outgoingBs;
 	outgoingBs.Write((MessageID) ID_UDP_PROXY_GENERAL);
@@ -124,7 +132,9 @@ void UDPProxyClient::Update(void)
 			pingServerGroups.erase(pingServerGroups.begin() + idx1);
 		}
 		else
+		{
 			idx1++;
+		}
 	}
 }
 PluginReceiveResult UDPProxyClient::OnReceive(Packet *packet)
@@ -147,9 +157,13 @@ PluginReceiveResult UDPProxyClient::OnReceive(Packet *packet)
 					MafiaNet::TimeMS curTime = MafiaNet::GetTimeMS();
 					int ping;
 					if (curTime > sentTime)
+					{
 						ping = (int) (curTime - sentTime);
+					}
 					else
+					{
 						ping = 0;
+					}
 					psg->serversToPing[idx2].ping = (unsigned short) ping;
 
 					// If all servers to ping are now pinged, reply to coordinator
@@ -198,16 +212,22 @@ PluginReceiveResult UDPProxyClient::OnReceive(Packet *packet)
 				unsigned short forwardingPort;
 				std::string serverIP;
 				if (!incomingBs.Read(serverIP) || !incomingBs.Read(forwardingPort))
+				{
 					return RR_STOP_PROCESSING_AND_DEALLOCATE;
+				}
 				if (packet->data[1] == ID_UDP_PROXY_FORWARDING_SUCCEEDED)
 				{
 					if (resultHandler)
+					{
 						resultHandler->OnForwardingSuccess(serverIP.c_str(), forwardingPort, packet->systemAddress, senderAddress, targetAddress, targetGuid, this);
+					}
 				}
 				else if (packet->data[1] == ID_UDP_PROXY_IN_PROGRESS)
 				{
 					if (resultHandler)
+					{
 						resultHandler->OnForwardingInProgress(serverIP.c_str(), forwardingPort, packet->systemAddress, senderAddress, targetAddress, targetGuid, this);
+					}
 				}
 				else
 				{
@@ -217,22 +237,30 @@ PluginReceiveResult UDPProxyClient::OnReceive(Packet *packet)
 					rakPeerInterface->Ping(serverIP.c_str(), forwardingPort, false);
 
 					if (resultHandler)
+					{
 						resultHandler->OnForwardingNotification(serverIP.c_str(), forwardingPort, packet->systemAddress, senderAddress, targetAddress, targetGuid, this);
+					}
 				}
 			}
 			break;
 			case ID_UDP_PROXY_ALL_SERVERS_BUSY:
 				if (resultHandler)
+				{
 					resultHandler->OnAllServersBusy(packet->systemAddress, senderAddress, targetAddress, targetGuid, this);
+				}
 				break;
 			case ID_UDP_PROXY_NO_SERVERS_ONLINE:
 				if (resultHandler)
+				{
 					resultHandler->OnNoServersOnline(packet->systemAddress, senderAddress, targetAddress, targetGuid, this);
+				}
 				break;
 			case ID_UDP_PROXY_RECIPIENT_GUID_NOT_CONNECTED_TO_COORDINATOR:
 			{
 				if (resultHandler)
+				{
 					resultHandler->OnRecipientNotConnected(packet->systemAddress, senderAddress, targetAddress, targetGuid, this);
+				}
 				break;
 			}
 			}
@@ -260,7 +288,9 @@ void UDPProxyClient::OnPingServers(Packet *packet)
 	unsigned short serverListSize;
 	if (!incomingBs.Read(sata.senderClientAddress) || !incomingBs.Read(sata.targetClientAddress) || !incomingBs.Read(targetGuid) ||
 	    !incomingBs.Read(serverListSize))
+	{
 		return;
+	}
 
 	PingServerGroup *psg = new PingServerGroup;
 	psg->sata = sata;
@@ -272,7 +302,9 @@ void UDPProxyClient::OnPingServers(Packet *packet)
 	for (serverListIndex = 0; serverListIndex < serverListSize; serverListIndex++)
 	{
 		if (!incomingBs.Read(swp.serverAddress))
+		{
 			break;
+		}
 		swp.ping = DEFAULT_UNRESPONSIVE_PING_TIME_COORDINATOR;
 		psg->serversToPing.push_back(swp);
 		swp.serverAddress.ToString(false, ipStr, static_cast<size_t>(64));
@@ -287,7 +319,9 @@ bool UDPProxyClient::PingServerGroup::AreAllServersPinged(void) const
 	for (serversToPingIndex = 0; serversToPingIndex < serversToPing.size(); serversToPingIndex++)
 	{
 		if (serversToPing[serversToPingIndex].ping == DEFAULT_UNRESPONSIVE_PING_TIME_COORDINATOR)
+		{
 			return false;
+		}
 	}
 	return true;
 }
@@ -312,7 +346,9 @@ void UDPProxyClient::PingServerGroup::SendPingedServersToCoordinator(RakPeerInte
 void UDPProxyClient::Clear(void)
 {
 	for (unsigned int i = 0; i < pingServerGroups.size(); i++)
+	{
 		delete pingServerGroups[i];
+	}
 	pingServerGroups.clear();
 }
 

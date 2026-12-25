@@ -18,7 +18,9 @@ public:
 	void OnInternalPacket(InternalPacket *p, unsigned, SystemAddress, TimeMS, int send) override
 	{
 		if (!send)
+		{
 			return;
+		}
 		const auto *bytes = p->splitPacketCount ? p->refCountedData->sharedDataBlock : p->data;
 		if (bytes[0] == payloadId)
 		{
@@ -178,17 +180,22 @@ TEST_P(QueuedDatagramLoss, EachDiscardedDatagramGetsOneLossReceipt)
 	ASSERT_FALSE(data.empty());
 	data.front() = payloadId;
 	if (GetParam() == QueuedDrop::Timeout)
+	{
 		sender->SetUnreliableTimeout(10);
+	}
 	sender->SetPerConnectionOutgoingBandwidthLimit(8);
 	for (unsigned i = 0; i < 8; ++i)
+	{
 		ASSERT_EQ(sender->SendDatagram(data.data(), static_cast<int>(data.size()), Priority::High, mode, 0, address).status, DatagramSendStatus::Queued);
+	}
 	net.Step(1);
 	std::set<uint32_t> pending;
 	SimulatedNetwork::SendBudget budget;
 	ASSERT_TRUE(net.ReadSendBudget(sender, address, budget, [&](const InternalPacket &p)
 	                               {
-		if (p.data[0] == payloadId)
-			pending.insert(p.sendReceiptSerial); }));
+		if (p.data[0] == payloadId){
+			pending.insert(p.sendReceiptSerial);
+} }));
 	ASSERT_FALSE(pending.empty());
 	if (GetParam() == QueuedDrop::MtuShrink)
 	{
@@ -202,7 +209,9 @@ TEST_P(QueuedDatagramLoss, EachDiscardedDatagramGetsOneLossReceipt)
 	for (const auto &msg : net.Inbox(sender))
 	{
 		if (msg.id != ID_SND_RECEIPT_LOSS)
+		{
 			continue;
+		}
 		ASSERT_EQ(msg.data.size(), 5u);
 		uint32_t receipt;
 		std::memcpy(&receipt, msg.data.data() + 1, sizeof(receipt));

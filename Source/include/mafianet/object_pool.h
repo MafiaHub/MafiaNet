@@ -47,7 +47,9 @@ public:
 	T *Acquire()
 	{
 		if (freeList.empty())
+		{
 			return new T;
+		}
 		T *object = freeList.back().release();
 		freeList.pop_back();
 		return object;
@@ -58,7 +60,9 @@ public:
 	{
 		std::unique_ptr<T> owned(object);
 		if (owned)
+		{
 			freeList.push_back(std::move(owned));
+		}
 	}
 
 	/// Frees every released object. Objects still acquired are unaffected.

@@ -69,7 +69,9 @@ void StringTable::AddString(const char *str)
 	}
 	// The current size is the highest index the table would need after insertion.
 	if (orderedStringList.size() > (std::numeric_limits<StringTableType>::max)())
+	{
 		return;
+	}
 
 	orderedStringList.emplace(position, key);
 }
@@ -96,15 +98,23 @@ bool StringTable::DecodeString(char *output, int maxCharsToWrite, MafiaNet::BitS
 	RakAssert(maxCharsToWrite > 0);
 
 	if (maxCharsToWrite <= 0)
+	{
 		return false;
+	}
 	if (!input->Read(hasIndex))
+	{
 		return false;
+	}
 	if (!hasIndex)
+	{
 		return StringCompressor::Instance()->DecodeString(output, maxCharsToWrite, input);
+	}
 
 	StringTableType index;
 	if (!input->Read(index))
+	{
 		return false;
+	}
 	if (index >= orderedStringList.size())
 	{
 		output[0] = 0;

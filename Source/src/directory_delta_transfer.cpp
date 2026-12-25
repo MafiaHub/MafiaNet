@@ -57,7 +57,9 @@ public:
 		// A streamed file is already on disk, written by OnFileProgress.
 		const bool streamed = streamedFiles.erase(onFileStruct->fileIndex) != 0;
 		if (!streamed && onFileStruct->fileData && TargetPath(onFileStruct->fileName, fullPathToDir))
+		{
 			WriteFileWithDirectories(fullPathToDir, (char *) onFileStruct->fileData, (unsigned int) onFileStruct->byteLengthOfThisFile);
+		}
 
 		return onFileCallback->OnFile(onFileStruct);
 	}
@@ -108,11 +110,15 @@ private:
 	static bool WriteChunk(const char *path, unsigned int offset, const char *data, unsigned int length)
 	{
 		if (offset == 0)
+		{
 			return WriteFileWithDirectories(path, (char *) data, length);
+		}
 
 		FILE *fp;
 		if (fopen_s(&fp, path, "r+b") != 0 || fp == 0)
+		{
 			return false;
+		}
 #ifdef _WIN32
 		const bool positioned = _fseeki64(fp, (__int64) offset, SEEK_SET) == 0;
 #else
@@ -149,7 +155,9 @@ void DirectoryDeltaTransfer::SetFileListTransferPlugin(FileListTransfer *flt)
 		std::vector<FileListProgress *> fileListProgressList;
 		fileListTransfer->GetCallbacks(fileListProgressList);
 		for (FileListProgress *flp : fileListProgressList)
+		{
 			availableUploads->RemoveCallback(flp);
+		}
 	}
 
 	fileListTransfer = flt;
@@ -159,7 +167,9 @@ void DirectoryDeltaTransfer::SetFileListTransferPlugin(FileListTransfer *flt)
 		std::vector<FileListProgress *> fileListProgressList;
 		flt->GetCallbacks(fileListProgressList);
 		for (FileListProgress *flp : fileListProgressList)
+		{
 			availableUploads->AddCallback(flp);
+		}
 	}
 	else
 	{
@@ -169,12 +179,16 @@ void DirectoryDeltaTransfer::SetFileListTransferPlugin(FileListTransfer *flt)
 void DirectoryDeltaTransfer::SetApplicationDirectory(const char *pathToApplication)
 {
 	if (pathToApplication == 0 || pathToApplication[0] == 0)
+	{
 		applicationDirectory[0] = 0;
+	}
 	else
 	{
 		strncpy_s(applicationDirectory, pathToApplication, 510);
 		if (applicationDirectory[strlen(applicationDirectory) - 1] != '/' && applicationDirectory[strlen(applicationDirectory) - 1] != '\\')
+		{
 			strcat_s(applicationDirectory, "/");
+		}
 		applicationDirectory[511] = 0;
 	}
 }
@@ -191,16 +205,22 @@ void DirectoryDeltaTransfer::AddFile(const char *filePath, const char *fileName)
 	// memory whole. A download reads the file from disk when it is sent.
 	FILE *fp;
 	if (filePath == 0 || fileName == 0 || fopen_s(&fp, filePath, "rb") != 0 || fp == 0)
+	{
 		return;
+	}
 	fseek(fp, 0, SEEK_END);
 	const long length = ftell(fp);
 	fseek(fp, 0, SEEK_SET);
 	unsigned int hash = SuperFastHashFilePtr(fp);
 	fclose(fp);
 	if (length < 0)
+	{
 		return;
+	}
 	if (MafiaNet::BitStream::DoEndianSwap())
+	{
 		MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) &hash, sizeof(hash));
+	}
 	availableUploads->AddFile(fileName, filePath, (const char *) &hash, (unsigned int) sizeof(hash), (unsigned int) length, FileListNodeContext(0, 0, 0, 0));
 }
 void DirectoryDeltaTransfer::AddUploadsFromSubdirectory(const char *subdir)
@@ -221,18 +241,30 @@ unsigned short DirectoryDeltaTransfer::DownloadFromSubdirectory(FileList &localF
 	{
 		transferCallback->subdirLen = (unsigned int) strlen(subdir);
 		if (subdir[transferCallback->subdirLen - 1] != '/' && subdir[transferCallback->subdirLen - 1] != '\\')
+		{
 			transferCallback->subdirLen++;
+		}
 	}
 	else
+	{
 		transferCallback->subdirLen = 0;
+	}
 	if (prependAppDirToOutputSubdir)
+	{
 		strcpy_s(transferCallback->outputSubdir, applicationDirectory);
+	}
 	else
+	{
 		transferCallback->outputSubdir[0] = 0;
+	}
 	if (outputSubdir)
+	{
 		strcat_s(transferCallback->outputSubdir, outputSubdir);
+	}
 	if (transferCallback->outputSubdir[strlen(transferCallback->outputSubdir) - 1] != '/' && transferCallback->outputSubdir[strlen(transferCallback->outputSubdir) - 1] != '\\')
+	{
 		strcat_s(transferCallback->outputSubdir, "/");
+	}
 	transferCallback->onFileCallback = onFileCallback;
 
 	// Setup the transfer plugin to get the response to this download request
@@ -276,13 +308,19 @@ void DirectoryDeltaTransfer::OnDownloadRequest(Packet *packet)
 	// A request that does not parse is dropped: it is whatever a peer sent.
 	if (!inBitstream.Read(setId) || !StringCompressor::Instance()->DecodeString(subdir, 256, &inBitstream) ||
 	    !StringCompressor::Instance()->DecodeString(remoteSubdir, 256, &inBitstream) || remoteFileHash.Deserialize(&inBitstream) == false)
+	{
 		return;
+	}
 
 	availableUploads->GetDeltaToCurrent(&remoteFileHash, &delta, subdir, remoteSubdir);
 	if (incrementalReadInterface == 0)
+	{
 		delta.PopulateDataFromDisk(applicationDirectory, true, false, true);
+	}
 	else
+	{
 		delta.FlagFilesAsReferences();
+	}
 
 	// This will call the ddtCallback interface that was passed to FileListTransfer::SetupReceive on the remote system
 	fileListTransfer->Send(&delta, rakPeerInterface, packet->systemAddress, setId, priority, orderingChannel, incrementalReadInterface, chunkSize);

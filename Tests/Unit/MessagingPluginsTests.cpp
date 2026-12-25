@@ -43,7 +43,9 @@ std::vector<int> FilterSetIds(MessageFilter &filter)
 {
 	std::vector<int> ids;
 	for (unsigned i = 0; i < filter.GetFilterSetCount(); i++)
+	{
 		ids.push_back(filter.GetFilterSetIDByIndex(i));
+	}
 	return ids;
 }
 
@@ -144,18 +146,24 @@ protected:
 	void ConnectAll()
 	{
 		for (RakPeer *client : clients)
+		{
 			ASSERT_TRUE(net.Connect(client, server));
+		}
 	}
 	void TearDown() override
 	{
 		for (auto &entry : attached)
+		{
 			entry.first->DetachPlugin(entry.second);
+		}
 	}
 	size_t CountRelay(RakPeer *peer, unsigned char event)
 	{
 		size_t n = 0;
 		for (const SimulatedNetwork::Message &m : net.Inbox(peer))
+		{
 			n += m.data.size() >= 2 && m.data[0] == ID_RELAY_PLUGIN && m.data[1] == event;
+		}
 		return n;
 	}
 	// Room name and member count of the last group list the peer received.
@@ -165,7 +173,9 @@ protected:
 		for (const SimulatedNetwork::Message &m : net.Inbox(peer))
 		{
 			if (m.data.size() < 2 || m.data[0] != ID_RELAY_PLUGIN || m.data[1] != RPE_GET_GROUP_LIST_REPLY_FROM_SERVER)
+			{
 				continue;
+			}
 			rooms.clear();
 			BitStream in(const_cast<unsigned char *>(m.data.data()), (unsigned) m.data.size(), false);
 			in.IgnoreBytes(2);

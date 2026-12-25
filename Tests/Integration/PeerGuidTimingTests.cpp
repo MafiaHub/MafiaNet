@@ -26,7 +26,9 @@ TEST(PeerGuidTiming, GeneratingGuidsDoesNotSleep)
 	const int kGuids = 256;
 	const TimeMS start = GetTimeMS();
 	for (int i = 0; i < kGuids; ++i)
+	{
 		(void) RakPeerInterface::Get64BitUniqueRandomNumber();
+	}
 	const TimeMS elapsed = GetTimeMS() - start;
 
 	EXPECT_LT(elapsed, 100u) << kGuids << " GUIDs took " << elapsed << " ms";

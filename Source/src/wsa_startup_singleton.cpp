@@ -61,7 +61,9 @@ void WSAStartupSingleton::AddRef(void)
 	refCount++;
 
 	if (refCount != 1)
+	{
 		return;
+	}
 
 
 	WSADATA winsockInfo;
@@ -87,7 +89,9 @@ void WSAStartupSingleton::Deref(void)
 #if defined(_WIN32)
 	std::lock_guard<std::mutex> lock(RefCountMutex());
 	if (refCount == 0)
+	{
 		return;
+	}
 
 	if (refCount > 1)
 	{

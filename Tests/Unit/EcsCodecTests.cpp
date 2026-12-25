@@ -110,8 +110,9 @@ struct Protocol
 		                                                                                 { out.Write(static_cast<int16_t>(std::lround(value.x * 100))); }, [](Quantized &value, BitStream &in, ecs::ReadContext &)
 		                                                                                 {
 			                                                                                    int16_t centimetres;
-			                                                                                    if (!in.Read(centimetres))
+			                                                                                    if (!in.Read(centimetres)){
 				                                                                                    return false;
+}
 			                                                                                    value.x = centimetres / 100.0f;
 			                                                                                    return true; }, "cm", 2));
 	}

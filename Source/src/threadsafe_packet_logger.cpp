@@ -29,7 +29,9 @@ ThreadsafePacketLogger::~ThreadsafePacketLogger()
 void ThreadsafePacketLogger::Update(void)
 {
 	while (auto msg = logMessages.TryPop())
+	{
 		WriteLog(msg->c_str());
+	}
 }
 void ThreadsafePacketLogger::AddToLog(const char *str)
 {

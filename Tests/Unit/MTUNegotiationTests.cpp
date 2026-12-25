@@ -43,7 +43,9 @@ size_t CountOf(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
 	size_t n = 0;
 	for (const auto &message : net.Inbox(peer))
+	{
 		n += message.id == id;
+	}
 	return n;
 }
 
@@ -86,7 +88,9 @@ int ForgeRequest2(SimulatedNetwork &net, RakPeer *server, uint16_t mtu, uint64_t
 	const int unassigned = server->GetMTUSize(UNASSIGNED_SYSTEM_ADDRESS);
 	if (!net.RunUntil([&]
 	                  { return server->GetMTUSize(forger) != unassigned; }, 2000))
+	{
 		return -1;
+	}
 	return server->GetMTUSize(forger);
 }
 }
@@ -150,7 +154,9 @@ TEST(MTUNegotiation, MessageManyTimesTheMTUArrivesIntact)
 		const size_t payloadSize = (size_t) MAXIMUM_MTU_SIZE * 30;
 		std::vector<char> payload(payloadSize);
 		for (size_t i = 0; i < payloadSize; ++i)
+		{
 			payload[i] = (char) ((i * 31 + (i >> 8)) & 0xFF);
+		}
 
 		BitStream bs;
 		bs.Write(ID_BIG);

@@ -44,7 +44,9 @@ std::vector<unsigned char> Marker()
 {
 	std::vector<unsigned char> marker(64);
 	for (size_t i = 0; i < marker.size(); ++i)
+	{
 		marker[i] = (unsigned char) (0x41 + (i * 7) % 26);
+	}
 	return marker;
 }
 
@@ -63,7 +65,9 @@ void SendNumbered(RakPeer *from, const SystemAddress &to, uint32_t number, size_
 	bs.Write(ID_TEST_PAYLOAD);
 	bs.Write(number);
 	for (size_t i = 0; i < payloadBytes; ++i)
+	{
 		bs.Write((unsigned char) (number + i));
+	}
 	ASSERT_NE(0u, from->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, to, false));
 }
 
@@ -73,7 +77,9 @@ std::vector<uint32_t> NumbersReceived(SimulatedNetwork &net, const RakPeer *peer
 	for (const auto &message : net.Inbox(peer))
 	{
 		if (message.id != ID_TEST_PAYLOAD || message.data.size() < 5)
+		{
 			continue;
+		}
 		BitStream bs(const_cast<unsigned char *>(message.data.data()), (unsigned int) message.data.size(), false);
 		bs.IgnoreBytes(1);
 		uint32_t number = 0;
@@ -87,7 +93,9 @@ size_t CountOf(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
 	size_t n = 0;
 	for (const auto &message : net.Inbox(peer))
+	{
 		n += message.id == id;
+	}
 	return n;
 }
 
@@ -117,8 +125,12 @@ struct Capture
 	bool AnyContains(const std::vector<unsigned char> &needle) const
 	{
 		for (const Datagram &d : datagrams)
+		{
 			if (Contains(d.bytes, needle))
+			{
 				return true;
+			}
+		}
 		return false;
 	}
 };
@@ -258,12 +270,16 @@ TEST(EncryptedHandshake, ConnectsUnderLossJitterAndReordering)
 
 	const uint32_t kMessages = 200;
 	for (uint32_t i = 0; i < kMessages; ++i)
+	{
 		SendNumbered(client, net.AddressOf(server), i, 40);
+	}
 	ASSERT_TRUE(net.RunUntil([&]
 	                         { return NumbersReceived(net, server).size() == kMessages; }, 60000));
 	const std::vector<uint32_t> numbers = NumbersReceived(net, server);
 	for (uint32_t i = 0; i < kMessages; ++i)
+	{
 		ASSERT_EQ(i, numbers[i]) << "out of order at " << i;
+	}
 	EXPECT_EQ(0u, server->GetStatistics(net.AddressOf(client))->droppedUnauthenticatedDatagrams);
 }
 
@@ -286,11 +302,15 @@ TEST(EncryptedHandshake, InjectedForgedDatagramsDoNotBreakConnection)
 	{
 		std::vector<unsigned char> datagram(1 + next() % 1200);
 		for (unsigned char &b : datagram)
+		{
 			b = (unsigned char) next();
+		}
 		datagram[0] |= 0x80; // a connected datagram, not an offline message
 		net.InjectDatagram(clientAddress, server, datagram.data(), (int) datagram.size());
 		if (i % 50 == 0)
+		{
 			net.Step(1);
+		}
 	}
 	net.Step(100);
 
@@ -332,7 +352,9 @@ TEST(EncryptedHandshake, Request2WithoutValidChallengeAllocatesNothing)
 
 	EXPECT_EQ(0u, server->NumberOfConnections());
 	for (const SystemAddress &forger : forgers)
+	{
 		ASSERT_EQ(IS_NOT_CONNECTED, server->GetConnectionState(forger)) << MafiaNet::to_string(forger);
+	}
 	EXPECT_TRUE(net.Inbox(server).empty());
 
 	// Control: the same request with the challenge the server would have issued does allocate,
@@ -359,14 +381,20 @@ TEST(EncryptedHandshake, DuplicateReply2AfterKeysInstalledIsIgnored)
 
 	std::vector<char> reply2;
 	for (const Capture::Datagram &d : capture.datagrams)
+	{
 		if (d.from == serverAddress && !d.bytes.empty() && (unsigned char) d.bytes[0] == ID_OPEN_CONNECTION_REPLY_2)
+		{
 			reply2 = d.bytes;
+		}
+	}
 	ASSERT_FALSE(reply2.empty());
 
 	SessionKeys before;
 	ASSERT_TRUE(KeysOf(client, serverAddress, &before));
 	for (int i = 0; i < 3; ++i)
+	{
 		net.InjectDatagram(serverAddress, client, reinterpret_cast<const unsigned char *>(reply2.data()), (int) reply2.size());
+	}
 	net.Step(50);
 
 	SessionKeys after;
@@ -460,13 +488,17 @@ TEST(EncryptedHandshake, MtuDiscoveryConvergesWhenEncrypted)
 	BitStream bs;
 	bs.Write(ID_TEST_PAYLOAD);
 	for (int i = 0; i < 10 * 1024; ++i)
+	{
 		bs.Write((unsigned char) (i * 31));
+	}
 	ASSERT_NE(0u, client->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(server), false));
 	ASSERT_TRUE(net.RunUntilReceived(server, ID_TEST_PAYLOAD, 10000));
 	const auto *message = net.Find(server, ID_TEST_PAYLOAD);
 	ASSERT_EQ((size_t) 1 + 10 * 1024, message->data.size());
 	for (int i = 0; i < 10 * 1024; ++i)
+	{
 		ASSERT_EQ((unsigned char) (i * 31), message->data[1 + i]) << "byte " << i;
+	}
 	EXPECT_EQ(droppedAfterConnect, net.DatagramsDropped()) << "a datagram exceeded the path MTU";
 }
 
@@ -487,11 +519,13 @@ TEST(EncryptedHandshake, LostReply2IsAnsweredWithTheSameServerCryptInfo)
 	dark.dark = true;
 	net.SetTap([&](const SystemAddress &from, const SystemAddress &, const char *data, int length)
 	           {
-		           if (from != serverAddress)
+		           if (from != serverAddress){
 			           return;
+}
 		           const bool isReply2 = length > 0 && (unsigned char) data[0] == ID_OPEN_CONNECTION_REPLY_2;
-		           if (isReply2)
+		           if (isReply2){
 			           replies.emplace_back(data, data + length);
+}
 		           // The tap runs before the link rules: darken the link for the first REPLY_2 only.
 		           net.SetLink(serverAddress, clientAddress, isReply2 && !droppedOne ? dark : SimulatedNetwork::LinkRule());
 		           droppedOne = droppedOne || isReply2; });
@@ -564,7 +598,9 @@ TEST(EncryptedHandshake, ForgedReply2WithTheWrongNonceEchoIsIgnored)
 	for (uint64_t wrong : wrongEchoes)
 	{
 		if (wrong == nonce)
+		{
 			continue;
+		}
 		BitStream reply2;
 		WriteReply2(reply2, wrong, RakNetGUID(0x5E5E5E5Eull), clientAddress, 1200, serverInfo);
 		net.InjectDatagram(target, client, reply2.GetData(), (int) reply2.GetNumberOfBytesUsed());
@@ -600,12 +636,15 @@ TEST(EncryptedHandshake, PlaintextClientCryptInfoCarriesARandomNonceThatReply2Ec
 	std::vector<std::vector<char>> requests, replies;
 	net.SetTap([&](const SystemAddress &from, const SystemAddress &, const char *data, int length)
 	           {
-		           if (length <= 0)
+		           if (length <= 0){
 			           return;
-		           if ((unsigned char) data[0] == ID_OPEN_CONNECTION_REQUEST_2)
+}
+		           if ((unsigned char) data[0] == ID_OPEN_CONNECTION_REQUEST_2){
 			           requests.emplace_back(data, data + length);
-		           else if (from == serverAddress && (unsigned char) data[0] == ID_OPEN_CONNECTION_REPLY_2)
-			           replies.emplace_back(data, data + length); });
+}
+		           else if (from == serverAddress && (unsigned char) data[0] == ID_OPEN_CONNECTION_REPLY_2){
+			           replies.emplace_back(data, data + length);
+} });
 
 	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(client, server));
 	uint64_t nonce = 0;
@@ -647,8 +686,9 @@ TEST(EncryptedHandshake, Protocol9RequestReceivesVersionMismatch)
 	std::vector<std::vector<unsigned char>> replies;
 	net.SetTap([&](const SystemAddress &, const SystemAddress &to, const char *data, int length)
 	           {
-		           if (to == sender)
-			           replies.emplace_back(data, data + length); });
+		           if (to == sender){
+			           replies.emplace_back(data, data + length);
+} });
 
 	unsigned char request[35] = {ID_OPEN_CONNECTION_REQUEST_1};
 	std::memcpy(request + 1, kOfflineMessageDataId, kOfflineMessageDataIdSize);
@@ -672,8 +712,9 @@ TEST(EncryptedHandshake, Request1ShorterThanReply1IsIgnored)
 	std::vector<int> reply1Sizes;
 	net.SetTap([&](const SystemAddress &from, const SystemAddress &, const char *data, int length)
 	           {
-		           if (from == serverAddress && length > 0 && (unsigned char) data[0] == ID_OPEN_CONNECTION_REPLY_1)
-			           reply1Sizes.push_back(length); });
+		           if (from == serverAddress && length > 0 && (unsigned char) data[0] == ID_OPEN_CONNECTION_REPLY_1){
+			           reply1Sizes.push_back(length);
+} });
 
 	auto request1 = [](int length)
 	{

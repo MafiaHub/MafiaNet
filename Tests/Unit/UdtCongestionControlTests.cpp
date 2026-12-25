@@ -113,15 +113,23 @@ TEST(UdtCongestionControl, SustainedTrafficBothWaysLeavesSlowStartOnLoss)
 				InFlight datagram = std::move(inFlight.front());
 				inFlight.pop_front();
 				if (datagram.toB)
+				{
 					p.DeliverToB(datagram.bytes);
+				}
 				else
+				{
 					p.DeliverToA(datagram.bytes);
+				}
 			}
 			MafiaNetTest::SimulatedClockPair::Drain(p.a);
 			MafiaNetTest::SimulatedClockPair::Drain(p.b);
 			for (auto *layer : {&p.a, &p.b})
+			{
 				while (queued(*layer) < 20)
+				{
 					ASSERT_TRUE(layer->Send(payload.data(), BYTES_TO_BITS((MafiaNet::BitSize_t) payload.size()), MafiaNet::Priority::High, MafiaNet::Reliability::Reliable, 0, true, MAXIMUM_MTU_SIZE, p.now, 0));
+				}
+			}
 			constexpr unsigned bitsPerSecond = 8 * 1000 * 1000; // about a datagram a millisecond
 			p.a.Update(&p.aSock, p.bAddr, MAXIMUM_MTU_SIZE, p.now, bitsPerSecond, p.handlers, &p.rnr, p.updateBitStream);
 			p.b.Update(&p.bSock, p.aAddr, MAXIMUM_MTU_SIZE, p.now, bitsPerSecond, p.handlers, &p.rnr, p.updateBitStream);
@@ -131,14 +139,22 @@ TEST(UdtCongestionControl, SustainedTrafficBothWaysLeavesSlowStartOnLoss)
 				for (auto &datagram : sent)
 				{
 					if ((datagram[0] & 0xC0) == 0xC0)
+					{
 						++acksAlone;
+					}
 					else if ((datagram[0] & 0x20) == 0)
+					{
 						asksForRate[toB ? 0 : 1] = (datagram[0] & 0x04) != 0;
+					}
 					++datagrams;
 					if (lossy && t % 19 == 0)
+					{
 						++lost;
+					}
 					else
+					{
 						inFlight.push_back({p.now + 5000, toB, std::move(datagram)});
+					}
 				}
 				sent.clear();
 			}

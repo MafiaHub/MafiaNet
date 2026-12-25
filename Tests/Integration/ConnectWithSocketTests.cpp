@@ -55,10 +55,14 @@ protected:
 
 		// Shutdown all peers before destroying to let threads clean up
 		for (std::size_t i = 0; i < theSize; i++)
+		{
 			destroyList[i]->Shutdown(100);
+		}
 
 		for (std::size_t i = 0; i < theSize; i++)
+		{
 			RakPeerInterface::DestroyInstance(destroyList[i]);
+		}
 	}
 
 	std::vector<RakPeerInterface *> destroyList;

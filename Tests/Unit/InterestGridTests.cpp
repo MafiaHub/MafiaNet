@@ -108,7 +108,9 @@ TEST(InterestGrid, SeededMovesAndRemovalMatchDistanceOracle)
 			const auto dx = observer.x - entry.second.x, dy = observer.y - entry.second.y;
 			const float radius = previous.count(entry.first) ? 14.0f : 12.0f;
 			if (dx * dx + dy * dy <= radius * radius)
+			{
 				expected.insert(entry.first);
+			}
 		}
 		std::vector<NetworkID> visible;
 		grid.GetVisible(guid, visible);
@@ -186,7 +188,9 @@ struct InterestGridTestAccess
 		grid.RadiusObserversNear(center, range, out);
 		std::set<PeerGuid> guids;
 		for (const auto &entry : out)
+		{
 			guids.insert(entry.first);
+		}
 		return guids;
 	}
 };
@@ -212,7 +216,9 @@ TEST(InterestGrid, CategoryLimitKeepsTheNearest)
 	EXPECT_FALSE(grid.SetCategoryLimit(0, 2));
 	ASSERT_TRUE(grid.SetCategoryLimit(3, 2));
 	for (NetworkID id = 1; id <= 4; ++id)
+	{
 		ASSERT_TRUE(grid.Track(id, {{static_cast<float>(id * 10), 0}, 0, VIRTUAL_WORLD_DEFAULT, 0, 3}));
+	}
 	EXPECT_EQ(Visible(grid, camera), (std::vector<NetworkID>{1, 2}));
 	EXPECT_GE(grid.GetStatistics().categoryCapped, 2u);
 	ASSERT_TRUE(grid.SetPosition(3, {5, 0}));
@@ -340,7 +346,9 @@ TEST(InterestGrid, RangedObjectsDoNotWidenOtherObserversQueries)
 	const PeerGuid camera{1};
 	ASSERT_TRUE(grid.Configure({{0, 0}, {2000, 2000}, 100}));
 	for (NetworkID id = 1; id <= 1000; ++id)
+	{
 		ASSERT_TRUE(grid.Track(id, {{static_cast<float>((id * 37) % 2000), static_cast<float>((id * 91) % 2000)}}));
+	}
 	ASSERT_TRUE(grid.Track(5000, {{0, 0}, 0, VIRTUAL_WORLD_DEFAULT, 0, 0, 500}));
 	ASSERT_TRUE(grid.SetObserverRadius(camera, {1900, 1900}, 10, 10));
 	std::vector<NetworkID> out;
@@ -866,7 +874,9 @@ PathRun RunPathScene(const std::function<void(InterestGrid &)> &force)
 	auto observeAll = [&]
 	{
 		for (unsigned i = 1; i <= 5; ++i)
+		{
 			run.views.push_back(Visible(grid, PeerGuid{i}));
+		}
 	};
 	observeAll();
 	const auto before = grid.GetStatistics();
@@ -2096,15 +2106,18 @@ public:
 			~Joiner()
 			{
 				for (std::thread &thread : threads)
+				{
 					thread.join();
+				}
 			}
 		} joiner{threads};
 		for (int t = 0; t < 4; t++)
 		{
 			threads.emplace_back([&]
 			                     {
-				for (unsigned int i = next++; i < count; i = next++)
-					fn(context, i); });
+				for (unsigned int i = next++; i < count; i = next++){
+					fn(context, i);
+} });
 		}
 	}
 };
@@ -2143,9 +2156,13 @@ TEST(InterestGrid, RefreshObserversOnAnExecutorSeesObjectsTrackedAfterRemoveAndC
 			}
 		};
 		for (const PeerGuid guid : guids)
+		{
 			ASSERT_TRUE(grid.SetObserverRadius(guid, {50, 50}, 20, 20));
+		}
 		for (NetworkID id = 1; id <= 8; ++id)
+		{
 			track(id);
+		}
 		expectAllSeen();
 		remove(4);
 		remove(6);
@@ -2297,19 +2314,27 @@ TEST(InterestGrid, RefreshObserversOnAnExecutorMatchesGetVisible)
 			}
 			// Every observer is read on most steps, as a server tick reads them, and a few on others.
 			if (step % 4 == 3)
+			{
 				continue;
+			}
 			std::vector<PeerGuid> read = guids;
 			if (step % 4 == 2)
+			{
 				read.resize(1 + next() % read.size());
+			}
 			for (const auto observer : read)
+			{
 				serial.GetVisible(observer, visible);
+			}
 			InterestGridTestAccess::RefreshObservers(parallel, read, executor);
 			for (const auto observer : read)
 			{
 				const auto expected = InterestGridTestAccess::VisibleOf(serial, observer);
 				ASSERT_EQ(InterestGridTestAccess::VisibleOf(parallel, observer), expected) << "seed " << seed << " step " << step << " observer " << static_cast<uint64_t>(observer);
 				for (const auto object : expected)
+				{
 					ASSERT_EQ(parallel.GetUpdateInterval(observer, object), serial.GetUpdateInterval(observer, object));
+				}
 				++compared;
 			}
 		}
@@ -2347,8 +2372,9 @@ TEST(InterestGrid, RefreshObserversRethrowsWhatAnAudienceThrows)
 	ASSERT_TRUE(grid.Track(8, {{220, 200}}));
 	grid.SetAudience([](PeerGuid guid, NetworkID id)
 	                 {
-		if (static_cast<uint64_t>(guid) == 3 && id == 8)
+		if (static_cast<uint64_t>(guid) == 3 && id == 8){
 			throw std::runtime_error("audience");
+}
 		return true; });
 	EXPECT_THROW(InterestGridTestAccess::RefreshObservers(grid, guids, executor), std::runtime_error);
 	EXPECT_EQ(InterestGridTestAccess::VisibleOf(grid, PeerGuid{3}), std::vector<NetworkID>{7});
@@ -2430,8 +2456,10 @@ TEST(InterestGrid, StampedMovesMatchAVisitPerMove)
 			     { return g.SetObserverRadius(guid, radius[guid], 40, 50); });
 			// Every third observer is capped by a visible limit wherever the crowd is dense enough.
 			if (i % 3 == 0)
+			{
 				both([&](InterestGrid &g)
 				     { g.SetObserverLimits(guid, 3, 0); return true; });
+			}
 		}
 		for (NetworkID id = 1; id <= kObjects; ++id)
 		{
@@ -2457,9 +2485,13 @@ TEST(InterestGrid, StampedMovesMatchAVisitPerMove)
 			const unsigned burst = next() % 20;
 			unsigned moves = 0;
 			if (burst >= 19)
+			{
 				moves = 10;
+			}
 			else if (burst >= 15)
+			{
 				moves = 1;
+			}
 			for (unsigned m = 0; m < moves; ++m)
 			{
 				const NetworkID id = 1 + next() % kObjects;
@@ -2508,12 +2540,18 @@ TEST(InterestGrid, StampedMovesMatchAVisitPerMove)
 			{
 				guids.clear();
 				for (unsigned i = 0; i < kObservers; ++i)
+				{
 					if (next() % 2)
+					{
 						guids.push_back(PeerGuid{i + 1});
+					}
+				}
 				both([&](InterestGrid &g)
 				     { InterestGridTestAccess::RefreshObservers(g, guids, executor); return true; });
 				for (const auto observer : guids)
+				{
 					ASSERT_EQ(InterestGridTestAccess::VisibleOf(stamped, observer), InterestGridTestAccess::VisibleOf(visited, observer)) << "seed " << seed << " step " << step;
+				}
 			}
 			else
 			{
@@ -2581,7 +2619,9 @@ TEST(InterestGrid, UnorderedViewsKeepTheirMembersAndLimits)
 		ASSERT_TRUE(grid->SetObserverRadius(PeerGuid{2}, {500, 500}, 200, 220));
 		grid->SetObserverLimits(PeerGuid{2}, 5, 0);
 		for (NetworkID id = 1; id <= 60; ++id)
+		{
 			ASSERT_TRUE(grid->Track(id, {{500.0f + static_cast<float>(id) * 3, 500}}));
+		}
 	}
 	ASSERT_TRUE(unordered.Configure({{0, 0}, {1000, 1000}, 50}));
 	std::vector<NetworkID> a, b;

@@ -60,10 +60,14 @@ int MafiaNet::RNS2_GetLastSocketError(void)
 bool MafiaNet::RNS2_IsFamilyNotSupportedResolveError(int gaiError)
 {
 	if (gaiError == EAI_FAMILY)
+	{
 		return true;
+	}
 #ifdef EAI_ADDRFAMILY
 	if (gaiError == EAI_ADDRFAMILY)
+	{
 		return true;
+	}
 #endif
 	return false;
 }
@@ -72,15 +76,21 @@ bool MafiaNet::RNS2_IsFamilyNotSupportedSocketError(int err)
 {
 #ifdef _WIN32
 	if (err == WSAEAFNOSUPPORT || err == WSAEPFNOSUPPORT)
+	{
 		return true;
+	}
 #endif
 #ifdef EAFNOSUPPORT
 	if (err == EAFNOSUPPORT)
+	{
 		return true;
+	}
 #endif
 #ifdef EPFNOSUPPORT
 	if (err == EPFNOSUPPORT)
+	{
 		return true;
+	}
 #endif
 	return false;
 }
@@ -92,11 +102,15 @@ bool MafiaNet::RNS2_IsDatagramTooLargeError(int err)
 	// EMSGSIZE, with a different value, and nothing here produces it -- but
 	// accepting it costs nothing and keeps the classification total.
 	if (err == WSAEMSGSIZE)
+	{
 		return true;
+	}
 #endif
 #ifdef EMSGSIZE
 	if (err == EMSGSIZE)
+	{
 		return true;
+	}
 #endif
 	return false;
 }
@@ -251,7 +265,9 @@ RNS2BindResult RNS2_Berkley::BindShared(RNS2_BerkleyBindParameters *bindParamete
 	RNS2BindResult br = BindSharedIPV4And6(bindParameters);
 
 	if (br != BR_SUCCESS)
+	{
 		return br;
+	}
 
 	unsigned long zero = 0;
 	RNS2_SendParameters bsp;
@@ -261,7 +277,9 @@ RNS2BindResult RNS2_Berkley::BindShared(RNS2_BerkleyBindParameters *bindParamete
 	bsp.ttl = 0;
 	RNS2SendResult sr = Send(&bsp);
 	if (sr < 0)
+	{
 		return BR_FAILED_SEND_TEST;
+	}
 
 	memcpy(&binding, bindParameters, sizeof(RNS2_BerkleyBindParameters));
 
@@ -402,7 +420,9 @@ RNS2SendResult RNS2_Windows::Send(RNS2_SendParameters *sendParameters)
 		RNS2SendResult len;
 		len = slo->RakNetSendTo(sendParameters->data, sendParameters->length, sendParameters->systemAddress);
 		if (len >= 0)
+		{
 			return len;
+		}
 	}
 	return Send_Windows_Linux(rns2Socket, SocketFamily(), dualStack, sendParameters);
 }
@@ -441,13 +461,17 @@ RNS2SendResult RNS2_Linux::SendBatch(RNS2_SendParameters *sends, unsigned count)
 	for (unsigned i = 0; i < count; ++i)
 	{
 		if (sends[i].ttl > 0)
+		{
 			return RakNetSocket2::SendBatch(sends, count);
+		}
 	}
 
 	// This kernel/sandbox does not implement sendmmsg (see MmsgUnavailable).
 	// Every call would fail identically, so go straight to the portable loop.
 	if (MmsgUnavailable())
+	{
 		return RakNetSocket2::SendBatch(sends, count);
+	}
 
 	// DriveBatchedSend handles the partial-send resume; each transmit() call
 	// coalesces up to MMSG_BATCH_MAX datagrams into one sendmmsg. sendmmsg
@@ -481,7 +505,9 @@ RNS2SendResult RNS2_Linux::SendBatch(RNS2_SendParameters *sends, unsigned count)
 		                                             }
 		                                             const int r = sendmmsg(rns2Socket, msgs, chunk, 0);
 		                                             if (r >= 0)
+		                                             {
 			                                             return r;
+		                                             }
 		                                             const int err = errno;
 		                                             if (MmsgSyscallMissing(err))
 		                                             {
@@ -498,7 +524,9 @@ RNS2SendResult RNS2_Linux::SendBatch(RNS2_SendParameters *sends, unsigned count)
 	// sendmmsg turned out to be missing. It fails on the first call, so
 	// `sent` is 0 and no datagram was duplicated by resending the batch.
 	if (sent == 0 && MmsgUnavailable())
+	{
 		return RakNetSocket2::SendBatch(sends, count);
+	}
 	return sent;
 }
 #endif

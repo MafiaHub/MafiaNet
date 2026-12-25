@@ -95,18 +95,24 @@ int DriveBatchedSend(unsigned total, TransmitFn transmit)
 			continue;
 		}
 		if (r == 0)
+		{
 			break; // no progress possible right now; don't spin
+		}
 		// r < 0: the message at `offset` is undeliverable. Drop just that one
 		// and keep going, so a single bad datagram cannot take the rest of the
 		// batch down with it.
 		if (firstError == 0)
+		{
 			firstError = r;
+		}
 		++offset;
 	}
 	// Mirror sendmmsg, which reports an error only when no datagram at all went
 	// out; otherwise report the progress made.
 	if (sent == 0 && firstError != 0)
+	{
 		return firstError;
+	}
 	return (int) sent;
 }
 
@@ -166,7 +172,9 @@ int DriveBatchedSend(const RNS2_SendParameters *sends, unsigned total, TransmitF
 	                        {
 		                        const int r = transmit(offset, remaining);
 		                        if (r > 0)
+		                        {
 			                        RNS2SendBatchResults::Report(sends + offset, (unsigned) r, true);
+		                        }
 		                        return r;
 	                        });
 }
@@ -194,13 +202,17 @@ inline int ClassifySendmmsgErrno(int err)
 	// negative) gets "stop": it cannot be attributed to a single message, and
 	// stopping can never spin.
 	if (err <= 0)
+	{
 		return 0;
+	}
 	// ENOMEM joins ENOBUFS here: sendmsg(2) lists both as "no memory/buffer space
 	// available", a whole-socket condition that clears on its own. Classifying it
 	// as permanent would drop one healthy datagram per remaining slot and burn a
 	// syscall doing it.
 	if (err == EAGAIN || err == EWOULDBLOCK || err == ENOBUFS || err == ENOMEM || err == EINTR)
+	{
 		return 0;
+	}
 	return -err;
 }
 
@@ -338,7 +350,9 @@ public:
 	{
 		RakAssert(through != nullptr && "a datagram needs a socket");
 		if (through == nullptr)
+		{
 			return;
+		}
 		RakAssert(length >= 0 && length <= MAXIMUM_MTU_SIZE);
 		if (length < 0 || length > MAXIMUM_MTU_SIZE)
 		{
@@ -350,7 +364,9 @@ public:
 			return;
 		}
 		if (count == MMSG_BATCH_MAX || (count > 0 && through != socket))
+		{
 			Flush();
+		}
 		socket = through;
 		memcpy(Slot(count), data, (size_t) length);
 		lengths[count] = length;
@@ -363,7 +379,9 @@ public:
 	void Flush()
 	{
 		if (count == 0)
+		{
 			return;
+		}
 		RNS2_SendParameters sends[MMSG_BATCH_MAX];
 		for (unsigned i = 0; i < count; ++i)
 		{
@@ -382,12 +400,16 @@ public:
 		// override cannot be unit-tested against, so check it at runtime here.
 		RakAssert(sent <= (RNS2SendResult) count && "SendBatch must return a datagram count, not a byte total");
 		if (sent < 0 || (unsigned) sent < count)
+		{
 			MMSG_BATCH_DEBUG_PRINTF("SendBatch sent %d of %u datagrams.\n", (int) sent, count);
+		}
 		const uint64_t accepted = results.Accepted(sent);
 		for (unsigned i = 0; i < count; ++i)
 		{
 			if (counters[i] != nullptr && (accepted >> i & 1) != 0)
+			{
 				counters[i]->Count(kinds[i]);
+			}
 		}
 		// Cleared unconditionally: a datagram the socket refused is dropped here,
 		// not carried into the next flush. Reliable traffic is resent by the

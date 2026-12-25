@@ -34,7 +34,9 @@ const int NO_SOCKET = -1;
 void CloseSock(int s)
 {
 	if (s == NO_SOCKET)
+	{
 		return;
+	}
 #ifdef _WIN32
 	closesocket(s);
 #else
@@ -73,7 +75,9 @@ int BindLoopback(int family, unsigned short *portOut)
 	*portOut = 0;
 	const int s = (int) socket(family, SOCK_DGRAM, 0);
 	if (s < 0)
+	{
 		return NO_SOCKET;
+	}
 	socklen_t length = 0;
 	sockaddr_storage a = Loopback(family, 0, &length);
 	socklen_t boundLength = sizeof(a);
@@ -100,7 +104,9 @@ int SendThroughForwarder(int from, int to, int family, unsigned short forwardPor
 	socklen_t targetLength = 0;
 	const sockaddr_storage target = Loopback(family, forwardPort, &targetLength);
 	if (sendto(from, payload, payloadLength, 0, (const sockaddr *) &target, targetLength) != payloadLength)
+	{
 		return -1;
+	}
 
 	int got = -1;
 	sockaddr_storage source;
@@ -111,7 +117,9 @@ int SendThroughForwarder(int from, int to, int family, unsigned short forwardPor
 		socklen_t sourceLength = sizeof(source);
 		got = (int) recvfrom(to, buf, bufLength, 0, (sockaddr *) &source, &sourceLength);
 		if (got <= 0)
+		{
 			RakSleep(30);
+		}
 	}
 	*sourcePort = source.ss_family == AF_INET ? ntohs(((sockaddr_in *) &source)->sin_port) : ntohs(((sockaddr_in6 *) &source)->sin6_port);
 	return got;
@@ -124,7 +132,9 @@ int SocketFamily(__UDPSOCKET__ s)
 	memset(&local, 0, sizeof(local));
 	socklen_t length = sizeof(local);
 	if (getsockname(s, (sockaddr *) &local, &length) != 0)
+	{
 		return AF_UNSPEC;
+	}
 	return local.ss_family;
 }
 } // namespace udp_forwarder_dual_stack_live_tests_detail
@@ -198,7 +208,9 @@ protected:
 	{
 		UdpForwarderDualStackLive::SetUp();
 		if (HasFatalFailure())
+		{
 			return;
+		}
 		sock6 = BindLoopback(AF_INET6, &port6);
 		MAFIANET_SKIP_WITHOUT_IPV6(port6);
 	}
@@ -220,7 +232,9 @@ TEST_F(UdpForwarderMixedFamilyLive, ForwardsBetweenIpv4AndIpv6Endpoints)
 	{
 		// ::1 works but the host refuses dual-stack sockets.
 		if (std::getenv("MAFIANET_REQUIRE_IPV6") != nullptr)
+		{
 			FAIL() << "AF_UNSPEC forwarder is not dual-stack but MAFIANET_REQUIRE_IPV6 is set";
+		}
 		GTEST_SKIP() << "no dual-stack sockets on this host";
 	}
 

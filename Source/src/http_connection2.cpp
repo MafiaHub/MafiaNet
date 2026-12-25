@@ -51,7 +51,9 @@ HTTPConnection2::~HTTPConnection2()
 bool HTTPConnection2::TransmitRequest(const char *stringToTransmit, const char *host, unsigned short port, int ipVersion, SystemAddress useAddress, void *userData)
 {
 	if (!stringToTransmit || !host)
+	{
 		return false;
+	}
 	Request *request = new Request;
 	request->host = host;
 	request->chunked = false;
@@ -177,7 +179,9 @@ bool MafiaNet::detail::ReadChunkedBody(ChunkedBody &state, const char *segment, 
 		state.pending.append(at, end);
 		const size_t headerEnd = state.pending.find("\r\n\r\n");
 		if (headerEnd == std::string::npos)
+		{
 			return false;
+		}
 		const std::string rest = state.pending.substr(headerEnd + 4);
 		state.pending.clear();
 		state.phase = ChunkedBody::Size;
@@ -208,7 +212,9 @@ bool MafiaNet::detail::ReadChunkedBody(ChunkedBody &state, const char *segment, 
 			const bool isSize = sizeEnd != state.pending.c_str();
 			state.pending.clear();
 			if (!isSize || size == 0)
+			{
 				state.phase = ChunkedBody::Done;
+			}
 			else
 			{
 				state.remaining = size > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(size);
@@ -222,16 +228,22 @@ bool MafiaNet::detail::ReadChunkedBody(ChunkedBody &state, const char *segment, 
 			at += held;
 			state.remaining -= held;
 			if (state.remaining == 0)
+			{
 				state.phase = ChunkedBody::DataEnd;
+			}
 		}
 		else // ChunkedBody::DataEnd
 		{
 			if (*at == '\r')
+			{
 				++at;
+			}
 			else
 			{
 				if (*at == '\n')
+				{
 					++at;
+				}
 				state.phase = ChunkedBody::Size; // a server that left the line end out is read all the same
 			}
 		}
@@ -287,7 +299,9 @@ PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 			// The response comes in segments cut anywhere, through its header and its chunk sizes too.
 			bool chunkedBodyEnded = false;
 			if (sentRequest->chunked)
+			{
 				chunkedBodyEnded = detail::ReadChunkedBody(sentRequest->chunkedBody, reinterpret_cast<const char *>(packet->data), packet->length, sentRequest->stringReceived);
+			}
 			else
 			{
 				sentRequest->stringReceived.append(reinterpret_cast<const char *>(packet->data), packet->length);
@@ -396,9 +410,13 @@ PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 					{
 						ptrdiff_t offset = firstNewlineSet - sentRequest->stringReceived.c_str();
 						if (sentRequest->stringReceived.c_str()[offset + 4] == 0)
+						{
 							sentRequest->contentOffset = -1;
+						}
 						else
+						{
 							sentRequest->contentOffset = offset + 4;
+						}
 						completedRequestsMutex.Lock();
 						completedRequests.push_back(sentRequest);
 						completedRequestsMutex.Unlock();
@@ -421,7 +439,9 @@ PluginReceiveResult HTTPConnection2::OnReceive(Packet *packet)
 	}
 
 	if (locked == true)
+	{
 		sentRequestsMutex.Unlock();
+	}
 
 	return RR_CONTINUE_PROCESSING;
 }
@@ -436,7 +456,9 @@ void HTTPConnection2::OnNewConnection(const SystemAddress &systemAddress, RakNet
 void HTTPConnection2::SendPendingRequestToConnectedSystem(SystemAddress sa)
 {
 	if (sa == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return;
+	}
 
 	unsigned int requestsSent = 0;
 
@@ -510,7 +532,9 @@ void HTTPConnection2::RemovePendingRequest(SystemAddress sa)
 			delete request;
 		}
 		else
+		{
 			i++;
+		}
 	}
 
 	pendingRequestsMutex.Unlock();
@@ -543,7 +567,9 @@ void HTTPConnection2::OnFailedConnectionAttempt(Packet *packet, PI2_FailedConnec
 {
 	(void) failedConnectionAttemptReason;
 	if (packet->systemAddress == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return;
+	}
 
 	RemovePendingRequest(packet->systemAddress);
 
@@ -555,7 +581,9 @@ void HTTPConnection2::OnClosedConnection(const SystemAddress &systemAddress, Rak
 	(void) rakNetGUID;
 
 	if (systemAddress == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return;
+	}
 
 	// Update sent requests to completed requests
 	unsigned int i;

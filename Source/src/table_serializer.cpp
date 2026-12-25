@@ -44,7 +44,9 @@ void TableSerializer::SerializeTable(MafiaNet::Table *in, MafiaNet::BitStream *o
 	SerializeColumns(in, out);
 	out->Write((unsigned) in->GetRows().size());
 	for (const auto &entry : in->GetRows())
+	{
 		SerializeRow(entry.second.get(), entry.first, columns, out);
+	}
 }
 void TableSerializer::SerializeColumns(MafiaNet::Table *in, MafiaNet::BitStream *out)
 {
@@ -77,21 +79,29 @@ bool TableSerializer::DeserializeTable(unsigned char *serializedTable, unsigned 
 bool TableSerializer::DeserializeTable(MafiaNet::BitStream *in, MafiaNet::Table *out)
 {
 	if (DeserializeColumns(in, out) == false)
+	{
 		return false;
+	}
 
 	unsigned rowSize;
 	if (in->Read(rowSize) == false || rowSize > 100000)
+	{
 		return false; // Truncated, or hacker crash prevention
+	}
 	// Every row costs a key and an entry count on the wire (64 bits) but one Cell per column in
 	// memory: refuse a row count the input cannot hold, and a table too large to build.
 	if (static_cast<std::uint64_t>(rowSize) * 64 > in->GetNumberOfUnreadBits() ||
 	    static_cast<std::uint64_t>(rowSize) * out->GetColumns().size() > kMaxDeserializedCells)
+	{
 		return false;
+	}
 
 	for (unsigned rowIndex = 0; rowIndex < rowSize; rowIndex++)
 	{
 		if (DeserializeRow(in, out) == false)
+		{
 			return false;
+		}
 	}
 	return true;
 }
@@ -101,15 +111,21 @@ bool TableSerializer::DeserializeColumns(MafiaNet::BitStream *in, MafiaNet::Tabl
 	unsigned char columnType;
 	char columnName[_TABLE_MAX_COLUMN_NAME_LENGTH];
 	if (in->Read(columnSize) == false || columnSize > 10000)
+	{
 		return false; // Hacker crash prevention
+	}
 
 	out->Clear();
 	for (unsigned i = 0; i < columnSize; i++)
 	{
 		if (StringCompressor::Instance()->DecodeString(columnName, 32, in) == false)
+		{
 			return false;
+		}
 		if (in->Read(columnType) == false || columnType > MafiaNet::Table::POINTER)
+		{
 			return false;
+		}
 		out->AddColumn(columnName, (MafiaNet::Table::ColumnType) columnType);
 	}
 	return true;
@@ -132,7 +148,9 @@ void TableSerializer::SerializeRow(MafiaNet::Table::Row *in, unsigned keyIn, con
 	for (std::size_t cellIndex = 0; cellIndex < columns.size(); cellIndex++)
 	{
 		if (IsSkipped(skipColumnIndices, cellIndex) == false)
+		{
 			numEntries++;
+		}
 	}
 	out->Write(numEntries);
 
@@ -150,10 +168,14 @@ bool TableSerializer::DeserializeRow(MafiaNet::BitStream *in, MafiaNet::Table *o
 	const std::vector<MafiaNet::Table::ColumnDescriptor> &columns = out->GetColumns();
 	unsigned key;
 	if (in->Read(key) == false)
+	{
 		return false;
+	}
 	MafiaNet::Table::Row *row = out->AddRow(key);
 	if (row == nullptr)
+	{
 		return false; // Duplicate row id
+	}
 
 	unsigned numEntries;
 	bool ok = in->Read(numEntries);
@@ -205,40 +227,54 @@ bool TableSerializer::DeserializeCell(MafiaNet::BitStream *in, MafiaNet::Table::
 	cell->Clear();
 
 	if (in->Read(isEmpty) == false)
+	{
 		return false;
+	}
 	if (isEmpty == false)
 	{
 		if (columnType == MafiaNet::Table::NUMERIC)
 		{
 			if (in->Read(value) == false)
+			{
 				return false;
+			}
 			cell->Set(value);
 		}
 		else if (columnType == MafiaNet::Table::STRING)
 		{
 			if (StringCompressor::Instance()->DecodeString(tempString, 65535, in) == false)
+			{
 				return false;
+			}
 			cell->Set(tempString);
 		}
 		else if (columnType == MafiaNet::Table::POINTER)
 		{
 			if (in->Read(ptr) == false)
+			{
 				return false;
+			}
 			cell->SetPtr(ptr);
 		}
 		else if (columnType == MafiaNet::Table::BINARY)
 		{
 			unsigned binaryLength;
 			if (in->Read(binaryLength) == false || binaryLength > 10000000)
+			{
 				return false; // Sanity check to max binary cell of 10 megabytes
+			}
 			in->AlignReadToByteBoundary();
 			if (BITS_TO_BYTES(in->GetNumberOfUnreadBits()) < (BitSize_t) binaryLength)
+			{
 				return false;
+			}
 			cell->Set((char *) in->GetData() + BITS_TO_BYTES(in->GetReadOffset()), (int) binaryLength);
 			in->IgnoreBits(BYTES_TO_BITS((int) binaryLength));
 		}
 		else
+		{
 			return false; // Unknown column type
+		}
 	}
 	return true;
 }
@@ -259,32 +295,48 @@ bool TableSerializer::DeserializeFilterQuery(MafiaNet::BitStream *out, MafiaNet:
 {
 	RakAssert(query->cellValue);
 	if (query->cellValue == nullptr)
+	{
 		return false;
+	}
 	if (StringCompressor::Instance()->DecodeString(query->columnName, _TABLE_MAX_COLUMN_NAME_LENGTH, out, 0) == false)
+	{
 		return false;
+	}
 	if (out->ReadCompressed(query->columnIndex) == false)
+	{
 		return false;
+	}
 	unsigned char op;
 	if (out->Read(op) == false || op > MafiaNet::Table::QF_NOT_EMPTY)
+	{
 		return false;
+	}
 	query->operation = (MafiaNet::Table::FilterQueryType) op;
 	query->cellValue->Clear();
 	bool isEmpty;
 	if (out->Read(isEmpty) == false)
+	{
 		return false;
+	}
 	if (isEmpty == false)
 	{
 		// HACK - cellValue->i is used for integer, character, and binary data. However, for character and binary c will be 0. So use that to determine if the data was integer or not.
 		double numeric;
 		if (out->Read(numeric) == false)
+		{
 			return false;
+		}
 		unsigned int inputLength;
 		std::unique_ptr<unsigned char[]> binary;
 		if (out->ReadAlignedBytesSafeAlloc(binary, inputLength, 10000000) == false) // Sanity check to max binary cell of 10 megabytes
+		{
 			return false;
+		}
 		void *ptr;
 		if (out->Read(ptr) == false)
+		{
 			return false;
+		}
 		if (binary)
 		{
 			// The cell owns (and std::free()s) its own copy of the bytes; it also sets i to the length.
@@ -304,7 +356,9 @@ void TableSerializer::SerializeFilterQueryList(MafiaNet::BitStream *in, MafiaNet
 	(void) maxQueries;
 	in->Write((bool) (query && numQueries > 0));
 	if (query == 0 || numQueries <= 0)
+	{
 		return;
+	}
 
 	RakAssert(numQueries <= maxQueries);
 	in->WriteCompressed(numQueries);
@@ -322,18 +376,26 @@ bool TableSerializer::DeserializeFilterQueryList(MafiaNet::BitStream *out, Mafia
 
 	bool anyQueries = false;
 	if (out->Read(anyQueries) == false)
+	{
 		return false;
+	}
 	if (anyQueries == false)
 	{
 		if (allocateExtraQueries > 0)
+		{
 			*query = new MafiaNet::Table::FilterQuery[allocateExtraQueries];
+		}
 		return true;
 	}
 	unsigned int count;
 	if (out->ReadCompressed(count) == false || count > maxQueries)
+	{
 		return false; // Truncated, or more queries than the caller accepts
+	}
 	if (count == 0)
+	{
 		return true;
+	}
 
 	*query = new MafiaNet::Table::FilterQuery[count + (allocateExtraQueries > 0 ? (unsigned int) allocateExtraQueries : 0u)];
 	*numQueries = count;
@@ -342,21 +404,29 @@ bool TableSerializer::DeserializeFilterQueryList(MafiaNet::BitStream *out, Mafia
 	// Every query gets a cell before any is read, so a caller that ignores a false return never
 	// meets a null cellValue.
 	for (unsigned i = 0; i < count; i++)
+	{
 		queryPtr[i].cellValue = new MafiaNet::Table::Cell;
+	}
 	for (unsigned i = 0; i < count; i++)
 	{
 		if (DeserializeFilterQuery(out, queryPtr + i) == false)
+		{
 			return false;
+		}
 	}
 	return true;
 }
 void TableSerializer::DeallocateQueryList(MafiaNet::Table::FilterQuery *query, unsigned int numQueries)
 {
 	if (query == 0 || numQueries == 0)
+	{
 		return;
+	}
 
 	unsigned i;
 	for (i = 0; i < numQueries; i++)
+	{
 		delete query[i].cellValue;
+	}
 	delete[] query;
 }

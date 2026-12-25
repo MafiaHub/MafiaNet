@@ -110,13 +110,17 @@ struct Violations
 	{
 		++counts[kind];
 		if (examples.size() < 40)
+		{
 			examples.push_back(kind + ": " + detail);
+		}
 	}
 	uint64_t Total() const
 	{
 		uint64_t n = 0;
 		for (const auto &c : counts)
+		{
 			n += c.second;
+		}
 		return n;
 	}
 };
@@ -243,7 +247,9 @@ void SimulatedSoak::Build()
 		rule.delayMs = 5 + Random() % 50;
 		rule.jitterMs = Random() % 40;
 		if (Random() % 100 < 15)
+		{
 			rule.maxDatagramBytes = caps[Random() % 3];
+		}
 		net.SetLinkBothWays(client.peer, server.peer, rule);
 		client.serverLink = rule;
 		nodes.push_back(client);
@@ -269,7 +275,9 @@ void SimulatedSoak::Build()
 	net.SetNewPeerEncryptionMode(EncryptionMode::Required);
 
 	for (size_t i = 0; i < nodes.size(); ++i)
+	{
 		byAddress[nodes[i].address] = (int) i;
+	}
 }
 
 void SimulatedSoak::Tick(bool traffic)
@@ -280,7 +288,9 @@ void SimulatedSoak::Tick(bool traffic)
 	ProcessInboxes();
 	SettleBaselines();
 	if (traffic)
+	{
 		SendTraffic();
+	}
 }
 
 // A datagram the previous connection between the same two addresses had in flight (a resend, an ack, a
@@ -292,26 +302,36 @@ void SimulatedSoak::SettleBaselines()
 {
 	const uint64_t now = NowMs();
 	for (size_t i = 0; i < nodes.size(); ++i)
+	{
 		for (auto &entry : nodes[i].links)
 		{
 			Link &link = entry.second;
 			if (link.state != Link::Connected || link.settledDrops >= 0 || now < link.connectedAtMs + 2000)
+			{
 				continue;
+			}
 			RakNetStatistics stats;
 			if (nodes[i].peer->GetStatistics(nodes[(size_t) entry.first].address, &stats) == nullptr)
+			{
 				continue;
+			}
 			link.settledDrops = (int64_t) stats.droppedUnauthenticatedDatagrams;
 			if (link.firstBetweenAddresses && link.settledDrops != 0)
+			{
 				violations.Add("droppedUnauthenticatedDatagrams on a first connection", Name((int) i) + " from " + Name(entry.first));
+			}
 			totals.staleDropsExcused += stats.droppedUnauthenticatedDatagrams;
 			totals.linksWithStaleDrops += stats.droppedUnauthenticatedDatagrams != 0;
 		}
+	}
 }
 
 void SimulatedSoak::RunFor(uint64_t ms, bool traffic)
 {
 	for (uint64_t t = 0; t < ms; t += kTickMs)
+	{
 		Tick(traffic);
+	}
 }
 
 bool SimulatedSoak::RunUntil(const std::function<bool()> &done, uint64_t maxMs, bool traffic)
@@ -319,7 +339,9 @@ bool SimulatedSoak::RunUntil(const std::function<bool()> &done, uint64_t maxMs, 
 	for (uint64_t t = 0; t < maxMs; t += kTickMs)
 	{
 		if (done())
+		{
 			return true;
+		}
 		Tick(traffic);
 	}
 	return done();
@@ -351,9 +373,13 @@ void SimulatedSoak::ProcessInboxes()
 			case ID_REMOTE_SYSTEM_REQUIRES_ENCRYPTION:
 			case ID_OUR_SYSTEM_REQUIRES_SECURITY:
 				if (nodes[i].rogue)
+				{
 					++totals.rogueRefusals;
+				}
 				else
+				{
 					violations.Add("mode mismatch between encrypted peers", Name(self) + " from " + Name(remote));
+				}
 				OnAttemptFailed(self, remote);
 				break;
 			case ID_CONNECTION_LOST:
@@ -362,7 +388,9 @@ void SimulatedSoak::ProcessInboxes()
 				break;
 			case Soak::ID_SOAK_ORDERED:
 				if (remote < 0)
+				{
 					violations.Add("data from an unknown address", Name(self));
+				}
 				else
 				{
 					checker.OnOrdered(self, remote, message.data.data(), message.data.size());
@@ -370,9 +398,13 @@ void SimulatedSoak::ProcessInboxes()
 				break;
 			case Soak::ID_SOAK_RELIABLE:
 				if (remote < 0)
+				{
 					violations.Add("data from an unknown address", Name(self));
+				}
 				else
+				{
 					reliableChecker.OnReliable(self, remote, message.data.data(), message.data.size());
+				}
 				break;
 			case Soak::ID_SOAK_UNRELIABLE:
 				++totals.unreliableDelivered;
@@ -399,16 +431,22 @@ void SimulatedSoak::OnConnected(int self, int remote)
 	}
 	Link &link = nodes[(size_t) self].links[remote];
 	if (link.state == Link::Connected)
+	{
 		violations.Add("second connection notification for a live connection", Name(self) + " <- " + Name(remote));
+	}
 
 	// Every connection is encrypted, and both ends hold the two halves of one key pair.
 	SessionKeys mine, theirs;
 	if (!nodes[(size_t) self].peer->GetSessionKeysForTesting(nodes[(size_t) remote].address, &mine))
+	{
 		violations.Add("connection without session keys", Name(self) + " <-> " + Name(remote));
+	}
 	else if (nodes[(size_t) remote].peer->GetSessionKeysForTesting(nodes[(size_t) self].address, &theirs))
 	{
 		if (std::memcmp(mine.send, theirs.recv, sizeof(mine.send)) != 0 || std::memcmp(mine.recv, theirs.send, sizeof(mine.recv)) != 0)
+		{
 			violations.Add("the two ends hold keys from different handshakes", Name(self) + " <-> " + Name(remote));
+		}
 	}
 
 	link.state = Link::Connected;
@@ -426,7 +464,9 @@ void SimulatedSoak::OnConnected(int self, int remote)
 void SimulatedSoak::OnAttemptFailed(int self, int remote)
 {
 	if (remote < 0)
+	{
 		return;
+	}
 	Link &link = nodes[(size_t) self].links[remote];
 	++totals.failedAttempts;
 	if (link.state == Link::Connected)
@@ -442,7 +482,9 @@ void SimulatedSoak::OnAttemptFailed(int self, int remote)
 void SimulatedSoak::OnLost(int self, int remote)
 {
 	if (remote < 0)
+	{
 		return;
+	}
 	Link &link = nodes[(size_t) self].links[remote];
 	link.state = Link::Idle;
 	link.send.live = false;
@@ -481,13 +523,17 @@ void SimulatedSoak::DriveConnections()
 				const int target = Random() % 2 == 0 ? kServer : 1 + (int) ((i * 13 + Random() % 4) % (uint32_t) clientCount);
 				Link &link = node.links[target];
 				if (link.state == Link::Idle)
+				{
 					StartConnect((int) i, target);
+				}
 			}
 			continue;
 		}
 		Link &toServer = node.links[kServer];
 		if (toServer.wanted && toServer.state == Link::Idle && now >= toServer.nextAttemptMs)
+		{
 			StartConnect((int) i, kServer);
+		}
 	}
 	// Cross-connects: both ends call Connect in the same instant.
 	for (const auto &pair : crossPairs)
@@ -505,13 +551,17 @@ void SimulatedSoak::DriveConnections()
 	}
 	// An attempt always resolves: success, refusal or ID_CONNECTION_ATTEMPT_FAILED.
 	for (size_t i = 0; i < nodes.size(); ++i)
+	{
 		for (auto &entry : nodes[i].links)
+		{
 			if (entry.second.state == Link::Connecting && now - entry.second.connectingSinceMs > 60000)
 			{
 				violations.Add("connection attempt never resolved", Name((int) i) + " -> " + Name(entry.first) + " (state " +
 				                                                        std::to_string((int) nodes[i].peer->GetConnectionState(nodes[(size_t) entry.first].address)) + ")");
 				entry.second.state = Link::Idle;
 			}
+		}
+	}
 }
 
 void SimulatedSoak::SendTraffic()
@@ -523,16 +573,22 @@ void SimulatedSoak::SendTraffic()
 		{
 			Link &link = entry.second;
 			if (link.state != Link::Connected || !link.send.live)
+			{
 				continue;
+			}
 			const int remote = entry.first;
 			const bool cross = i != kServer && remote != kServer;
 			const uint64_t phase = tickCount + i * 7 + (uint64_t) remote;
 			if (cross && phase % 2 != 0)
+			{
 				continue;
+			}
 			uint16_t extra = i == kServer ? 8 : (cross ? 24 : 16);
 			const uint64_t splitEvery = i == kServer ? 30 : (cross ? 40 : 20);
 			if (phase % splitEvery == 0)
+			{
 				extra = (uint16_t) (2500 + (phase % 7) * 100);
+			}
 
 			BitStream ordered;
 			Soak::WriteOrdered(ordered, link.send.session, link.send.next, extra);
@@ -548,9 +604,13 @@ void SimulatedSoak::SendTraffic()
 				// sizes a black-hole step-down re-sends.
 				uint16_t reliableExtra = 24;
 				if (phase % 25 == 3)
+				{
 					reliableExtra = 1300;
+				}
 				else if (phase % 25 == 15)
+				{
 					reliableExtra = 2600;
+				}
 				BitStream reliable;
 				Soak::WriteReliable(reliable, link.send.session, link.nextReliable, reliableExtra);
 				if (node.peer->Send(&reliable, Priority::Medium, Reliability::Reliable, 0, nodes[(size_t) remote].address, false) != 0)
@@ -565,9 +625,13 @@ void SimulatedSoak::SendTraffic()
 				unreliable.Write(Soak::ID_SOAK_UNRELIABLE);
 				unreliable.Write((uint32_t) tickCount);
 				for (int b = 0; b < 32; ++b)
+				{
 					unreliable.Write((unsigned char) b);
+				}
 				if (node.peer->Send(&unreliable, Priority::Medium, Reliability::Unreliable, 1, nodes[(size_t) remote].address, false) != 0)
+				{
 					++totals.unreliableSent;
+				}
 			}
 		}
 	}
@@ -578,22 +642,30 @@ void SimulatedSoak::SendTraffic()
 void SimulatedSoak::CountStepDowns()
 {
 	for (size_t i = 0; i < nodes.size(); ++i)
+	{
 		for (auto &entry : nodes[i].links)
 		{
 			Link &link = entry.second;
 			RakNetStatistics stats;
 			if (link.state != Link::Connected || nodes[i].peer->GetStatistics(nodes[(size_t) entry.first].address, &stats) == nullptr)
+			{
 				continue;
+			}
 			if (stats.mtuStepDowns <= link.stepDownsCounted)
+			{
 				continue;
+			}
 			const uint32_t added = stats.mtuStepDowns - link.stepDownsCounted;
 			link.stepDownsCounted = stats.mtuStepDowns;
 			totals.mtuStepDowns += added;
 			const int client = i == kServer ? entry.first : (int) i;
 			const bool toServer = i == kServer || entry.first == kServer;
 			if (toServer && nodes[(size_t) client].serverLink.maxDatagramBytes < MAXIMUM_MTU_SIZE)
+			{
 				totals.mtuStepDownsOnCappedLinks += added;
+			}
 		}
+	}
 }
 
 bool SimulatedSoak::AllWantedConnected() const
@@ -602,17 +674,25 @@ bool SimulatedSoak::AllWantedConnected() const
 	{
 		const Node &node = nodes[i];
 		if (node.rogue)
+		{
 			continue;
+		}
 		for (const auto &entry : node.links)
 		{
 			if (!entry.second.wanted)
+			{
 				continue;
+			}
 			if (entry.second.state != Link::Connected)
+			{
 				return false;
+			}
 			// The other end must agree.
 			auto back = nodes[(size_t) entry.first].links.find((int) i);
 			if (back == nodes[(size_t) entry.first].links.end() || back->second.state != Link::Connected)
+			{
 				return false;
+			}
 		}
 	}
 	return true;
@@ -630,7 +710,9 @@ void SimulatedSoak::Storm()
 			// Crash: destroyed without a word, back at once from the same address with a new GUID.
 			node.peer = Configure(net.RestartPeer(node.peer, 4, 1));
 			if (net.AddressOf(node.peer) != node.address)
+			{
 				violations.Add("restarted peer moved", Name(i));
+			}
 			for (auto &entry : node.links)
 			{
 				entry.second.state = Link::Idle;
@@ -645,9 +727,13 @@ void SimulatedSoak::Storm()
 			for (auto &entry : node.links)
 			{
 				if (entry.second.state == Link::Connected)
+				{
 					node.peer->CloseConnection(nodes[(size_t) entry.first].address, true);
+				}
 				else if (entry.second.state == Link::Connecting)
+				{
 					node.peer->CancelConnectionAttempt(nodes[(size_t) entry.first].address);
+				}
 				entry.second.state = Link::Idle;
 				entry.second.send.live = false;
 				entry.second.nextAttemptMs = now;
@@ -659,7 +745,9 @@ void SimulatedSoak::Storm()
 			// Leave the server for a while.
 			Link &toServer = node.links[kServer];
 			if (toServer.state == Link::Connected)
+			{
 				node.peer->CloseConnection(nodes[kServer].address, true);
+			}
 			toServer.state = Link::Idle;
 			toServer.send.live = false;
 			toServer.nextAttemptMs = now + 5000 + Random() % 5000;
@@ -674,14 +762,18 @@ void SimulatedSoak::CheckQuiescedDelivery(int wave)
 	{
 		Node &node = nodes[i];
 		if (node.rogue)
+		{
 			continue;
+		}
 		for (auto &entry : node.links)
 		{
 			const int remote = entry.first;
 			const Link &link = entry.second;
 			auto back = nodes[(size_t) remote].links.find((int) i);
 			if (link.state != Link::Connected || back == nodes[(size_t) remote].links.end() || back->second.state != Link::Connected)
+			{
 				continue;
+			}
 
 			// Every Reliable message sent on it has arrived, exactly once (duplicates are counted as they arrive).
 			if (link.nextReliable > 0)
@@ -689,27 +781,35 @@ void SimulatedSoak::CheckQuiescedDelivery(int wave)
 				const Soak::ExactlyOnceChecker::Stream *stream = reliableChecker.Find(remote, (int) i);
 				const uint32_t got = stream && stream->session == link.send.session ? stream->received : 0;
 				if (got != link.nextReliable)
+				{
 					violations.Add("reliable not delivered after quiescing", "wave " + std::to_string(wave) + " " + Name((int) i) + " -> " + Name(remote) +
 					                                                             " sent " + std::to_string(link.nextReliable) + " received " + std::to_string(got));
+				}
 			}
 			// Everything sent on a connection both ends still hold has arrived, in order.
 			if (link.send.next > 0)
 			{
 				const Soak::RecvStream *stream = checker.Stream(remote, (int) i);
 				if (stream == nullptr || stream->session != link.send.session || stream->expected != link.send.next)
+				{
 					violations.Add("not delivered after quiescing",
 					               "wave " + std::to_string(wave) + " " + Name((int) i) + " -> " + Name(remote) + " sent " +
 					                   std::to_string(link.send.next) + " received " + std::to_string(stream && stream->session == link.send.session ? stream->expected : 0) +
 					                   "; " + Describe((int) i, remote));
+				}
 			}
 			// Once settled, no datagram on an encrypted connection fails to authenticate: nothing here forges any.
 			RakNetStatistics stats;
 			if (link.settledDrops < 0)
+			{
 				violations.Add("connection never settled", Name((int) i) + " -> " + Name(remote));
+			}
 			else if (node.peer->GetStatistics(nodes[(size_t) remote].address, &stats) != nullptr &&
 			         (int64_t) stats.droppedUnauthenticatedDatagrams != link.settledDrops)
+			{
 				violations.Add("droppedUnauthenticatedDatagrams", Name((int) i) + " from " + Name(remote) + ": " +
 				                                                      std::to_string(stats.droppedUnauthenticatedDatagrams - (uint64_t) link.settledDrops) + " after settling");
+			}
 		}
 	}
 }
@@ -745,9 +845,13 @@ void SimulatedSoak::DisconnectEveryone()
 		{
 			entry.second.wanted = false;
 			if (entry.second.state == Link::Connected)
+			{
 				node.peer->CloseConnection(nodes[(size_t) entry.first].address, true);
+			}
 			else if (entry.second.state == Link::Connecting)
+			{
 				node.peer->CancelConnectionAttempt(nodes[(size_t) entry.first].address);
+			}
 			// Neither produces a message on this side.
 			entry.second.state = Link::Idle;
 			entry.second.send.live = false;
@@ -769,7 +873,9 @@ bool SimulatedSoak::EverythingReleased(std::string *why) const
 		for (size_t j = 0; j < nodes.size(); ++j)
 		{
 			if (i == j)
+			{
 				continue;
+			}
 			// IS_DISCONNECTED is a closed slot that remembers the address: released.
 			const ConnectionState state = node.peer->GetConnectionState(nodes[j].address);
 			if (state != IS_NOT_CONNECTED && state != IS_DISCONNECTED)
@@ -799,7 +905,9 @@ void SimulatedSoak::Run()
 			toServer.wanted = true;
 			toServer.nextAttemptMs = NowMs() + Random() % 2000;
 			if (nodes[(size_t) i].partner > 0)
+			{
 				nodes[(size_t) i].links[nodes[(size_t) i].partner].wanted = true;
+			}
 		}
 		ASSERT_TRUE(RunUntil([&]
 		                     { return AllWantedConnected(); }, 120000, true))
@@ -848,15 +956,23 @@ void SimulatedSoak::Run()
 
 	EXPECT_EQ(0u, violations.Total());
 	for (const auto &c : violations.counts)
+	{
 		ADD_FAILURE() << c.first << ": " << c.second;
+	}
 	for (const std::string &e : violations.examples)
+	{
 		std::printf("[soak] violation %s\n", e.c_str());
+	}
 	EXPECT_EQ(0u, checker.Violations()) << "ordering violations";
 	for (const std::string &e : checker.Examples())
+	{
 		std::printf("[soak] order %s\n", e.c_str());
+	}
 	EXPECT_EQ(0u, reliableChecker.Violations()) << "Reliable messages delivered twice or corrupted";
 	for (const std::string &e : reliableChecker.Examples())
+	{
 		std::printf("[soak] reliable %s\n", e.c_str());
+	}
 	EXPECT_GT(totals.rogueRefusals, 0u) << "the plaintext peers were never refused: they did not run";
 	EXPECT_GT(totals.crashes, 0u);
 	EXPECT_GT(totals.splitSent, 0u);
@@ -879,7 +995,9 @@ void SimulatedSoak::Run()
 			EXPECT_LE(last.newBytes - first.newBytes, byteSlack) << "operator new bytes grew across waves";
 		}
 		else
+		{
 			std::printf("[soak] sanitizer build: operator new is not counted (LSan reports leaks)\n");
+		}
 	}
 }
 } // namespace simulated_soak_tests_detail
@@ -899,6 +1017,8 @@ TEST(SimulatedSoak, ManyClientsUnderLossChurnAndCrossConnects)
 		SimulatedSoak soak(seed, clients, waves, phaseSeconds);
 		soak.Run();
 		if (HasFatalFailure() || HasNonfatalFailure())
+		{
 			break;
+		}
 	}
 }

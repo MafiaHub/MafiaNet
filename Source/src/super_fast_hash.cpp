@@ -60,7 +60,9 @@ uint32_t SuperFastHashIncremental(const char *data, int len, unsigned int lastHa
 	int rem;
 
 	if (len <= 0 || data == nullptr)
+	{
 		return 0;
+	}
 
 	rem = len & 3;
 	len >>= 2;
@@ -110,7 +112,9 @@ uint32_t SuperFastHashFile(const char *filename)
 {
 	FILE *fp;
 	if (fopen_s(&fp, filename, "rb") != 0)
+	{
 		return 0;
+	}
 	uint32_t hash = SuperFastHashFilePtr(fp);
 	fclose(fp);
 	return hash;
@@ -128,14 +132,18 @@ uint32_t SuperFastHashFilePtr(FILE *fp)
 	{
 		// A short read would hash uninitialized stack bytes; report it like an unopenable file.
 		if (fread(readBlock, sizeof(readBlock), 1, fp) != 1)
+		{
 			return 0;
+		}
 		lastHash = SuperFastHashIncremental(readBlock, (int) sizeof(readBlock), lastHash);
 		bytesRemaining -= (int) sizeof(readBlock);
 	}
 	if (bytesRemaining > 0)
 	{
 		if (fread(readBlock, bytesRemaining, 1, fp) != 1)
+		{
 			return 0;
+		}
 		lastHash = SuperFastHashIncremental(readBlock, bytesRemaining, lastHash);
 	}
 	return lastHash;

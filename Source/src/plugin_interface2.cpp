@@ -181,10 +181,14 @@ bool PluginInterface2::SendListUnified(const char **data, const int *lengths, co
 		for (i = 0; i < numParameters; i++)
 		{
 			if (lengths[i] > 0)
+			{
 				totalLength += lengths[i];
+			}
 		}
 		if (totalLength == 0)
+		{
 			return false;
+		}
 
 		char *dataAggregate;
 		dataAggregate = (char *) std::malloc((size_t) totalLength);
@@ -221,6 +225,8 @@ void PluginInterface2::SetTCPInterface(TCPInterface *ptr)
 RakNetGUID PluginInterface2::GetMyGUIDUnified(void) const
 {
 	if (rakPeerInterface)
+	{
 		return rakPeerInterface->GetMyGUID();
+	}
 	return UNASSIGNED_RAKNET_GUID;
 }

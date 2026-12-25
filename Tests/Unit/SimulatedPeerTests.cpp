@@ -39,7 +39,9 @@ void SendNumbered(RakPeer *from, const SystemAddress &to, uint32_t number, size_
 	bs.Write(ID_TEST_PAYLOAD);
 	bs.Write(number);
 	for (size_t i = 0; i < payloadBytes; ++i)
+	{
 		bs.Write((unsigned char) (number + i));
+	}
 	ASSERT_NE(0u, from->Send(&bs, Priority::High, reliability, 0, to, false));
 }
 
@@ -49,7 +51,9 @@ std::vector<uint32_t> NumbersReceived(SimulatedNetwork &net, const RakPeer *peer
 	for (const auto &message : net.Inbox(peer))
 	{
 		if (message.id != ID_TEST_PAYLOAD)
+		{
 			continue;
+		}
 		BitStream bs(const_cast<unsigned char *>(message.data.data()), (unsigned int) message.data.size(), false);
 		bs.IgnoreBytes(1);
 		uint32_t number = 0;
@@ -105,13 +109,17 @@ TEST(SimulatedPeer, ReliableOrderedSurvivesLossAndReordering)
 
 	const uint32_t kMessages = 300;
 	for (uint32_t i = 0; i < kMessages; ++i)
+	{
 		SendNumbered(client, net.AddressOf(server), i, 40);
+	}
 
 	ASSERT_TRUE(net.RunUntil([&]
 	                         { return NumbersReceived(net, server).size() == kMessages; }, 60000));
 	const std::vector<uint32_t> numbers = NumbersReceived(net, server);
 	for (uint32_t i = 0; i < kMessages; ++i)
+	{
 		ASSERT_EQ(i, numbers[i]) << "out of order at " << i;
+	}
 	EXPECT_GT(net.DatagramsDropped(), 0u);
 }
 
@@ -128,14 +136,18 @@ TEST(SimulatedPeer, ReliableOrderedFragmentsDrainAfterAckBlackoutOnReorderingPat
 	link.reorderDelayMs = 15;
 	net.SetLinkBothWays(client, server, link);
 	for (unsigned i = 0; i < 32; ++i)
+	{
 		SendNumbered(client, address, i, 3000);
+	}
 	net.Step(500);
 
 	SimulatedNetwork::LinkRule blackout;
 	blackout.dark = true;
 	net.SetLink(server, client, blackout);
 	for (unsigned i = 32; i < 64; ++i)
+	{
 		SendNumbered(client, address, i, 3000);
+	}
 	net.Step(2000);
 	ASSERT_GT(net.DatagramsDropped(), 0u);
 	net.SetLink(server, client, link);
@@ -145,7 +157,9 @@ TEST(SimulatedPeer, ReliableOrderedFragmentsDrainAfterAckBlackoutOnReorderingPat
 		return net.ReadSendBudget(client, address, budget) && !budget.queued && budget.inFlightBytes == 0 && NumbersReceived(net, server).size() == 64; }, 20000));
 	const auto delivered = NumbersReceived(net, server);
 	for (unsigned i = 0; i < delivered.size(); ++i)
+	{
 		EXPECT_EQ(delivered[i], i);
+	}
 }
 
 TEST(SimulatedPeer, LargeMessageIsSplitAndReassembled)
@@ -160,7 +174,9 @@ TEST(SimulatedPeer, LargeMessageIsSplitAndReassembled)
 	const SimulatedNetwork::Message *message = net.Find(server, ID_TEST_PAYLOAD);
 	ASSERT_EQ(1u + 4u + 50000u, message->data.size());
 	for (size_t i = 0; i < 50000; ++i)
+	{
 		ASSERT_EQ((unsigned char) (99 + i), message->data[5 + i]) << "at byte " << i;
+	}
 }
 
 TEST(SimulatedPeer, DisconnectNotifiesTheOtherSide)
@@ -299,7 +315,9 @@ TEST(SimulatedPeer, SplitRetryCausesAccountForEveryRetransmittedPayloadByte)
 	net.SetLinkBothWays(sender, receiver, rule);
 	const auto address = net.AddressOf(receiver);
 	for (unsigned i = 0; i < 100; ++i)
+	{
 		SendNumbered(sender, address, i, 1500);
+	}
 	ASSERT_TRUE(net.RunUntil([&]
 	                         { return NumbersReceived(net, receiver).size() == 100; }, 60000));
 	SimulatedNetwork::SendBudget budget;
@@ -345,7 +363,9 @@ TEST(SimulatedPeer, UnreliableStreamKeepsUpAtOneHundredMillisecondRtt)
 	ASSERT_EQ(delivered.size(), 1440u);
 	std::sort(delivered.begin(), delivered.end());
 	for (uint32_t i = 0; i < delivered.size(); ++i)
+	{
 		EXPECT_EQ(delivered[i], i);
+	}
 }
 
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
@@ -368,10 +388,13 @@ TEST(SimulatedPeer, AcknowledgedDatagramsGrowTheWindowOnlyOnce)
 		net.SetLink(receiver, sender, hold);
 		net.SetTap([&](const SystemAddress &from, const SystemAddress &, const char *data, int size)
 		           {
-			if (from == address)
-				replies.emplace_back(data, data + size); });
+			if (from == address){
+				replies.emplace_back(data, data + size);
+} });
 		for (unsigned i = 0; i < 96; ++i)
+		{
 			SendNumbered(sender, address, i, 900, reliability);
+		}
 		ASSERT_TRUE(net.RunUntil([&]
 		                         { return !replies.empty(); }, 150, 1));
 		net.SetTap({});
@@ -381,7 +404,9 @@ TEST(SimulatedPeer, AcknowledgedDatagramsGrowTheWindowOnlyOnce)
 		auto deliverReplies = [&]
 		{
 			for (const auto &reply : replies)
+			{
 				net.InjectDatagram(address, sender, reply.data(), static_cast<int>(reply.size()));
+			}
 			net.Step(1);
 		};
 		deliverReplies();
@@ -490,7 +515,9 @@ TEST(SimulatedPeer, SameSeedGivesTheSameTraffic)
 		lossy.jitterMs = 20;
 		net.SetLinkBothWays(client, server, lossy);
 		for (uint32_t i = 0; i < 50; ++i)
+		{
 			SendNumbered(client, net.AddressOf(server), i, 100);
+		}
 		net.Step(5000);
 		sent[run] = net.DatagramsSent();
 		dropped[run] = net.DatagramsDropped();
@@ -549,7 +576,9 @@ TEST(SimulatedPeer, OutgoingLimitPacesBackloggedMessagesAcrossTheSecond)
 	net.Step(100);
 	client->SetPerConnectionOutgoingBandwidthLimit(16000); // 2,000 payload bytes/s.
 	for (unsigned i = 0; i < 16; ++i)
+	{
 		SendNumbered(client, net.AddressOf(server), i, 195); // 200 bytes with ID and sequence.
+	}
 
 	for (unsigned quarter = 1; quarter <= 4; ++quarter)
 	{
@@ -574,7 +603,9 @@ TEST(SimulatedPeer, OutgoingLimitCarriesSubByteCreditAndRespondsToRateChanges)
 	const char message = static_cast<char>(ID_TEST_PAYLOAD);
 	client->SetPerConnectionOutgoingBandwidthLimit(5); // 1.6 seconds per byte
 	for (int i = 0; i < 3; ++i)
+	{
 		ASSERT_NE(client->Send(&message, 1, Priority::High, Reliability::ReliableOrdered, 0, address, false), 0u);
+	}
 	auto &inbox = net.Inbox(server);
 	auto count = [&]
 	{ return std::count_if(inbox.begin(), inbox.end(), [](const SimulatedNetwork::Message &m)
@@ -608,7 +639,9 @@ TEST(SimulatedPeer, SendBudgetSeparatesWindowPressureFromApplicationPacing)
 
 	client->SetPerConnectionOutgoingBandwidthLimit(8000);
 	for (unsigned i = 0; i < 100; ++i)
+	{
 		SendNumbered(client, address, i, 195);
+	}
 	ASSERT_TRUE(net.RunUntil([&]
 	                         { return net.ReadSendBudget(client, address, budget) && budget.queued && budget.capBlocked && budget.inFlightBytes < budget.windowBytes; }, 100, 1));
 
@@ -634,7 +667,9 @@ TEST(SimulatedPeer, BudgetQueueVisitorOmitsExpiredUnreliablePayloads)
 	client->SetUnreliableTimeout(10);
 	client->SetPerConnectionOutgoingBandwidthLimit(8);
 	for (unsigned i = 0; i < 8; ++i)
+	{
 		SendNumbered(client, address, i, 64, Reliability::Unreliable);
+	}
 
 	SimulatedNetwork::SendBudget budget;
 	auto queuedUserBytes = [&]
@@ -642,8 +677,9 @@ TEST(SimulatedPeer, BudgetQueueVisitorOmitsExpiredUnreliablePayloads)
 		unsigned bytes = 0;
 		EXPECT_TRUE(net.ReadSendBudget(client, address, budget, [&](const InternalPacket &p)
 		                               {
-			if (p.data[0] == ID_TEST_PAYLOAD)
-				bytes += BITS_TO_BYTES(p.dataBitLength); }));
+			if (p.data[0] == ID_TEST_PAYLOAD){
+				bytes += BITS_TO_BYTES(p.dataBitLength);
+} }));
 		return bytes;
 	};
 	net.Step(1);
@@ -663,7 +699,9 @@ static void StreamUpdates(SimulatedNetwork &net, RakPeer *a, RakPeer *b, bool bo
 	{
 		a->Send(payload, sizeof(payload), Priority::High, Reliability::Unreliable, 0, toB, false);
 		if (both)
+		{
 			b->Send(payload, sizeof(payload), Priority::High, Reliability::Unreliable, 0, toA, false);
+		}
 		net.Step(16);
 	}
 }
@@ -842,7 +880,9 @@ TEST(SimulatedPeer, ShutdownWaitsForAReaderOfTheSlots)
 		// scheduler has not run yet proves nothing either way. Without the wait it never says so, and is done.
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (!server->ShutdownHeldBySlotReader() && !shutDown.load() && std::chrono::steady_clock::now() < deadline)
+		{
 			std::this_thread::yield();
+		}
 		EXPECT_TRUE(server->ShutdownHeldBySlotReader());
 		EXPECT_FALSE(shutDown.load());
 	}

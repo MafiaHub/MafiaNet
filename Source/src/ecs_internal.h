@@ -121,7 +121,9 @@ struct SlewedClock
 	{
 		snapped = false;
 		if (dtTicks < 0)
+		{
 			dtTicks = 0;
+		}
 		const double error = target - (value + dtTicks);
 		if (!started || !(error <= resyncTicks && error >= -resyncTicks))
 		{
@@ -132,9 +134,13 @@ struct SlewedClock
 		}
 		double rate = 1.0 + 0.1 * error;
 		if (rate > 1.0 + slew)
+		{
 			rate = 1.0 + slew;
+		}
 		if (rate < 1.0 - slew)
+		{
 			rate = 1.0 - slew;
+		}
 		value += dtTicks * rate;
 		return rate;
 	}
@@ -144,7 +150,9 @@ inline uint64_t PopCount(uint64_t mask)
 {
 	uint64_t count = 0;
 	for (; mask; mask &= mask - 1)
+	{
 		++count;
+	}
 	return count;
 }
 void BeginRecord(BitStream &out, Kind kind);
@@ -185,10 +193,14 @@ template <class T>
 void PushSample(std::deque<std::pair<uint32_t, T>> &samples, uint32_t tick, T value, uint32_t capacity)
 {
 	while (!samples.empty() && static_cast<int32_t>(samples.back().first - tick) >= 0)
+	{
 		samples.pop_back(); // a sample for this tick (or a newer one, after a resync) is replaced
+	}
 	samples.emplace_back(tick, std::move(value));
 	while (samples.size() > (capacity ? capacity : 1))
+	{
 		samples.pop_front();
+	}
 }
 
 // The sample at \a tick, or the newest older one; null when there is none.
@@ -196,8 +208,12 @@ template <class T>
 const T *SampleAtOrBefore(const std::deque<std::pair<uint32_t, T>> &samples, uint32_t tick)
 {
 	for (auto it = samples.rbegin(); it != samples.rend(); ++it)
+	{
 		if (static_cast<int32_t>(it->first - tick) <= 0)
+		{
 			return &it->second;
+		}
+	}
 	return nullptr;
 }
 
@@ -210,7 +226,9 @@ const T *SampleAtOrBefore(const std::deque<std::pair<uint32_t, T>> &samples, uin
 inline void AppendBits(BitStream &out, const unsigned char *data, BitSize_t bits)
 {
 	if (bits)
+	{
 		out.WriteBits(data, bits, false);
+	}
 }
 inline void AppendStream(BitStream &out, const BitStream &in)
 {
@@ -242,9 +260,13 @@ public:
 	{
 		unsigned k = 0;
 		for (; k + 8 <= bits; k += 8)
+		{
 			Put((value >> k) & 0xff, 8);
+		}
 		if (bits > k)
+		{
 			Put((value >> k) & ((1u << (bits - k)) - 1), bits - k);
+		}
 	}
 	// As WriteGap.
 	void Gap(uint64_t gap);
@@ -253,10 +275,14 @@ public:
 	{
 		const std::size_t full = bits.bits / 8;
 		for (std::size_t i = 0; i < full; ++i)
+		{
 			Put(bits.bytes[i], 8);
+		}
 		const unsigned rest = static_cast<unsigned>(bits.bits % 8);
 		if (rest)
+		{
 			Put(static_cast<uint64_t>(bits.bytes[full]) >> (8 - rest), rest);
+		}
 	}
 	// What was written, as an Encoded value.
 	void Into(Encoded &out) const
@@ -264,17 +290,23 @@ public:
 		out.bits = Bits();
 		out.bytes.assign(bytes.begin(), bytes.end());
 		if (accBits)
+		{
 			out.bytes.push_back(static_cast<unsigned char>(acc << (8 - accBits)));
+		}
 	}
 	// Appends what was written to \a out.
 	void Into(BitStream &out)
 	{
 		const BitSize_t total = Bits();
 		if (accBits)
+		{
 			bytes.push_back(static_cast<unsigned char>(acc << (8 - accBits)));
+		}
 		AppendBits(out, bytes.data(), total);
 		if (accBits)
+		{
 			bytes.pop_back();
+		}
 	}
 
 private:
@@ -392,12 +424,18 @@ struct TokenTable
 	uint32_t Id(const std::string &text)
 	{
 		if (text.empty())
+		{
 			return 0;
+		}
 		auto found = ids.find(text);
 		if (found != ids.end())
+		{
 			return found->second;
+		}
 		if (!assigns)
+		{
 			return UINT32_MAX;
+		}
 		uint32_t id;
 		if (!freed.empty())
 		{
@@ -411,7 +449,9 @@ struct TokenTable
 		else
 		{
 			if (strings.size() >= MaxTokens)
+			{
 				return UINT32_MAX;
+			}
 			id = static_cast<uint32_t>(strings.size());
 			strings.push_back(text);
 			lastUsed.push_back(0);
@@ -428,32 +468,43 @@ struct TokenTable
 	{
 		forEachUsed([&](uint64_t id)
 		            {
-			if (id > 0 && id < lastUsed.size())
-				lastUsed[static_cast<std::size_t>(id)] = now; });
+			if (id > 0 && id < lastUsed.size()){
+				lastUsed[static_cast<std::size_t>(id)] = now;
+} });
 		for (uint32_t id = 1; id < strings.size(); ++id)
+		{
 			if (!strings[id].empty() && now - lastUsed[id] > quarantine)
 			{
 				ids.erase(strings[id]);
 				strings[id].clear();
 				freed.push_back(id);
 			}
+		}
 	}
 	std::size_t Live() const { return ids.size(); }
 	const std::string *Find(uint64_t id) const
 	{
 		if (id == 0)
+		{
 			return &strings[0];
+		}
 		return id < strings.size() && !strings[id].empty() ? &strings[static_cast<std::size_t>(id)] : nullptr;
 	}
 	// A client: a definition the server sent.
 	bool Define(uint64_t id, std::string text)
 	{
 		if (id == 0 || id >= MaxTokens || text.empty())
+		{
 			return false;
+		}
 		if (strings.size() <= id)
+		{
 			strings.resize(static_cast<std::size_t>(id) + 1);
+		}
 		if (!strings[id].empty())
+		{
 			ids.erase(strings[id]);
+		}
 		ids[text] = static_cast<uint32_t>(id);
 		strings[static_cast<std::size_t>(id)] = std::move(text);
 		return true;
@@ -554,9 +605,13 @@ private:
 inline void CopyValue(const ValueType &type, void *destination, const void *source)
 {
 	if (type.info->hooks.copy)
+	{
 		type.info->hooks.copy(destination, source, 1, type.info);
+	}
 	else
+	{
 		std::memcpy(destination, source, static_cast<std::size_t>(type.info->size));
+	}
 }
 
 // A default-constructed value of any type with type info (size 0: no storage).
@@ -743,15 +798,23 @@ public:
 	~PrivateBodies()
 	{
 		while (bodies.size() > KeptBodies)
+		{
 			bodies.pop_back();
+		}
 		for (std::size_t i = 0; i < std::min(used, bodies.size()); ++i)
+		{
 			if (bodies[i].bits.bytes.capacity() > KeptBodyBytes)
+			{
 				bodies[i] = {};
+			}
+		}
 	}
 	EntityRecord::EncodedBody &Next()
 	{
 		if (used == bodies.size())
+		{
 			bodies.emplace_back();
+		}
 		return bodies[used++];
 	}
 
@@ -1041,7 +1104,9 @@ struct PresentTiming
 		{
 			const double gap = origins[i] - origins[i - 1];
 			if (gap >= 0.25 && (minimumGap == 0 || gap < minimumGap))
+			{
 				minimumGap = gap;
+			}
 		}
 	}
 	// The largest lateness seen (the server time estimated here when a value arrived, less its
@@ -1393,7 +1458,9 @@ struct ActiveCall
 	~ActiveCall()
 	{
 		if (--state->active == 0 && state->stopRequested)
+		{
 			StopRole(world, *state);
+		}
 	}
 	flecs::world &world;
 	std::shared_ptr<State> state;
@@ -1410,8 +1477,12 @@ void ForEachWith(flecs::world_t *world, flecs::id_t id, Fn &&fn)
 {
 	ecs_iter_t it = ecs_each_id(world, id);
 	while (ecs_each_next(&it))
+	{
 		for (int32_t i = 0; i < it.count; ++i)
+		{
 			fn(it.entities[i]);
+		}
+	}
 }
 // The entities with \a id, collected (safe to change them afterwards).
 std::vector<flecs::entity_t> CollectWith(flecs::world_t *world, flecs::id_t id);

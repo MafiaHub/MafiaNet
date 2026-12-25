@@ -25,7 +25,9 @@ void VoiceEncodeFrame(benchmark::State &state)
 	voice.SetVAD(false);
 	voice.SetEncoderBitrate(24000);
 	if (state.range(0) >= 0)
+	{
 		voice.SetEncoderComplexity(static_cast<int>(state.range(0)));
+	}
 	VoiceChannel *channel = voice.GetOrCreateChannel(RakNetGUID(0x8000ull));
 	if (channel == nullptr)
 	{
@@ -41,7 +43,9 @@ void VoiceEncodeFrame(benchmark::State &state)
 		const double envelope = 0.6 + 0.4 * std::sin(2.0 * 3.14159265358979 * 4.0 * t);
 		double sample = 0.0;
 		for (int harmonic = 1; harmonic <= 12; harmonic++)
+		{
 			sample += std::sin(2.0 * 3.14159265358979 * 140.0 * harmonic * t) / harmonic;
+		}
 		signal[i] = static_cast<short>(6000.0 * envelope * sample);
 	}
 	std::vector<short> frame(960);

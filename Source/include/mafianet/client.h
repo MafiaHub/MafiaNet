@@ -99,7 +99,9 @@ public:
 	uint32_t send(const T &message, Reliability reliability = Reliability::ReliableOrdered, Priority priority = Priority::High, char channel = 0)
 	{
 		if (!messages().has<T>())
+		{
 			return 0;
+		}
 		BitStream bits;
 		messages().encode(bits, message);
 		return send_encoded(bits, reliability, priority, channel);

@@ -58,7 +58,9 @@ protected:
 			Frame();
 			const auto *received = server.try_get<ecs::ReceivedPackets>();
 			for (std::size_t p = 0; received && p < received->packets.size(); ++p)
+			{
 				requested = requested || (received->packets[p].data[0] == ID_SESSION_CONFIG_REQUEST && received->packets[p].guid == Guid(0));
+			}
 		}
 		ASSERT_TRUE(requested);
 		serverPeer->AcceptSession(ToGuid(Guid(0)), nullptr, 0);
@@ -97,7 +99,9 @@ TEST_F(PendingOwner, DroppedWhenTheConnectionEndsFirst)
 	ASSERT_TRUE(ecs::SetOwner(server, avatar, Guid(0)));
 	clients[0].peer->CloseConnection(net.AddressOf(serverPeer), true);
 	for (int i = 0; i < 100 && serverPeer->GetConnectionState(ToGuid(Guid(0))) == IS_CONNECTED; ++i)
+	{
 		net.Step(frameMs);
+	}
 	Frames(20);
 	EXPECT_FALSE(avatar.has<ecs::OwnerGuid>());
 	EXPECT_FALSE(avatar.has<ecs::OwnedBy>(flecs::Wildcard));

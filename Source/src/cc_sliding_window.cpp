@@ -102,9 +102,13 @@ int CCRakNetSlidingWindow::GetTransmissionBandwidth(CCTimeType curTime, CCTimeTy
 	_isContinuousSend = isContinuousSend;
 
 	if (unacknowledgedBytes <= cwnd)
+	{
 		return static_cast<int>(std::min(cwnd - unacknowledgedBytes, std::max(0.0, pacingCredit)));
+	}
 	else
+	{
 		return 0;
+	}
 }
 // ----------------------------------------------------------------------------------------------------------------------------
 bool CCRakNetSlidingWindow::ShouldSendACKs(CCTimeType curTime, CCTimeType estimatedTimeToNextTick)
@@ -157,7 +161,9 @@ bool CCRakNetSlidingWindow::OnGotPacket(DatagramSequenceNumberType datagramSeque
 	(void) isContinuousSend;
 
 	if (oldestUnsentAck == 0)
+	{
 		oldestUnsentAck = curTime;
+	}
 
 	if (datagramSequenceNumber == expectedNextSequenceNumber)
 	{
@@ -172,7 +178,9 @@ bool CCRakNetSlidingWindow::OnGotPacket(DatagramSequenceNumberType datagramSeque
 		{
 			// During testing, the nat punchthrough server got 51200 on the first packet. I have no idea where this comes from, but has happened twice
 			if (*skippedMessageCount > (uint32_t) 50000)
+			{
 				return false;
+			}
 			*skippedMessageCount = 1000;
 		}
 		expectedNextSequenceNumber = datagramSequenceNumber + (DatagramSequenceNumberType) 1;
@@ -190,11 +198,15 @@ void CCRakNetSlidingWindow::OnResend(CCTimeType curTime, MafiaNet::TimeUS nextAc
 	(void) nextActionTime;
 	const double minimumWindow = MAXIMUM_MTU_INCLUDING_UDP_HEADER;
 	if (!_isContinuousSend || backoffThisBlock || cwnd <= 2 * minimumWindow)
+	{
 		return;
+	}
 
 	const bool recentAck = estimatedRTT > 0 && curTime - lastAckAt < 2 * estimatedRTT + 2 * SYN;
 	if (recentAck && !excessiveGaps)
+	{
 		return;
+	}
 
 	// Frequent gaps with continuing ACKs still leave a working path. Reserve
 	// the one-datagram restart for a flight without recent ACK feedback.
@@ -217,7 +229,9 @@ void CCRakNetSlidingWindow::OnResend(CCTimeType curTime, MafiaNet::TimeUS nextAc
 void CCRakNetSlidingWindow::OnNAK(CCTimeType curTime, DatagramSequenceNumberType nakSequenceNumber)
 {
 	if (recovering && LessThan(nakSequenceNumber, firstRecoveryDatagram))
+	{
 		return;
+	}
 	(void) curTime;
 
 	recovering = false;
@@ -240,7 +254,9 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> 
 	// Credit only datagrams sent since feedback went silent. A probe can
 	// cross the restored link before its sender declares the timeout.
 	if (recovering && sendAge >= curTime - lastAckBeforeRestart)
+	{
 		return;
+	}
 
 	minRtt.Expire(curTime);
 	// The sample without the hold, never below the minimum: what the path, and a queue on it, took for sure.
@@ -266,7 +282,9 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> 
 	{
 		// Not lastRtt: a hold left in it, as when the path just beat the minimum, is no standing queue.
 		if (recentMinimum < 0 || pathDelay < recentMinimum)
+		{
 			recentMinimum = pathDelay;
+		}
 		if (estimatedRTT == UNSET_TIME_US)
 		{
 			estimatedRTT = lastRtt;
@@ -286,7 +304,9 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> 
 	if (!isContinuousSend)
 	{
 		if (recovering && !LessThan(sequenceNumber, firstRecoveryDatagram))
+		{
 			recovering = false;
+		}
 		return;
 	}
 
@@ -303,7 +323,9 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> 
 	const double baseRtt = minRtt.Get() ? static_cast<double>(*minRtt.Get()) : UNSET_TIME_US;
 	const double delayTarget = std::clamp(baseRtt * 0.25, static_cast<double>(SYN), 3.0 * SYN);
 	if (IsInSlowStart() && cwnd >= 8.0 * MAXIMUM_MTU_INCLUDING_UDP_HEADER && estimatedRTT - baseRtt > delayTarget)
+	{
 		ssThresh = cwnd;
+	}
 	if (completedMinimum - baseRtt > delayTarget && recentMinimum - baseRtt > delayTarget &&
 	    cwnd <= 2.0 * MAXIMUM_MTU_INCLUDING_UDP_HEADER && curTime - lastDelayBackoff >= 2 * observation)
 	{
@@ -315,7 +337,9 @@ void CCRakNetSlidingWindow::OnAck(CCTimeType curTime, std::optional<CCTimeType> 
 		if (isNewCongestionControlPeriod && curTime - lastDelayBackoff >= observation)
 		{
 			if (cwnd > 2.0 * MAXIMUM_MTU_INCLUDING_UDP_HEADER)
+			{
 				lastDelayBackoff = curTime;
+			}
 			cwnd = std::max(2.0 * MAXIMUM_MTU_INCLUDING_UDP_HEADER, 0.8 * cwnd);
 			ssThresh = cwnd;
 			backoffThisBlock = true;
@@ -393,7 +417,9 @@ CCTimeType CCRakNetSlidingWindow::GetRTOForRetransmission(unsigned char timesSen
 
 
 	if (estimatedRTT == UNSET_TIME_US)
+	{
 		return maxThreshold;
+	}
 
 	//double u=1.0f;
 	double u = 2.0f;
@@ -403,7 +429,9 @@ CCTimeType CCRakNetSlidingWindow::GetRTOForRetransmission(unsigned char timesSen
 	// maximum ack delay: added here, as QUIC adds max_ack_delay to its probe timeout (RFC 9002 6.2.1).
 	CCTimeType threshhold = (CCTimeType) (u * estimatedRTT + q * deviationRtt) + additionalVariance + peerMaxAckDelay;
 	if (threshhold > maxThreshold)
+	{
 		return maxThreshold;
+	}
 	return threshhold;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
@@ -428,7 +456,9 @@ BytesPerMicrosecond CCRakNetSlidingWindow::GetLocalReceiveRate(CCTimeType curren
 double CCRakNetSlidingWindow::GetRTT(void) const
 {
 	if (lastRtt == UNSET_TIME_US)
+	{
 		return 0.0;
+	}
 	return lastRtt;
 }
 // ----------------------------------------------------------------------------------------------------------------------------
@@ -454,7 +484,9 @@ uint64_t CCRakNetSlidingWindow::GetBytesPerSecondLimitByCongestionControl(void) 
 CCTimeType CCRakNetSlidingWindow::GetSenderRTOForACK(void) const
 {
 	if (lastRtt == UNSET_TIME_US)
+	{
 		return (CCTimeType) (int64_t) UNSET_TIME_US; // see ShouldSendACKs: avoid UB negative double->unsigned cast
+	}
 	return (CCTimeType) (lastRtt + SYN);
 }
 // ----------------------------------------------------------------------------------------------------------------------------

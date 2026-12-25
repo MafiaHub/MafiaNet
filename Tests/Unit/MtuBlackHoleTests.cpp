@@ -123,7 +123,9 @@ TEST(MtuBlackHoleEvidence, ConsecutiveLargeFailuresMakeABlackHoleLikely)
 {
 	MtuBlackHoleEvidence evidence;
 	for (uint32_t i = 0; i + 1 < MTU_BLACKHOLE_LARGE_FAILURE_THRESHOLD; i++)
+	{
 		FailInANewRound(evidence, 1400, 1400);
+	}
 	EXPECT_FALSE(evidence.IsBlackHoleLikely());
 	FailInANewRound(evidence, 1400, 1400);
 	EXPECT_TRUE(evidence.IsBlackHoleLikely());
@@ -144,7 +146,9 @@ TEST(MtuBlackHoleEvidence, AtTheBottomRungNothingIsCounted)
 {
 	MtuBlackHoleEvidence evidence;
 	for (uint32_t i = 0; i < MTU_BLACKHOLE_LARGE_FAILURE_THRESHOLD; i++)
+	{
 		FailInANewRound(evidence, 576, 576);
+	}
 	EXPECT_FALSE(evidence.IsBlackHoleLikely());
 }
 
@@ -152,7 +156,9 @@ TEST(MtuBlackHoleEvidence, AnAckOfALargeEnoughDatagramStartsTheCountOver)
 {
 	MtuBlackHoleEvidence evidence;
 	for (uint32_t i = 0; i + 1 < MTU_BLACKHOLE_LARGE_FAILURE_THRESHOLD; i++)
+	{
 		FailInANewRound(evidence, 1400, 1400);
+	}
 	evidence.OnDatagramAcked(1400);
 	EXPECT_EQ(0u, evidence.GetFailures());
 	FailInANewRound(evidence, 1400, 1400);
@@ -185,7 +191,9 @@ TEST(MtuBlackHoleEvidence, ResetDiscardsTheEvidence)
 {
 	MtuBlackHoleEvidence evidence;
 	for (uint32_t i = 0; i < MTU_BLACKHOLE_LARGE_FAILURE_THRESHOLD; i++)
+	{
 		FailInANewRound(evidence, 1400, 1400);
+	}
 	evidence.Reset();
 	EXPECT_FALSE(evidence.IsBlackHoleLikely());
 	// And the size floor with it: a small ack after a reset does not matter, a large failure counts.
@@ -200,7 +208,9 @@ TEST(MtuBlackHoleEvidence, FailuresDetectedInOneRoundCountOnce)
 	// them were sent before the first of these failures was detected, so they are one round.
 	MtuBlackHoleEvidence evidence;
 	for (uint32_t i = 0; i < MTU_BLACKHOLE_LARGE_FAILURE_THRESHOLD * 10; i++)
+	{
 		evidence.OnResend(1400, 1400, 1000 + i, 5000 + i);
+	}
 	EXPECT_EQ(1u, evidence.GetFailures());
 	EXPECT_FALSE(evidence.IsBlackHoleLikely());
 }

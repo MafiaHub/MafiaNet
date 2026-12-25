@@ -63,7 +63,9 @@ public:
 	{
 		auto state = state_.lock();
 		if (!state || !messages(*state).has<T>())
+		{
 			return 0;
+		}
 		BitStream bits;
 		messages(*state).encode(bits, message);
 		return send_encoded(*state, bits, reliability, priority, channel);

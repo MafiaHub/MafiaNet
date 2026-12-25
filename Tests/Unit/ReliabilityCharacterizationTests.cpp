@@ -55,7 +55,9 @@ void SendTagged(RakPeer *from, const SystemAddress &to, uint32_t channel, uint32
 	bs.Write(counter);
 	bs.Write(length);
 	for (uint32_t i = 0; i < length; ++i)
+	{
 		bs.Write(PatternByte(channel, counter, i));
+	}
 	ASSERT_NE(0u, from->Send(&bs, Priority::High, reliability, orderingChannel, to, false));
 }
 
@@ -72,7 +74,9 @@ std::vector<Tagged> TaggedReceived(SimulatedNetwork &net, const RakPeer *peer)
 	for (const auto &message : net.Inbox(peer))
 	{
 		if (message.id != ID_CHARACTERIZATION)
+		{
 			continue;
+		}
 		BitStream bs(const_cast<unsigned char *>(message.data.data()), (unsigned int) message.data.size(), false);
 		bs.IgnoreBytes(1);
 		Tagged t;
@@ -82,7 +86,9 @@ std::vector<Tagged> TaggedReceived(SimulatedNetwork &net, const RakPeer *peer)
 		bs.Read(length);
 		t.intact = message.data.size() == 13u + length;
 		for (uint32_t i = 0; t.intact && i < length; ++i)
+		{
 			t.intact = message.data[13 + i] == PatternByte(t.channel, t.counter, i);
+		}
 		out.push_back(t);
 	}
 	return out;
@@ -123,8 +129,12 @@ TEST(ReliabilityCharacterization, OrderedChannelsKeepSendOrderUnderLossAndJitter
 	const uint32_t kChannels = 4;
 	const uint32_t kPerChannel = 500;
 	for (uint32_t counter = 0; counter < kPerChannel; ++counter)
+	{
 		for (uint32_t channel = 0; channel < kChannels; ++channel)
+		{
 			SendTagged(p.client, p.ServerAddress(), channel, counter, 16, Reliability::ReliableOrdered, (char) channel);
+		}
+	}
 
 	p.net.RunUntil([&]
 	               { return TaggedReceived(p.net, p.server).size() >= kChannels * kPerChannel; }, kDeadlineSimMs);
@@ -140,7 +150,9 @@ TEST(ReliabilityCharacterization, OrderedChannelsKeepSendOrderUnderLossAndJitter
 		++next[t.channel];
 	}
 	for (uint32_t channel = 0; channel < kChannels; ++channel)
+	{
 		EXPECT_EQ(kPerChannel, next[channel]);
+	}
 	EXPECT_GT(p.net.DatagramsDropped(), 0u);
 }
 
@@ -197,7 +209,9 @@ TEST(ReliabilityCharacterization, SequencedDropsOnlyOlderMessages)
 	for (uint32_t sent = 0; sent < kMessages; sent += kPerTick)
 	{
 		for (uint32_t i = 0; i < kPerTick; ++i)
+		{
 			SendTagged(p.client, p.ServerAddress(), 0, sent + i, 8, Reliability::UnreliableSequenced, 0);
+		}
 		p.net.Step(10);
 	}
 	p.net.Step(2000); // let everything still in flight land
@@ -222,7 +236,9 @@ TEST(ReliabilityCharacterization, EqualPriorityMessagesLeaveInSendOrder)
 
 	const uint32_t kMessages = 300;
 	for (uint32_t i = 0; i < kMessages; ++i)
+	{
 		SendTagged(p.client, p.ServerAddress(), 0, i, 24, Reliability::ReliableOrdered, 0);
+	}
 
 	p.net.RunUntil([&]
 	               { return TaggedReceived(p.net, p.server).size() >= kMessages; }, kDeadlineSimMs);
@@ -256,7 +272,9 @@ struct LayerPair : MafiaNetTest::ReliabilityLayerPair
 		bs.Write(ID_CHARACTERIZATION);
 		bs.Write(counter);
 		for (uint32_t i = 0; i < count; i++)
+		{
 			EXPECT_TRUE(a.Send((char *) bs.GetData(), bs.GetNumberOfBitsUsed(), Priority::High, reliability, 0, true, MAXIMUM_MTU_SIZE, now, 0));
+		}
 		for (int i = 0; i < 100 && aSock.sent.empty(); i++)
 		{
 			now += 10000;
@@ -271,7 +289,9 @@ struct LayerPair : MafiaNetTest::ReliabilityLayerPair
 	void Deliver(std::vector<std::vector<char>> &datagrams)
 	{
 		for (std::vector<char> &datagram : datagrams)
+		{
 			DeliverToB(datagram);
+		}
 		bSock.sent.clear(); // acks; the sender never needs them here
 	}
 
@@ -327,7 +347,9 @@ TEST(ReliabilityCharacterization, EqualWeightOrderingHeapEntriesPopInPushOrder)
 	ASSERT_EQ(kEntries + 1, received.size());
 	EXPECT_EQ(kHoleCounter, received[0]);
 	for (uint32_t i = 0; i < kEntries; i++)
+	{
 		EXPECT_EQ(i, received[i + 1]) << "position " << i + 1;
+	}
 }
 
 TEST(ReliabilityCharacterization, EqualWeightOrderedDuplicatesDeliverTheFirstBufferedCopy)
@@ -345,7 +367,9 @@ TEST(ReliabilityCharacterization, EqualWeightOrderedDuplicatesDeliverTheFirstBuf
 		// Burn reliable message numbers so each copy carries a fresh one, as a
 		// re-split copy would; the receiver would drop a repeated number.
 		if (i > 0)
+		{
 			p.SendAlone(kHoleCounter, Reliability::Reliable, i); // lost
+		}
 		std::vector<std::vector<char>> copy = p.SendAlone(1000 + i, Reliability::ReliableOrdered);
 		p.Deliver(copy);
 	}
@@ -396,7 +420,9 @@ TEST(ReliabilityHeap, PopsDistinctWeightsInAscendingOrder)
 	const reliabilityHeapWeightType weights[] = {50, 10, 40, 20, 30, 0, 60};
 	HeapUnderTest h(7);
 	for (size_t i = 0; i < 7; i++)
+	{
 		h.Push(i, weights[i]);
+	}
 	const size_t expected[] = {5, 1, 3, 4, 2, 0, 6};
 	for (size_t i = 0; i < 7; i++)
 	{
@@ -410,9 +436,13 @@ TEST(ReliabilityHeap, EqualWeightsPopInPushOrder)
 {
 	HeapUnderTest h(100);
 	for (size_t i = 0; i < 100; i++)
+	{
 		h.Push(i, 7);
+	}
 	for (size_t i = 0; i < 100; i++)
+	{
 		ASSERT_EQ(i, h.Pop());
+	}
 }
 
 TEST(ReliabilityHeap, SeqCountsEveryPushAndSurvivesPops)

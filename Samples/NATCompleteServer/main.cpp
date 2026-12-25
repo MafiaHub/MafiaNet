@@ -278,7 +278,9 @@ SystemAddress SelectAmongConnectedSystems(MafiaNet::RakPeerInterface *rakPeer, c
 		return addresses[idx - 1];
 	}
 	else
+	{
 		return addresses[0];
+	}
 };
 SystemAddress ConnectBlocking(MafiaNet::RakPeerInterface *rakPeer, const char *hostName)
 {
@@ -319,7 +321,9 @@ SystemAddress ConnectBlocking(MafiaNet::RakPeerInterface *rakPeer, const char *h
 	} while (packet == nullptr);
 
 	if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+	{
 		returnvalue = packet->systemAddress;
+	}
 
 	rakPeer->DeallocatePacket(packet);
 
@@ -454,9 +458,13 @@ int main(int argc, char **argv)
 	{
 		ipList[i] = rakPeer->GetLocalIP(i);
 		if (ipList[i] != UNASSIGNED_SYSTEM_ADDRESS)
+		{
 			printf("%i. %s\n", i + 1, MafiaNet::to_string(ipList[i], false).c_str());
+		}
 		else
+		{
 			break;
+		}
 	}
 
 	if (i == 0 && argc <= 3)
@@ -483,7 +491,9 @@ int main(int argc, char **argv)
 	sd[0].port = DEFAULT_RAKPEER_PORT;
 	// #med - improve the logic here to simplify the handling...
 	if (argc > 2)
+	{
 		strcpy_s(sd[0].hostAddress, argv[2]);
+	}
 
 	// #high - improve determining the proper IP addresses
 	//         - filter between IPv4/IPv6 and only use either of these
@@ -568,11 +578,15 @@ int main(int argc, char **argv)
 					}
 				}
 				else
+				{
 					printf("\n");
+				}
 				printf("\n");
 			}
 			else
+			{
 				printf("Success.\n\n");
+			}
 		}
 	}
 
@@ -601,9 +615,13 @@ int main(int argc, char **argv)
 		if (samples[i]->isSupported == SUPPORTED)
 		{
 			if (firstComma == false)
+			{
 				printf(", ");
+			}
 			else
+			{
 				firstComma = false;
+			}
 			printf("%s", samples[i]->QueryName());
 		}
 	}

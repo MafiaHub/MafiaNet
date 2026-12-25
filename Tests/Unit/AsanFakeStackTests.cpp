@@ -47,12 +47,15 @@ TEST(AsanFakeStack, FramesAreReleasedOrNotUsed)
 	            {
 		            usesFakeStack = LocalIsInFakeStack();
 		            // Far more calls than a size class of a thread's fake stack has frames (2^14 for the smallest).
-		            for (int i = 0; i < (1 << 17); i++)
+		            for (int i = 0; i < (1 << 17); i++){
 			            LocalIsInFakeStack();
+}
 		            stillUsesFakeStack = LocalIsInFakeStack(); })
 	    .join();
 	if (usesFakeStack)
+	{
 		EXPECT_TRUE(stillUsesFakeStack) << "the fake stack filled up: returning calls do not release their fake frames";
+	}
 }
 #else
 TEST(AsanFakeStack, FramesAreReleasedOrNotUsed)

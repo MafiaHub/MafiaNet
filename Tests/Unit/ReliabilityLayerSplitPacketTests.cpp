@@ -133,7 +133,9 @@ protected:
 		std::vector<unsigned char> v(n);
 		v[0] = 200; // clear of internal message ids
 		for (size_t i = 1; i < n; ++i)
+		{
 			v[i] = (unsigned char) (seed + i);
+		}
 		return v;
 	}
 
@@ -270,7 +272,9 @@ TEST(ReliabilityLayerSplitPacket, ReassemblesMessageOfTensOfThousandsOfFragments
 	std::vector<unsigned char> message(kMessageBytes);
 	message[0] = 200; // clear of internal message ids
 	for (size_t i = 1; i < message.size(); ++i)
+	{
 		message[i] = (unsigned char) (i * 31 + 7);
+	}
 	ASSERT_TRUE(p.a.Send((char *) message.data(), BYTES_TO_BITS((BitSize_t) message.size()), MafiaNet::Priority::Medium,
 	                     MafiaNet::Reliability::ReliableOrdered, 0, true, MAXIMUM_MTU_SIZE, p.now, 0));
 
@@ -281,14 +285,20 @@ TEST(ReliabilityLayerSplitPacket, ReassemblesMessageOfTensOfThousandsOfFragments
 		p.UpdateA();
 		p.UpdateB();
 		for (std::vector<char> &datagram : p.aSock.sent)
+		{
 			p.DeliverToB(datagram);
+		}
 		p.aSock.sent.clear();
 		for (std::vector<char> &datagram : p.bSock.sent)
+		{
 			p.DeliverToA(datagram);
+		}
 		p.bSock.sent.clear();
 
 		for (std::vector<unsigned char> &m : MafiaNetTest::ReliabilityLayerPair::Drain(p.b))
+		{
 			received = std::move(m);
+		}
 	}
 	ASSERT_EQ(message.size(), received.size());
 	EXPECT_TRUE(message == received);
@@ -310,7 +320,9 @@ TEST(ReliabilityLayerSplitPacket, ReassemblesInterleavedSplitsWithReorderedAndDu
 		std::vector<unsigned char> message(kSizes[m]);
 		message[0] = 200; // clear of internal message ids
 		for (size_t i = 1; i < message.size(); ++i)
+		{
 			message[i] = (unsigned char) (m * 101 + i * 13 + (i >> 8));
+		}
 		messages.push_back(message);
 	}
 
@@ -334,7 +346,9 @@ TEST(ReliabilityLayerSplitPacket, ReassemblesInterleavedSplitsWithReorderedAndDu
 			}
 			p.aSock.sent.clear();
 			for (std::vector<char> &datagram : p.bSock.sent)
+			{
 				p.DeliverToA(datagram);
+			}
 			p.bSock.sent.clear();
 			got = MafiaNetTest::ReliabilityLayerPair::Drain(p.b).size();
 		}
@@ -356,7 +370,9 @@ TEST(ReliabilityLayerSplitPacket, ReassemblesInterleavedSplitsWithReorderedAndDu
 			}
 		}
 		if (!any)
+		{
 			break;
+		}
 	}
 	std::reverse(order.begin(), order.end());
 
@@ -371,21 +387,27 @@ TEST(ReliabilityLayerSplitPacket, ReassemblesInterleavedSplitsWithReorderedAndDu
 			p.DeliverToB(bytes);
 		}
 		for (std::vector<unsigned char> &m : MafiaNetTest::ReliabilityLayerPair::Drain(p.b))
+		{
 			received.push_back(std::move(m));
+		}
 	}
 	for (int tick = 0; tick < 10; ++tick)
 	{
 		p.now += 10000;
 		p.UpdateB();
 		for (std::vector<unsigned char> &m : MafiaNetTest::ReliabilityLayerPair::Drain(p.b))
+		{
 			received.push_back(std::move(m));
+		}
 	}
 
 	ASSERT_EQ(3u, received.size());
 	std::sort(received.begin(), received.end(), [](const std::vector<unsigned char> &l, const std::vector<unsigned char> &r)
 	          { return l.size() < r.size(); });
 	for (size_t m = 0; m < 3; ++m)
+	{
 		EXPECT_TRUE(messages[m] == received[m]) << "message " << m;
+	}
 }
 
 // Fragments of messages that never complete are held for as long as the connection lasts, and the
@@ -410,11 +432,15 @@ TEST_F(SplitPacketFixture, TheBacklogCountsWhatAFragmentIsKeptIn)
 	layer.SetReceiveBacklogLimit(64 * 1024);
 	const std::vector<unsigned char> part(1, 200);
 	for (uint16_t id = 0; id < 100; ++id)
+	{
 		Deliver({2, id, 0, part, 0});
+	}
 	EXPECT_GE(layer.GetReceiveBacklogBytes(), 100u * 64);
 
 	for (uint16_t id = 100; id < 4000 && !layer.IsDeadConnection(); ++id)
+	{
 		Deliver({2, id, 0, part, 0});
+	}
 	EXPECT_TRUE(layer.IsDeadConnection());
 }
 
@@ -439,7 +465,9 @@ TEST_F(SplitPacketFixture, NoLimitHoldsWhateverArrives)
 	layer.SetReceiveBacklogLimit(0);
 	const std::vector<unsigned char> part = Bytes(1, 1000);
 	for (uint16_t id = 0; id < 200; ++id)
+	{
 		Deliver({2, id, 0, part, 0});
+	}
 	EXPECT_FALSE(layer.IsDeadConnection());
 	EXPECT_GE(layer.GetReceiveBacklogBytes(), 200u * 1000);
 }

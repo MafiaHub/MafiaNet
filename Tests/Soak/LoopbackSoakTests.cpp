@@ -78,9 +78,13 @@ protected:
 	void TearDown() override
 	{
 		for (RakPeerInterface *peer : owned)
+		{
 			peer->Shutdown(100);
+		}
 		for (RakPeerInterface *peer : owned)
+		{
 			RakPeerInterface::DestroyInstance(peer);
+		}
 		owned.clear();
 	}
 
@@ -90,7 +94,9 @@ protected:
 		owned.push_back(peer);
 		const unsigned short port = TestHelpers::StartOnLoopback(peer, maxConnections, maxIncoming);
 		if (port == 0)
+		{
 			return nullptr;
+		}
 		peer->SetTimeoutTime(kTimeoutMs, UNASSIGNED_SYSTEM_ADDRESS);
 		*address = SystemAddress("127.0.0.1", port);
 		return peer;
@@ -148,7 +154,9 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 	{
 		++violations[kind];
 		if (examples.size() < 40)
+		{
 			examples.push_back(kind + ": " + detail);
+		}
 	};
 
 	nodes[kServer].peer = NewPeer(kClients + 16, kClients + 16, &nodes[kServer].address);
@@ -169,12 +177,16 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 		byAddress[nodes[(size_t) i].address] = i;
 	};
 	for (int i = 0; i <= kClients; ++i)
+	{
 		reindex(i);
+	}
 	auto identify = [&](const Packet *packet)
 	{
 		auto g = byGuid.find(packet->guid);
 		if (g != byGuid.end() && packet->guid != UNASSIGNED_RAKNET_GUID)
+		{
 			return g->second;
+		}
 		auto a = byAddress.find(packet->systemAddress);
 		return a == byAddress.end() ? -1 : a->second;
 	};
@@ -191,7 +203,9 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 			link.connectingSinceMs = now;
 		}
 		else
+		{
 			link.nextAttemptMs = now + 500;
+		}
 		return result;
 	};
 
@@ -228,7 +242,9 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 				link.connectingSinceMs = now;
 			}
 			else
+			{
 				link.nextAttemptMs = now + 500;
+			}
 		}
 		++counters.crossRounds;
 	};
@@ -237,7 +253,9 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 	{
 		Link &link = nodes[(size_t) self].links[remote];
 		if (link.state == Link::Connected)
+		{
 			violation("second connection notification for a live connection", name(self) + " <- " + name(remote));
+		}
 		link.state = Link::Connected;
 		link.connectedAtMs = now;
 		link.settledDrops = -1;
@@ -283,33 +301,45 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 				case ID_CONNECTION_REQUEST_ACCEPTED:
 				case ID_NEW_INCOMING_CONNECTION:
 					if (!current)
+					{
 						violation("connection from an unknown address", name(i) + " " + MafiaNet::to_string(packet->systemAddress));
+					}
 					else
+					{
 						onConnected(i, remote, now);
+					}
 					break;
 				case ID_CONNECTION_ATTEMPT_FAILED:
 				case ID_ALREADY_CONNECTED:
 				case ID_NO_FREE_INCOMING_CONNECTIONS:
 				case ID_IP_RECENTLY_CONNECTED:
 					if (current)
+					{
 						onFailed(i, remote, now);
+					}
 					break;
 				case ID_REMOTE_SYSTEM_REQUIRES_ENCRYPTION:
 				case ID_OUR_SYSTEM_REQUIRES_SECURITY:
 				case ID_INCOMPATIBLE_PROTOCOL_VERSION:
 					violation("refused between two encrypted peers", name(i) + " from " + name(remote));
 					if (current)
+					{
 						onFailed(i, remote, now);
+					}
 					break;
 				case ID_CONNECTION_LOST:
 				case ID_DISCONNECTION_NOTIFICATION:
 					// From a crashed peer's old address the link already moved on.
 					if (current)
+					{
 						onLost(i, remote, now);
+					}
 					break;
 				case Soak::ID_SOAK_ORDERED:
 					if (current)
+					{
 						checker.OnOrdered(i, remote, packet->data, packet->length);
+					}
 					break;
 				case Soak::ID_SOAK_UNRELIABLE:
 					++counters.unreliableDelivered;
@@ -324,17 +354,23 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 	auto settle = [&](TimeMS now)
 	{
 		for (int i = 0; i <= kClients; ++i)
+		{
 			for (auto &entry : nodes[(size_t) i].links)
 			{
 				Link &link = entry.second;
 				if (link.state != Link::Connected || link.settledDrops >= 0 || now < link.connectedAtMs + 2000)
+				{
 					continue;
+				}
 				RakNetStatistics stats;
 				if (nodes[(size_t) i].peer->GetStatistics(nodes[(size_t) entry.first].address, &stats) == nullptr)
+				{
 					continue;
+				}
 				link.settledDrops = (int64_t) stats.droppedUnauthenticatedDatagrams;
 				counters.staleDrops += stats.droppedUnauthenticatedDatagrams;
 			}
+		}
 	};
 
 	// \a self still holds a connection to \a other: its current process (a reconnect closed it, and the close
@@ -349,10 +385,16 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 			return state == IS_CONNECTED || state == IS_CONNECTING || state == IS_PENDING || state == IS_DISCONNECTING || state == IS_SILENTLY_DISCONNECTING;
 		};
 		if (holds(nodes[(size_t) other].address))
+		{
 			return true;
+		}
 		for (const SystemAddress &crashed : nodes[(size_t) other].crashedAddresses)
+		{
 			if (holds(crashed))
+			{
 				return true;
+			}
+		}
 		return false;
 	};
 
@@ -362,7 +404,9 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 		{
 			Link &toServer = nodes[(size_t) i].links[kServer];
 			if (toServer.wanted && toServer.state == Link::Idle && now >= toServer.nextAttemptMs)
+			{
 				startConnect(i, kServer, now);
+			}
 		}
 		for (int p = 0; p < kCrossPairs; ++p)
 		{
@@ -371,15 +415,21 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 			Link &ba = nodes[(size_t) b].links[a];
 			if (ab.wanted && ba.wanted && ab.state == Link::Idle && ba.state == Link::Idle && now >= std::max(ab.nextAttemptMs, ba.nextAttemptMs) &&
 			    !stillHolds(a, b) && !stillHolds(b, a))
+			{
 				crossConnect(a, b, now);
+			}
 		}
 		for (int i = 0; i <= kClients; ++i)
+		{
 			for (auto &entry : nodes[(size_t) i].links)
+			{
 				if (entry.second.state == Link::Connecting && now - entry.second.connectingSinceMs > 60000)
 				{
 					violation("connection attempt never resolved", name(i) + " -> " + name(entry.first));
 					entry.second.state = Link::Idle;
 				}
+			}
+		}
 	};
 
 	uint64_t tick = 0;
@@ -387,17 +437,22 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 	{
 		++tick;
 		for (int i = 0; i <= kClients; ++i)
+		{
 			for (auto &entry : nodes[(size_t) i].links)
 			{
 				Link &link = entry.second;
 				if (link.state != Link::Connected || !link.send.live)
+				{
 					continue;
+				}
 				const int remote = entry.first;
 				const bool cross = i != kServer && remote != kServer;
 				const uint64_t phase = tick + (uint64_t) i * 7 + (uint64_t) remote;
 				uint16_t extra = i == kServer ? 8 : (cross ? 24 : 16);
 				if (phase % (cross ? 40 : 25) == 0)
+				{
 					extra = (uint16_t) (2500 + (phase % 9) * 300);
+				}
 				BitStream ordered;
 				Soak::WriteOrdered(ordered, link.send.session, link.send.next, extra);
 				if (nodes[(size_t) i].peer->Send(&ordered, Priority::Medium, Reliability::ReliableOrdered, 0, nodes[(size_t) remote].address, false) != 0)
@@ -412,22 +467,31 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 					unreliable.Write(Soak::ID_SOAK_UNRELIABLE);
 					unreliable.Write((uint32_t) tick);
 					if (nodes[(size_t) i].peer->Send(&unreliable, Priority::Medium, Reliability::Unreliable, 1, nodes[(size_t) remote].address, false) != 0)
+					{
 						++counters.unreliableSent;
+					}
 				}
 			}
+		}
 	};
 
 	auto allConnected = [&]
 	{
 		for (int i = 1; i <= kClients; ++i)
+		{
 			for (const auto &entry : nodes[(size_t) i].links)
 			{
 				if (!entry.second.wanted)
+				{
 					continue;
+				}
 				auto back = nodes[(size_t) entry.first].links.find(i);
 				if (entry.second.state != Link::Connected || back == nodes[(size_t) entry.first].links.end() || back->second.state != Link::Connected)
+				{
 					return false;
+				}
 			}
+		}
 		return true;
 	};
 
@@ -441,9 +505,13 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 			const int a = 1 + 2 * p, b = 2 + 2 * p;
 			const bool up = nodes[(size_t) a].links[b].state == Link::Connected && nodes[(size_t) b].links[a].state == Link::Connected;
 			if (up && !pairUp[(size_t) p])
+			{
 				++counters.crossEstablished;
+			}
 			else if (!up && pairUp[(size_t) p])
+			{
 				++counters.crossBreaks;
+			}
 			pairUp[(size_t) p] = up;
 		}
 	};
@@ -462,7 +530,9 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 				const int p = (i - 1) / 2;
 				const bool inFlight = node.links[node.partner].state == Link::Connecting || nodes[(size_t) node.partner].links[i].state == Link::Connecting;
 				if (!pairUp[(size_t) p] && inFlight)
+				{
 					++counters.crossAborted;
+				}
 			}
 			if (roll == 0)
 			{
@@ -498,9 +568,13 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 				for (auto &entry : node.links)
 				{
 					if (entry.second.state == Link::Connected)
+					{
 						node.peer->CloseConnection(nodes[(size_t) entry.first].address, true);
+					}
 					else if (entry.second.state == Link::Connecting)
+					{
 						node.peer->CancelConnectionAttempt(nodes[(size_t) entry.first].address);
+					}
 					entry.second.state = Link::Idle;
 					entry.second.send.live = false;
 					entry.second.nextAttemptMs = now;
@@ -511,9 +585,13 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 			{
 				Link &toServer = node.links[kServer];
 				if (toServer.state == Link::Connected)
+				{
 					node.peer->CloseConnection(nodes[kServer].address, true);
+				}
 				else if (toServer.state == Link::Connecting)
+				{
 					node.peer->CancelConnectionAttempt(nodes[kServer].address);
+				}
 				toServer.state = Link::Idle;
 				toServer.send.live = false;
 				toServer.nextAttemptMs = now + 2000 + random() % 3000;
@@ -528,7 +606,9 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 		nodes[(size_t) i].links[kServer].wanted = true;
 		nodes[(size_t) i].links[kServer].nextAttemptMs = GetTimeMS() + random() % 500;
 		if (nodes[(size_t) i].partner > 0)
+		{
 			nodes[(size_t) i].links[nodes[(size_t) i].partner].wanted = true;
+		}
 	}
 
 	const TimeMS start = GetTimeMS();
@@ -550,7 +630,9 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 		{
 			churn(now);
 			if (HasFatalFailure())
+			{
 				return;
+			}
 			trackPairs();
 			nextChurn = now + 3000;
 		}
@@ -585,36 +667,52 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 		RakSleep(10);
 	}
 	for (int i = 0; i <= kClients; ++i)
+	{
 		for (const auto &entry : nodes[(size_t) i].links)
 		{
 			const Link &link = entry.second;
 			auto back = nodes[(size_t) entry.first].links.find(i);
 			if (link.state != Link::Connected || back == nodes[(size_t) entry.first].links.end() || back->second.state != Link::Connected)
+			{
 				continue;
+			}
 			if (link.send.next > 0)
 			{
 				const Soak::RecvStream *stream = checker.Stream(entry.first, i);
 				if (stream == nullptr || stream->session != link.send.session || stream->expected != link.send.next)
+				{
 					violation("not delivered after quiescing", name(i) + " -> " + name(entry.first) + " sent " + std::to_string(link.send.next));
+				}
 			}
 			RakNetStatistics stats;
 			if (link.settledDrops < 0)
+			{
 				violation("connection never settled", name(i) + " -> " + name(entry.first));
+			}
 			else if (nodes[(size_t) i].peer->GetStatistics(nodes[(size_t) entry.first].address, &stats) != nullptr &&
 			         (int64_t) stats.droppedUnauthenticatedDatagrams != link.settledDrops)
+			{
 				violation("droppedUnauthenticatedDatagrams", name(i) + " from " + name(entry.first));
+			}
 		}
+	}
 
 	// Everybody leaves; every slot is released.
 	for (int i = 0; i <= kClients; ++i)
+	{
 		for (auto &entry : nodes[(size_t) i].links)
 		{
 			entry.second.wanted = false;
 			if (entry.second.state == Link::Connected)
+			{
 				nodes[(size_t) i].peer->CloseConnection(nodes[(size_t) entry.first].address, true);
+			}
 			else if (entry.second.state == Link::Connecting)
+			{
 				nodes[(size_t) i].peer->CancelConnectionAttempt(nodes[(size_t) entry.first].address);
+			}
 		}
+	}
 	auto released = [&](std::string *why)
 	{
 		for (int i = 0; i <= kClients; ++i)
@@ -654,11 +752,17 @@ TEST_F(LoopbackSoak, ThreadedPeersUnderTrafficChurnAndRealCrossConnects)
 	            counters.crashes, counters.reconnects, counters.absences, counters.crossRounds, counters.failedAttempts, counters.failuresWhileConnected,
 	            counters.staleDrops);
 	for (const std::string &e : examples)
+	{
 		std::printf("[soak-loopback] violation %s\n", e.c_str());
+	}
 	for (const std::string &e : checker.Examples())
+	{
 		std::printf("[soak-loopback] order %s\n", e.c_str());
+	}
 	for (const auto &v : violations)
+	{
 		ADD_FAILURE() << v.first << ": " << v.second;
+	}
 	EXPECT_EQ(0u, checker.Violations()) << "ordering violations";
 	// The pair counters stopped when everyone was back (the last trackPairs), with every pair up.
 	std::printf("[soak-loopback] cross pairs: %" PRIu64 " rounds, %" PRIu64 " established, %" PRIu64 " breaks, %" PRIu64 " aborted by churn\n",

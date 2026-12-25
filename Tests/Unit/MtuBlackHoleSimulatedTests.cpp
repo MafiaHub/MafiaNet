@@ -38,7 +38,9 @@ void SendPayload(RakPeer *from, const SystemAddress &to, uint32_t sequence, int 
 	bs.Write(ID_PAYLOAD);
 	bs.Write(sequence);
 	for (int i = 0; i < extraBytes; ++i)
+	{
 		bs.Write((unsigned char) (sequence + i));
+	}
 	from->Send(&bs, Priority::Medium, reliability, 0, to, false);
 }
 
@@ -46,7 +48,9 @@ unsigned int StepDowns(RakPeer *peer, const SystemAddress &remote)
 {
 	RakNetStatistics stats;
 	if (peer->GetStatistics(remote, &stats) == nullptr)
+	{
 		return 0;
+	}
 	return stats.mtuStepDowns;
 }
 
@@ -65,25 +69,37 @@ void RunTraffic(SimulatedNetwork &net, RakPeer *client, RakPeer *server, int sec
 		{
 			int extra = 24;
 			if (tick % 20 == direction * 7)
+			{
 				extra = 2600;
+			}
 			else if (tick % 25 == 3)
+			{
 				extra = 1300;
+			}
 			SendPayload(direction ? server : client, direction ? clientAddress : serverAddress, sequence++, extra,
 			            tick % 2 ? Reliability::Reliable : Reliability::ReliableOrdered);
 		}
 		net.Step(100);
 		for (const auto &message : net.Inbox(server))
+		{
 			*toServer += message.id == ID_PAYLOAD;
+		}
 		for (const auto &message : net.Inbox(client))
+		{
 			*toClient += message.id == ID_PAYLOAD;
+		}
 		net.Inbox(server).clear();
 		net.Inbox(client).clear();
 	}
 	net.Step(10000);
 	for (const auto &message : net.Inbox(server))
+	{
 		*toServer += message.id == ID_PAYLOAD;
+	}
 	for (const auto &message : net.Inbox(client))
+	{
 		*toClient += message.id == ID_PAYLOAD;
+	}
 }
 
 void ExpectNoStepDownUnderLoss(uint32_t seed, int lossPercent, int mtu)
@@ -149,7 +165,9 @@ unsigned int BulkTransferStepDowns(uint32_t seed, int lossPercent, unsigned int 
 	RakPeer *client = net.AddPeer(4, 0);
 	*delivered = 0;
 	if (!net.Connect(client, server, 10000))
+	{
 		return 1000;
+	}
 	const SystemAddress serverAddress = net.AddressOf(server);
 	SimulatedNetwork::LinkRule lossy;
 	lossy.lossPercent = lossPercent;
@@ -181,12 +199,14 @@ TEST(MtuBlackHoleSimulated, BulkTransfersUnderLossNeverStepDown)
 	// A round of timeouts resends hundreds of large fragments at once; counted one by one, a single bad
 	// round looked like many rounds of a black hole.
 	for (int loss : {20, 10})
+	{
 		for (uint32_t seed = 1; seed <= 12; ++seed)
 		{
 			unsigned int delivered = 0;
 			EXPECT_EQ(0u, BulkTransferStepDowns(seed, loss, &delivered)) << "loss " << loss << "% seed " << seed;
 			EXPECT_EQ(4u, delivered) << "loss " << loss << "% seed " << seed;
 		}
+	}
 }
 
 TEST(MtuBlackHoleSimulated, AOneWayCeilingTheHandshakeDidNotProbeStepsTheServerDown)

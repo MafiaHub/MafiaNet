@@ -31,7 +31,9 @@ const unsigned int kWrappingLength = 0x20000001u;
 void FillSixteenBytes(BitStream &bs)
 {
 	for (int i = 0; i < 16; ++i)
+	{
 		bs.Write((unsigned char) i);
+	}
 }
 }
 using namespace bit_stream_bounds_tests_detail;
@@ -113,7 +115,9 @@ void WriteV6(BitStream &bs, const unsigned char (&bytes)[16], unsigned char port
 {
 	bs.Write((unsigned char) 6);
 	for (unsigned char b : bytes)
+	{
 		bs.Write((unsigned char) ~b);
+	}
 	bs.Write(portHi);
 	bs.Write(portLo);
 }
@@ -131,7 +135,9 @@ TEST(BitStreamSystemAddress, Ipv6EncodesNineteenBytes)
 	const unsigned char *data = bs.GetData();
 	EXPECT_EQ(6, data[0]);
 	for (int i = 0; i < 16; ++i)
+	{
 		EXPECT_EQ((unsigned char) ~address.address.addr6.sin6_addr.s6_addr[i], data[1 + i]) << i;
+	}
 	EXPECT_EQ(0x01, data[17]);
 	EXPECT_EQ(0x02, data[18]);
 }
@@ -155,7 +161,9 @@ TEST(BitStreamSystemAddress, TruncatedIpv6ReadFails)
 	BitStream bs;
 	bs.Write((unsigned char) 6);
 	for (int i = 0; i < 10; ++i)
+	{
 		bs.Write((unsigned char) 0xAA);
+	}
 	const BitSize_t before = bs.GetNumberOfUnreadBits();
 
 	SystemAddress out;
@@ -169,7 +177,9 @@ TEST(BitStreamSystemAddress, TruncatedIpv4ReadFails)
 	BitStream bs;
 	bs.Write((unsigned char) 4);
 	for (int i = 0; i < 3; ++i)
+	{
 		bs.Write((unsigned char) 0xAA);
+	}
 	SystemAddress out;
 	EXPECT_FALSE(bs.Read(out));
 }
@@ -179,7 +189,9 @@ TEST(BitStreamSystemAddress, UnknownVersionReadFails)
 	BitStream bs;
 	bs.Write((unsigned char) 5);
 	for (int i = 0; i < 18; ++i)
+	{
 		bs.Write((unsigned char) 0);
+	}
 	SystemAddress out;
 	EXPECT_FALSE(bs.Read(out));
 }

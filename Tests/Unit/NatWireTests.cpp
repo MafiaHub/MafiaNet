@@ -59,12 +59,14 @@ static unsigned short AskMostRecentPort(NatPunchthroughClient &client, PeerSeenF
 	// The answer, among whatever else the client sends.
 	unsigned short port = 0xFFFF;
 	for (std::vector<unsigned char> &message : peer.sent)
+	{
 		if (!message.empty() && message[0] == ID_NAT_GET_MOST_RECENT_PORT)
 		{
 			BitStream reply(message.data(), static_cast<unsigned int>(message.size()), false);
 			reply.IgnoreBytes(sizeof(MessageID) + sizeof(uint16_t));
 			reply.Read(port);
 		}
+	}
 	return port;
 }
 }

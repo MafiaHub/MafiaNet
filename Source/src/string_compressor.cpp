@@ -336,14 +336,18 @@ void StringCompressor::GenerateTreeFromStrings(unsigned char *input, unsigned in
 
 	// Nothing to build a tree from: keep the language's current tree, if any.
 	if (inputLength == 0)
+	{
 		return;
+	}
 
 	// Zero out the frequency table
 	memset(frequencyTable, 0, sizeof(frequencyTable));
 
 	// Generate the frequency table from the strings
 	for (index = 0; index < inputLength; index++)
+	{
 		frequencyTable[input[index]]++;
+	}
 
 	// Build the tree, replacing (and freeing) the language's previous one
 	std::unique_ptr<HuffmanEncodingTree> huffmanEncodingTree(new HuffmanEncodingTree);
@@ -362,13 +366,19 @@ void StringCompressor::EncodeString(std::string_view input, int maxCharsToWrite,
 {
 	const auto tree = huffmanEncodingTrees.find(languageId);
 	if (tree == huffmanEncodingTrees.end())
+	{
 		return;
+	}
 	HuffmanEncodingTree *huffmanEncodingTree = tree->second.get();
 
 	if (maxCharsToWrite > 0)
+	{
 		input = input.substr(0, static_cast<size_t>(maxCharsToWrite - 1));
+	}
 	if (input.size() > BitStream::MAX_STRING_BYTES)
+	{
 		throw std::length_error("Compressed string exceeds maximum length");
+	}
 	MafiaNet::BitStream encodedBitStream;
 	huffmanEncodingTree->EncodeArray(reinterpret_cast<const unsigned char *>(input.data()), input.size(), &encodedBitStream);
 	const uint32_t stringBitLength = encodedBitStream.GetNumberOfBitsUsed();
@@ -382,21 +392,31 @@ bool StringCompressor::DecodeString(char *output, int maxCharsToWrite, MafiaNet:
 {
 	// Always leave a valid empty string behind, whichever early return is taken below.
 	if (maxCharsToWrite > 0)
+	{
 		output[0] = 0;
+	}
 	const auto tree = huffmanEncodingTrees.find(languageId);
 	if (tree == huffmanEncodingTrees.end())
+	{
 		return false;
+	}
 	if (maxCharsToWrite <= 0)
+	{
 		return false;
+	}
 	HuffmanEncodingTree *huffmanEncodingTree = tree->second.get();
 
 	uint32_t stringBitLength;
 
 	if (input->ReadCompressed(stringBitLength) == false)
+	{
 		return false;
+	}
 
 	if ((unsigned) input->GetNumberOfUnreadBits() < stringBitLength)
+	{
 		return false;
+	}
 
 	// Unsigned all the way: the decoded count may exceed maxCharsToWrite (and INT_MAX), and must never index output.
 	const size_t outputSize = (size_t) maxCharsToWrite;
@@ -408,9 +428,13 @@ bool StringCompressor::DecodeString(char *output, int maxCharsToWrite, MafiaNet:
 	}
 
 	if (charsInStream < outputSize)
+	{
 		output[charsInStream] = 0;
+	}
 	else
+	{
 		output[outputSize - 1] = 0;
+	}
 
 	return true;
 }
@@ -420,7 +444,9 @@ bool StringCompressor::DecodeString(std::string *output, int maxCharsToWrite, Ma
 	const auto tree = huffmanEncodingTrees.find(languageId);
 	uint32_t bits;
 	if (tree == huffmanEncodingTrees.end() || !input->ReadCompressed(bits) || bits > input->GetNumberOfUnreadBits())
+	{
 		return false;
+	}
 	const size_t limit = maxCharsToWrite > 0 ? std::min<size_t>(maxCharsToWrite - 1, BitStream::MAX_STRING_BYTES) : BitStream::MAX_STRING_BYTES;
 	// A Huffman symbol consumes at least one bit.
 	output->resize(std::min<size_t>(bits, limit));

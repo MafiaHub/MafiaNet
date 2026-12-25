@@ -38,7 +38,9 @@ protected:
 	void TearDown() override
 	{
 		if (server)
+		{
 			server->DetachPlugin(&relay);
+		}
 	}
 
 	// The participant asks the server to relay a message to itself with these send parameters.
@@ -64,7 +66,9 @@ protected:
 	{
 		size_t n = 0;
 		for (const SimulatedNetwork::Message &m : net.Inbox(participant))
+		{
 			n += m.data.size() >= 2 && m.data[0] == ID_RELAY_PLUGIN && m.data[1] == RPE_MESSAGE_TO_CLIENT_FROM_SERVER;
+		}
 		return n;
 	}
 

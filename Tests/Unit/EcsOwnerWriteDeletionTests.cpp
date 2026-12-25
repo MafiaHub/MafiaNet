@@ -65,12 +65,14 @@ TEST_F(EcsOwnerWriteDeletion, ValuesAfterTheOneThatDeletedTheEntityAreNotApplied
 	flecs::entity car = OwnedCar(client);
 	server.observer<const Steer>().event(flecs::OnSet).each([](flecs::entity e, const Steer &steer)
 	                                                        {
-		if (steer.value != 0)
-			e.destruct(); });
+		if (steer.value != 0){
+			e.destruct();
+} });
 	server.observer<const Brake>().event(flecs::OnSet).each([](flecs::entity e, const Brake &brake)
 	                                                        {
-		if (brake.value != 0)
-			e.destruct(); });
+		if (brake.value != 0){
+			e.destruct();
+} });
 
 	Mirror(client, car).set(Steer{5}).set(Brake{7});
 	Frames(30);
@@ -89,12 +91,14 @@ TEST_F(EcsOwnerWriteDeletion, ValuesAfterTheOneThatDisownedTheEntityAreRefused)
 	flecs::entity car = OwnedCar(client);
 	server.observer<const Steer>().event(flecs::OnSet).each([](flecs::entity e, const Steer &steer)
 	                                                        {
-		if (steer.value != 0)
-			e.remove<ecs::OwnedBy>(flecs::Wildcard); });
+		if (steer.value != 0){
+			e.remove<ecs::OwnedBy>(flecs::Wildcard);
+} });
 	server.observer<const Brake>().event(flecs::OnSet).each([](flecs::entity e, const Brake &brake)
 	                                                        {
-		if (brake.value != 0)
-			e.remove<ecs::OwnedBy>(flecs::Wildcard); });
+		if (brake.value != 0){
+			e.remove<ecs::OwnedBy>(flecs::Wildcard);
+} });
 
 	Mirror(client, car).set(Steer{5}).set(Brake{7});
 	Frames(30);

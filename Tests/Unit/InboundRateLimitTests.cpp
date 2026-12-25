@@ -39,7 +39,9 @@ unsigned CountAccepted(InboundRateLimiter &limiter, const InboundRateLimit &limi
 {
 	unsigned accepted = 0;
 	for (unsigned i = 0; i < messages; ++i)
+	{
 		accepted += limiter.OnMessage(limit, now) == Verdict::Accept ? 1 : 0;
+	}
 	return accepted;
 }
 
@@ -65,7 +67,9 @@ size_t CountReceived(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
 	size_t count = 0;
 	for (const auto &message : net.Inbox(peer))
+	{
 		count += message.id == id ? 1 : 0;
+	}
 	return count;
 }
 
@@ -140,7 +144,9 @@ TEST(InboundRateLimiter, MessagesDroppedByTheRateStillCountTowardsAFlood)
 	limit.flood_per_second = 5;
 	EXPECT_EQ(limiter.OnMessage(limit, 0), Verdict::Accept);
 	for (int i = 0; i < 4; ++i)
+	{
 		EXPECT_EQ(limiter.OnMessage(limit, 0), Verdict::Drop);
+	}
 	EXPECT_EQ(limiter.OnMessage(limit, 0), Verdict::Flood);
 }
 
@@ -228,7 +234,9 @@ TEST(InboundRateLimit, EachConnectionHasItsOwnBudget)
 	for (const auto &message : net.Inbox(server))
 	{
 		if (message.id != kGameMessage)
+		{
 			continue;
+		}
 		fromNoisy += message.guid == noisy->GetMyGUID() ? 1 : 0;
 		fromQuiet += message.guid == quiet->GetMyGUID() ? 1 : 0;
 	}

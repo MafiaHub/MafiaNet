@@ -24,7 +24,9 @@ unsigned int IncrementalReadInterface::GetFilePart(const char *filename, unsigne
 {
 	FILE *fp;
 	if (fopen_s(&fp, filename, "rb") != 0)
+	{
 		return 0;
+	}
 	fseek(fp, startReadBytes, SEEK_SET);
 	unsigned int numRead = (unsigned int) fread(preallocatedDestination, 1, numBytesToRead, fp);
 	fclose(fp);

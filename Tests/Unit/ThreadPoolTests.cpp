@@ -28,8 +28,9 @@ bool FreeFromAnotherThread(SimpleMutex &mutex)
 	std::thread([&mutex, &acquired]
 	            {
 			acquired = mutex.TryLock();
-			if (acquired)
-				mutex.Unlock(); })
+			if (acquired){
+				mutex.Unlock();
+} })
 	    .join();
 	return acquired;
 }
@@ -93,7 +94,9 @@ TEST(ThreadPool, ClearOnAnUnstartedPoolReleasesItsLock)
 	const bool released = FreeFromAnotherThread(pool->RunThreadsMutex());
 	EXPECT_TRUE(released) << "Clear() left runThreadsMutex locked";
 	if (released)
+	{
 		delete pool;
+	}
 }
 
 TEST(ThreadPool, InputQueueKeepsEachCallbackWithItsInput)
@@ -171,11 +174,15 @@ TEST(ThreadPool, WorkersProcessEveryInputExactlyOnce)
 			++received;
 		}
 		else
+		{
 			std::this_thread::yield();
+		}
 	}
 	pool.StopThreads();
 	for (int i = 0; i < count; ++i)
+	{
 		EXPECT_EQ(seen[i], 1) << i;
+	}
 	EXPECT_FALSE(pool.HasInputFast());
 	EXPECT_FALSE(pool.HasOutputFast());
 }

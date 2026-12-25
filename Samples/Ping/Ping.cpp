@@ -63,7 +63,9 @@ int main(void)
 	puts("Enter the server port to listen on");
 	Gets(portstring, sizeof(portstring));
 	if (portstring[0] == 0)
+	{
 		strcpy_s(portstring, "60000");
+	}
 	int intServerPort = atoi(portstring);
 	if ((intServerPort < 0) || (intServerPort > std::numeric_limits<unsigned short>::max()))
 	{
@@ -77,7 +79,9 @@ int main(void)
 	char enumData[512];
 	Gets(enumData, sizeof(enumData));
 	if (enumData[0])
+	{
 		server->SetOfflinePingResponse(enumData, (const unsigned int) strlen(enumData) + 1);
+	}
 
 	puts("Starting server.");
 
@@ -86,7 +90,9 @@ int main(void)
 	bool b = server->Startup(2, &socketDescriptor, 1) == MafiaNet::RAKNET_STARTED;
 	server->SetMaximumIncomingConnections(2);
 	if (b)
+	{
 		puts("Server started, waiting for connections.");
+	}
 	else
 	{
 		puts("Server failed to start.  Terminating.");
@@ -108,7 +114,9 @@ int main(void)
 			char ip[64], serverPort[30];
 
 			if (Gets(buff, sizeof(buff)) && (buff[0] == 'q'))
+			{
 				break;
+			}
 			else
 			{
 
@@ -116,11 +124,15 @@ int main(void)
 				puts("Enter IP to ping");
 				Gets(ip, sizeof(ip));
 				if (ip[0] == 0)
+				{
 					strcpy_s(ip, "127.0.0.1");
+				}
 				puts("Enter the port to ping");
 				Gets(serverPort, sizeof(serverPort));
 				if (serverPort[0] == 0)
+				{
 					strcpy_s(serverPort, "60000");
+				}
 				intServerPort = atoi(serverPort);
 				if ((intServerPort < 0) || (intServerPort > std::numeric_limits<unsigned short>::max()))
 				{
@@ -143,10 +155,14 @@ int main(void)
 			p = client->Receive();
 		}
 		else
+		{
 			packetFromServer = true;
+		}
 
 		if (p == 0)
+		{
 			continue;
+		}
 
 
 		// Check if this is a network message packet
@@ -165,7 +181,9 @@ int main(void)
 			printf("Ping is %i\n", (unsigned int) (MafiaNet::GetTimeMS() - time));
 			printf("Data is %i bytes long.\n", dataLength);
 			if (dataLength > 0)
+			{
 				printf("Data is %s\n", p->data + sizeof(unsigned char) + sizeof(MafiaNet::TimeMS));
+			}
 
 			// In this sample since the client is not running a game we can save CPU cycles by
 			// Stopping the network threads after receiving the pong.
@@ -180,9 +198,13 @@ int main(void)
 
 		// We're done with the packet
 		if (packetFromServer)
+		{
 			server->DeallocatePacket(p);
+		}
 		else
+		{
 			client->DeallocatePacket(p);
+		}
 	}
 
 	// We're done with the network

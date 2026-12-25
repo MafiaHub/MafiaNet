@@ -86,9 +86,13 @@ public:
 			flooding = false;
 		}
 		if (windowCount != UINT32_MAX)
+		{
 			++windowCount;
+		}
 		if (flooding)
+		{
 			return Drop();
+		}
 		if (limit.flood_per_second != 0 && windowCount > limit.flood_per_second)
 		{
 			flooding = true;
@@ -106,7 +110,9 @@ public:
 		// microsecond, with no rounding. The bucket holds burst messages.
 		const uint64_t capacity = static_cast<uint64_t>(limit.burst != 0 ? limit.burst : limit.messages_per_second) * kUnit;
 		if (!started)
+		{
 			tokens = capacity;
+		}
 		else if (now > lastRefill)
 		{
 			// Bound the elapsed time first so the product cannot overflow: anything past a full refill is moot.
@@ -117,7 +123,9 @@ public:
 		lastRefill = now;
 		started = true;
 		if (tokens < kUnit)
+		{
 			return Drop();
+		}
 		tokens -= kUnit;
 		return Verdict::Accept;
 	}

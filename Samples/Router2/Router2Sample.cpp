@@ -148,7 +148,9 @@ int main(void)
 		{
 			int ch = _getch();
 			if (ch == 'q')
+			{
 				break;
+			}
 			if (ch == 'r')
 			{
 				do
@@ -166,7 +168,9 @@ int main(void)
 				printf("Enter IP address to connect to: ");
 				Gets(str, sizeof(str));
 				if (str[0] == 0)
+				{
 					strcpy_s(str, "127.0.0.1");
+				}
 				int intRemotePort = 0;
 				do
 				{

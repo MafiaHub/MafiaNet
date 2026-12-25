@@ -45,7 +45,9 @@ TEST(FileListDirectoryLive, ClosingTheFirstWalkLeavesTheSecondWalkUsable)
 	} cleanup{root};
 	const std::set<std::string> expected{"one", "two", "three"};
 	for (const auto &name : expected)
+	{
 		ASSERT_TRUE(std::ofstream(root / name).good());
+	}
 
 	auto walk = [&](PauseAfterOpen &pause)
 	{
@@ -54,7 +56,9 @@ TEST(FileListDirectoryLive, ClosingTheFirstWalkLeavesTheSecondWalkUsable)
 		list.AddFilesFromDirectory(root.string().c_str(), nullptr, false, false, false, FileListNodeContext(0, 0, 0, 0));
 		std::set<std::string> names;
 		for (const auto &node : list.fileList)
+		{
 			names.insert(node.filename.c_str());
+		}
 		return names;
 	};
 

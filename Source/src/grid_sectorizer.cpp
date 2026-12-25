@@ -25,13 +25,17 @@ GridSectorizer::GridSectorizer()
 GridSectorizer::~GridSectorizer()
 {
 	if (grid)
+	{
 		delete[] grid;
+	}
 }
 void GridSectorizer::Init(const float _maxCellWidth, const float _maxCellHeight, const float minX, const float minY, const float maxX, const float maxY)
 {
 	RakAssert(_maxCellWidth > 0.0f && _maxCellHeight > 0.0f);
 	if (grid)
+	{
 		delete[] grid;
+	}
 
 	cellOriginX = minX;
 	cellOriginY = minY;
@@ -103,7 +107,9 @@ void GridSectorizer::MoveEntry(void *entry, const float sourceMinX, const float 
 
 	if (PositionCrossesCells(sourceMinX, sourceMinY, destMinX, destMinY) == false &&
 	    PositionCrossesCells(destMinX, destMinY, destMinX, destMinY) == false)
+	{
 		return;
+	}
 
 	int xStartSource, yStartSource, xEndSource, yEndSource;
 	int xStartDest, yStartDest, xEndDest, yEndDest;
@@ -199,5 +205,7 @@ void GridSectorizer::Clear(void)
 	int cur;
 	int count = gridCellWidthCount * gridCellHeightCount;
 	for (cur = 0; cur < count; cur++)
+	{
 		grid[cur].clear();
+	}
 }

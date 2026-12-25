@@ -35,15 +35,21 @@ int main()
 	printf("Enter mail server: ");
 	Gets(mailServer, sizeof(mailServer));
 	if (mailServer[0] == 0)
+	{
 		strcpy_s(mailServer, "localhost");
+	}
 	printf("Enter email account username: ");
 	Gets(senderUsername, sizeof(senderUsername));
 	if (senderUsername[0] == 0)
+	{
 		strcpy_s(senderUsername, "subspacegod@gmail.com");
+	}
 	printf("Enter receiver email address: ");
 	Gets(receiver, sizeof(receiver));
 	if (receiver[0] == 0)
+	{
 		strcpy_s(receiver, "rakkar@rakkar.org");
+	}
 
 
 	const unsigned short hostPort = 25;
@@ -61,9 +67,13 @@ int main()
 	                                          true,
 	                                          0);
 	if (sendResult != 0)
+	{
 		printf("Send Failed! %s", sendResult);
+	}
 	else
+	{
 		printf("Success (probably).\n");
+	}
 	printf("Press enter to quit.\n");
 	char buff[256];
 	Gets(buff, sizeof(buff));

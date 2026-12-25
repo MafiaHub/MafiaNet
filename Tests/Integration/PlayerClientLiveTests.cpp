@@ -36,9 +36,13 @@ bool PollUntil(Server &server, std::vector<Client *> clients, Predicate predicat
 	{
 		server.poll();
 		for (auto *client : clients)
+		{
 			client->poll();
+		}
 		if (predicate())
+		{
 			return true;
+		}
 		RakSleep(5);
 	}
 	return false;
@@ -57,10 +61,12 @@ TEST(PlayerClientLive, SessionRunsFromTicketToTypedLeaveOnThePollThread)
 	std::optional<PlayerLeft> left;
 	server->on<ConnectionRequested>([](const ConnectionRequest &request)
 	                                {
-		if (request.payload() != "guest")
+		if (request.payload() != "guest"){
 			request.reject(3, "Unknown ticket");
-		else if (request.status("Checking ticket"))
-			request.accept(ConnectionSlot::Public, "world-1"); });
+}
+		else if (request.status("Checking ticket")){
+			request.accept(ConnectionSlot::Public, "world-1");
+} });
 	server->messages().on<WorldLoaded>(worldLoadedId, [&](const WorldLoaded &message, const Sender &sender)
 	                                   {
 		auto connection = server->connection(sender);

@@ -62,26 +62,30 @@ struct Protocol
 			out.WriteBits(&bag.flags, 3, true); }, [](Bag &bag, BitStream &in, ecs::ReadContext &)
 		                                                                     {
 			uint8_t count;
-			if (!in.Read(count))
+			if (!in.Read(count)){
 				return false;
+}
 			for (uint8_t i = 0; i < count; ++i)
 			{
 				std::string key, value;
-				if (!in.ReadString(key, 64) || !in.ReadString(value, 4096))
+				if (!in.ReadString(key, 64) || !in.ReadString(value, 4096)){
 					return false;
+}
 				bag.values.emplace(std::move(key), std::move(value));
 			}
 			return in.ReadBits(&bag.flags, 3, true); }, "test.bag"));
 		world.component<Raw>().set(ecs::Replicate{}).set(ecs::Codec::Of<Raw>([](const Raw &raw, BitStream &out, const ecs::WriteContext &)
 		                                                                     {
-			for (const bool bit : raw.bits)
-				out.Write(bit); }, [](Raw &raw, BitStream &in, ecs::ReadContext &)
+			for (const bool bit : raw.bits){
+				out.Write(bit);
+} }, [](Raw &raw, BitStream &in, ecs::ReadContext &)
 		                                                                     {
 			while (in.GetNumberOfUnreadBits())
 			{
 				bool bit;
-				if (!in.Read(bit))
+				if (!in.Read(bit)){
 					return false;
+}
 				raw.bits.push_back(bit);
 			}
 			return true; }, "test.raw"));
@@ -92,7 +96,9 @@ Bag Filled(int keys)
 {
 	Bag bag;
 	for (int i = 0; i < keys; ++i)
+	{
 		bag.values["key" + std::to_string(10 + i)] = std::string(100, static_cast<char>('a' + i));
+	}
 	return bag;
 }
 bool Same(const Bag &a, const Bag &b)
@@ -102,10 +108,16 @@ bool Same(const Bag &a, const Bag &b)
 bool Same(const Log &a, const Log &b)
 {
 	if (a.entries.size() != b.entries.size())
+	{
 		return false;
+	}
 	for (std::size_t i = 0; i < a.entries.size(); ++i)
+	{
 		if (a.entries[i].text != b.entries[i].text)
+		{
 			return false;
+		}
+	}
 	return true;
 }
 
@@ -176,7 +188,9 @@ TEST_F(EcsIdleDelta, OneElementOfAVectorIsNotTheWholeVector)
 {
 	Log first;
 	for (int i = 0; i < 20; ++i)
+	{
 		first.entries.push_back({std::string(100, static_cast<char>('a' + i))});
+	}
 	Log second = first;
 	second.entries[7].text = "changed";
 	uint64_t whole = 0;
@@ -212,22 +226,27 @@ TEST_F(EcsIdleDelta, SparseChangesConvergeUnderLossWithNothingRejected)
 	for (int frame = 0; frame < 4000; ++frame)
 	{
 		for (std::size_t i = 0; i < entities.size(); ++i)
+		{
 			if (random() % 25 == 0)
 			{
 				bags[i].values["key" + std::to_string(10 + random() % 8)] = std::string(random() % 60, 'x') + std::to_string(frame);
 				if (random() % 4 == 0)
+				{
 					bags[i].values.erase(bags[i].values.begin());
+				}
 				bags[i].flags = static_cast<uint8_t>(random() % 8);
 				entities[i].set(bags[i]);
 			}
+		}
 		Frame();
 	}
 	net.SetLinkBothWays(clients[0].peer, serverPeer, SimulatedNetwork::LinkRule{});
 	EXPECT_TRUE(RunUntil([&]
 	                     {
-		for (std::size_t i = 0; i < entities.size(); ++i)
-			if (!Same(Mirror(client, entities[i]).get<Bag>(), bags[i]))
+		for (std::size_t i = 0; i < entities.size(); ++i){
+			if (!Same(Mirror(client, entities[i]).get<Bag>(), bags[i])){
 				return false;
+}}
 		return true; }));
 	EXPECT_EQ(0u, ClientStats(client).rejected);
 }
@@ -243,13 +262,17 @@ TEST(EcsCodecDelta, AnyEditRoundTripsAndParsesWithoutABaseline)
 	{
 		Raw before;
 		for (std::size_t i = random() % 300; i > 0; --i)
+		{
 			before.bits.push_back(random() % 2 == 0);
+		}
 		Raw after = before;
 		const std::size_t at = random() % (after.bits.size() + 1), gone = random() % (after.bits.size() - at + 1);
 		const auto from = after.bits.begin() + static_cast<std::ptrdiff_t>(at);
 		after.bits.erase(from, from + static_cast<std::ptrdiff_t>(round % 3 ? gone % 9 : gone));
 		for (std::size_t i = random() % 20; i > 0; --i)
+		{
 			after.bits.insert(after.bits.begin() + static_cast<std::ptrdiff_t>(at), random() % 2 == 0);
+		}
 		const lanes::Lanes base = LanesOf(type, before), now = LanesOf(type, after);
 		BitStream delta;
 		lanes::WriteDelta(type, now, base, delta);

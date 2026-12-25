@@ -63,14 +63,20 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		size_t length = (size_t) data[offset] | ((size_t) data[offset + 1] << 8);
 		offset += 2;
 		if (length > size - offset)
+		{
 			length = size - offset;
+		}
 		if (length > MAXIMUM_MTU_SIZE)
+		{
 			length = MAXIMUM_MTU_SIZE;
+		}
 
 		// The layer's parser takes a mutable buffer; give it its own exactly
 		// sized copy so a read or write past the datagram is caught by ASan.
 		if (length == 0)
+		{
 			continue;
+		}
 		std::unique_ptr<char[]> datagram(new char[length]);
 		std::memcpy(datagram.get(), data + offset, length);
 		offset += length;
@@ -83,7 +89,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
 		unsigned char *message;
 		while (layer.Receive(&message) > 0)
+		{
 			std::free(message);
+		}
 	}
 	return 0;
 }

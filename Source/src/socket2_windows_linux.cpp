@@ -66,7 +66,9 @@ static void GetMyIP_Windows(std::vector<SystemAddress> &found)
 	{
 		// skip loopback adapters
 		if (pCurAdapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK)
+		{
 			continue;
+		}
 
 		// parse the adapter's unicast addresses
 		for (PIP_ADAPTER_UNICAST_ADDRESS curAddress = pCurAdapter->FirstUnicastAddress; curAddress != nullptr; curAddress = curAddress->Next)
@@ -80,14 +82,18 @@ static void GetMyIP_Windows(std::vector<SystemAddress> &found)
 				// #med - review, is this really necessary?
 				// skip source only addresses (aka: 0.0.0.0/8 - see RFC1700 p.4)
 				if (curSocketAddress->sin_addr.S_un.S_un_b.s_b1 == 0)
+				{
 					continue;
+				}
 				systemAddress.address.addr4 = *curSocketAddress;
 			}
 			else if (curAddressFamily == AF_INET6)
 			{
 				const sockaddr_in6 *const curSocketAddress = reinterpret_cast<const sockaddr_in6 *>(curAddress->Address.lpSockaddr);
 				if (IsTeredoIPv6(*curSocketAddress))
+				{
 					continue;
+				}
 				systemAddress.address.addr6 = *curSocketAddress;
 			}
 			else
@@ -109,14 +115,18 @@ static void GetMyIP_Linux(std::vector<SystemAddress> &found)
 {
 	struct ifaddrs *pAddresses = nullptr;
 	if (getifaddrs(&pAddresses) != 0)
+	{
 		return;
+	}
 
 	for (struct ifaddrs *pCurAdapter = pAddresses; pCurAdapter != nullptr; pCurAdapter = pCurAdapter->ifa_next)
 	{
 		// Skip interfaces without an assigned address.
 		// and loopback adapters
 		if (pCurAdapter->ifa_addr == nullptr || (pCurAdapter->ifa_flags & IFF_LOOPBACK) != 0)
+		{
 			continue;
+		}
 
 		SystemAddress systemAddress;
 		if (pCurAdapter->ifa_addr->sa_family == AF_INET)
@@ -126,14 +136,18 @@ static void GetMyIP_Linux(std::vector<SystemAddress> &found)
 			// #med - review, is this really necessary?
 			// skip source only addresses (aka: 0.0.0.0/8 - see RFC1700 p.4)
 			if (reinterpret_cast<const unsigned char *>(&curSocketAddress->sin_addr)[0] == 0)
+			{
 				continue;
+			}
 			systemAddress.address.addr4 = *curSocketAddress;
 		}
 		else if (pCurAdapter->ifa_addr->sa_family == AF_INET6)
 		{
 			const sockaddr_in6 *const curSocketAddress = reinterpret_cast<const sockaddr_in6 *>(pCurAdapter->ifa_addr);
 			if (IsTeredoIPv6(*curSocketAddress))
+			{
 				continue;
+			}
 			systemAddress.address.addr6 = *curSocketAddress;
 		}
 		else
@@ -163,9 +177,13 @@ void GetMyIP_Windows_Linux(SystemAddress addresses[MAXIMUM_NUMBER_OF_INTERNAL_ID
 
 	int index = 0;
 	for (; index < count; ++index)
+	{
 		addresses[index] = found[(size_t) index];
+	}
 	for (; index < MAXIMUM_NUMBER_OF_INTERNAL_IDS; ++index)
+	{
 		addresses[index] = UNASSIGNED_SYSTEM_ADDRESS;
+	}
 }
 
 // The TTL a fresh IPv4 socket sends with: the system default. Only needed to
@@ -175,11 +193,15 @@ static int SystemDefaultIPv4Ttl()
 {
 	const RNS2Socket probe = socket__(AF_INET, SOCK_DGRAM, 0);
 	if (probe == (RNS2Socket) INVALID_SOCKET)
+	{
 		return 0;
+	}
 	int ttl = 0;
 	socklen_t len = sizeof(ttl);
 	if (getsockopt__(probe, IPPROTO_IP, IP_TTL, (char *) &ttl, &len) != 0)
+	{
 		ttl = 0;
+	}
 	closesocket__(probe);
 	return ttl;
 }
@@ -191,7 +213,9 @@ RNS2SendResult RNS2_Windows_Linux::Send_Windows_Linux(RNS2Socket rns2Socket, int
 	sockaddr_storage to;
 	const socklen_t toLen = SystemAddressToSockaddr(sendParameters->systemAddress, dualStack, &to, socketFamily);
 	if (toLen == 0)
+	{
 		return -1;
+	}
 
 	int len = 0;
 	do
@@ -211,10 +235,14 @@ RNS2SendResult RNS2_Windows_Linux::Send_Windows_Linux(RNS2Socket rns2Socket, int
 				int saved = 0;
 				socklen_t opLen = sizeof(saved);
 				if (getsockopt__(rns2Socket, candidates[i].level, candidates[i].name, (char *) &saved, &opLen) != 0)
+				{
 					continue;
+				}
 				int newTTL = sendParameters->ttl;
 				if (setsockopt__(rns2Socket, candidates[i].level, candidates[i].name, (char *) &newTTL, sizeof(newTTL)) != 0)
+				{
 					continue;
+				}
 				ttlOption = candidates[i];
 				oldTTL = saved;
 				restoreTTL = true;

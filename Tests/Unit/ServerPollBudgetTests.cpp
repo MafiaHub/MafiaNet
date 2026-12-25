@@ -62,7 +62,9 @@ struct Rig
 	void send(unsigned index, uint32_t base, unsigned count)
 	{
 		for (unsigned i = 0; i < count; ++i)
+		{
 			EXPECT_NE(clients[index]->send(Numbered{base + i}), 0u);
+		}
 	}
 
 	// Let the network deliver without polling the server, until `expected` packets wait in its transport.
@@ -119,7 +121,9 @@ TEST(ServerPollBudget, BudgetIsRespectedAndBacklogDrainsInOrderOverSeveralPolls)
 	EXPECT_EQ(polls, 8u);
 	std::vector<uint32_t> expected(30);
 	for (uint32_t i = 0; i < 30; ++i)
+	{
 		expected[i] = i;
+	}
 	EXPECT_EQ(rig.arrival, expected);
 }
 
@@ -133,13 +137,17 @@ TEST(ServerPollBudget, FloodingConnectionDoesNotStarveAnother)
 	std::size_t fromFlooder = 0;
 	std::size_t fromOther = 0;
 	for (uint32_t value : rig.arrival)
+	{
 		(value >= 2000 ? fromOther : fromFlooder)++;
+	}
 	// Everyone got their share of 3; the rest of the budget then went on to whoever still had packets.
 	EXPECT_GE(fromFlooder, 3u);
 	EXPECT_GE(fromOther, 3u);
 	EXPECT_EQ(fromFlooder + fromOther, 10u);
 	for (unsigned i = 0; i < 40 && rig.server.backlog(); ++i)
+	{
 		rig.server.poll(PollBudget{10, 3});
+	}
 	EXPECT_EQ(rig.server.backlog(), 0u);
 	// Nothing was dropped and each connection's own order is intact.
 	std::size_t total = 0;
@@ -147,7 +155,9 @@ TEST(ServerPollBudget, FloodingConnectionDoesNotStarveAnother)
 	{
 		total += values.size();
 		for (std::size_t i = 1; i < values.size(); ++i)
+		{
 			EXPECT_EQ(values[i], values[i - 1] + 1);
+		}
 	}
 	EXPECT_EQ(total, 45u);
 }
@@ -171,7 +181,9 @@ TEST(ServerPollBudget, DisconnectOfAnotherConnectionIsNotHeldBackByAFlood)
 	// The flood is still draining: the event did not wait for it.
 	EXPECT_GT(rig.server.backlog(), 0u);
 	while (rig.server.backlog())
+	{
 		rig.server.poll(PollBudget{4, 2});
+	}
 	EXPECT_EQ(rig.received.size(), 2u);
 }
 
@@ -215,9 +227,15 @@ TEST(ServerPollBudget, UnusedBudgetGoesToParkedPacketsBeyondTheShare)
 	}
 	EXPECT_EQ(fromSmall, 4u);
 	for (auto &[guid, values] : rig.received)
+	{
 		for (std::size_t i = 1; i < values.size(); ++i)
+		{
 			EXPECT_EQ(values[i], values[i - 1] + 1);
+		}
+	}
 	while (rig.server.backlog())
+	{
 		rig.server.poll(PollBudget{20, 3});
+	}
 	EXPECT_EQ(rig.arrival.size(), 64u);
 }

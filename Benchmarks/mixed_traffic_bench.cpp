@@ -81,10 +81,14 @@ struct Traces
 	bool Identify(const unsigned char *data, size_t bytes, int &lane, uint32_t &index) const
 	{
 		if (bytes < prefixBytes || data[0] < ID_USER_PACKET_ENUM)
+		{
 			return false;
+		}
 		lane = data[0] - ID_USER_PACKET_ENUM;
 		if (lane > bulk)
+		{
 			return false;
+		}
 		std::memcpy(&index, data + 1, sizeof(index));
 		return index < messages[lane].size();
 	}
@@ -114,7 +118,9 @@ struct Traces
 		int lane;
 		uint32_t index;
 		if (message.id < ID_USER_PACKET_ENUM)
+		{
 			return;
+		}
 		if (!Identify(message.data.data(), message.data.size(), lane, index))
 		{
 			valid = false;
@@ -122,11 +128,15 @@ struct Traces
 		}
 		auto &trace = messages[lane][index];
 		if (trace.complete < 0 || trace.delivered >= 0)
+		{
 			valid = false;
+		}
 		trace.delivered = now;
 		deliveredBytes += trace.bytes;
 		if (lane == bulk)
+		{
 			++bulkDelivered;
+		}
 	}
 };
 
@@ -140,7 +150,9 @@ public:
 	void OnInternalPacket(InternalPacket *packet, unsigned, SystemAddress, TimeMS, int isSend) override
 	{
 		if (sender != static_cast<bool>(isSend))
+		{
 			return;
+		}
 		int lane;
 		uint32_t index;
 		const bool split = packet->splitPacketCount != 0;
@@ -148,16 +160,22 @@ public:
 		{
 			const auto found = traces.splitMessages.find(packet->splitPacketId);
 			if (found == traces.splitMessages.end())
+			{
 				return;
+			}
 			lane = found->second.first;
 			index = found->second.second;
 		}
 		else
 		{
 			if (!traces.IdentifyFragment(*packet, lane, index))
+			{
 				return;
+			}
 			if (split)
+			{
 				traces.splitMessages[packet->splitPacketId] = {lane, index};
+			}
 		}
 		auto &trace = traces.messages[lane][index];
 		if (sender)
@@ -181,7 +199,9 @@ public:
 			if (packet->timesSent > 1)
 			{
 				if (trace.firstResent < 0)
+				{
 					trace.firstResent = traces.now;
+				}
 				++trace.resends;
 				trace.resendBytes += bytes;
 			}
@@ -191,7 +211,9 @@ public:
 			if (split)
 			{
 				if (trace.receivedFragments.empty())
+				{
 					trace.receivedFragments.resize(packet->splitPacketCount);
+				}
 				if (packet->splitPacketIndex >= trace.receivedFragments.size())
 				{
 					traces.valid = false;
@@ -204,7 +226,9 @@ public:
 				}
 			}
 			if (!split || trace.received == packet->splitPacketCount)
+			{
 				trace.complete = traces.now;
+			}
 		}
 	}
 
@@ -216,10 +240,14 @@ private:
 bool ConsumeOrdered(const SimulatedNetwork::Message &message, std::array<uint32_t, 3> &next)
 {
 	if (message.id < ID_USER_PACKET_ENUM)
+	{
 		return true;
+	}
 	const unsigned lane = message.id - ID_USER_PACKET_ENUM;
 	if (lane >= next.size() || message.data.size() < prefixBytes)
+	{
 		return false;
+	}
 	uint32_t index;
 	std::memcpy(&index, message.data.data() + 1, sizeof(index));
 	return index == next[lane]++;
@@ -299,9 +327,13 @@ void Report(benchmark::State &state, const std::string &prefix, const std::vecto
 		state.counters[prefix + "_queue_p95_ms"] = Percentile(firstSendTimes, 95);
 	}
 	if (retried)
+	{
 		state.counters[prefix + "_first_retry_ms"] = retry / retried;
+	}
 	if (complete)
+	{
 		state.counters[prefix + "_send_to_complete_ms"] = assembly / complete;
+	}
 	if (delivered)
 	{
 		state.counters[prefix + "_complete_to_app_ms"] = delivery / delivered;
@@ -358,8 +390,9 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 
 	net.SetTap([&](const SystemAddress &from, const SystemAddress &, const char *, int size)
 	           {
-		if (from == serverAddress)
-			wireBytes += size; });
+		if (from == serverAddress){
+			wireBytes += size;
+} });
 	const auto epoch = net.Now();
 	std::vector<SimulatedBottleneck::Rate> rates{{0, 256 * 1024}};
 	if (finitePath && state.range(3) == 1)
@@ -393,12 +426,20 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 		{
 			traces.Deliver(m);
 			if (allReliable && !ConsumeOrdered(m, downstreamReceived))
+			{
 				traces.valid = false;
+			}
 		}
 		if (allReliable)
+		{
 			for (const auto &m : net.Inbox(server))
+			{
 				if (!ConsumeOrdered(m, upstreamReceived))
+				{
 					traces.valid = false;
+				}
+			}
+		}
 		net.Inbox(client).clear();
 		net.Inbox(server).clear();
 	};
@@ -410,7 +451,9 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 		std::memcpy(payload.data() + 1, &sequence, sizeof(sequence));
 		auto *peer = downstream ? server : client;
 		if (!peer->Send(reinterpret_cast<const char *>(payload.data()), length, priority, reliability, static_cast<char>(lane), downstream ? clientAddress : serverAddress, false))
+		{
 			traces.valid = false;
+		}
 	};
 
 	unsigned depthSamples = 0;
@@ -431,7 +474,9 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 			traces.now = ms;
 			// Keep one MiB of bulk data outstanding in both block-size variants.
 			if (blockBytes && static_cast<int>(traces.messages[bulk].size()) - traces.bulkDelivered < 1024 * 1024 / blockBytes)
+			{
 				send(true, bulk, blockBytes, Priority::Low, Reliability::ReliableOrdered);
+			}
 			if (ms >= nextUrgent)
 			{
 				send(true, urgent, draw(100, 500), Priority::Immediate, Reliability::ReliableOrdered);
@@ -452,11 +497,13 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 			// sends make offered minus first-sent bytes an inaccurate queue depth.
 			const bool sampleDepth = traces.now % 100 == 0;
 			if (sampleDepth)
+			{
 				for (auto &d : traces.depth)
 				{
 					d.bytes = 0;
 					d.oldestMs = 0;
 				}
+			}
 			SimulatedNetwork::SendBudget budget;
 			if (!net.ReadSendBudget(server, clientAddress, budget, sampleDepth ? sampleQueued : noVisit))
 			{
@@ -466,7 +513,9 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 			if (sampleDepth)
 			{
 				for (auto &d : traces.depth)
+				{
 					d.sumBytes += d.bytes;
+				}
 				++depthSamples;
 			}
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
@@ -478,11 +527,17 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 			{
 				++queuedMs;
 				if (!available && budget.capBlocked)
+				{
 					++bothMs;
+				}
 				else if (!available)
+				{
 					++windowOnlyMs;
+				}
 				else if (budget.capBlocked)
+				{
 					++capOnlyMs;
+				}
 			}
 #endif
 			collect();
@@ -500,7 +555,9 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 					state.counters[prefix + "mean_queue_B"] = static_cast<double>(depthByteMs) / 20000;
 					std::vector<TimeUS> waits(bottleneck.waitUs.begin() + firstWait, bottleneck.waitUs.end());
 					if (!waits.empty())
+					{
 						state.counters[prefix + "queue_p95_ms"] = static_cast<double>(Percentile(waits, 95)) / 1000.0;
+					}
 					firstWait = bottleneck.waitUs.size();
 					lastTransmitted = transmitted;
 					lastDelivered = traces.deliveredBytes;
@@ -561,10 +618,16 @@ void RunMixedTraffic(benchmark::State &state, bool allReliable, bool finitePath)
 		{
 			SimulatedNetwork::SendBudget down, up;
 			if (!net.ReadSendBudget(server, clientAddress, down) || !net.ReadSendBudget(client, serverAddress, up))
+			{
 				return false;
+			}
 			for (size_t lane = 0; lane < downstreamReceived.size(); ++lane)
+			{
 				if (downstreamReceived[lane] != traces.messages[lane].size())
+				{
 					return false;
+				}
+			}
 			return upstreamReceived[gameplay] == upstreamOffered && !up.queued && !down.queued && up.inFlightBytes == 0 && down.inFlightBytes == 0;
 		};
 		while (traces.valid && !drained() && traces.now < (finitePath ? 6 : 2) * durationMs)
@@ -597,6 +660,7 @@ void RakPeer_FiniteBottleneck(benchmark::State &state)
 void FiniteCases(benchmark::Benchmark *bench)
 {
 	for (int seed = 1; seed <= 5; ++seed)
+	{
 		for (int block : {0, 512})
 		{
 			bench->Args({0, block, seed, 0, 0});  // steady, clean
@@ -604,6 +668,7 @@ void FiniteCases(benchmark::Benchmark *bench)
 			bench->Args({0, block, seed, 0, 50}); // reorder only
 			bench->Args({0, block, seed, 1, 0});  // abrupt capacity drop and recovery
 		}
+	}
 }
 BENCHMARK(RakPeer_FiniteBottleneck)->Apply(FiniteCases)->ArgNames({"loss_pct", "block_KiB", "seed", "capacity_step", "reorder_per_mille"})->Iterations(1);
 BENCHMARK(RakPeer_MixedTrafficReliable)->ArgsProduct({{2, 0}, {512, 16, 0}, {1, 2, 3, 4, 5}})->ArgNames({"loss_pct", "block_KiB", "seed"})->Iterations(1);
@@ -635,8 +700,9 @@ void RakPeer_FragmentationThreshold(benchmark::State &state)
 	const auto source = net.AddressOf(server);
 	net.SetTap([&](const SystemAddress &from, const SystemAddress &, const char *, int size)
 	           {
-		if (from == source)
-			wireBytes += size; });
+		if (from == source){
+			wireBytes += size;
+} });
 	SimulatedNetwork::SendBudget before{}, after{};
 	if (!net.ReadSendBudget(server, address, before))
 	{
@@ -662,12 +728,16 @@ void RakPeer_FragmentationThreshold(benchmark::State &state)
 				const auto index = traces.Enqueue(gameplay, static_cast<unsigned>(bytes), Reliability::Unreliable);
 				std::memcpy(payload.data() + 1, &index, sizeof(index));
 				if (!server->Send(reinterpret_cast<const char *>(payload.data()), bytes, Priority::High, Reliability::Unreliable, 0, address, false))
+				{
 					traces.valid = false;
+				}
 			}
 			traces.now = ms + 1;
 			net.Step(1);
 			for (const auto &message : net.Inbox(client))
+			{
 				traces.Deliver(message);
+			}
 			net.Inbox(client).clear();
 		}
 	}
@@ -682,10 +752,14 @@ void RakPeer_FragmentationThreshold(benchmark::State &state)
 			promoted += trace.promotedToReliable;
 			queueMs += trace.firstSent - trace.queued;
 			if (trace.fragmented != split || trace.promotedToReliable != split)
+			{
 				traces.valid = false;
+			}
 		}
 		if (trace.delivered >= 0)
+		{
 			latencies.push_back(trace.delivered - trace.queued);
+		}
 	}
 	if (!traces.valid || traces.messages[gameplay].size() != static_cast<size_t>(messages) || started == 0 || latencies.empty() || server->NumberOfConnections() != 1 || client->NumberOfConnections() != 1)
 	{

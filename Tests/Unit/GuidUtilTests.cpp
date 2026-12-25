@@ -72,7 +72,9 @@ TEST(GuidUtil, OwningToStringMembersMatchTheBufferOverloads)
 	EXPECT_EQ("UNASSIGNED_SYSTEM_ADDRESS", UNASSIGNED_SYSTEM_ADDRESS.ToString());
 
 	for (uint64_t sample : kSamples)
+	{
 		EXPECT_EQ(to_string(RakNetGUID(sample)), RakNetGUID(sample).ToString());
+	}
 
 	AddressOrGUID value(address);
 	EXPECT_EQ("192.0.2.9|4321", value.ToString());
@@ -108,12 +110,15 @@ TEST(GuidUtil, ToStringIsThreadSafe)
 		                     {
 			for (unsigned k = 0; k < iterations && !corrupted.load(std::memory_order_relaxed); ++k)
 			{
-				if (to_string(g) != expected)
+				if (to_string(g) != expected){
 					corrupted.store(true, std::memory_order_relaxed);
+}
 			} });
 	}
 	for (std::thread &th : threads)
+	{
 		th.join();
+	}
 
 	EXPECT_FALSE(corrupted.load()) << "to_string produced a corrupted result under concurrency";
 }

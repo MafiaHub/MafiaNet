@@ -26,8 +26,12 @@ constexpr MessageID kLarge = ID_USER_PACKET_ENUM;
 static bool Received(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
 	for (const SimulatedNetwork::Message &m : net.Inbox(peer))
+	{
 		if (m.id == id)
+		{
 			return true;
+		}
+	}
 	return false;
 }
 

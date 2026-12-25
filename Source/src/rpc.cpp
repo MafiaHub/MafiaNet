@@ -131,13 +131,19 @@ enum RPCIdentifiers
 int RPC::LocalSlotObjectComp(const LocalSlotObject &key, const LocalSlotObject &data)
 {
 	if (key.callPriority > data.callPriority)
+	{
 		return -1;
+	}
 	if (key.callPriority == data.callPriority)
 	{
 		if (key.registrationCount < data.registrationCount)
+		{
 			return -1;
+		}
 		if (key.registrationCount == data.registrationCount)
+		{
 			return 0;
+		}
 		return 1;
 	}
 
@@ -178,7 +184,9 @@ void RPC::RegisterSlot(const char *sharedIdentifier, void (*functionPointer)(Maf
 	LocalSlotObject lso(nextSlotRegistrationCount++, callPriority, functionPointer, context);
 	std::unique_ptr<LocalSlot> &localSlot = localSlots[IdentifierKey(sharedIdentifier)];
 	if (!localSlot)
+	{
 		localSlot.reset(new LocalSlot);
+	}
 	std::vector<LocalSlotObject> &slotObjects = localSlot->slotObjects;
 	slotObjects.insert(std::lower_bound(slotObjects.begin(), slotObjects.end(), lso, [](const LocalSlotObject &a, const LocalSlotObject &b)
 	                                    { return LocalSlotObjectComp(a, b) < 0; }),
@@ -198,7 +206,9 @@ void RPC::RegisterLocalCallback(const char *uniqueID, MessageID messageId)
 	lc.messageId = messageId;
 	const auto position = std::lower_bound(lc.functions.begin(), lc.functions.end(), name);
 	if (position == lc.functions.end() || *position != name)
+	{
 		lc.functions.insert(position, name);
+	}
 }
 bool RPC::UnregisterFunction(const char *uniqueID)
 {
@@ -213,14 +223,20 @@ bool RPC::UnregisterLocalCallback(const char *uniqueID, MessageID messageId)
 	const char *name = IdentifierKey(uniqueID);
 	const auto callback = localCallbacks.find(messageId);
 	if (callback == localCallbacks.end())
+	{
 		return false;
+	}
 	auto &functions = callback->second.functions;
 	const auto position = std::lower_bound(functions.begin(), functions.end(), name);
 	if (position == functions.end() || *position != name)
+	{
 		return false;
+	}
 	functions.erase(position);
 	if (functions.empty())
+	{
 		localCallbacks.erase(callback);
+	}
 	return true;
 }
 bool RPC::UnregisterSlot(const char *sharedIdentifier)
@@ -297,13 +313,19 @@ bool RPC::CallBlocking(const char *uniqueID, MafiaNet::BitStream *bitStream, Maf
 	}
 	if (!returnData || !rakPeerInterface || blockingPeer != UNASSIGNED_RAKNET_GUID ||
 	    rakPeerInterface->GetConnectionState(systemIdentifier) != IS_CONNECTED)
+	{
 		return false;
+	}
 
 	blockingPeer = systemIdentifier.rakNetGuid;
 	if (blockingPeer == UNASSIGNED_RAKNET_GUID)
+	{
 		blockingPeer = rakPeerInterface->GetGuidFromSystemAddress(systemIdentifier.systemAddress);
+	}
 	if (blockingPeer == UNASSIGNED_RAKNET_GUID)
+	{
 		return false;
+	}
 	returnData->Reset();
 	blockingReturnValue.Reset();
 	gotBlockingReturnValue = false;
@@ -316,26 +338,40 @@ bool RPC::CallBlocking(const char *uniqueID, MafiaNet::BitStream *bitStream, Maf
 		RakSleep(30);
 		Packet *packet = rakPeerInterface->Receive();
 		if (!packet)
+		{
 			continue;
+		}
 		pending.push_front(packet);
 		if (packet->guid != blockingPeer)
+		{
 			continue;
+		}
 		if (packet->data[0] == ID_CONNECTION_LOST || packet->data[0] == ID_DISCONNECTION_NOTIFICATION)
+		{
 			break;
+		}
 		if (packet->data[0] == ID_RPC_REMOTE_ERROR && packet->length == 2 + nameSize &&
 		    packet->data[1] == RPC_ERROR_FUNCTION_NOT_REGISTERED && memcmp(packet->data + 2, uniqueID, nameSize) == 0)
+		{
 			break;
+		}
 	}
 	blockingPeer = UNASSIGNED_RAKNET_GUID;
 	for (Packet *packet : pending)
 	{
 		if (rakPeerInterface->IsActive())
+		{
 			rakPeerInterface->PushBackPacket(packet, true);
+		}
 		else
+		{
 			rakPeerInterface->DeallocatePacket(packet);
+		}
 	}
 	if (!gotBlockingReturnValue)
+	{
 		return false;
+	}
 	returnData->Write(blockingReturnValue);
 	returnData->ResetReadPointer();
 	return true;
@@ -358,7 +394,9 @@ void RPC::Signal(const char *sharedIdentifier, MafiaNet::BitStream *bitStream, M
 	{
 		LocalSlot *localSlot = GetLocalSlot(sharedIdentifier);
 		if (localSlot == nullptr)
+		{
 			return;
+		}
 
 		Packet p{};
 		p.guid = rakPeerInterface ? rakPeerInterface->GetMyGUID() : UNASSIGNED_RAKNET_GUID;
@@ -385,7 +423,9 @@ void RPC::Signal(const char *sharedIdentifier, MafiaNet::BitStream *bitStream, M
 void RPC::InvokeSignal(LocalSlot *localSlot, MafiaNet::BitStream *serializedParameters, Packet *packet)
 {
 	if (localSlot == nullptr)
+	{
 		return;
+	}
 
 	interruptSignal = false;
 	size_t i = 0;
@@ -395,7 +435,9 @@ void RPC::InvokeSignal(LocalSlot *localSlot, MafiaNet::BitStream *serializedPara
 
 		// Not threadsafe
 		if (interruptSignal == true)
+		{
 			break;
+		}
 
 		serializedParameters->ResetReadPointer();
 
@@ -414,24 +456,36 @@ void RPC::RegisterGlobals()
 		if (registration.registerFunctionPointer)
 		{
 			if (registration.callPriority == (int) 0xFFFFFFFF)
+			{
 				RegisterFunction(registration.functionName, registration.registerFunctionPointer, registration.context);
+			}
 			else
+			{
 				RegisterSlot(registration.functionName, registration.registerFunctionPointer, registration.context, registration.callPriority);
+			}
 		}
 		else if (registration.registerBlockingFunctionPointer)
+		{
 			RegisterBlockingFunction(registration.functionName, registration.registerBlockingFunctionPointer, registration.context);
+		}
 		else
+		{
 			RegisterLocalCallback(registration.functionName, registration.messageId);
+		}
 	}
 }
 bool RPC::ProcessPacket(Packet *packet)
 {
 	if (packet->length == 0)
+	{
 		return false;
+	}
 	if (packet->data[0] == ID_RPC)
 	{
 		if (packet->length < 2)
+		{
 			return true; // No sub-identifier: malformed, drop it
+		}
 
 		MafiaNet::BitStream bsIn(packet->data, packet->length, false);
 		bsIn.IgnoreBytes(2);
@@ -441,7 +495,9 @@ bool RPC::ProcessPacket(Packet *packet)
 			std::string functionName;
 			bool isBlocking;
 			if (!bsIn.ReadCompressed(functionName) || !bsIn.Read(isBlocking))
+			{
 				return true;
+			}
 			if (isBlocking == false)
 			{
 				const auto function = registeredNonblockingFunctions.find(functionName);
@@ -490,13 +546,17 @@ bool RPC::ProcessPacket(Packet *packet)
 		{
 			std::string sharedIdentifier;
 			if (!bsIn.ReadCompressed(sharedIdentifier))
+			{
 				return true;
+			}
 			const auto slot = localSlots.find(sharedIdentifier);
 			MafiaNet::BitStream serializedParameters;
 			bsIn.AlignReadToByteBoundary();
 			bsIn.Read(&serializedParameters);
 			if (slot != localSlots.end())
+			{
 				InvokeSignal(slot->second.get(), &serializedParameters, packet);
+			}
 		}
 		else if (packet->data[1] == ID_RPC_RETURN && blockingPeer != UNASSIGNED_RAKNET_GUID && packet->guid == blockingPeer && !gotBlockingReturnValue)
 		{

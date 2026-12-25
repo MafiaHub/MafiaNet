@@ -27,7 +27,9 @@ void PrintHex(const char *label, const uint8_t *data, int length)
 {
 	printf("%s", label);
 	for (int i = 0; i < length; ++i)
+	{
 		printf("%02x", data[i]);
+	}
 	printf("\n");
 }
 } // namespace identity_key_gen_detail

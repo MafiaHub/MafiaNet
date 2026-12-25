@@ -230,7 +230,9 @@ inline std::size_t TcpOutgoingConsume(std::vector<unsigned char> &buffer, std::s
 		return 0;
 	}
 	if (offset < buffer.size() - offset)
+	{
 		return 0;
+	}
 	const std::size_t moved = buffer.size() - offset;
 	buffer.erase(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(offset));
 	offset = 0;

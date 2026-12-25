@@ -11,7 +11,9 @@ inline MafiaNet::Packet *ReceiveAndAcceptRequests(MafiaNet::RakPeerInterface *pe
 	while (auto *packet = peer->Receive())
 	{
 		if (packet->data[0] != ID_SESSION_CONFIG_REQUEST)
+		{
 			return packet;
+		}
 		peer->AcceptSession(packet->guid, nullptr, 0);
 		peer->DeallocatePacket(packet);
 	}

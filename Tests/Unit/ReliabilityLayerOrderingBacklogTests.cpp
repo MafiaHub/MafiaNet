@@ -119,7 +119,9 @@ TEST_F(OrderingBacklogFixture, MessagesInOrderAreDeliveredAndLeaveNoBacklog)
 {
 	// Harness check: the hand-built format is what the layer parses.
 	for (uint32_t index = 0; index < 5; ++index)
+	{
 		Deliver(index, 100);
+	}
 	EXPECT_EQ(5u, Drain());
 	EXPECT_EQ(0u, layer.GetReceiveBacklogBytes());
 }
@@ -142,7 +144,9 @@ TEST_F(OrderingBacklogFixture, MessagesWaitingForOneThatNeverArrivesEndTheConnec
 TEST_F(OrderingBacklogFixture, TheBacklogIsReleasedWhenTheMissingMessageArrives)
 {
 	for (uint32_t index = 1; index <= 5; ++index)
+	{
 		Deliver(index, 1000);
+	}
 	EXPECT_EQ(0u, Drain());
 	EXPECT_GE(layer.GetReceiveBacklogBytes(), 5u * 1000);
 

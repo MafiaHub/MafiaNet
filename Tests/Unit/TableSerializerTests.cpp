@@ -183,7 +183,9 @@ TEST(TableSerializer, DeserializeTableRejectsMoreRowsThanTheInputHolds)
 	BitStream bs;
 	WriteOneColumnHeader(bs, 1000);
 	for (unsigned key = 0; key < 10; key++)
+	{
 		WriteNumericRow(bs, key, 0, 1.0);
+	}
 	Table t;
 	EXPECT_FALSE(TableSerializer::DeserializeTable(&bs, &t));
 	EXPECT_TRUE(t.GetRows().empty());
@@ -196,7 +198,9 @@ TEST(TableSerializer, DeserializeTableRejectsATableTooLargeToBuild)
 	CompressorRef ref;
 	Table columns;
 	for (int i = 0; i < 2000; i++)
+	{
 		columns.AddColumn("c", Table::NUMERIC);
+	}
 	BitStream bs;
 	TableSerializer::SerializeColumns(&columns, &bs);
 	const unsigned rowCount = 1000;
@@ -353,7 +357,9 @@ TEST(TableSerializer, DeserializeFilterQueryListRejectsTruncatedInput)
 		EXPECT_FALSE(TableSerializer::DeserializeFilterQueryList(&in, &back, &count, 4)) << "cut at " << len;
 		// Whatever was allocated is released through the documented path (ASan checks it).
 		for (unsigned i = 0; i < count; i++)
+		{
 			EXPECT_NE(nullptr, back[i].cellValue);
+		}
 		TableSerializer::DeallocateQueryList(back, count);
 	}
 }

@@ -63,10 +63,14 @@ public:
 		// Make sure it worked
 		unsigned int hash1 = SuperFastHashFile(file.c_str());
 		if (MafiaNet::BitStream::DoEndianSwap())
+		{
 			MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) &hash1, sizeof(hash1));
+		}
 		unsigned int hash2 = SuperFastHashFile(fileCopy.c_str());
 		if (MafiaNet::BitStream::DoEndianSwap())
+		{
 			MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) &hash2, sizeof(hash2));
+		}
 		RakAssert(hash1 == hash2);
 
 		// Return true to have RakNet delete the memory allocated to hold this file.
@@ -183,7 +187,9 @@ int main()
 	char str[256];
 	Gets(str, sizeof(str));
 	if (str[0] == 0)
+	{
 		strcpy_s(str, "D:\\RakNet\\Lib\\RakNetLibStaticDebug.lib");
+	}
 	file = str;
 	fileCopy = file + "_copy";
 	// Reference this file, rather than add it in memory. Will send 1000 byte chunks. The reason to do this is so the whole file does not have to be in memory at once
@@ -252,14 +258,18 @@ int main()
 		MafiaNet::SystemAddress sa;
 		sa = tcp1.HasNewIncomingConnection();
 		if (sa != MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
+		{
 			flt1.Send(&fileList, 0, sa, 0, MafiaNet::Priority::High, 0, &incrementalReadInterface, 2000 * 1024);
+		}
 		tcp1.DeallocatePacket(packet1);
 		tcp2.DeallocatePacket(packet2);
 #else
 		packet1 = Sample::ReceiveAndAcceptRequests(peer1);
 		packet2 = peer2->Receive();
 		if (packet1 && packet1->data[0] == ID_NEW_INCOMING_CONNECTION)
+		{
 			flt1.Send(&fileList, peer1, packet1->systemAddress, 0, MafiaNet::Priority::High, 0, &incrementalReadInterface, 2000000);
+		}
 
 		peer1->DeallocatePacket(packet1);
 		peer2->DeallocatePacket(packet2);

@@ -29,7 +29,9 @@ template <class T, class A>
 void SwapRemove(std::vector<T, A> &v, std::size_t index)
 {
 	if (index + 1 != v.size())
+	{
 		v[index] = std::move(v.back());
+	}
 	v.pop_back();
 }
 

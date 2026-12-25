@@ -376,7 +376,9 @@ TEST(PlayerServer, WhitelistAndReservedSlotsShareOnePendingQueue)
 	auto queue = server.pending_requests();
 	ASSERT_EQ(queue.size(), 3u);
 	for (unsigned i = 0; i < queue.size(); ++i)
+	{
 		EXPECT_EQ(queue[i].key(), requests[i].key());
+	}
 	EXPECT_EQ(requests.front().address(), net.AddressOf(first));
 	EXPECT_TRUE(clients.empty());
 	EXPECT_TRUE(server.players().empty());

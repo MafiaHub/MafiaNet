@@ -53,9 +53,13 @@ const char *PacketLogger::PacketIdText(unsigned char id, unsigned int splitPacke
 	if (printId)
 	{
 		if (splitPacketCount > 0 && splitPacketCount != (unsigned int) -1)
+		{
 			return "(SPLIT PACKET)";
+		}
 		if (const char *name = IDTOString(id))
+		{
 			return name;
+		}
 	}
 	sprintf_s(numericID, printId ? "%u" : "%5u", static_cast<unsigned int>(id));
 	return numericID;
@@ -98,7 +102,9 @@ void PacketLogger::FormatLine(
 void PacketLogger::OnDirectSocketSend(const char *data, const BitSize_t bitsUsed, SystemAddress remoteSystemAddress)
 {
 	if (logDirectMessages == false)
+	{
 		return;
+	}
 
 	char str[256];
 	FormatLine(str, sizeof(str), "Snd", "Raw", 0, 0, data[0], bitsUsed, MafiaNet::GetTimeMS(), rakPeerInterface->GetExternalID(remoteSystemAddress), remoteSystemAddress, (unsigned int) -1, (unsigned int) -1, (unsigned int) -1, (unsigned int) -1);
@@ -113,7 +119,9 @@ void PacketLogger::LogHeader(void)
 void PacketLogger::OnDirectSocketReceive(const char *data, const BitSize_t bitsUsed, SystemAddress remoteSystemAddress)
 {
 	if (logDirectMessages == false)
+	{
 		return;
+	}
 
 	char str[256];
 	FormatLine(str, sizeof(str), "Rcv", "Raw", 0, 0, data[0], bitsUsed, MafiaNet::GetTime(), rakPeerInterface->GetInternalID(UNASSIGNED_SYSTEM_ADDRESS), remoteSystemAddress, (unsigned int) -1, (unsigned int) -1, (unsigned int) -1, (unsigned int) -1);
@@ -124,9 +132,13 @@ void PacketLogger::OnReliabilityLayerNotification(const char *errorMessage, cons
 	char str[1024];
 	char *type;
 	if (isError)
+	{
 		type = (char *) "RcvErr";
+	}
 	else
+	{
 		type = (char *) "RcvWrn";
+	}
 	FormatLine(str, sizeof(str), type, errorMessage, 0, 0, "", bitsUsed, MafiaNet::GetTime(), rakPeerInterface->GetInternalID(UNASSIGNED_SYSTEM_ADDRESS), remoteSystemAddress, (unsigned int) -1, (unsigned int) -1, (unsigned int) -1, (unsigned int) -1);
 	AddToLog(str);
 	RakAssert(isError == false);
@@ -177,9 +189,13 @@ void PacketLogger::OnInternalPacket(InternalPacket *internalPacket, unsigned fra
 
 	unsigned int reliableMessageNumber;
 	if (internalPacket->reliability == MafiaNet::Reliability::Unreliable || internalPacket->reliability == MafiaNet::Reliability::UnreliableSequenced || internalPacket->reliability == MafiaNet::Reliability::UnreliableWithAckReceipt)
+	{
 		reliableMessageNumber = (unsigned int) -1;
+	}
 	else
+	{
 		reliableMessageNumber = internalPacket->reliableMessageNumber;
+	}
 
 	if (internalPacket->data[0] == ID_TIMESTAMP)
 	{
@@ -225,7 +241,9 @@ void PacketLogger::SetPrintAcks(bool print)
 const char *PacketLogger::BaseIDTOString(unsigned char Id)
 {
 	if (Id >= ID_USER_PACKET_ENUM)
+	{
 		return 0;
+	}
 
 	const char *IDTable[((int) ID_USER_PACKET_ENUM) + 1] =
 	    {
@@ -332,7 +350,9 @@ const char *PacketLogger::IDTOString(unsigned char Id)
 	const char *out;
 	out = BaseIDTOString(Id);
 	if (out)
+	{
 		return out;
+	}
 	return UserIDTOString(Id);
 }
 void PacketLogger::SetPrefix(const char *_prefix)

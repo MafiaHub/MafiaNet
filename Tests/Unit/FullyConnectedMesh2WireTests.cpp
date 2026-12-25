@@ -37,7 +37,9 @@ protected:
 	void TearDown() override
 	{
 		if (victim)
+		{
 			victim->DetachPlugin(&mesh);
+		}
 	}
 
 	void Send(const BitStream &bs)
@@ -55,9 +57,10 @@ protected:
 		ASSERT_TRUE(net.RunUntil([&]
 		                         {
 			                         int seen = 0;
-			                         for (const SimulatedNetwork::Message &m : net.Inbox(victim))
-				                         if (m.id == ID_USER_PACKET_ENUM)
+			                         for (const SimulatedNetwork::Message &m : net.Inbox(victim)){
+				                         if (m.id == ID_USER_PACKET_ENUM){
 					                         ++seen;
+}}
 			                         return seen >= wanted; },
 		                         5000));
 	}
@@ -163,7 +166,9 @@ TEST_F(FullyConnectedMesh2Wire, JoinUpdateCutShortLeavesTheJoinAsItWas)
 
 	EXPECT_EQ(MembersToProcess(), 1u);
 	for (const SimulatedNetwork::Message &m : net.Inbox(attacker))
+	{
 		EXPECT_NE(m.id, ID_FCM2_VERIFIED_JOIN_CAPABLE);
+	}
 }
 
 // A whole update replaces the list: members it adds are processed too.

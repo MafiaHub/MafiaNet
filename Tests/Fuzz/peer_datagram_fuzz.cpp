@@ -49,11 +49,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		size_t length = (size_t) data[offset] | ((size_t) data[offset + 1] << 8);
 		offset += 2;
 		if (length > size - offset)
+		{
 			length = size - offset;
+		}
 		if (length > MAXIMUM_MTU_SIZE)
+		{
 			length = MAXIMUM_MTU_SIZE;
+		}
 		if (length > 0)
+		{
 			net.InjectDatagram(remote, server, data + offset, (int) length);
+		}
 		offset += length;
 		net.Step(10);
 	}

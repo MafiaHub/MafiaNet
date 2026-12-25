@@ -35,9 +35,13 @@ TEST(SlidingWindow, CongestionAvoidanceRestoresOneDatagramPerAcknowledgedFlight)
 	MafiaNet::CCRakNetSlidingWindow window;
 	window.Init(0, mtu);
 	for (unsigned i = 0; i < 8; ++i)
+	{
 		window.GetAndIncrementNextDatagramSequenceNumber();
+	}
 	for (unsigned i = 0; i < 8; ++i)
+	{
 		window.OnAck(100000, 0, 100000, false, 0, 0, 0, true, i);
+	}
 	window.OnNAK(100000, 7);
 	ASSERT_FALSE(window.GetIsInSlowStart());
 
@@ -46,9 +50,13 @@ TEST(SlidingWindow, CongestionAvoidanceRestoresOneDatagramPerAcknowledgedFlight)
 		const uint32_t before = window.GetCWNDLimit();
 		const auto first = window.GetNextDatagramSequenceNumber();
 		for (uint32_t i = 0; i < before / mtu; ++i)
+		{
 			window.GetAndIncrementNextDatagramSequenceNumber();
+		}
 		for (auto ack = first; ack != window.GetNextDatagramSequenceNumber(); ++ack)
+		{
 			window.OnAck(200000 + flight * 100000, 0, 100000, false, 0, 0, 0, true, ack);
+		}
 		EXPECT_EQ(window.GetCWNDLimit(), before + mtu);
 	}
 }
@@ -174,9 +182,13 @@ TEST(SlidingWindow, TheLowestRoundTripExpiresWhenThePathGetsLonger)
 	window.Init(0, kMtu);
 	window.SetPeerMaxAckDelay(50000);
 	for (CCTimeType now = 100000; now < 5000000; now += 50000)
+	{
 		window.OnAck(now, 0, 20000, false, 0, 0, kMtu, false, window.GetAndIncrementNextDatagramSequenceNumber());
+	}
 	for (CCTimeType now = 5000000; now < 26000000; now += 50000)
+	{
 		window.OnAck(now, 50000, 100000, false, 0, 0, kMtu, false, window.GetAndIncrementNextDatagramSequenceNumber());
+	}
 	EXPECT_EQ(window.GetRTT(), 100000.0);
 }
 
@@ -188,7 +200,9 @@ TEST(SlidingWindow, AHoldLeftInTheEstimateIsNotAStandingQueue)
 	window.Init(0, kMtu);
 	window.SetPeerMaxAckDelay(50000);
 	for (unsigned i = 0; i < 15; ++i)
+	{
 		window.OnAck(100000, 0, 20000, false, 0, 0, kMtu, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	}
 	window.OnNAK(110000, 3); // out of slow start
 	uint32_t lowest = window.GetCWNDLimit();
 	const uint32_t before = lowest;

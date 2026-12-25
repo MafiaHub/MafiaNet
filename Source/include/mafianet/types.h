@@ -374,9 +374,13 @@ struct RAK_DLL_EXPORT AddressOrGUID
 	SystemIndex GetSystemIndex(void) const
 	{
 		if (rakNetGuid != UNASSIGNED_RAKNET_GUID)
+		{
 			return rakNetGuid.systemIndex;
+		}
 		else
+		{
 			return systemAddress.systemIndex;
+		}
 	}
 	bool IsUndefined(void) const { return rakNetGuid == UNASSIGNED_RAKNET_GUID && systemAddress == UNASSIGNED_SYSTEM_ADDRESS; }
 	void SetUndefined(void)

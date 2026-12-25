@@ -96,9 +96,13 @@ TEST_F(RakVoiceNetworkThreadRelayLive, RelaysWhileTheServerNeverCallsReceive)
 	while (GetTimeMS() - start < 10000 && !allConnected())
 	{
 		for (auto pkt : talker.incoming())
+		{
 			(void) pkt;
+		}
 		for (auto pkt : listener.incoming())
+		{
 			(void) pkt;
+		}
 		RakSleep(30);
 	}
 	ASSERT_TRUE(allConnected());
@@ -112,7 +116,9 @@ TEST_F(RakVoiceNetworkThreadRelayLive, RelaysWhileTheServerNeverCallsReceive)
 		talker->Send((const char *) frame.data(), (int) frame.size(), Priority::High, Reliability::Unreliable, 0,
 		             serverAddress, false);
 		for (auto pkt : talker.incoming())
+		{
 			(void) pkt;
+		}
 		for (auto pkt : listener.incoming())
 		{
 			if (pkt->length > 0 && pkt->data[0] == ID_RAKVOICE_RELAY_DATA)
@@ -167,7 +173,9 @@ TEST_F(RakVoiceNetworkThreadRelayLive, ClearingTheRelayWaitsForOneThatIsMidCall)
 	{
 		SessionTestHelpers::DrainAndAcceptRequests(server.get());
 		for (auto pkt : talker.incoming())
+		{
 			(void) pkt;
+		}
 		RakSleep(30);
 	}
 	ASSERT_EQ(IS_CONNECTED, talker->GetConnectionState(serverAddress));
@@ -215,8 +223,9 @@ TEST_F(RakVoiceNetworkThreadRelayLive, TogglingTheRelayWhileFramesArriveIsSafe)
 		p.length = (unsigned int) frame.size();
 		try
 		{
-			for (int i = 0; i < 200000; ++i)
+			for (int i = 0; i < 200000; ++i){
 				voice.OnReceiveNetworkThread(&p);
+}
 		}
 		catch (...)
 		{

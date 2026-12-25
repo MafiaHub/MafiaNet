@@ -89,7 +89,9 @@ size_t CountOf(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
 	size_t n = 0;
 	for (const auto &message : net.Inbox(peer))
+	{
 		n += message.id == id;
+	}
 	return n;
 }
 
@@ -104,14 +106,17 @@ struct SendCounter
 		sender = who;
 		net.SetTap([this](const SystemAddress &from, const SystemAddress &, const char *data, int length)
 		           {
-			           if (from == sender)
-				           sent.emplace_back(data, data + length); });
+			           if (from == sender){
+				           sent.emplace_back(data, data + length);
+} });
 	}
 	size_t Count(MessageID id) const
 	{
 		size_t n = 0;
 		for (const auto &d : sent)
+		{
 			n += !d.empty() && (unsigned char) d[0] == id;
+		}
 		return n;
 	}
 	// Datagrams of a connection rather than offline messages: a sealed datagram's prefix and a plaintext
@@ -120,7 +125,9 @@ struct SendCounter
 	{
 		size_t n = 0;
 		for (const auto &d : sent)
+		{
 			n += !d.empty() && ((unsigned char) d[0] & 0x80) != 0;
+		}
 		return n;
 	}
 };
@@ -349,7 +356,9 @@ TEST(EncryptedHandshakeRejection, TruncatedReply1IsDropped)
 	for (const auto &d : sends.sent)
 	{
 		if (d.empty() || (unsigned char) d[0] != ID_OPEN_CONNECTION_REQUEST_2)
+		{
 			continue;
+		}
 		BitStream in(reinterpret_cast<unsigned char *>(const_cast<char *>(d.data())), (unsigned int) d.size(), false);
 		in.IgnoreBytes(kHeaderBytes);
 		uint64_t echoed = 0;

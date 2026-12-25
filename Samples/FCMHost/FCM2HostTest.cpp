@@ -48,7 +48,9 @@ int main()
 	sd.socketFamily = AF_INET; // Only IPV4 supports broadcast on 255.255.255.255
 	sd.port = 60000;
 	while (IRNS2_Berkley::IsPortInUse(sd.port, sd.hostAddress, sd.socketFamily, SOCK_DGRAM) == true)
+	{
 		sd.port++;
+	}
 	SLNET_VERIFY(rakPeer->Startup(8, &sd, 1) == RAKNET_STARTED);
 	rakPeer->SetMaximumIncomingConnections(8);
 	rakPeer->SetTimeoutTime(1000, MafiaNet::UNASSIGNED_SYSTEM_ADDRESS);
@@ -96,24 +98,34 @@ int main()
 
 			case ID_ADVERTISE_SYSTEM:
 				if (packet->guid != rakPeer->GetMyGUID())
+				{
 					rakPeer->Connect(MafiaNet::to_string(packet->systemAddress, false).c_str(), packet->systemAddress.GetPort(), 0, 0);
+				}
 				break;
 
 			case ID_FCM2_NEW_HOST:
 			{
 				if (packet->guid == rakPeer->GetMyGUID())
+				{
 					printf("Got new host (ourselves)");
+				}
 				else
+				{
 					printf("Got new host %s, GUID=%s", MafiaNet::to_string(packet->systemAddress).c_str(), MafiaNet::to_string(packet->guid).c_str());
+				}
 				MafiaNet::BitStream bs(packet->data, packet->length, false);
 				bs.IgnoreBytes(1);
 				RakNetGUID oldHost;
 				bs.Read(oldHost);
 				// If oldHost is different then the current host, then we lost connection to the host
 				if (oldHost != UNASSIGNED_RAKNET_GUID)
+				{
 					printf(". Oldhost Guid=%s\n", MafiaNet::to_string(oldHost).c_str());
+				}
 				else
+				{
 					printf(". (First reported host)\n");
+				}
 			}
 			break;
 
@@ -167,7 +179,9 @@ int main()
 		for (unsigned short i = 0; i < 32; i++)
 		{
 			if (rakPeer->GetInternalID(MafiaNet::UNASSIGNED_SYSTEM_ADDRESS, 0).GetPort() != 60000 + i)
+			{
 				rakPeer->AdvertiseSystem("255.255.255.255", 60000 + i, 0, 0, 0);
+			}
 		}
 	}
 

@@ -86,11 +86,17 @@ SimulatedNetwork::~SimulatedNetwork()
 	{
 		peer->Shutdown(0);
 		if (servers.erase(peer) || clients.erase(peer))
+		{
 			continue;
+		}
 		if (peersInStorage.count(peer) != 0)
+		{
 			peer->~RakPeer();
+		}
 		else
+		{
 			RakPeerInterface::DestroyInstance(peer);
+		}
 	}
 	SetTimeSourceOverride(nullptr);
 	g_networkAlive = false;
@@ -159,7 +165,9 @@ void SimulatedNetwork::AddHostName(const char *name, std::vector<SystemAddress> 
 int SimulatedNetwork::Resolve(const char *host, unsigned short port, SystemAddress *out, int maxOut) const
 {
 	if (host == nullptr || out == nullptr || maxOut <= 0)
+	{
 		return 0;
+	}
 	unsigned char literal[16];
 	if (inet_pton(AF_INET, host, literal) == 1 || inet_pton(AF_INET6, host, literal) == 1)
 	{
@@ -168,12 +176,16 @@ int SimulatedNetwork::Resolve(const char *host, unsigned short port, SystemAddre
 	}
 	auto it = hostNames.find(host);
 	if (it == hostNames.end())
+	{
 		return 0;
+	}
 	int count = 0;
 	for (const SystemAddress &address : it->second)
 	{
 		if (count == maxOut)
+		{
 			break;
+		}
 		out[count] = address;
 		out[count].SetPortHostOrder(port);
 		++count;
@@ -196,7 +208,9 @@ RakPeer *SimulatedNetwork::StartPeer(RakPeer *peer, unsigned int maxConnections,
 	peer->SetManualUpdate(true);
 	const bool modeSet = peer->SetEncryptionMode(newPeerEncryptionMode);
 	if (hasNewPeerReceiveBacklogLimit)
+	{
 		peer->SetReceiveBacklogLimit(newPeerReceiveBacklogLimit);
+	}
 	RakAssert(modeSet);
 	(void) modeSet;
 	if (hasNewPeerIdentityKey)
@@ -207,13 +221,19 @@ RakPeer *SimulatedNetwork::StartPeer(RakPeer *peer, unsigned int maxConnections,
 	}
 
 	if (hostNumber == 0)
+	{
 		hostNumber = nextHost++;
+	}
 	char host[32];
 	// 10.0.0.<n> for the first 255 hosts; larger networks carry into the third octet.
 	if (family == Family::V4)
+	{
 		std::snprintf(host, sizeof(host), "10.0.%u.%u", hostNumber / 256, hostNumber % 256);
+	}
 	else
+	{
 		std::snprintf(host, sizeof(host), "2001:db8::%x", hostNumber);
+	}
 	// Skip the OS address enumeration: the peer reports this address as
 	// its own, so handshakes carry the same bytes on every machine.
 	peer->SetInternalID(SystemAddress(host, port ? port : 60000), 0);
@@ -242,10 +262,14 @@ RakPeer *SimulatedNetwork::RestartPeer(RakPeer *peer, unsigned int maxConnection
 {
 	// Only plain IPv4 peers made by AddPeer: the restarted one is rebuilt the same way.
 	if (servers.count(peer) || peersInStorage.count(peer) || ipv4Aliases.count(peer))
+	{
 		return nullptr;
+	}
 	const SystemAddress address = AddressOf(peer);
 	if (address.GetIPVersion() != 4)
+	{
 		return nullptr;
+	}
 	const unsigned hostNumber = (unsigned) (ntohl(address.address.addr4.sin_addr.s_addr) & 0xFF);
 
 	// Shutdown(0) sends nothing: no disconnection notification, exactly as a crash.
@@ -263,7 +287,9 @@ bool SimulatedNetwork::StepDownMtu(RakPeer *sender, const SystemAddress &destina
 {
 	auto *remote = sender->GetRemoteSystemFromSystemAddress(destination, true, true);
 	if (!remote)
+	{
 		return false;
+	}
 	const int old = remote->reliabilityLayer.GetCurrentMtuBytes();
 	remote->reliabilityLayer.StepDownMtuAfterBlackHole();
 	return remote->reliabilityLayer.GetCurrentMtuBytes() < old;
@@ -273,7 +299,9 @@ bool SimulatedNetwork::ReadSendBudget(const RakPeer *sender, const SystemAddress
 {
 	const auto *remote = sender->GetRemoteSystemFromSystemAddress(destination, true, true);
 	if (!remote)
+	{
 		return false;
+	}
 	const auto &layer = remote->reliabilityLayer;
 	budget.windowBytes = layer.congestionManager.GetCWNDLimit();
 	budget.nakRetryBytes = layer.nakRetryBytes;
@@ -285,10 +313,14 @@ bool SimulatedNetwork::ReadSendBudget(const RakPeer *sender, const SystemAddress
 	for (const auto &entry : layer.outgoingPacketBuffer)
 	{
 		if (!entry.packet->data)
+		{
 			continue; // expired unreliable payload awaiting removal from the heap
+		}
 		budget.queued = true;
 		if (!visitQueued)
+		{
 			break;
+		}
 		visitQueued(*entry.packet);
 	}
 	budget.capBlocked = layer.statistics.isLimitedByOutgoingBandwidthLimit;
@@ -304,7 +336,9 @@ SystemAddress SimulatedNetwork::AddressOf(const RakPeer *peer, int ipVersion) co
 {
 	auto alias = ipv4Aliases.find(peer);
 	if (ipVersion == 4 && alias != ipv4Aliases.end())
+	{
 		return alias->second;
+	}
 	const SystemAddress primary = AddressOf(peer);
 	return primary.GetIPVersion() == ipVersion ? primary : UNASSIGNED_SYSTEM_ADDRESS;
 }
@@ -313,11 +347,15 @@ RakNetSocket2 *SimulatedNetwork::Create(const SocketDescriptor &descriptor, unsi
 {
 	SystemAddress address(descriptor.hostAddress, descriptor.port);
 	if (sockets.count(address) || (pendingIpv4Alias != UNASSIGNED_SYSTEM_ADDRESS && sockets.count(pendingIpv4Alias)))
+	{
 		return nullptr; // port in use
+	}
 	SimSocket *socket = new SimSocket(this, address, pendingIpv4Alias);
 	sockets[address] = socket;
 	if (pendingIpv4Alias != UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		sockets[pendingIpv4Alias] = socket;
+	}
 	return socket;
 }
 
@@ -326,9 +364,13 @@ void SimulatedNetwork::Destroy(RakNetSocket2 *socket)
 	for (auto it = sockets.begin(); it != sockets.end();)
 	{
 		if (it->second == socket)
+		{
 			it = sockets.erase(it);
+		}
 		else
+		{
 			++it;
+		}
 	}
 	delete static_cast<SimSocket *>(socket);
 }
@@ -382,7 +424,9 @@ void SimulatedNetwork::Enqueue(const SystemAddress &from, const SystemAddress &t
 {
 	++datagramsSent;
 	if (tap)
+	{
 		tap(from, to, data, length);
+	}
 	const LinkRule &rule = RuleFor(from, to);
 	TimeUS departure = g_virtualNowUS;
 	// Charge IP and UDP headers as well as the encrypted datagram payload.
@@ -396,15 +440,21 @@ void SimulatedNetwork::Enqueue(const SystemAddress &from, const SystemAddress &t
 	if (rule.lossPercent > 0 && (int) (NextRandom() % 100u) < rule.lossPercent)
 	{
 		if (rule.bottleneck)
+		{
 			++rule.bottleneck->randomDrops;
+		}
 		++datagramsDropped;
 		return;
 	}
 	uint32_t delayMs = rule.delayMs;
 	if (rule.reorderPerThousand && (NextRandom() >> 12) % 1000 < rule.reorderPerThousand)
+	{
 		delayMs += rule.reorderDelayMs;
+	}
 	if (rule.jitterMs)
+	{
 		delayMs += NextRandom() % (rule.jitterMs + 1);
+	}
 
 	InFlight datagram;
 	datagram.deliverAt = departure + (TimeUS) delayMs * 1000;
@@ -438,9 +488,13 @@ void SimulatedNetwork::DeliverDue()
 		SimSocket *socket = it->second;
 		RNS2EventHandler *handler = socket->GetEventHandler();
 		if (!handler)
+		{
 			continue;
+		}
 		if (datagram.bytes.empty() || datagram.bytes.size() > MAXIMUM_MTU_SIZE)
+		{
 			continue;
+		}
 		RNS2RecvStruct *recv = handler->AllocRNS2RecvStruct();
 		std::memcpy(recv->data, datagram.bytes.data(), datagram.bytes.size());
 		recv->bytesRead = (int) datagram.bytes.size();
@@ -461,11 +515,15 @@ void SimulatedNetwork::Step(uint32_t ms)
 		{
 			peer->RunManualUpdate();
 			if (receiveDisabled.count(peer) != 0)
+			{
 				continue;
+			}
 			for (Packet *packet = peer->Receive(); packet; packet = peer->Receive())
 			{
 				if (packet->data[0] == ID_SESSION_CONFIG_REQUEST && onSessionRequest)
+				{
 					onSessionRequest(*peer, *packet);
+				}
 				Message message;
 				message.id = packet->length ? packet->data[0] : 0;
 				message.data.assign(packet->data, packet->data + packet->length);
@@ -483,9 +541,13 @@ void SimulatedNetwork::Step(uint32_t ms)
 void SimulatedNetwork::SetReceiveEnabled(const RakPeer *peer, bool enabled)
 {
 	if (enabled)
+	{
 		receiveDisabled.erase(peer);
+	}
 	else
+	{
 		receiveDisabled.insert(peer);
+	}
 }
 
 bool SimulatedNetwork::RunUntil(const std::function<bool()> &pred, uint32_t maxSimMs, uint32_t stepMs)
@@ -493,7 +555,9 @@ bool SimulatedNetwork::RunUntil(const std::function<bool()> &pred, uint32_t maxS
 	for (uint32_t elapsed = 0; elapsed < maxSimMs; elapsed += stepMs)
 	{
 		if (pred())
+		{
 			return true;
+		}
 		Step(stepMs);
 	}
 	return pred();
@@ -508,10 +572,16 @@ const SimulatedNetwork::Message *SimulatedNetwork::Find(const RakPeer *peer, Mes
 {
 	auto it = inboxes.find(peer);
 	if (it == inboxes.end())
+	{
 		return nullptr;
+	}
 	for (const Message &message : it->second)
+	{
 		if (message.id == id)
+		{
 			return &message;
+		}
+	}
 	return nullptr;
 }
 
@@ -532,7 +602,9 @@ ConnectionAttemptResult SimulatedNetwork::StartConnect(RakPeer *from, const RakP
 bool SimulatedNetwork::Connect(RakPeer *client, RakPeer *server, uint32_t maxSimMs)
 {
 	if (StartConnect(client, server) != CONNECTION_ATTEMPT_STARTED)
+	{
 		return false;
+	}
 	return RunUntil([&]
 	                { return Received(client, ID_CONNECTION_REQUEST_ACCEPTED) && Received(server, ID_NEW_INCOMING_CONNECTION); }, maxSimMs);
 }

@@ -47,7 +47,9 @@ size_t PayloadsReceived(SimulatedNetwork &net, const RakPeer *peer)
 {
 	size_t count = 0;
 	for (const auto &message : net.Inbox(peer))
+	{
 		count += message.id == ID_BAN_PAYLOAD;
+	}
 	return count;
 }
 
@@ -61,7 +63,9 @@ struct BanList : ::testing::Test
 	bool AttemptIsBanned()
 	{
 		if (net.StartConnect(client, server) != CONNECTION_ATTEMPT_STARTED)
+		{
 			return false;
+		}
 		return net.RunUntilReceived(client, ID_CONNECTION_BANNED, 5000) && client->GetConnectionState(net.AddressOf(server)) != IS_CONNECTED;
 	}
 };
@@ -144,8 +148,9 @@ TEST_F(BanList, BanningAConnectedSystemRefusesItsDatagramsUntilRemoved)
 	unsigned bannedReplies = 0;
 	net.SetTap([&](const SystemAddress &from, const SystemAddress &to, const char *data, int length)
 	           {
-		           if (from == serverAddress && to == clientAddress && length > 0 && (unsigned char) data[0] == ID_CONNECTION_BANNED)
-			           ++bannedReplies; });
+		           if (from == serverAddress && to == clientAddress && length > 0 && (unsigned char) data[0] == ID_CONNECTION_BANNED){
+			           ++bannedReplies;
+} });
 	server->AddToBanList(IpOf(clientAddress).c_str());
 	SendPayload(client, serverAddress, 5);
 	net.Step(500);

@@ -1059,16 +1059,22 @@ protected:
 			// Once Shutdown has begun, a reader does not count itself even for a moment: readers polling in a loop
 			// would otherwise keep the count above zero, and Shutdown waiting for it.
 			if (!peer.slotsReadable.load())
+			{
 				return;
+			}
 			peer.slotReaders.fetch_add(1);
 			readable = peer.slotsReadable.load();
 			if (!readable)
+			{
 				peer.slotReaders.fetch_sub(1);
+			}
 		}
 		~SlotReader()
 		{
 			if (readable)
+			{
 				peer.slotReaders.fetch_sub(1);
+			}
 		}
 		SlotReader(const SlotReader &) = delete;
 		SlotReader &operator=(const SlotReader &) = delete;

@@ -70,10 +70,14 @@ void CommandParserInterface::ParseConsoleString(char *str, const char delineator
 	for (strIndex = 0; strIndex < strLen; strIndex++)
 	{
 		if (str[strIndex] == delineator && replaceDelineator)
+		{
 			str[strIndex] = 0;
+		}
 
 		if (str[strIndex] == '\n' || str[strIndex] == '\r')
+		{
 			str[strIndex] = 0;
+		}
 
 		if (str[strIndex] == delineatorToggle)
 		{
@@ -90,19 +94,27 @@ void CommandParserInterface::ParseConsoleString(char *str, const char delineator
 			parameterList[parameterListIndex] = str + strIndex;
 			parameterListIndex++;
 			if (parameterListIndex >= parameterListLength)
+			{
 				break;
+			}
 
 			strIndex++;
 			while (str[strIndex] != 0 && strIndex < strLen)
+			{
 				strIndex++;
+			}
 		}
 		else
+		{
 			strIndex++;
+		}
 	}
 
 	// A list that is full has no room for the terminator: numParameters says where it ends.
 	if (parameterListIndex < parameterListLength)
+	{
 		parameterList[parameterListIndex] = 0;
+	}
 	*numParameters = parameterListIndex;
 }
 void CommandParserInterface::SendCommandList(TransportInterface *transport, const SystemAddress &systemAddress)
@@ -113,12 +125,16 @@ void CommandParserInterface::SendCommandList(TransportInterface *transport, cons
 		{
 			transport->Send(systemAddress, "%s", commandList[i].command);
 			if (i < commandList.size() - 1)
+			{
 				transport->Send(systemAddress, ", ");
+			}
 		}
 		transport->Send(systemAddress, "\r\n");
 	}
 	else
+	{
 		transport->Send(systemAddress, "No registered commands\r\n");
+	}
 }
 void CommandParserInterface::RegisterCommand(unsigned char parameterCount, const char *command, const char *commandHelp)
 {
@@ -138,7 +154,9 @@ bool CommandParserInterface::GetRegisteredCommand(const char *command, Registere
 {
 	const auto position = LowerBoundCommand(commandList, command);
 	if (position == commandList.end() || RegisteredCommandComp(command, *position) != 0)
+	{
 		return false;
+	}
 	*rc = *position;
 	return true;
 }
@@ -159,9 +177,13 @@ void CommandParserInterface::OnConnectionLost(const SystemAddress &systemAddress
 void CommandParserInterface::ReturnResult(bool res, const char *command, TransportInterface *transport, const SystemAddress &systemAddress)
 {
 	if (res)
+	{
 		transport->Send(systemAddress, "%s returned true.\r\n", command);
+	}
 	else
+	{
 		transport->Send(systemAddress, "%s returned false.\r\n", command);
+	}
 }
 void CommandParserInterface::ReturnResult(int res, const char *command, TransportInterface *transport, const SystemAddress &systemAddress)
 {

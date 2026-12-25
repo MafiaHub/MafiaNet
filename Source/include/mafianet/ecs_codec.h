@@ -81,7 +81,9 @@ inline bool ReadEntity(BitStream &in, ReadContext &context, flecs::entity_t &ent
 {
 	uint64_t id;
 	if (!detail::ReadNetworkId(in, id))
+	{
 		return false;
+	}
 	entity = id ? context.MapEntity(id) : 0;
 	return true;
 }
@@ -146,7 +148,9 @@ struct Codec
 		             {
 			             unsigned char bytes[sizeof(T)];
 			             if (!in.ReadAlignedBytes(bytes, sizeof(T)))
+			             {
 				             return false;
+			             }
 			             std::memcpy(&value, bytes, sizeof(T));
 			             return true;
 		             },
@@ -164,8 +168,12 @@ struct VectorReflection
 	static int Serialize(const ecs_serializer_t *s, const void *data)
 	{
 		for (const T &element : *static_cast<const std::vector<T> *>(data))
+		{
 			if (s->value(element) != 0)
+			{
 				return -1;
+			}
+		}
 		return 0;
 	}
 	static size_t Count(const void *data) { return static_cast<const std::vector<T> *>(data)->size(); }
@@ -174,7 +182,9 @@ struct VectorReflection
 	{
 		auto &vector = *static_cast<std::vector<T> *>(data);
 		if (vector.size() <= element)
+		{
 			vector.resize(element + 1);
+		}
 		return &vector[element];
 	}
 };

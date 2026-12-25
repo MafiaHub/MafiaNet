@@ -42,7 +42,9 @@ std::vector<uint8_t> Payload(int len)
 {
 	std::vector<uint8_t> p((size_t) len);
 	for (int i = 0; i < len; i++)
+	{
 		p[(size_t) i] = (uint8_t) (i * 31 + 7);
+	}
 	return p;
 }
 
@@ -50,7 +52,9 @@ int SequenceBytes(uint64_t sequence)
 {
 	int n = 1;
 	while (n < 8 && (sequence >> (8 * n)) != 0)
+	{
 		n++;
+	}
 	return n;
 }
 
@@ -102,7 +106,9 @@ struct CipherPair
 		uint8_t *pt = nullptr;
 		const int n = receiver.Open(datagram.data(), (int) datagram.size(), &pt);
 		if (n >= 0 && plaintext != nullptr)
+		{
 			plaintext->assign(pt, pt + n);
+		}
 		return n;
 	}
 };
@@ -116,7 +122,9 @@ std::vector<uint8_t> HandSeal(const uint8_t key[32], uint64_t sequence, const st
 	std::vector<uint8_t> out(1 + (size_t) n + plaintext.size() + 16);
 	out[0] = prefix;
 	for (int i = 0; i < n; i++)
+	{
 		out[1 + (size_t) i] = (uint8_t) (sequence >> (8 * i));
+	}
 	uint8_t nonce[12];
 	detail::BuildNonce(sequence, nonce);
 	const uint8_t aad[2] = {(uint8_t) RAKNET_PROTOCOL_VERSION, prefix};
@@ -295,7 +303,9 @@ TEST(SessionCrypto, CryptInfoRoundTripsThroughBitStream)
 	EXPECT_EQ(0, raw[0]);
 	EXPECT_EQ(0, memcmp(raw + 1, in.publicKey, 32));
 	for (int i = 0; i < 8; i++)
+	{
 		EXPECT_EQ(i + 1, raw[33 + i]) << "nonce byte " << i << " is not little-endian";
+	}
 
 	CryptInfo out;
 	ASSERT_TRUE(out.Deserialize(&bs));
@@ -367,7 +377,9 @@ TEST(SessionCrypto, RoundTripsAtSequenceByteBoundaries)
 		EXPECT_EQ((uint8_t) (0x80 | ((n - 1) << 4)), sealed[0]) << "sequence " << seq;
 		uint64_t wire = 0;
 		for (int i = 0; i < n; i++)
+		{
 			wire |= (uint64_t) sealed[1 + (size_t) i] << (8 * i);
+		}
 		EXPECT_EQ(seq, wire);
 		EXPECT_EQ(seq + 1, c.sender.NextSendSequence());
 		std::vector<uint8_t> opened;
@@ -488,7 +500,9 @@ TEST(SessionCrypto, ReorderedWithinWindowIsAccepted)
 	CipherPair c;
 	std::vector<std::vector<uint8_t>> sealed;
 	for (int i = 0; i < 200; i++)
+	{
 		sealed.push_back(c.Seal(Payload(i % 17)));
+	}
 	// Deliver in a scrambled but complete order.
 	for (int k = 0; k < 200; k++)
 	{
@@ -496,7 +510,9 @@ TEST(SessionCrypto, ReorderedWithinWindowIsAccepted)
 		EXPECT_EQ((int) (i % 17), c.Open(sealed[i])) << "sequence " << i;
 	}
 	for (const auto &s : sealed)
+	{
 		EXPECT_EQ(-1, c.Open(s));
+	}
 }
 
 TEST(SessionCrypto, FailedDecryptDoesNotAdvanceWindow)
@@ -637,7 +653,9 @@ TEST(SessionCrypto, ReplayWindowStartsEmpty)
 {
 	ReplayWindow w;
 	for (uint64_t s = 0; s < 600; s++)
+	{
 		EXPECT_FALSE(w.AlreadyReceived(s)) << s;
+	}
 	w.Advance(0);
 	EXPECT_TRUE(w.AlreadyReceived(0));
 	EXPECT_FALSE(w.AlreadyReceived(256));

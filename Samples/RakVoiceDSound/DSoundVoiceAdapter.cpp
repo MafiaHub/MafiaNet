@@ -47,7 +47,9 @@ bool DSoundVoiceAdapter::SetupAdapter(RakVoice *rakVoice, HWND hwnd, DWORD dwCoo
 	// Check if it was already initialized
 	RakAssert(ds == 0);
 	if (ds != 0)
+	{
 		return false;
+	}
 
 	HRESULT hr;
 
@@ -81,7 +83,9 @@ bool DSoundVoiceAdapter::SetupAdapter(RakVoice *rakVoice, IDirectSound8 *pDS)
 	// Check if it was already initialized
 	RakAssert(ds == 0);
 	if (ds != 0)
+	{
 		return false;
+	}
 
 	// User provided his own device object, so use it and add another reference
 	pDS->AddRef();
@@ -108,7 +112,9 @@ bool DSoundVoiceAdapter::SetupAdapter(RakVoice *rakVoice)
 	m_rakVoice = rakVoice;
 
 	if (!SetupIncomingBuffer())
+	{
 		return false;
+	}
 
 	return SetupOutgoingBuffer();
 }

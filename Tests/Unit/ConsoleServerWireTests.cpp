@@ -36,7 +36,9 @@ public:
 	{
 		parameters.clear();
 		for (unsigned i = 0; i < numParameters; i++)
+		{
 			parameters.push_back(parameterList[i]);
+		}
 		original = originalString;
 		++calls;
 		return true;
@@ -66,7 +68,9 @@ protected:
 	void TearDown() override
 	{
 		if (server)
+		{
 			server->DetachPlugin(&transport);
+		}
 	}
 
 	// Sends the text as ID_TRANSPORT_STRING, without a terminator, and lets the console process it.

@@ -190,8 +190,10 @@ public:
 			{
 				// Identical serialization to a number of systems
 				if (didComparisonThisTick == false)
+				{
 					context->anyVariablesWritten |=
 					    context->variableHistory->variableListDeltaTracker.WriteVarToBitstream(variable, context->bitStream);
+				}
 				// Else bitstream is written to at the end
 			}
 			else

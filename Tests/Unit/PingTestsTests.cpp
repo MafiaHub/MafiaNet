@@ -52,13 +52,21 @@ public:
 		(void) frameNumber;
 		(void) time;
 		if (isSend || internalPacket == nullptr || internalPacket->data == nullptr || internalPacket->dataBitLength < 8)
+		{
 			return;
+		}
 		if (internalPacket->data[0] != (unsigned char) ID_CONNECTED_PING)
+		{
 			return;
+		}
 		if (remoteSystemAddress == senderA)
+		{
 			++countA;
+		}
 		else if (remoteSystemAddress == senderB)
+		{
 			++countB;
+		}
 	}
 };
 
@@ -177,7 +185,9 @@ TEST(PingTests, OccasionalPingIsObservableAsPingTraffic)
 	// and the default timeout is 30 s in Debug but 10 s in Release. Pin it so
 	// only occasional pings fall inside the measured window in every build.
 	for (RakPeer *peer : {receiver, pinging, quiet})
+	{
 		peer->SetTimeoutTime(30000, UNASSIGNED_SYSTEM_ADDRESS);
+	}
 	pinging->SetOccasionalPing(true);
 	quiet->SetOccasionalPing(false);
 	ASSERT_TRUE(net.Connect(pinging, receiver));

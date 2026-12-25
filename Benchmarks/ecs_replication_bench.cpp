@@ -111,18 +111,26 @@ struct Model
 void WriteQTransform(const QTransform &t, BitStream &out, const ecs::WriteContext &)
 {
 	for (float v : {t.x, t.y, t.z})
+	{
 		out.Write(static_cast<int32_t>(std::lround(v * 100)));
+	}
 	const float q[4] = {t.qx, t.qy, t.qz, t.qw};
 	uint32_t largest = 0;
 	for (uint32_t i = 1; i < 4; ++i)
+	{
 		if (std::fabs(q[i]) > std::fabs(q[largest]))
+		{
 			largest = i;
+		}
+	}
 	const float sign = q[largest] < 0 ? -1.0f : 1.0f;
 	uint32_t packed = largest << 30, shift = 20;
 	for (uint32_t i = 0; i < 4; ++i)
 	{
 		if (i == largest)
+		{
 			continue;
+		}
 		const float scaled = (q[i] * sign * 0.70710678f + 0.5f) * 1023.0f; // [-1/sqrt2, 1/sqrt2] to 10 bits
 		packed |= static_cast<uint32_t>(std::lround(std::fmin(std::fmax(scaled, 0.0f), 1023.0f))) << shift;
 		shift -= 10;
@@ -135,7 +143,9 @@ bool ReadQTransform(QTransform &t, BitStream &in, ecs::ReadContext &)
 	int32_t cm[3];
 	uint32_t packed;
 	if (!in.Read(cm[0]) || !in.Read(cm[1]) || !in.Read(cm[2]) || !in.Read(packed))
+	{
 		return false;
+	}
 	t.x = cm[0] / 100.0f;
 	t.y = cm[1] / 100.0f;
 	t.z = cm[2] / 100.0f;
@@ -146,7 +156,9 @@ bool ReadQTransform(QTransform &t, BitStream &in, ecs::ReadContext &)
 	for (uint32_t i = 0; i < 4; ++i)
 	{
 		if (i == largest)
+		{
 			continue;
+		}
 		q[i] = ((static_cast<float>((packed >> shift) & 1023u) / 1023.0f) - 0.5f) / 0.70710678f;
 		sum += q[i] * q[i];
 		shift -= 10;
@@ -162,14 +174,18 @@ bool ReadQTransform(QTransform &t, BitStream &in, ecs::ReadContext &)
 void WriteQVelocity(const QVelocity &v, BitStream &out, const ecs::WriteContext &)
 {
 	for (float c : {v.x, v.y, v.z})
+	{
 		out.Write(static_cast<int16_t>(std::lround(std::fmin(std::fmax(c * 100, -32767.0f), 32767.0f))));
+	}
 }
 
 bool ReadQVelocity(QVelocity &v, BitStream &in, ecs::ReadContext &)
 {
 	int16_t c[3];
 	if (!in.Read(c[0]) || !in.Read(c[1]) || !in.Read(c[2]))
+	{
 		return false;
+	}
 	v.x = c[0] / 100.0f;
 	v.y = c[1] / 100.0f;
 	v.z = c[2] / 100.0f;
@@ -430,7 +446,9 @@ struct Rig
 	{
 		net.Step(10);
 		for (auto &client : clients)
+		{
 			client->progress();
+		}
 	}
 
 	// Frames until every client mirrors at least \a entities entities; the server time spent.
@@ -442,7 +460,9 @@ struct Rig
 			const Clock::time_point start = Clock::now();
 			server.progress();
 			if (serverSeconds)
+			{
 				*serverSeconds += Seconds(start);
+			}
 			bool done = true;
 			for (auto &client : clients)
 			{
@@ -450,7 +470,9 @@ struct Rig
 				done = done && status && status->state == ecs::ClientStatus::State::Authorized && client->count<ecs::Remote>() >= entities;
 			}
 			if (done)
+			{
 				return true;
+			}
 		}
 		int authorized = 0;
 		int64_t fewest = INT64_MAX;
@@ -505,7 +527,9 @@ void MeasureSteadyState(benchmark::State &state, int count, int stride = 1)
 	std::vector<flecs::entity> entities;
 	entities.reserve(count);
 	for (int i = 0; i < count; ++i)
+	{
 		entities.push_back(rig.server.entity().add<ecs::Replicated>().set(T{}));
+	}
 	rig.AddClients(clientCount);
 	if (!rig.Settle(count))
 	{
@@ -527,9 +551,13 @@ void MeasureSteadyState(benchmark::State &state, int count, int stride = 1)
 		{
 			T value{};
 			if constexpr (sizeof(T) == sizeof(ecs_bench::Counter))
+			{
 				value.value = generation;
+			}
 			else
+			{
 				value.x = static_cast<float>(generation);
+			}
 			entities[static_cast<size_t>((static_cast<int64_t>(i) * stride) % count)].set(value);
 		}
 		rig.server.progress();
@@ -539,7 +567,9 @@ void MeasureSteadyState(benchmark::State &state, int count, int stride = 1)
 	}
 	const uint64_t mutations = rig.ServerMutations() - mutationsBefore;
 	if (mutations != static_cast<uint64_t>(clientCount) * changed * state.iterations())
+	{
 		state.SkipWithError("unexpected number of mutations sent");
+	}
 	state.counters["mutations_per_tick"] = benchmark::Counter(static_cast<double>(mutations), benchmark::Counter::kAvgIterations);
 	Report(state, rig, total);
 }
@@ -575,7 +605,9 @@ void Ecs_Join1000(benchmark::State &state)
 	{
 		Rig rig;
 		for (uint32_t i = 0; i < 1000; ++i)
+		{
 			rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Counter{i});
+		}
 		rig.AddClients(clientCount);
 		rig.ResetTraffic();
 		double serverSeconds = 0;
@@ -616,7 +648,9 @@ void Ecs_InterestWorld(benchmark::State &state)
 	// Observers on a square lattice over the map (5 x 4 at 2 km for 20 clients).
 	int columns = 1;
 	while (columns * columns < clientCount)
+	{
 		++columns;
+	}
 	const float spacing = 10000.0f / static_cast<float>(columns);
 	int index = 0;
 	rig.server.each([&](flecs::entity client, const ecs::ConnectedClient &)
@@ -650,7 +684,9 @@ void Ecs_InterestWorld(benchmark::State &state)
 	}
 	uint64_t visible = 0;
 	for (auto &client : rig.clients)
+	{
 		visible += static_cast<uint64_t>(client->count<ecs::Remote>());
+	}
 	state.counters["visible_per_client"] = static_cast<double>(visible) / clientCount;
 	Report(state, rig, total);
 }
@@ -664,7 +700,9 @@ void Ecs_ClientApply(benchmark::State &state)
 	Rig rig;
 	std::vector<flecs::entity> entities;
 	for (int i = 0; i < 50000; ++i)
+	{
 		entities.push_back(rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Position{}));
+	}
 	rig.AddClients(1);
 	if (!rig.Settle(50000))
 	{
@@ -678,7 +716,9 @@ void Ecs_ClientApply(benchmark::State &state)
 	{
 		++generation;
 		for (int i = 0; i < changed; ++i)
+		{
 			entities[static_cast<size_t>(i)].set(ecs_bench::Position{static_cast<float>(generation), 0, 0});
+		}
 		rig.server.progress();
 		rig.net.Step(10);
 		const Clock::time_point start = Clock::now();
@@ -708,7 +748,9 @@ void MeasureGameServer(benchmark::State &state)
 	// encoding 4: distance bands from each player's avatar (full rate within 50 m).
 	const bool bands = state.range(1) >= 4;
 	if (bands)
+	{
 		config.rateBands = {{50, 1}, {150, 2}, {400, 3}, {800, 6}};
+	}
 	// encoding 5: and entropy-coded messages.
 	config.compressMessages = state.range(1) == 5;
 	config.componentStats = true; // the bytes of each component (counters below; ~5% of the pass)
@@ -738,13 +780,21 @@ void MeasureGameServer(benchmark::State &state)
 	};
 	std::vector<flecs::entity> avatars, vehicles, npcs;
 	for (int i = 0; i < players; ++i)
+	{
 		avatars.push_back(rig.server.entity().add<ecs::Replicated>().set(transform(static_cast<float>(i), 0, 0)).set(velocity(0, 0)).set(ecs_bench::Model{1}));
+	}
 	for (int i = 0; i < 100; ++i)
+	{
 		vehicles.push_back(rig.server.entity().add<ecs::Replicated>().set(transform(static_cast<float>(i) * 10, 50, 0)).set(velocity(0, 0)).set(ecs_bench::Model{2}));
+	}
 	for (int i = 0; i < 500; ++i)
+	{
 		rig.server.entity().add<ecs::Replicated>().set(transform(static_cast<float>(i % 25) * 40, static_cast<float>(i / 25) * 40, 0)).set(ecs_bench::Model{100u + static_cast<uint32_t>(i % 50)});
+	}
 	for (int i = 0; i < 200; ++i)
+	{
 		npcs.push_back(rig.server.entity().add<ecs::Replicated>().set(transform(static_cast<float>(i) * 5, 100, 0)).set(ecs_bench::Model{3}));
+	}
 	const int total = players + 100 + 500 + 200;
 	rig.AddClients(players);
 	if (!rig.Settle(total))
@@ -757,7 +807,9 @@ void MeasureGameServer(benchmark::State &state)
 	rig.server.each([&](flecs::entity e, const ecs::ConnectedClient &)
 	                { clientEntities.push_back(e); });
 	for (size_t i = 0; i < clientEntities.size() && i < avatars.size(); ++i)
+	{
 		avatars[i].add<ecs::OwnedBy>(clientEntities[i]);
+	}
 	auto place = [&](flecs::entity e)
 	{
 		if (bands)
@@ -769,18 +821,22 @@ void MeasureGameServer(benchmark::State &state)
 	auto look = [&]()
 	{
 		if (bands)
+		{
 			for (size_t i = 0; i < clientEntities.size() && i < avatars.size(); ++i)
 			{
 				const auto &t = avatars[i].get<TransformT>();
 				clientEntities[i].set(ecs::InterestObserver{{t.x, t.y}, 100000, 100000});
 			}
+		}
 	};
 	{
 		std::vector<flecs::entity> all;
 		rig.server.each([&](flecs::entity e, const TransformT &)
 		                { all.push_back(e); });
 		for (auto &e : all)
+		{
 			place(e);
+		}
 	}
 	look();
 	for (int i = 0; i < 20; ++i)
@@ -801,7 +857,9 @@ void MeasureGameServer(benchmark::State &state)
 		rig.net.Step(10);
 		const Clock::time_point clientsStart = Clock::now();
 		for (auto &client : rig.clients)
+		{
 			client->progress();
+		}
 		clientTotal += Seconds(clientsStart);
 
 		const Clock::time_point start = Clock::now();
@@ -824,7 +882,9 @@ void MeasureGameServer(benchmark::State &state)
 			place(npcs[i]);
 		}
 		if (tick % 10 == 0)
+		{
 			look();
+		}
 		rig.server.progress();
 		const double elapsed = Seconds(start);
 		serverTotal += elapsed;
@@ -851,7 +911,9 @@ void MeasureGameServer(benchmark::State &state)
 			const ecs::ComponentBytes *before = trafficBefore.Find(entry.component);
 			const uint64_t bits = entry.mutationBits - (before ? before->mutationBits : 0);
 			if (!bits)
+			{
 				continue;
+			}
 			const double bytes = static_cast<double>(bits) / 8 / ticks / players;
 			values += bytes;
 			state.counters["bytes_" + std::string(flecs::entity(rig.server, entry.component).name().c_str())] = bytes;
@@ -869,8 +931,9 @@ void MeasureGameServer(benchmark::State &state)
 		uint64_t joinBytes = 0;
 		rig.server.each([&](flecs::entity e, const ecs::ConnectedClient &, const ecs::ReplicationStats &stats)
 		                {
-			if (std::find(clientEntities.begin(), clientEntities.end(), e) == clientEntities.end())
-				joinBytes = stats.updateBytes + stats.mutationBytes; });
+			if (std::find(clientEntities.begin(), clientEntities.end(), e) == clientEntities.end()){
+				joinBytes = stats.updateBytes + stats.mutationBytes;
+} });
 		state.counters["join_bytes"] = static_cast<double>(joinBytes);
 	}
 }
@@ -932,7 +995,9 @@ void MeasureClientPresent(benchmark::State &state)
 	};
 	std::vector<flecs::entity> entities;
 	for (int i = 0; i < count; ++i)
+	{
 		entities.push_back(rig.server.entity().add<ecs::Replicated>().set(transform(static_cast<float>(i), 0, 0)));
+	}
 	rig.AddClients(1);
 	if (!rig.Settle(count))
 	{
@@ -995,10 +1060,14 @@ void Ecs_ClientPresentRecords(benchmark::State &state)
 	Rig rig({}, 512, &ecs_bench::Import<ecs_bench::PresentedProtocol>);
 	ecs_bench::Record record;
 	for (int i = 0; i < 40; ++i)
+	{
 		record.parts[i] = "appearance-part-" + std::to_string(i) + "-of-a-character";
+	}
 	std::vector<flecs::entity> entities;
 	for (int i = 0; i < count; ++i)
+	{
 		entities.push_back(rig.server.entity().add<ecs::Replicated>().set(record));
+	}
 	rig.AddClients(1);
 	if (!rig.Settle(count))
 	{
@@ -1009,11 +1078,13 @@ void Ecs_ClientPresentRecords(benchmark::State &state)
 	auto step = [&]()
 	{
 		if (moving)
+		{
 			for (flecs::entity entity : entities)
 			{
 				entity.ensure<ecs_bench::Record>().version += 1;
 				entity.modified<ecs_bench::Record>();
 			}
+		}
 		rig.server.progress();
 		rig.net.Step(10);
 	};
@@ -1042,7 +1113,9 @@ void Ecs_OwnedAvatars(benchmark::State &state)
 	const bool bands = state.range(1) != 0;
 	ecs::ServerConfig config;
 	if (bands)
+	{
 		config.rateBands = {{50, 1}, {150, 2}, {400, 3}, {800, 6}};
+	}
 	Rig rig(config, 512, &ecs_bench::Import<ecs_bench::OwnedProtocol>);
 	auto transform = [](float x, float y, float yaw)
 	{
@@ -1079,8 +1152,12 @@ void Ecs_OwnedAvatars(benchmark::State &state)
 	{
 		const PeerGuid guid = clientEntities[i].get<ecs::ConnectedClient>().guid;
 		for (auto &client : rig.clients)
+		{
 			if (ToPeerGuid(client->get<ecs::Client>().peer->GetMyGUID()) == guid)
+			{
 				worlds[i] = client.get();
+			}
+		}
 		avatars[i].add<ecs::OwnedBy>(clientEntities[i]);
 		const auto [x, y] = home(i);
 		clientEntities[i].set(ecs::InterestObserver{{x, y}, 100000, 100000});
@@ -1095,11 +1172,17 @@ void Ecs_OwnedAvatars(benchmark::State &state)
 		for (size_t i = 0; i < avatars.size(); ++i)
 		{
 			if (!worlds[i])
+			{
 				continue;
+			}
 			if (!mirrors[i].is_valid())
+			{
 				mirrors[i] = flecs::entity(*worlds[i], ecs::FindRemote(*worlds[i], avatars[i]));
+			}
 			if (!mirrors[i].is_valid() || !mirrors[i].has<ecs::Controlled>())
+			{
 				continue;
+			}
 			const auto [x, y] = home(i);
 			const float a = t + static_cast<float>(i);
 			mirrors[i].set(transform(x + std::cos(a) * 5, y + std::sin(a) * 5, a));
@@ -1157,9 +1240,13 @@ void Ecs_CityServer(benchmark::State &state)
 	config.interest = {{-4096, -4096}, {4096, 4096}, 64};
 	config.rateBands = {{150, 2}, {250, 3}};
 	if (tuning >= 3)
+	{
 		config.rankTiers = {{32, 1}, {64, 2}, {0, 4}};
+	}
 	if (tuning >= 4)
+	{
 		config.rankFacing = 2;
+	}
 	std::unique_ptr<ThreadPoolExecutor> pool;
 	if (tuning >= 2)
 	{
@@ -1168,7 +1255,9 @@ void Ecs_CityServer(benchmark::State &state)
 	}
 	Rig rig(config, static_cast<unsigned short>(players + 64));
 	if (tuning >= 1)
+	{
 		ecs::GetInterestGrid(rig.server)->SetObserverRefresh(4, 0.5f);
+	}
 	uint32_t seed = 12345;
 	auto random = [&](float lo, float hi)
 	{
@@ -1193,7 +1282,9 @@ void Ecs_CityServer(benchmark::State &state)
 		vehicles.push_back(v);
 	}
 	for (int i = 0; i < 1000; ++i)
+	{
 		place(rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{100u + static_cast<uint32_t>(i % 50)}), random(-4000, 4000), random(-4000, 4000), 0);
+	}
 
 	// Clients connect in batches (the transport takes a few hundred handshakes at once).
 	for (int connected = 0; connected < players;)
@@ -1264,7 +1355,9 @@ void Ecs_CityServer(benchmark::State &state)
 		rig.net.Step(10);
 		const Clock::time_point clientsStart = Clock::now();
 		for (auto &client : rig.clients)
+		{
 			client->progress();
+		}
 		clientTotal += Seconds(clientsStart);
 
 		const Clock::time_point start = Clock::now();
@@ -1312,7 +1405,9 @@ void Ecs_CityServer(benchmark::State &state)
 	rig.net.Step(10);
 	uint64_t visible = 0;
 	for (auto &client : rig.clients)
+	{
 		visible += static_cast<uint64_t>(client->count<ecs::Remote>());
+	}
 	const double wirePerClientTick = static_cast<double>(rig.wireBytes) / ticks / players;
 	state.counters["visible_per_client"] = static_cast<double>(visible) / players;
 	state.counters["bytes_per_client_tick"] = static_cast<double>(rig.BytesSent()) / ticks / players;
@@ -1386,6 +1481,7 @@ void MeasureCrowd(benchmark::State &state, int scene)
 		return t;
 	};
 	if (latency)
+	{
 		for (auto &client : rig.clients)
 		{
 			SimulatedNetwork::LinkRule rule;
@@ -1393,6 +1489,7 @@ void MeasureCrowd(benchmark::State &state, int scene)
 			rule.jitterMs = 5;
 			rig.net.SetLinkBothWays(static_cast<RakPeer *>(client->get<ecs::Client>().peer), rig.serverPeer, rule);
 		}
+	}
 	std::vector<flecs::entity> clientEntities, avatars;
 	rig.server.each([&](flecs::entity e, const ecs::ConnectedClient &)
 	                { clientEntities.push_back(e); });
@@ -1406,17 +1503,27 @@ void MeasureCrowd(benchmark::State &state, int scene)
 		clientEntities[i].set(ecs::InterestObserver{{x, y}, 300, 330});
 		const PeerGuid guid = clientEntities[i].get<ecs::ConnectedClient>().guid;
 		for (auto &client : rig.clients)
+		{
 			if (ToPeerGuid(client->get<ecs::Client>().peer->GetMyGUID()) == guid)
+			{
 				worlds[i] = client.get();
+			}
+		}
 	}
 	if (scene == 1)
+	{
 		ecs::GetInterestGrid(rig.server)->SetDistanceIntervals({{0.02f, 2}, {0.04f, 3}});
+	}
 	if (scene == 2)
 	{
 		for (flecs::entity avatar : avatars)
+		{
 			rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{2}).set(ecs::Spatial{{3000, 3000}}).add<ecs::RelevantWith>(avatar);
+		}
 		for (int i = 0; i < 20; ++i)
+		{
 			rig.server.entity().add<ecs::Replicated>().set(ecs_bench::Model{3}).set(ecs::Spatial{{random(-400, 400), random(-400, 400)}}).set(ecs::InterestScope{VIRTUAL_WORLD_DEFAULT, 0, 600});
+		}
 	}
 	std::vector<flecs::entity> mirrors(avatars.size());
 	uint32_t tick = 0;
@@ -1429,13 +1536,21 @@ void MeasureCrowd(benchmark::State &state, int scene)
 		for (size_t i = 0; i < avatars.size(); ++i)
 		{
 			if (!worlds[i])
+			{
 				continue;
+			}
 			if (!mirrors[i].is_valid())
+			{
 				mirrors[i] = flecs::entity(*worlds[i], ecs::FindRemote(*worlds[i], avatars[i]));
+			}
 			if (!mirrors[i].is_valid() || !mirrors[i].has<ecs::Controlled>())
+			{
 				continue;
+			}
 			if (scene == 3 && (i % 2 || (i % 4 && tick % 3)))
+			{
 				continue;
+			}
 			const float a = t + static_cast<float>(i);
 			mirrors[i].set(transform(homes[i].first + std::cos(a), homes[i].second + std::sin(a), a));
 		}
@@ -1475,7 +1590,9 @@ void MeasureCrowd(benchmark::State &state, int scene)
 	rig.net.Step(10);
 	uint64_t visible = 0;
 	for (auto &client : rig.clients)
+	{
 		visible += static_cast<uint64_t>(client->count<ecs::Remote>());
+	}
 	std::sort(samples.begin(), samples.end());
 	auto percentile = [&](double p)
 	{
@@ -1493,7 +1610,9 @@ void MeasureCrowd(benchmark::State &state, int scene)
 	state.counters["wire_bytes_per_tick"] = static_cast<double>(rig.wireBytes) / ticks;
 
 	if (!CountsAllocations())
+	{
 		return;
+	}
 	constexpr int CountedTicks = 20;
 	const AllocationCount before = CountedAllocations();
 	for (int i = 0; i < CountedTicks; ++i)

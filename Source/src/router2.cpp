@@ -128,7 +128,9 @@ bool Router2::ConnectInternal(RakNetGUID endpointGuid, bool returnConnectionLost
 	if (largestPing < 0)
 	{
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2: ConnectInternal(%" PRIu64 ") failed at %s:%i\n", endpointGuid.g, __FILE__, __LINE__).c_str());
+		}
 
 		// Not connected to anyone
 		return false;
@@ -140,7 +142,9 @@ bool Router2::ConnectInternal(RakNetGUID endpointGuid, bool returnConnectionLost
 	{
 		connectionRequestsMutex.Unlock();
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2: ConnectInternal(%" PRIu64 ") failed at %s:%i\n", endpointGuid.g, __FILE__, __LINE__).c_str());
+		}
 
 		return false;
 	}
@@ -153,7 +157,9 @@ bool Router2::ConnectInternal(RakNetGUID endpointGuid, bool returnConnectionLost
 	if (guids.size() == 0)
 	{
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed at %s:%i\n", __FILE__, __LINE__).c_str());
+		}
 
 		return false;
 	}
@@ -216,10 +222,12 @@ void Router2::EstablishRouting(RakNetGUID endpointGuid)
 	if (cs != IS_DISCONNECTED && cs != IS_NOT_CONNECTED)
 	{
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed at %s:%i "
 			                                       "(already connected to the %" PRIu64 ")\n",
 			                                       __FILE__, __LINE__, endpointGuid.g)
 			                                .c_str());
+		}
 		return;
 	}
 
@@ -310,7 +318,9 @@ PluginReceiveResult Router2::OnReceive(Packet *packet)
 			unsigned short port;
 			// Unconnected: anyone can send it. Without a port there is nowhere to reply.
 			if (!bs.Read(port) || port == 0)
+			{
 				return RR_STOP_PROCESSING_AND_DEALLOCATE;
+			}
 			sa.SetPortHostOrder(port);
 			SendOOBFromRakNetPort(ID_ROUTER_2_MINI_PUNCH_REPLY, &bsOut, sa);
 
@@ -338,12 +348,16 @@ PluginReceiveResult Router2::OnReceive(Packet *packet)
 	{
 		//		printf("Got ID_ROUTER_2_FORWARDING_ESTABLISHED\n");
 		if (OnForwardingSuccess(packet) == false)
+		{
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
 	}
 	else if (packet->data[0] == ID_ROUTER_2_REROUTED)
 	{
 		if (OnRerouted(packet) == false)
+		{
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
 	}
 	else if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
 	{
@@ -352,7 +366,9 @@ PluginReceiveResult Router2::OnReceive(Packet *packet)
 		for (forwardingIndex = 0; forwardingIndex < forwardedConnectionList.size(); forwardingIndex++)
 		{
 			if (forwardedConnectionList[forwardingIndex].endpointGuid == packet->guid && forwardedConnectionList[forwardingIndex].weInitiatedForwarding)
+			{
 				break;
+			}
 		}
 
 		if (forwardingIndex < forwardedConnectionList.size())
@@ -387,7 +403,9 @@ PluginReceiveResult Router2::OnReceive(Packet *packet)
 	else if (packet->data[0] == ID_ROUTER_2_FORWARDING_NO_PATH)
 	{
 		if (packet->wasGeneratedLocally == false)
+		{
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
 	}
 
 	return RR_CONTINUE_PROCESSING;
@@ -468,7 +486,9 @@ void Router2::Update(void)
 			SendOOBMessages(&miniPunchesInProgress[i]);
 		}
 		else
+		{
 			i++;
+		}
 	}
 	miniPunchesInProgressMutex.Unlock();
 }
@@ -498,7 +518,9 @@ void Router2::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID 
 			connectionRequestsMutex.Lock();
 			unsigned int pos = GetConnectionRequestIndex(forwardedConnectionList[forwardedConnectionIndex].endpointGuid);
 			if ((unsigned int) -1 != pos)
+			{
 				RemoveConnectionRequest(pos);
+			}
 			connectionRequestsMutex.Unlock();
 
 			ConnectInternal(forwardedConnectionList[forwardedConnectionIndex].endpointGuid, true);
@@ -514,7 +536,9 @@ void Router2::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID 
 			//			SwapRemove(forwardedConnectionList, forwardedConnectionIndex);
 		}
 		else
+		{
 			forwardedConnectionIndex++;
+		}
 	}
 	forwardedConnectionListMutex.Unlock();
 
@@ -570,7 +594,9 @@ void Router2::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID 
 			SwapRemove(miniPunchesInProgress, i);
 		}
 		else
+		{
 			i++;
+		}
 	}
 	miniPunchesInProgressMutex.Unlock();
 }
@@ -596,7 +622,9 @@ void Router2::OnFailedConnectionAttempt(Packet *packet, PI2_FailedConnectionAtte
 			SwapRemove(forwardedConnectionList, forwardedConnectionIndex);
 		}
 		else
+		{
 			forwardedConnectionIndex++;
+		}
 	}
 	forwardedConnectionListMutex.Unlock();
 }
@@ -624,7 +652,9 @@ bool Router2::UpdateForwarding(ConnnectRequest *connectionRequest)
 			                                                                                                    //             RAKNET_DEBUG_PRINTF(__FUNCTION__": call rakPeerInterface->CloseConnection(%" PRIu64 ")" , connectionRequest->endpointGuid.g);
 		}
 		else
+		{
 			ReturnToUser(ID_ROUTER_2_FORWARDING_NO_PATH, connectionRequest->endpointGuid, UNASSIGNED_SYSTEM_ADDRESS, false);
+		}
 
 		if (debugInterface)
 		{
@@ -683,7 +713,9 @@ static bool ConnectionRequestSystemLess(const Router2::ConnectionRequestSystem &
 	const int64_t weightA = static_cast<int64_t>(a.pingToEndpoint) * (static_cast<int64_t>(a.usedForwardingEntries) + 1);
 	const int64_t weightB = static_cast<int64_t>(b.pingToEndpoint) * (static_cast<int64_t>(b.usedForwardingEntries) + 1);
 	if (weightA != weightB)
+	{
 		return weightA < weightB;
+	}
 	return a.guid < b.guid;
 }
 // connectionRequestsMutex should already be locked
@@ -695,7 +727,9 @@ void Router2::RequestForwarding(ConnnectRequest *connectionRequest)
 	if (connectionRequest->GetGuidIndex(connectionRequest->lastRequestedForwardingSystem) != (unsigned int) -1)
 	{
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed at %s:%i\n", __FILE__, __LINE__).c_str());
+		}
 		return;
 	}
 
@@ -746,9 +780,11 @@ int Router2::ReturnFailureOnCannotForward(RakNetGUID sourceGuid, RakNetGUID endp
 	if (udpForwarder == 0 || udpForwarder->GetUsedForwardEntries() / 2 > maximumForwardingRequests)
 	{
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed (%" PRIu64 " -> %" PRIu64 ") at %s:%i\n",
 			                                       sourceGuid.g, endpointGuid.g, __FILE__, __LINE__)
 			                                .c_str());
+		}
 		SendFailureOnCannotForward(sourceGuid, endpointGuid);
 		return -1;
 	}
@@ -762,7 +798,9 @@ int Router2::ReturnFailureOnCannotForward(RakNetGUID sourceGuid, RakNetGUID endp
 			forwardedConnectionListMutex.Unlock();
 
 			if (debugInterface)
+			{
 				debugInterface->ShowFailure(FormatText("Router2 failed at %s:%i\n", __FILE__, __LINE__).c_str());
+			}
 			SendFailureOnCannotForward(sourceGuid, endpointGuid);
 			return -1;
 		}
@@ -774,9 +812,11 @@ int Router2::ReturnFailureOnCannotForward(RakNetGUID sourceGuid, RakNetGUID endp
 	if (pingToEndpoint == -1)
 	{
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed (%" PRIu64 " -> %" PRIu64 ")  at %s:%i\n",
 			                                       sourceGuid.g, endpointGuid.g, __FILE__, __LINE__)
 			                                .c_str());
+		}
 
 		SendFailureOnCannotForward(sourceGuid, endpointGuid);
 		return -1;
@@ -795,7 +835,9 @@ void Router2::OnQueryForwarding(Packet *packet)
 	if (pingToEndpoint == -1)
 	{
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed (%" PRIu64 ") at %s:%i\n", packet->guid.g, __FILE__, __LINE__).c_str());
+		}
 		return;
 	}
 
@@ -831,7 +873,9 @@ void Router2::OnQueryForwardingReply(Packet *packet)
 	{
 		connectionRequestsMutex.Unlock();
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed (%" PRIu64 ") at %s:%i\n", endpointGuid.g, __FILE__, __LINE__).c_str());
+		}
 		return;
 	}
 
@@ -842,7 +886,9 @@ void Router2::OnQueryForwardingReply(Packet *packet)
 		connectionRequests[connectionRequestIndex]->connectionRequestSystemsMutex.Unlock();
 		connectionRequestsMutex.Unlock();
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed (%" PRIu64 ") at %s:%i\n", endpointGuid.g, __FILE__, __LINE__).c_str());
+		}
 		return;
 	}
 
@@ -887,9 +933,13 @@ void Router2::SendForwardingSuccess(MessageID messageId, RakNetGUID sourceGuid, 
 	if (debugInterface)
 	{
 		if (messageId == ID_ROUTER_2_FORWARDING_ESTABLISHED)
+		{
 			debugInterface->ShowDiagnostic(FormatText("Sending ID_ROUTER_2_FORWARDING_ESTABLISHED at %s:%i\n", __FILE__, __LINE__).c_str());
+		}
 		else
+		{
 			debugInterface->ShowDiagnostic(FormatText("Sending ID_ROUTER_2_REROUTED at %s:%i\n", __FILE__, __LINE__).c_str());
+		}
 	}
 }
 void Router2::SendOOBFromRakNetPort(OutOfBandIdentifiers oob, BitStream *extraData, SystemAddress sa)
@@ -926,13 +976,17 @@ void Router2::SendOOBFromSpecifiedSocket(OutOfBandIdentifiers oob, SystemAddress
 			int v6only = 1;
 			socklen_t optionLength = sizeof(v6only);
 			if (getsockopt__(socket, IPPROTO_IPV6, IPV6_V6ONLY, (char *) &v6only, &optionLength) == 0)
+			{
 				forwardingDualStack = v6only == 0;
+			}
 		}
 	}
 	sockaddr_storage target;
 	const socklen_t targetLength = SystemAddressToSockaddr(sa, forwardingDualStack, &target, forwardingFamily);
 	if (targetLength == 0)
+	{
 		return; // this socket cannot reach that family
+	}
 	sendto__(socket, (const char *) bs.GetData(), bs.GetNumberOfBytesUsed(), 0, (const sockaddr *) &target, targetLength);
 }
 void Router2::SendOOBMessages(Router2::MiniPunchRequest *mpr)
@@ -982,9 +1036,11 @@ void Router2::OnRequestForwarding(Packet *packet)
 	if (pingToEndpoint == -1)
 	{
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed (packet->guid =%" PRIu64 ", endpointGuid = %" PRIu64 ") at %s:%i\n",
 			                                       packet->guid.g, endpointGuid.g, __FILE__, __LINE__)
 			                                .c_str());
+		}
 		return;
 	}
 
@@ -1014,9 +1070,11 @@ void Router2::OnRequestForwarding(Packet *packet)
 		packet->systemAddress.ToString(true, buff2, static_cast<size_t>(64));
 		endpointSystemAddress.ToString(true, buff3, static_cast<size_t>(64));
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed at %s:%i with UDPFORWARDER_NO_SOCKETS, packet->systemAddress=%s, endpointSystemAddress=%s, forwardingPort=%i, forwardingSocket=%s\n",
 			                                       __FILE__, __LINE__, buff2, buff3, forwardingPort, std::to_string(forwardingSocket).c_str())
 			                                .c_str());
+		}
 		SendFailureOnCannotForward(packet->guid, endpointGuid);
 	}
 	else if (result == UDPFORWARDER_INVALID_PARAMETERS)
@@ -1026,9 +1084,11 @@ void Router2::OnRequestForwarding(Packet *packet)
 		packet->systemAddress.ToString(true, buff2, static_cast<size_t>(64));
 		endpointSystemAddress.ToString(true, buff3, static_cast<size_t>(64));
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed at %s:%i with UDPFORWARDER_INVALID_PARAMETERS, packet->systemAddress=%s, endpointSystemAddress=%s, forwardingPort=%i, forwardingSocket=%s\n",
 			                                       __FILE__, __LINE__, buff2, buff3, forwardingPort, std::to_string(forwardingSocket).c_str())
 			                                .c_str());
+		}
 		SendFailureOnCannotForward(packet->guid, endpointGuid);
 	}
 	else if (result == UDPFORWARDER_BIND_FAILED)
@@ -1038,9 +1098,11 @@ void Router2::OnRequestForwarding(Packet *packet)
 		packet->systemAddress.ToString(true, buff2, static_cast<size_t>(64));
 		endpointSystemAddress.ToString(true, buff3, static_cast<size_t>(64));
 		if (debugInterface)
+		{
 			debugInterface->ShowFailure(FormatText("Router2 failed at %s:%i with UDPFORWARDER_BIND_FAILED, packet->systemAddress=%s, endpointSystemAddress=%s, forwardingPort=%i, forwardingSocket=%s\n",
 			                                       __FILE__, __LINE__, buff2, buff3, forwardingPort, std::to_string(forwardingSocket).c_str())
 			                                .c_str());
+		}
 		SendFailureOnCannotForward(packet->guid, endpointGuid);
 	}
 	else
@@ -1071,9 +1133,13 @@ void Router2::OnRequestForwarding(Packet *packet)
 		int ping1 = rakPeerInterface->GetAveragePing(packet->guid);
 		int ping2 = rakPeerInterface->GetAveragePing(endpointGuid);
 		if (ping1 > ping2)
+		{
 			miniPunchRequest.timeout = MafiaNet::GetTimeMS() + ping1 * 8 + 300;
+		}
 		else
+		{
 			miniPunchRequest.timeout = MafiaNet::GetTimeMS() + ping2 * 8 + 300;
+		}
 		miniPunchRequest.nextAction = MafiaNet::GetTimeMS() + 100;
 		SendOOBMessages(&miniPunchRequest);
 		miniPunchesInProgressMutex.Lock();
@@ -1099,9 +1165,13 @@ void Router2::OnMiniPunchReplyBounce(Packet *packet)
 		if (miniPunchesInProgress[i].sourceGuid == packet->guid || miniPunchesInProgress[i].endpointGuid == packet->guid)
 		{
 			if (miniPunchesInProgress[i].sourceGuid == packet->guid)
+			{
 				miniPunchesInProgress[i].gotReplyFromSource = true;
+			}
 			if (miniPunchesInProgress[i].endpointGuid == packet->guid)
+			{
 				miniPunchesInProgress[i].gotReplyFromEndpoint = true;
+			}
 
 			if (debugInterface)
 			{
@@ -1121,7 +1191,9 @@ void Router2::OnMiniPunchReplyBounce(Packet *packet)
 			}
 		}
 		else
+		{
 			i++;
+		}
 	}
 	miniPunchesInProgressMutex.Unlock();
 }
@@ -1150,7 +1222,9 @@ bool Router2::OnRerouted(Packet *packet)
 	RakNetGUID endpointGuid;
 	unsigned short sourceToDestPort;
 	if (!bs.Read(endpointGuid) || !bs.Read(sourceToDestPort))
+	{
 		return false;
+	}
 
 	SystemAddress intermediaryAddress = packet->systemAddress;
 	intermediaryAddress.SetPortHostOrder(sourceToDestPort);
@@ -1160,7 +1234,9 @@ bool Router2::OnRerouted(Packet *packet)
 	for (forwardingIndex = 0; forwardingIndex < forwardedConnectionList.size(); forwardingIndex++)
 	{
 		if (forwardedConnectionList[forwardingIndex].endpointGuid == endpointGuid)
+		{
 			break;
+		}
 	}
 	const bool known = forwardingIndex < forwardedConnectionList.size();
 
@@ -1176,7 +1252,9 @@ bool Router2::OnRerouted(Packet *packet)
 		allowed = relay == packet->guid || rakPeerInterface->GetConnectionState(relay) != IS_CONNECTED;
 	}
 	else
+	{
 		allowed = rakPeerInterface->GetConnectionState(endpointGuid) == IS_NOT_CONNECTED;
+	}
 	if (!allowed)
 	{
 		forwardedConnectionListMutex.Unlock();
@@ -1225,7 +1303,9 @@ bool Router2::OnForwardingSuccess(Packet *packet)
 	RakNetGUID endpointGuid;
 	unsigned short sourceToDestPort;
 	if (!bs.Read(endpointGuid) || !bs.Read(sourceToDestPort))
+	{
 		return false;
+	}
 
 	// The answer of the relay this peer asked to forward to that endpoint, and of nobody else: it
 	// names the address the endpoint is reached at from now on.
@@ -1250,7 +1330,9 @@ bool Router2::OnForwardingSuccess(Packet *packet)
 	for (forwardingIndex = 0; forwardingIndex < forwardedConnectionList.size(); forwardingIndex++)
 	{
 		if (forwardedConnectionList[forwardingIndex].endpointGuid == endpointGuid)
+		{
 			break;
+		}
 	}
 
 	if (forwardingIndex < forwardedConnectionList.size())
@@ -1316,7 +1398,9 @@ int Router2::GetLargestPingAmongConnectedSystems(void) const
 	int largestPing = -1;
 	unsigned int maxPeers = rakPeerInterface->GetMaximumNumberOfPeers();
 	if (maxPeers == 0)
+	{
 		return 9999;
+	}
 	unsigned int index;
 	for (index = 0; index < rakPeerInterface->GetMaximumNumberOfPeers(); index++)
 	{
@@ -1325,7 +1409,9 @@ int Router2::GetLargestPingAmongConnectedSystems(void) const
 		{
 			avePing = rakPeerInterface->GetAveragePing(rakPeerInterface->GetGUIDFromIndex(index));
 			if (avePing > largestPing)
+			{
 				largestPing = avePing;
+			}
 		}
 	}
 	return largestPing;
@@ -1337,7 +1423,9 @@ unsigned int Router2::GetConnectionRequestIndex(RakNetGUID endpointGuid)
 	for (i = 0; i < connectionRequests.size(); i++)
 	{
 		if (connectionRequests[i]->endpointGuid == endpointGuid)
+		{
 			return i;
+		}
 	}
 	return (unsigned int) -1;
 }
@@ -1347,7 +1435,9 @@ unsigned int Router2::ConnnectRequest::GetGuidIndex(RakNetGUID guid)
 	for (i = 0; i < connectionRequestSystems.size(); i++)
 	{
 		if (connectionRequestSystems[i].guid == guid)
+		{
 			return i;
+		}
 	}
 	return (unsigned int) -1;
 }

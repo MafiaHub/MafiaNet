@@ -32,14 +32,18 @@ bool CSendFileTo::SendMail(HWND hWndParent, const char *strAttachmentFilePath, c
 
 	HINSTANCE hMAPI = LoadLibrary(_T("MAPI32.DLL"));
 	if (!hMAPI)
+	{
 		return false;
+	}
 
 	ULONG(PASCAL * SendMail)
 	(ULONG, ULONG_PTR, MapiMessage *, FLAGS, ULONG);
 	(FARPROC &) SendMail = GetProcAddress(hMAPI, "MAPISendMail");
 
 	if (!SendMail)
+	{
 		return false;
+	}
 
 	//	char szFileName[_MAX_PATH];
 	//	char szPath[_MAX_PATH];
@@ -51,7 +55,9 @@ bool CSendFileTo::SendMail(HWND hWndParent, const char *strAttachmentFilePath, c
 	//strcpy_s(szFileName, strAttachmentFileName);
 	//strcpy_s(szPath, strAttachmentFilePath);
 	if (strAttachmentFileName)
+	{
 		strcpy_s(szName, strAttachmentFileName);
+	}
 	strcpy_s(szSubject, strSubject);
 	strcpy_s(szBody, strBody);
 	sprintf_s(szAddress, "SMTP:%s", strRecipient);
@@ -71,7 +77,9 @@ bool CSendFileTo::SendMail(HWND hWndParent, const char *strAttachmentFilePath, c
 			strcat_s(fullPath, strAttachmentFilePath);
 		}
 		else
+		{
 			strcpy_s(fullPath, strAttachmentFilePath);
+		}
 
 
 		// All slashes have to be \\ and not /
@@ -80,7 +88,9 @@ bool CSendFileTo::SendMail(HWND hWndParent, const char *strAttachmentFilePath, c
 		for (i = 0; i < len; i++)
 		{
 			if (fullPath[i] == '/')
+			{
 				fullPath[i] = '\\';
+			}
 		}
 	}
 
@@ -116,7 +126,9 @@ bool CSendFileTo::SendMail(HWND hWndParent, const char *strAttachmentFilePath, c
 	int nError = SendMail(0, (ULONG_PTR) hWndParent, &message, MAPI_LOGON_UI | MAPI_DIALOG, 0);
 
 	if (nError != SUCCESS_SUCCESS && nError != MAPI_USER_ABORT && nError != MAPI_E_LOGIN_FAILURE)
+	{
 		return false;
+	}
 
 	return true;
 }

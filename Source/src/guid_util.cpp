@@ -30,7 +30,9 @@ std::string to_string(const SystemAddress &address, bool writePort, char portDel
 std::string to_string(const AddressOrGUID &value, bool writePort)
 {
 	if (value.rakNetGuid != UNASSIGNED_RAKNET_GUID)
+	{
 		return to_string(value.rakNetGuid);
+	}
 	return to_string(value.systemAddress, writePort);
 }
 
@@ -38,7 +40,9 @@ std::optional<SystemAddress> connected_address(RakPeerInterface &peer, const Rak
 {
 	const SystemAddress address = peer.GetSystemAddressFromGuid(g);
 	if (address == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return std::nullopt;
+	}
 	return address;
 }
 

@@ -70,8 +70,9 @@ TEST_F(EcsRoleStop, AServerStoppedWhileAnOwnerWriteIsAppliedOutlivesThePacket)
 	                     { return Mirror(client, car).has<ecs::Controlled>(); }));
 	server.observer<const Steer>().event(flecs::OnSet).each([](flecs::entity e, const Steer &steer)
 	                                                        {
-		if (steer.value != 0)
-			e.world().remove<ecs::Server>(); });
+		if (steer.value != 0){
+			e.world().remove<ecs::Server>();
+} });
 	Mirror(client, car).set(Steer{5});
 	Frames(30);
 	EXPECT_FALSE(server.has<ecs::Server>());

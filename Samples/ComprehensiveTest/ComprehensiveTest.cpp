@@ -133,9 +133,13 @@ int main(void)
 			orderingChannel = randomMT() % 32;
 			peerIndex = randomMT() % NUM_PEERS;
 			if ((randomMT() % NUM_PEERS) == 0)
+			{
 				target = MafiaNet::UNASSIGNED_SYSTEM_ADDRESS;
+			}
 			else
+			{
 				target = peers[peerIndex]->GetSystemAddressFromIndex(randomMT() % NUM_PEERS);
+			}
 
 			broadcast = (randomMT() % 2) ? true : false;
 #ifdef _VERIFY_RECIPIENTS
@@ -167,9 +171,13 @@ int main(void)
 			orderingChannel = randomMT() % 32;
 			peerIndex = randomMT() % NUM_PEERS;
 			if ((randomMT() % NUM_PEERS) == 0)
+			{
 				target = MafiaNet::UNASSIGNED_SYSTEM_ADDRESS;
+			}
 			else
+			{
 				target = peers[peerIndex]->GetSystemAddressFromIndex(randomMT() % NUM_PEERS);
+			}
 			broadcast = (randomMT() % 2) ? true : false;
 #ifdef _VERIFY_RECIPIENTS
 			broadcast = false; // Temporarily in so I can check recipients
@@ -234,7 +242,9 @@ int main(void)
 		}
 
 		for (unsigned short i = 0; i < NUM_PEERS; i++)
+		{
 			peers[i]->DeallocatePacket(Sample::ReceiveAndAcceptRequests(peers[i]));
+		}
 
 #ifdef _WIN32
 		Sleep(0);
@@ -245,7 +255,9 @@ int main(void)
 
 
 	for (unsigned short i = 0; i < NUM_PEERS; i++)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(peers[i]);
+	}
 
 	return 0;
 }

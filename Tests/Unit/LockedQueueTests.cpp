@@ -72,7 +72,9 @@ TEST(LockedQueue, DestroyingANonEmptyQueueFreesItems)
 	{
 		LockedQueue<std::unique_ptr<Tracked>> queue;
 		for (int i = 0; i < 5; i++)
+		{
 			queue.Push(std::make_unique<Tracked>(&destroyed));
+		}
 		EXPECT_EQ(destroyed, 0);
 	}
 	EXPECT_EQ(destroyed, 5);
@@ -83,7 +85,9 @@ TEST(LockedQueue, ClearFreesItemsAndEmptiesTheQueue)
 	int destroyed = 0;
 	LockedQueue<std::unique_ptr<Tracked>> queue;
 	for (int i = 0; i < 3; i++)
+	{
 		queue.Push(std::make_unique<Tracked>(&destroyed));
+	}
 	queue.Clear();
 	EXPECT_EQ(destroyed, 3);
 	EXPECT_TRUE(queue.IsEmpty());

@@ -22,7 +22,9 @@ TEST(Itoa, RepresentsEverySupportedBase)
 {
 	char out[3];
 	for (int base = 2; base <= 16; ++base)
+	{
 		EXPECT_STREQ("10", Itoa(base, out, base));
+	}
 }
 
 TEST(Itoa, UsesAMinusSignOnlyForDecimal)

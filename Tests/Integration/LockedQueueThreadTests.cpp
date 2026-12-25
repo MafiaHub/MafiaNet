@@ -29,8 +29,12 @@ protected:
 	{
 		// Join even when an assertion bailed out early, so no thread outlives the fixture.
 		for (std::thread &producer : producers)
+		{
 			if (producer.joinable())
+			{
 				producer.join();
+			}
+		}
 	}
 
 public:
@@ -38,7 +42,9 @@ public:
 	void Produce(int p)
 	{
 		for (int i = 1; i <= kPushesPerProducer; i++)
+		{
 			queue.Push(p * kPushesPerProducer + i);
+		}
 	}
 
 protected:
@@ -52,7 +58,9 @@ TEST_F(LockedQueueThreads, FourProducersOneConsumerLoseNothing)
 {
 	// Every value in 1..N is pushed exactly once across all producers.
 	for (int p = 0; p < kProducers; p++)
+	{
 		producers.emplace_back(&LockedQueueThreads::Produce, this, p);
+	}
 
 	const std::int64_t expectedCount = (std::int64_t) kProducers * kPushesPerProducer;
 	const std::int64_t expectedSum = expectedCount * (expectedCount + 1) / 2;
@@ -72,11 +80,15 @@ TEST_F(LockedQueueThreads, FourProducersOneConsumerLoseNothing)
 			sum += *value;
 			const int producer = (*value - 1) / kPushesPerProducer;
 			if (*value <= lastSeenPerProducer[producer])
+			{
 				perProducerOrderKept = false;
+			}
 			lastSeenPerProducer[producer] = *value;
 		}
 		if (!gotAny)
+		{
 			RakSleep(0);
+		}
 	}
 
 	EXPECT_EQ(count, expectedCount);

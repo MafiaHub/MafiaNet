@@ -48,8 +48,12 @@ void SignaledEvent::WaitOnEvent(int timeoutMs)
 	const auto signaled = [this]
 	{ return isSignaled; };
 	if (timeoutMs == -1)
+	{
 		event.wait(lock, signaled);
+	}
 	else
+	{
 		event.wait_for(lock, std::chrono::milliseconds(timeoutMs), signaled);
+	}
 	isSignaled = false;
 }

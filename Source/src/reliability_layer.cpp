@@ -297,7 +297,9 @@ struct DatagramHeaderFormat
 			b->Write(datagramNumber);
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
 			if (hasBAndAS)
+			{
 				b->Write(AS); // GetDataHeaderByteLength has room for it
+			}
 #endif
 		}
 	}
@@ -352,7 +354,9 @@ struct DatagramHeaderFormat
 				b->Read(datagramNumber);
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL != 1
 				if (hasBAndAS)
+				{
 					b->Read(AS);
+				}
 #endif
 			}
 		}
@@ -412,11 +416,15 @@ bool SplitPacketSort::Add(InternalPacket *internalPacket)
 	if (internalPacket->splitPacketId != m_packetId ||
 	    internalPacket->splitPacketCount != m_count ||
 	    index >= m_count)
+	{
 		return false;
+	}
 	// An honest sender splits on byte boundaries; only the last fragment may
 	// end mid-byte. Anything else would overrun the reassembly buffer.
 	if (index + 1 < m_count && (internalPacket->dataBitLength & 7) != 0)
+	{
 		return false;
+	}
 	return m_fragments.emplace(index, internalPacket).second;
 }
 
@@ -486,7 +494,9 @@ bool ReliabilityLayer::SetSessionKeys(const SessionKeys &keys)
 {
 	// Sealed datagrams only fit when Reset() reserved the overhead (mode Required).
 	if (encryptionMode != EncryptionMode::Required || cipherOverheadBytes != DatagramCipher::kMaxOverhead)
+	{
 		return false;
+	}
 	datagramCipher.SetKeys(keys);
 	return datagramCipher.HasKeys();
 }
@@ -726,7 +736,9 @@ void ReliabilityLayer::FreeThreadSafeMemory(void)
 		for (;;)
 		{
 			if (iter->data)
+			{
 				FreeInternalPacketData(iter);
+			}
 			prev = iter;
 			iter = iter->resendNext;
 			if (iter == resendLinkedListHead)
@@ -745,14 +757,18 @@ void ReliabilityLayer::FreeThreadSafeMemory(void)
 	for (const HeapEntry &entry : outgoingPacketBuffer)
 	{
 		if (entry.packet->data)
+		{
 			FreeInternalPacketData(entry.packet);
+		}
 		ReleaseToInternalPacketPool(entry.packet);
 	}
 
 	outgoingPacketBuffer.clear();
 
 	for (DataAndTime *delayed : delayList)
+	{
 		delete delayed;
+	}
 	delayList.clear();
 
 	unreliableWithAckReceiptHistory.clear();
@@ -803,7 +819,9 @@ void ReliabilityLayer::SerializeAcks(BitStream &out, CCTimeType time, BitSize_t 
 	const uint16_t packedDelay = PackAckDelay(time > newestPendingAckAt ? time - newestPendingAckAt : 0);
 	out.Write(packedDelay);
 	if (packedDelay != kNoAckDelay)
+	{
 		out.Write(newestPendingAckNumber);
+	}
 	acknowlegements.Serialize(&out, maxRangeBits, true);
 }
 //-------------------------------------------------------------------------------------------------------
@@ -817,7 +835,9 @@ bool ReliabilityLayer::ApplyIncomingAcks(BitStream &socketData, unsigned int len
 	DatagramSequenceNumberType sampleDatagram;
 	bool readSample = socketData.Read(packedDelay);
 	if (readSample && packedDelay != kNoAckDelay)
+	{
 		readSample = socketData.Read(sampleDatagram);
+	}
 	incomingAcks.Clear();
 	if (!readSample || !incomingAcks.Deserialize(&socketData))
 	{
@@ -863,14 +883,18 @@ bool ReliabilityLayer::ApplyIncomingAcks(BitStream &socketData, unsigned int len
 		RakAssert(range.minIndex <= range.maxIndex);
 		const uint32_t lastOffset = (range.maxIndex - datagramHistoryPopCount).val;
 		if (lastOffset >= behindHistory)
+		{
 			continue;
+		}
 		const uint32_t firstOffset = (range.minIndex - datagramHistoryPopCount).val;
 		for (uint32_t offset = firstOffset < behindHistory ? firstOffset : 0; offset <= lastOffset && offset < datagramHistory.size(); ++offset)
 		{
 			const DatagramSequenceNumberType datagramNumber = datagramHistoryPopCount + DatagramSequenceNumberType(offset);
 			auto &datagram = datagramHistory[offset];
 			if (datagram.acknowledged)
+			{
 				continue;
+			}
 			datagram.acknowledged = true;
 			mtuBlackHoleEvidence.OnDatagramAcked(datagram.wireBytes);
 			// Recovery judges every datagram by when it was sent. Only the datagram the ack delay was measured
@@ -879,7 +903,9 @@ bool ReliabilityLayer::ApplyIncomingAcks(BitStream &socketData, unsigned int len
 			const CCTimeType sendAge = timeRead > datagram.timeSent ? timeRead - datagram.timeSent : 0;
 			std::optional<CCTimeType> ackDelay;
 			if (packedDelay != kNoAckDelay && datagramNumber == sampleDatagram && sendAge <= kMaxRttSample)
+			{
 				ackDelay = UnpackAckDelay(packedDelay);
+			}
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
 			const auto ackedBytes = datagram.wireBytes;
 #else
@@ -890,7 +916,9 @@ bool ReliabilityLayer::ApplyIncomingAcks(BitStream &socketData, unsigned int len
 			if (datagram.head)
 			{
 				for (auto *message = datagram.head; message; message = message->next)
+				{
 					RemovePacketFromResendListAndDeleteOlderReliableSequenced(message->messageNumber, timeRead, messageHandlerList, systemAddress);
+				}
 				RemoveFromDatagramHistory(datagramNumber);
 			}
 		}
@@ -948,7 +976,9 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 	if (length <= 2 || buffer == nullptr)
 	{ // Length of 1 is a connection request resend that we just ignore
 		for (unsigned int messageHandlerIndex = 0; messageHandlerIndex < messageHandlerList.size(); messageHandlerIndex++)
+		{
 			messageHandlerList[messageHandlerIndex]->OnReliabilityLayerNotification("length <= 2 || buffer == nullptr", BYTES_TO_BITS(length), systemAddress, true);
+		}
 		return true;
 	}
 
@@ -1010,7 +1040,9 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 		//		congestionManager.OnAck(timeRead, rtt, dhf.hasBAndAS, dhf.B, dhf.AS, totalUserDataBytesAcked );
 
 		if (!ApplyIncomingAcks(socketData, length, systemAddress, messageHandlerList, timeRead, dhf.hasBAndAS, dhf.AS))
+		{
 			return false;
+		}
 	}
 	else if (dhf.isNAK)
 	{
@@ -1111,7 +1143,9 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 		if (dhf.hasAcks)
 		{
 			if (!ApplyIncomingAcks(socketData, length, systemAddress, messageHandlerList, timeRead, dhf.hasBAndAS, dhf.AS))
+			{
 				return false;
+			}
 			socketData.AlignReadToByteBoundary();
 		}
 
@@ -1399,7 +1433,9 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 				{
 					// Check for a rebuilt packet
 					if (internalPacket->reliability != MafiaNet::Reliability::ReliableOrdered && internalPacket->reliability != MafiaNet::Reliability::ReliableSequenced && internalPacket->reliability != MafiaNet::Reliability::UnreliableSequenced)
+					{
 						internalPacket->orderingChannel = 255; // Use 255 to designate not sequenced and not ordered
+					}
 
 					// Insert may free the fragment (duplicate or malformed): read its id first.
 					const SplitPacketIdType fragmentMessageId = internalPacket->splitPacketId;
@@ -1412,7 +1448,9 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 					{
 #ifdef LOG_TRIVIAL_NOTIFICATIONS
 						for (unsigned int messageHandlerIndex = 0; messageHandlerIndex < messageHandlerList.size(); messageHandlerIndex++)
+						{
 							messageHandlerList[messageHandlerIndex]->OnReliabilityLayerNotification("BuildPacketFromSplitPacketList did not return anything.", BYTES_TO_BITS(length), systemAddress, false);
+						}
 #endif
 
 						// Don't have all the parts yet
@@ -1431,7 +1469,9 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 						if (verdict == RESPLIT_MALFORMED)
 						{
 							for (unsigned int messageHandlerIndex = 0; messageHandlerIndex < messageHandlerList.size(); messageHandlerIndex++)
+							{
 								messageHandlerList[messageHandlerIndex]->OnReliabilityLayerNotification("Malformed re-split header", BYTES_TO_BITS(length), systemAddress, true);
+							}
 						}
 						bpsMetrics[(int) USER_MESSAGE_BYTES_RECEIVED_IGNORED].Push1(timeRead, BITS_TO_BYTES(copyBitLength));
 						FreeInternalPacketData(internalPacket);
@@ -1469,11 +1509,17 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 					{
 
 						if (reliability == MafiaNet::Reliability::UnreliableSequenced)
+						{
 							type = "UnreliableSequenced";
+						}
 						else if (reliability == MafiaNet::Reliability::ReliableOrdered)
+						{
 							type = "ReliableOrdered";
+						}
 						else
+						{
 							type = "ReliableSequenced";
+						}
 					}
 					// ___________________
 #endif
@@ -1529,7 +1575,9 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 
 #ifdef LOG_TRIVIAL_NOTIFICATIONS
 								for (unsigned int messageHandlerIndex = 0; messageHandlerIndex < messageHandlerList.size(); messageHandlerIndex++)
+								{
 									messageHandlerList[messageHandlerIndex]->OnReliabilityLayerNotification("Sequenced rejected: lower than highest known value", BYTES_TO_BITS(length), systemAddress, false);
+								}
 #endif
 
 								// Lower than highest known value
@@ -1550,9 +1598,13 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 							{
 								fprintf(fp, "outputting immediate %i, %s. OI=%i. SI=%i.", receivedPacketNumber, type, internalPacket->orderingIndex.val, internalPacket->sequencingIndex);
 								if (orderingHeaps[internalPacket->orderingChannel].empty())
+								{
 									fprintf(fp, "heap empty\n");
+								}
 								else
+								{
 									fprintf(fp, "heap head=%i\n", orderingHeaps[internalPacket->orderingChannel].front().packet->orderingIndex.val);
+								}
 
 								if (receivedPacketNumber < packetNumber)
 								{
@@ -1590,7 +1642,9 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 									continue;
 								}
 								if (orderingHeaps[channel].front().packet->orderingIndex != orderedReadIndex[channel])
+								{
 									break;
+								}
 								internalPacket = HeapPop(orderingHeaps[channel]);
 								receiveBacklogBytes -= ReceiveBacklogCost(internalPacket);
 
@@ -1604,9 +1658,13 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 								bitStream2.Read(reliability);
 								char *type = "UNDEFINED";
 								if (reliability == MafiaNet::Reliability::UnreliableSequenced)
+								{
 									type = "UnreliableSequenced";
+								}
 								else if (reliability == MafiaNet::Reliability::ReliableOrdered)
+								{
 									type = "ReliableOrdered";
+								}
 
 								if (packetId == ID_USER_PACKET_ENUM + 1 && fp)
 								{
@@ -1662,15 +1720,21 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 
 						// Keep orderedHoleCount count small
 						if (orderingHeaps[internalPacket->orderingChannel].empty())
+						{
 							heapIndexOffsets[internalPacket->orderingChannel] = orderedReadIndex[internalPacket->orderingChannel];
+						}
 
 						reliabilityHeapWeightType orderedHoleCount = internalPacket->orderingIndex - heapIndexOffsets[internalPacket->orderingChannel];
 						reliabilityHeapWeightType weight = orderedHoleCount * 1048576;
 						if (internalPacket->reliability == MafiaNet::Reliability::ReliableSequenced ||
 						    internalPacket->reliability == MafiaNet::Reliability::UnreliableSequenced)
+						{
 							weight += internalPacket->sequencingIndex;
+						}
 						else
+						{
 							weight += (1048576 - 1);
+						}
 						HeapPush(orderingHeaps[internalPacket->orderingChannel], orderingHeapNextSeq[internalPacket->orderingChannel], weight, internalPacket);
 
 #ifdef PRINT_TO_FILE_RELIABLE_ORDERED_TEST
@@ -1683,7 +1747,9 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 
 #ifdef LOG_TRIVIAL_NOTIFICATIONS
 						for (unsigned int messageHandlerIndex = 0; messageHandlerIndex < messageHandlerList.size(); messageHandlerIndex++)
+						{
 							messageHandlerList[messageHandlerIndex]->OnReliabilityLayerNotification("Larger number ordered packet leaving holes", BYTES_TO_BITS(length), systemAddress, false);
+						}
 #endif
 
 						// Buffered, nothing to do
@@ -1697,7 +1763,9 @@ bool ReliabilityLayer::HandleSocketReceiveFromConnectedPlayer(
 
 #ifdef LOG_TRIVIAL_NOTIFICATIONS
 						for (unsigned int messageHandlerIndex = 0; messageHandlerIndex < messageHandlerList.size(); messageHandlerIndex++)
+						{
 							messageHandlerList[messageHandlerIndex]->OnReliabilityLayerNotification("Rejected older resend", BYTES_TO_BITS(length), systemAddress, false);
+						}
 #endif
 
 						// Ignored, nothing to do
@@ -1779,20 +1847,28 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 
 	// Fix any bad parameters
 	if (reliability > MafiaNet::Reliability::ReliableOrderedWithAckReceipt || (int) reliability < 0)
+	{
 		reliability = MafiaNet::Reliability::Reliable;
+	}
 
 	if ((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0)
+	{
 		priority = MafiaNet::Priority::High;
+	}
 
 	if (orderingChannel >= NUMBER_OF_ORDERED_STREAMS)
+	{
 		orderingChannel = 0;
+	}
 
 	const unsigned numberOfBytesToSend = BITS_TO_BYTES(numberOfBitsToSend);
 	const bool splitPacket = numberOfBytesToSend > MaxUnfragmentedPayload(currentMtuBytes, encryptionMode, reliability);
 	if (!allowFragmentation && splitPacket)
 	{
 		if (reliability == Reliability::UnreliableWithAckReceipt)
+		{
 			ReportReceiptLoss(receipt);
+		}
 		return false;
 	}
 	if (numberOfBitsToSend == 0)
@@ -1837,11 +1913,17 @@ bool ReliabilityLayer::Send(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 		// Split packets cannot be unreliable, in case that one part doesn't arrive and the whole cannot be reassembled.
 		// One part could not arrive either due to packetloss or due to unreliable discard
 		if (internalPacket->reliability == MafiaNet::Reliability::Unreliable)
+		{
 			internalPacket->reliability = MafiaNet::Reliability::Reliable;
+		}
 		else if (internalPacket->reliability == MafiaNet::Reliability::UnreliableWithAckReceipt)
+		{
 			internalPacket->reliability = MafiaNet::Reliability::ReliableWithAckReceipt;
+		}
 		else if (internalPacket->reliability == MafiaNet::Reliability::UnreliableSequenced)
+		{
 			internalPacket->reliability = MafiaNet::Reliability::ReliableSequenced;
+		}
 		//		else if (internalPacket->reliability==UNRELIABLE_SEQUENCED_WITH_ACK_RECEIPT)
 		//			internalPacket->reliability=RELIABLE_SEQUENCED_WITH_ACK_RECEIPT;
 	}
@@ -1868,16 +1950,24 @@ bool ReliabilityLayer::SendShared(unsigned char *block, BitSize_t numberOfBitsTo
 
 	// A receipt or a retransmission belongs to one connection, never to a copy others share.
 	if (reliability != MafiaNet::Reliability::Unreliable && reliability != MafiaNet::Reliability::UnreliableSequenced)
+	{
 		return false;
+	}
 	if ((int) priority >= (int) MafiaNet::NUMBER_OF_PRIORITIES || (int) priority < 0 || orderingChannel >= NUMBER_OF_ORDERED_STREAMS)
+	{
 		return false;
+	}
 	const unsigned numberOfBytesToSend = BITS_TO_BYTES(numberOfBitsToSend);
 	if (block == 0 || numberOfBitsToSend == 0 || numberOfBytesToSend > MaxUnfragmentedPayload(currentMtuBytes, encryptionMode, reliability))
+	{
 		return false;
+	}
 
 	InternalPacket *internalPacket = AllocateFromInternalPacketPool();
 	if (internalPacket == 0)
+	{
 		return false;
+	}
 
 	bpsMetrics[(int) USER_MESSAGE_BYTES_PUSHED].Push1(currentTime, numberOfBytesToSend);
 	internalPacket->creationTime = currentTime;
@@ -1930,23 +2020,33 @@ void ReliabilityLayer::QueueWholeMessage(InternalPacket *internalPacket)
 bool ReliabilityLayer::IsExpiredAtPop(InternalPacket *internalPacket, CCTimeType &expiryClock)
 {
 	if (internalPacket->splitPacketCount == 0)
+	{
 		return ExpiryClock(expiryClock) >= internalPacket->expiresAt;
+	}
 
 	// A split message goes whole or not at all: its parts leave in order, so the first decides. Once it has
 	// left the receiver holds part of the message, and the rest is owed to it whatever the lifetime says.
 	if (internalPacket->splitPacketIndex == 0)
 	{
 		if (ExpiryClock(expiryClock) < internalPacket->expiresAt)
+		{
 			return false;
+		}
 		if (internalPacket->splitPacketCount > 1)
+		{
 			expiredSplitIds.push_back(internalPacket->splitPacketId);
+		}
 		return true;
 	}
 	const auto expired = std::find(expiredSplitIds.begin(), expiredSplitIds.end(), internalPacket->splitPacketId);
 	if (expired == expiredSplitIds.end())
+	{
 		return false;
+	}
 	if (internalPacket->splitPacketIndex + 1 == internalPacket->splitPacketCount)
+	{
 		expiredSplitIds.erase(expired);
+	}
 	return true;
 }
 //-------------------------------------------------------------------------------------------------------
@@ -1954,7 +2054,9 @@ void ReliabilityLayer::ForgetExpiredSplit(SplitPacketIdType splitId)
 {
 	const auto expired = std::find(expiredSplitIds.begin(), expiredSplitIds.end(), splitId);
 	if (expired != expiredSplitIds.end())
+	{
 		expiredSplitIds.erase(expired);
+	}
 }
 //-------------------------------------------------------------------------------------------------------
 void ReliabilityLayer::RemoveOutgoingTombstones()
@@ -1970,13 +2072,17 @@ void ReliabilityLayer::RemoveOutgoingTombstones()
 		}
 		// As the send loop does when it pops one.
 		if (packet->splitPacketCount > 0 && packet->splitPacketIndex + 1 == packet->splitPacketCount)
+		{
 			ForgetExpiredSplit(packet->splitPacketId);
+		}
 		statistics.messageInSendBuffer[(int) packet->priority]--;
 		statistics.bytesInSendBuffer[(int) packet->priority] -= (double) BITS_TO_BYTES(packet->dataBitLength);
 		ReleaseToInternalPacketPool(packet);
 	}
 	if (kept == outgoingPacketBuffer.end())
+	{
 		return;
+	}
 	outgoingPacketBuffer.erase(kept, outgoingPacketBuffer.end());
 	std::make_heap(outgoingPacketBuffer.begin(), outgoingPacketBuffer.end(), HeapEntryPopsLater());
 }
@@ -1988,12 +2094,16 @@ void ReliabilityLayer::DropExpiredMessage(InternalPacket *internalPacket)
 	// A split part with a receipt was promoted from UnreliableWithAckReceipt.
 	if (first && (internalPacket->reliability == MafiaNet::Reliability::UnreliableWithAckReceipt ||
 	              internalPacket->reliability == MafiaNet::Reliability::ReliableWithAckReceipt))
+	{
 		ReportReceiptLoss(internalPacket->sendReceiptSerial);
+	}
 	RemoveFromUnreliableLinkedList(internalPacket);
 	FreeInternalPacketData(internalPacket);
 	ReleaseToInternalPacketPool(internalPacket);
 	if (first)
+	{
 		expiredUnreliableMessages.fetch_add(1, std::memory_order_relaxed);
+	}
 }
 //-------------------------------------------------------------------------------------------------------
 // Run this once per game cycle.  Handles internal lists and actually does the send
@@ -2055,7 +2165,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 			bsp.length = dat->length;
 			bsp.systemAddress = systemAddress;
 			if (dat->s->Send(&bsp) >= 0)
+			{
 				datagramCounters.Count(dat->kind);
+			}
 
 			delete dat;
 		}
@@ -2078,10 +2190,14 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 	CCTimeType expiryClock = 0; // see ExpiryClock
 #if CC_TIME_TYPE_BYTES == 4
 	if (timeSinceLastTick > 100)
+	{
 		timeSinceLastTick = 100;
+	}
 #else
 	if (timeSinceLastTick > 100000)
+	{
 		timeSinceLastTick = 100000;
+	}
 #endif
 
 	if (unreliableTimeout > 0)
@@ -2102,7 +2218,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 						// Flag invalid, and clear the memory. Still needs to be removed from the sendPacketSet later
 						// This fixes a problem where a remote system disconnects, but we don't know it yet, and memory consumption increases to a huge value
 						if (cur->reliability == Reliability::UnreliableWithAckReceipt)
+						{
 							ReportReceiptLoss(cur->sendReceiptSerial);
+						}
 						FreeInternalPacketData(cur);
 						cur->data = 0;
 						culled = true;
@@ -2111,7 +2229,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 						RemoveFromUnreliableLinkedList(cur);
 
 						if (cur == end)
+						{
 							break;
+						}
 
 						cur = next;
 					}
@@ -2128,7 +2248,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 				}
 				// Out of the queue now: under congestion the send loop that would pop them does not run.
 				if (culled)
+				{
 					RemoveOutgoingTombstones();
+				}
 			}
 
 			timeToNextUnreliableCull = unreliableTimeout / (CCTimeType) 2;
@@ -2190,7 +2312,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 		outgoingCreditBitMicros = std::min<int64_t>(0, outgoingCreditBitMicros) + elapsedMicros * bitsPerSecondLimit;
 	}
 	else
+	{
 		outgoingCreditBitMicros = 0;
+	}
 	statistics.BPSLimitByOutgoingBandwidthLimit = BITS_TO_BYTES(static_cast<uint64_t>(bitsPerSecondLimit));
 	statistics.BPSLimitByCongestionControl = congestionManager.GetBytesPerSecondLimitByCongestionControl();
 
@@ -2225,7 +2349,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 				unreliableWithAckReceiptHistory.erase(unreliableWithAckReceiptHistory.begin() + receiptIndex);
 			}
 			else
+			{
 				receiptIndex++;
+			}
 		}
 	}
 
@@ -2255,7 +2381,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 				const int requiredDatagramBytes = (int) BITS_TO_BYTES(stuck->headerLength + stuck->dataBitLength) +
 				                                  (int) DatagramHeaderFormat::GetDataHeaderByteLength() + UDP_HEADER_SIZE + cipherOverheadBytes;
 				if (ShouldStepDownMtu(stuck->timesSent, requiredDatagramBytes, currentMtuBytes) && mtuBlackHoleEvidence.IsBlackHoleLikely())
+				{
 					StepDownMtuAfterBlackHole();
+				}
 			}
 		}
 
@@ -2314,7 +2442,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 						congestionManager.OnResend(time, internalPacket->nextActionTime);
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
 						if (congestionManager.GetCWNDLimit() < previousWindow)
+						{
 							++(shortenedDeadline ? nakRetryWindowCuts : rtoRetryWindowCuts);
+						}
 #endif
 						internalPacket->retransmissionTime = congestionManager.GetRTOForRetransmission(internalPacket->timesSent);
 						internalPacket->nextActionTime = internalPacket->retransmissionTime + time;
@@ -2347,7 +2477,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 				}
 
 				if (pushedAnything == false)
+				{
 					break;
+				}
 			}
 		}
 		else
@@ -2359,7 +2491,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 		{
 #if USE_SLIDING_WINDOW_CONGESTION_CONTROL == 1
 			if (allDatagramSizesSoFar != 0)
+			{
 				transmissionBandwidth = std::min(transmissionBandwidth, congestionManager.GetTransmissionBandwidth(time, timeSinceLastTick, unacknowledgedBytes, dhf.isContinuousSend));
+			}
 #endif
 			//	printf("S+ ");
 			allDatagramSizesSoFar = 0;
@@ -2389,7 +2523,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 					{
 						// The last part of a message that expired unsent was tombstoned instead: its id is done.
 						if (internalPacket->splitPacketCount > 0 && internalPacket->splitPacketIndex + 1 == internalPacket->splitPacketCount)
+						{
 							ForgetExpiredSplit(internalPacket->splitPacketId);
+						}
 						//sendPacketSet[ i ].Pop();
 						HeapPop(outgoingPacketBuffer);
 						RakAssert(outgoingPacketBuffer.empty() || outgoingPacketBuffer.front().packet->dataBitLength < BYTES_TO_BITS(MAXIMUM_MTU_SIZE));
@@ -2429,9 +2565,13 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 					    internalPacket->reliability == MafiaNet::Reliability::ReliableWithAckReceipt ||
 					    //						internalPacket->reliability == RELIABLE_SEQUENCED_WITH_ACK_RECEIPT  ||
 					    internalPacket->reliability == MafiaNet::Reliability::ReliableOrderedWithAckReceipt)
+					{
 						isReliable = true;
+					}
 					else
+					{
 						isReliable = false;
+					}
 
 					//sendPacketSet[ i ].Pop();
 					HeapPop(outgoingPacketBuffer);
@@ -2498,7 +2638,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 					const auto payloadBytes = BITS_TO_BYTES(internalPacket->dataBitLength);
 					bpsMetrics[(int) USER_MESSAGE_BYTES_SENT].Push1(time, payloadBytes);
 					if (bitsPerSecondLimit)
+					{
 						outgoingCreditBitMicros -= static_cast<int64_t>(payloadBytes) * 8 * 1000000;
+					}
 
 					// Testing1
 					// 					if (internalPacket->reliability==MafiaNet::Reliability::ReliableOrdered || internalPacket->reliability==MafiaNet::Reliability::ReliableOrderedWithAckReceipt)
@@ -2518,7 +2660,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 					pushedAnything = true;
 
 					if (ResendBufferOverflow())
+					{
 						break;
+					}
 				}
 				//	if (ResendBufferOverflow())
 				//		break;
@@ -2526,7 +2670,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 
 				// No datagrams pushed?
 				if (datagramSizeSoFar == 0)
+				{
 					break;
+				}
 
 				// Filled one datagram.
 				// If the 2nd and it's time to send a datagram pair, will be marked as a pair
@@ -2538,7 +2684,9 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 		for (unsigned int datagramIndex = 0; datagramIndex < packetsToSendThisUpdateDatagramBoundaries.size(); datagramIndex++)
 		{
 			if (datagramIndex > 0)
+			{
 				dhf.isContinuousSend = true;
+			}
 			MessageNumberNode *messageNumberNode = 0;
 			dhf.datagramNumber = congestionManager.GetAndIncrementNextDatagramSequenceNumber();
 			dhf.isPacketPair = datagramsToSendThisUpdateIsPair[datagramIndex];
@@ -2639,9 +2787,13 @@ void ReliabilityLayer::UpdateInternal(RakNetSocket2 *s, SystemAddress &systemAdd
 
 
 			if (bandwidthExceededStatistic == true)
+			{
 				timeOfLastContinualSend = time;
+			}
 			else
+			{
 				timeOfLastContinualSend = 0;
+			}
 		}
 
 		ClearPacketsAndDatagrams();
@@ -2706,7 +2858,9 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 		unsigned char plaintext[MAXIMUM_MTU_SIZE];
 		RakAssert(length <= sizeof(plaintext));
 		if (length > sizeof(plaintext))
+		{
 			return;
+		}
 		memcpy(plaintext, bitStream->GetData(), length);
 		// Seal writes up to kMaxOverhead bytes past the datagram; make the buffer
 		// hold them (plus the partial byte GetNumberOfBytesUsed rounds up).
@@ -2715,14 +2869,18 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 		const int sealed = datagramCipher.Seal(plaintext, (int) length, (uint8_t *) bitStream->GetData(), capacity);
 		RakAssert(sealed >= 0);
 		if (sealed < 0)
+		{
 			return; // never fall back to sending plaintext
+		}
 		length = (unsigned int) sealed;
 	}
 
 	if (packetloss > 0.0)
 	{
 		if (frandomMT() < packetloss)
+		{
 			return;
+		}
 	}
 
 	if (minExtraPing > 0 || extraPingVariance > 0)
@@ -2741,7 +2899,9 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 #else
 		MafiaNet::TimeMS delay = minExtraPing;
 		if (extraPingVariance > 0)
+		{
 			delay += (randomMT() % extraPingVariance);
+		}
 		if (delay > 0)
 		{
 			DataAndTime *dat = new DataAndTime;
@@ -2760,7 +2920,9 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 				}
 			}
 			if (dat != 0)
+			{
 				delayList.push_back(dat);
+			}
 			return;
 		}
 #endif
@@ -2795,7 +2957,9 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 		bsp.length = length;
 		bsp.systemAddress = systemAddress;
 		if (s->Send(&bsp) >= 0)
+		{
 			datagramCounters.Count(kind);
+		}
 	}
 #endif
 }
@@ -2806,7 +2970,9 @@ void ReliabilityLayer::SendBitStream(RakNetSocket2 *s, SystemAddress &systemAddr
 bool ReliabilityLayer::IsOutgoingDataWaiting(void)
 {
 	if (!outgoingPacketBuffer.empty())
+	{
 		return true;
+	}
 
 	// 	unsigned i;
 	// 	for ( i = 0; i < MafiaNet::NUMBER_OF_PRIORITIES; i++ )
@@ -2960,9 +3126,13 @@ unsigned ReliabilityLayer::RemovePacketFromResendListAndDeleteOlderReliableSeque
 		    internalPacket->reliability == MafiaNet::Reliability::ReliableWithAckReceipt ||
 		    //			internalPacket->reliability == RELIABLE_SEQUENCED_WITH_ACK_RECEIPT  ||
 		    internalPacket->reliability == MafiaNet::Reliability::ReliableOrderedWithAckReceipt)
+		{
 			isReliable = true;
+		}
 		else
+		{
 			isReliable = false;
+		}
 
 		RemoveFromList(internalPacket, isReliable);
 		FreeInternalPacketData(internalPacket);
@@ -3002,7 +3172,9 @@ void ReliabilityLayer::SendAcknowledgementPacket(const DatagramSequenceNumberTyp
 unsigned ReliabilityLayer::MaxUnfragmentedPayload(int wireMtu, EncryptionMode mode, Reliability reliability)
 {
 	if (static_cast<unsigned>(reliability) >= NUMBER_OF_RELIABILITIES)
+	{
 		return 0;
+	}
 	const int overhead = UDP_HEADER_SIZE + (mode == EncryptionMode::Required ? DatagramCipher::kMaxOverhead : 0) +
 	                     static_cast<int>(DatagramHeaderFormat::GetDataHeaderByteLength() + BITS_TO_BYTES(GetMessageHeaderLengthBits(reliability, false)));
 	return wireMtu > overhead ? static_cast<unsigned>(wireMtu - overhead) : 0u;
@@ -3033,7 +3205,9 @@ BitSize_t ReliabilityLayer::GetMessageHeaderLengthBits(Reliability reliability, 
 	    reliability == MafiaNet::Reliability::ReliableWithAckReceipt ||
 	    //		reliability == RELIABLE_SEQUENCED_WITH_ACK_RECEIPT ||
 	    reliability == MafiaNet::Reliability::ReliableOrderedWithAckReceipt)
+	{
 		bitLength += 8 * 3; // bitStream->Write(internalPacket->reliableMessageNumber); // Message sequence number
+	}
 	// bitStream->AlignWriteToByteBoundary(); // Potentially nothing else to write
 
 
@@ -3075,13 +3249,21 @@ BitSize_t ReliabilityLayer::WriteToBitStreamFromInternalPacket(MafiaNet::BitStre
 	// (Incoming data may be all zeros due to padding)
 	bitStream->AlignWriteToByteBoundary(); // Potentially unaligned
 	if (internalPacket->reliability == MafiaNet::Reliability::UnreliableWithAckReceipt)
+	{
 		tempChar = (unsigned char) MafiaNet::Reliability::Unreliable;
+	}
 	else if (internalPacket->reliability == MafiaNet::Reliability::ReliableWithAckReceipt)
+	{
 		tempChar = (unsigned char) MafiaNet::Reliability::Reliable;
+	}
 	else if (internalPacket->reliability == MafiaNet::Reliability::ReliableOrderedWithAckReceipt)
+	{
 		tempChar = (unsigned char) MafiaNet::Reliability::ReliableOrdered;
+	}
 	else
+	{
 		tempChar = (unsigned char) internalPacket->reliability;
+	}
 
 	bitStream->WriteBits((const unsigned char *) &tempChar, 3, true); // 3 bits to write reliability.
 
@@ -3099,8 +3281,10 @@ BitSize_t ReliabilityLayer::WriteToBitStreamFromInternalPacket(MafiaNet::BitStre
 	    internalPacket->reliability == MafiaNet::Reliability::ReliableOrdered ||
 	    internalPacket->reliability == MafiaNet::Reliability::ReliableWithAckReceipt ||
 	    internalPacket->reliability == MafiaNet::Reliability::ReliableOrderedWithAckReceipt)
+	{
 		bitStream->Write(internalPacket->reliableMessageNumber); // Used for all reliable types
-	bitStream->AlignWriteToByteBoundary();                       // Potentially nothing else to write
+	}
+	bitStream->AlignWriteToByteBoundary(); // Potentially nothing else to write
 
 	if (internalPacket->reliability == MafiaNet::Reliability::UnreliableSequenced ||
 	    internalPacket->reliability == MafiaNet::Reliability::ReliableSequenced)
@@ -3151,7 +3335,9 @@ InternalPacket *ReliabilityLayer::CreateInternalPacketFromBitStream(MafiaNet::Bi
 	bool readSuccess;
 
 	if (bitStream->GetNumberOfUnreadBits() < (int) sizeof(internalPacket->reliableMessageNumber) * 8)
+	{
 		return 0; // leftover bits
+	}
 
 	internalPacket = AllocateFromInternalPacketPool();
 	if (internalPacket == 0)
@@ -3181,9 +3367,13 @@ InternalPacket *ReliabilityLayer::CreateInternalPacketFromBitStream(MafiaNet::Bi
 	    // 		internalPacket->reliability == RELIABLE_SEQUENCED_WITH_ACK_RECEIPT ||
 	    // 		internalPacket->reliability == MafiaNet::Reliability::ReliableOrderedWithAckReceipt
 	)
+	{
 		bitStream->Read(internalPacket->reliableMessageNumber); // Message sequence number
+	}
 	else
+	{
 		internalPacket->reliableMessageNumber = (MessageNumberType) (uint32_t) -1;
+	}
 	bitStream->AlignReadToByteBoundary(); // Potentially nothing else to Read
 
 	if (internalPacket->reliability == MafiaNet::Reliability::UnreliableSequenced ||
@@ -3201,7 +3391,9 @@ InternalPacket *ReliabilityLayer::CreateInternalPacketFromBitStream(MafiaNet::Bi
 		readSuccess = bitStream->ReadAlignedVar8((char *) &internalPacket->orderingChannel); // Used for MafiaNet::Reliability::UnreliableSequenced, MafiaNet::Reliability::ReliableSequenced, MafiaNet::Reliability::ReliableOrdered. 5 bits needed, Read one byte
 	}
 	else
+	{
 		internalPacket->orderingChannel = 0;
+	}
 
 	if (hasSplitPacket)
 	{
@@ -3318,7 +3510,9 @@ void ReliabilityLayer::SplitPacket(InternalPacket *internalPacket)
 		internalPacketArray[i]->messageNumberAssigned = false;
 
 		if (i != 0)
+		{
 			internalPacket->messageInternalOrder = internalOrderIndex++;
+		}
 	}
 
 	// This identifies which packet this is in the set
@@ -3333,7 +3527,9 @@ void ReliabilityLayer::SplitPacket(InternalPacket *internalPacket)
 		bytesToSend = dataByteLength - byteOffset;
 
 		if (bytesToSend > maximumSendBlockBytes)
+		{
 			bytesToSend = maximumSendBlockBytes;
+		}
 
 		// Copy over our chunk of data
 
@@ -3342,9 +3538,13 @@ void ReliabilityLayer::SplitPacket(InternalPacket *internalPacket)
 		//		memcpy( internalPacketArray[ splitPacketIndex ]->data, internalPacket->data + byteOffset, bytesToSend );
 
 		if (bytesToSend != maximumSendBlockBytes)
+		{
 			internalPacketArray[splitPacketIndex]->dataBitLength = internalPacket->dataBitLength - splitPacketIndex * (maximumSendBlockBytes << 3);
+		}
 		else
+		{
 			internalPacketArray[splitPacketIndex]->dataBitLength = bytesToSend << 3;
+		}
 
 		internalPacketArray[splitPacketIndex]->splitPacketIndex = splitPacketIndex;
 		internalPacketArray[splitPacketIndex]->splitPacketId = splitPacketId;
@@ -3392,7 +3592,9 @@ void ReliabilityLayer::StepDownMtuAfterBlackHole(void)
 {
 	const int nextMtu = NextLowerMtu(currentMtuBytes);
 	if (nextMtu == 0)
+	{
 		return;
+	}
 	currentMtuBytes = nextMtu;
 	mtuStepDowns++;
 	// The failures counted so far were about the old size.
@@ -3450,7 +3652,9 @@ void ReliabilityLayer::ReSplitOversizedMessages(void)
 			RakAssert(pkt->allocationScheme == InternalPacket::REF_COUNTED);
 			RakAssert(pkt->refCountedData != 0 && pkt->splitOriginalBitLength > 0);
 			if (pkt->allocationScheme != InternalPacket::REF_COUNTED || pkt->refCountedData == 0 || pkt->splitOriginalBitLength == 0)
+			{
 				return 0;
+			}
 			source = pkt->refCountedData->sharedDataBlock;
 			bitLength = pkt->splitOriginalBitLength;
 		}
@@ -3497,8 +3701,12 @@ void ReliabilityLayer::ReSplitOversizedMessages(void)
 	auto findStaleSplit = [&reSplits](SplitPacketIdType id) -> ReSplit *
 	{
 		for (ReSplit &r : reSplits)
+		{
 			if (r.wasSplit && r.oldSplitId == id)
+			{
 				return &r;
+			}
+		}
 		return nullptr;
 	};
 
@@ -3508,10 +3716,14 @@ void ReliabilityLayer::ReSplitOversizedMessages(void)
 	auto noteStaleSplit = [&](InternalPacket *pkt)
 	{
 		if (findStaleSplit(pkt->splitPacketId))
+		{
 			return;
+		}
 		InternalPacket *rebuilt = rebuildMessage(pkt);
 		if (rebuilt == 0)
+		{
 			return;
+		}
 		reSplits.push_back(ReSplit{rebuilt, true, pkt->splitPacketId, false, {}});
 	};
 
@@ -3536,7 +3748,9 @@ void ReliabilityLayer::ReSplitOversizedMessages(void)
 			if (GetMessageHeaderLengthBits(p) + p->dataBitLength > maxDatagramBits)
 			{
 				if (p->splitPacketCount > 0)
+				{
 					noteStaleSplit(p);
+				}
 				else
 				{
 					InternalPacket *rebuilt = rebuildMessage(p);
@@ -3554,7 +3768,9 @@ void ReliabilityLayer::ReSplitOversizedMessages(void)
 	{
 		p = entry.packet;
 		if (p->data == 0)
+		{
 			continue;
+		}
 		// The rest of a message that expired before its first part left: dropped, not rebuilt.
 		if (p->splitPacketCount > 0 && std::find(expiredSplitIds.begin(), expiredSplitIds.end(), p->splitPacketId) != expiredSplitIds.end())
 		{
@@ -3562,21 +3778,29 @@ void ReliabilityLayer::ReSplitOversizedMessages(void)
 			continue;
 		}
 		if (GetMessageHeaderLengthBits(p) + p->dataBitLength <= maxDatagramBits)
+		{
 			continue;
+		}
 		if (p->splitPacketCount > 0)
+		{
 			noteStaleSplit(p);
+		}
 		else
 		{
 			if (IsReliableForReSplit(p->reliability))
 			{
 				InternalPacket *rebuilt = rebuildMessage(p);
 				if (rebuilt == 0)
+				{
 					continue;
+				}
 				// Never sent: no number to retire, nothing the receiver can hold.
 				reSplits.push_back(ReSplit{rebuilt, false, 0, true, {}});
 			}
 			else if (p->reliability == Reliability::UnreliableWithAckReceipt)
+			{
 				ReportReceiptLoss(p->sendReceiptSerial);
+			}
 			// An unreliable message the path already black-holed is not owed
 			// delivery; dropping it here is what the network was doing anyway.
 			tombstoneOutgoing(p);
@@ -3617,7 +3841,9 @@ void ReliabilityLayer::ReSplitOversizedMessages(void)
 	{
 		p = resendVictims[i];
 		if (resendBuffer[p->reliableMessageNumber & (uint32_t) RESEND_BUFFER_ARRAY_MASK] == p)
+		{
 			resendBuffer[p->reliableMessageNumber & (uint32_t) RESEND_BUFFER_ARRAY_MASK] = 0;
+		}
 		statistics.messagesInResendBuffer--;
 		statistics.bytesInResendBuffer -= BITS_TO_BYTES(p->dataBitLength);
 		RemoveFromList(p, true);
@@ -3630,7 +3856,9 @@ void ReliabilityLayer::ReSplitOversizedMessages(void)
 	for (ReSplit &r : reSplits)
 	{
 		if (IsReliableForReSplit(r.rebuilt->reliability) && (r.wasSplit || !r.retiredNumbers.empty()))
+		{
 			AddReSplitHeader(r.rebuilt, r.unsentFragments, r.wasSplit, r.oldSplitId, r.retiredNumbers);
+		}
 		SplitPacket(r.rebuilt);
 	}
 }
@@ -3661,22 +3889,34 @@ void ReliabilityLayer::AddReSplitHeader(InternalPacket *rebuilt, bool oldCopyInc
 	for (const MessageNumberType &number : retiredNumbers)
 	{
 		if (!ranges.empty() && ranges.back().second.val + 1 == number.val)
+		{
 			ranges.back().second = number;
+		}
 		else if (ranges.empty() || ranges.back().second.val != number.val)
+		{
 			ranges.push_back(std::make_pair(number, number));
+		}
 	}
 
 	BitStream header;
 	uint8_t flags = 0;
 	if (oldCopyIncomplete)
+	{
 		flags |= RESPLIT_OLD_COPY_INCOMPLETE;
+	}
 	if (wasSplit)
+	{
 		flags |= RESPLIT_HAS_OLD_SPLIT_ID;
+	}
 	if (rebuilt->resplitCopy)
+	{
 		flags |= RESPLIT_INNER_IS_COPY;
+	}
 	header.Write(flags);
 	if (wasSplit)
+	{
 		header.Write(oldSplitId);
+	}
 	header.Write((uint32_t) ranges.size());
 	for (const auto &range : ranges)
 	{
@@ -3707,7 +3947,9 @@ void ReliabilityLayer::AddReSplitHeader(InternalPacket *rebuilt, bool oldCopyInc
 ReliabilityLayer::ReSplitVerdict ReliabilityLayer::ResolveReSplitCopy(InternalPacket *internalPacket)
 {
 	if (!IsReliableForReSplit(internalPacket->reliability))
+	{
 		return RESPLIT_MALFORMED;
+	}
 
 	// Every field comes from the remote, and an authenticated session is no proof of an honest one: the
 	// work a header can cause is bounded by its message's size before anything is changed.
@@ -3739,46 +3981,68 @@ ReliabilityLayer::ReSplitVerdict ReliabilityLayer::ResolveReSplitCopy(InternalPa
 	for (;;)
 	{
 		if (depth == RESPLIT_MAX_DEPTH)
+		{
 			return RESPLIT_MALFORMED;
+		}
 		Level &level = levels[depth++];
 		level.flags = 0;
 		level.oldSplitId = 0;
 		level.rangeCount = 0;
 		if (!header.Read(level.flags) || (level.flags & ~RESPLIT_KNOWN_FLAGS) != 0)
+		{
 			return RESPLIT_MALFORMED;
+		}
 		if ((level.flags & RESPLIT_HAS_OLD_SPLIT_ID) != 0 && !header.Read(level.oldSplitId))
+		{
 			return RESPLIT_MALFORMED;
+		}
 		if (!header.Read(level.rangeCount))
+		{
 			return RESPLIT_MALFORMED;
+		}
 		level.rangesOffset = header.GetReadOffset();
 		const unsigned int rangesStartByte = (unsigned int) BITS_TO_BYTES(level.rangesOffset);
 		// The ranges and at least one byte of message must follow.
 		if (rangesStartByte >= byteLength || level.rangeCount >= (byteLength - rangesStartByte) / RESPLIT_RANGE_BYTES + 1)
+		{
 			return RESPLIT_MALFORMED;
+		}
 		const unsigned int headerEndByte = rangesStartByte + level.rangeCount * RESPLIT_RANGE_BYTES;
 		if (headerEndByte >= byteLength)
+		{
 			return RESPLIT_MALFORMED;
+		}
 		const uint32_t maxRetired = (byteLength - headerEndByte) / minOldFragmentBytes + 1;
 		if (level.rangeCount > maxRetired)
+		{
 			return RESPLIT_MALFORMED;
+		}
 		uint32_t numbers = 0;
 		for (uint32_t r = 0; r < level.rangeCount; r++)
 		{
 			MessageNumberType lowest((uint32_t) 0), highest((uint32_t) 0);
 			if (!header.Read(lowest) || !header.Read(highest) || highest.val < lowest.val)
+			{
 				return RESPLIT_MALFORMED;
+			}
 			if (highest.val - lowest.val >= maxRetired - numbers)
+			{
 				return RESPLIT_MALFORMED;
+			}
 			numbers += highest.val - lowest.val + 1;
 			// The old copy was numbered before this one: a number not older than the copy's own could
 			// not have been retired, and closing it would pre-empt a message not sent yet.
 			if (!IsOlderMessageNumber(lowest, internalPacket->reliableMessageNumber) || !IsOlderMessageNumber(highest, internalPacket->reliableMessageNumber) ||
 			    !IsInReceiveWindow(lowest) || !IsInReceiveWindow(highest))
+			{
 				return RESPLIT_MALFORMED;
+			}
 		}
 		level.endOffset = header.GetReadOffset();
 		if ((level.flags & RESPLIT_INNER_IS_COPY) == 0)
+		{
 			break;
+		}
 		// A copy of a copy: the inner header, about the generation before, follows.
 	}
 
@@ -3799,16 +4063,24 @@ ReliabilityLayer::ReSplitVerdict ReliabilityLayer::ResolveReSplitCopy(InternalPa
 			{
 				reSplitNumbersMarked++;
 				if (MarkReliableMessageNumberReceived(number))
+				{
 					deliver = true;
+				}
 				if (number == highest)
+				{
 					break;
+				}
 			}
 		}
 		if (!deliver)
+		{
 			return RESPLIT_DISCARD;
+		}
 		// Whatever arrived of the old copy will never be completed.
 		if ((levels[l].flags & RESPLIT_HAS_OLD_SPLIT_ID) != 0)
+		{
 			DiscardSplitPacketChannel(levels[l].oldSplitId);
+		}
 	}
 
 	const BitSize_t headerBits = levels[depth - 1].endOffset;
@@ -3825,7 +4097,9 @@ bool ReliabilityLayer::IsInReceiveWindow(MessageNumberType number) const
 	const DatagramSequenceNumberType holeCount = (DatagramSequenceNumberType) (number - receivedPacketsBaseIndex);
 	const DatagramSequenceNumberType typeRange = (DatagramSequenceNumberType) (uint32_t) -1;
 	if (holeCount > typeRange / (DatagramSequenceNumberType) 2)
+	{
 		return true; // Older than the window: already received.
+	}
 	return (unsigned int) holeCount < hasReceivedPacketQueue.size() || holeCount <= (DatagramSequenceNumberType) maxReceiveWindow;
 }
 
@@ -3836,17 +4110,23 @@ bool ReliabilityLayer::MarkReliableMessageNumberReceived(MessageNumberType numbe
 	const DatagramSequenceNumberType holeCount = (DatagramSequenceNumberType) (number - receivedPacketsBaseIndex);
 	const DatagramSequenceNumberType typeRange = (DatagramSequenceNumberType) (uint32_t) -1;
 	if (holeCount > typeRange / (DatagramSequenceNumberType) 2)
+	{
 		return false; // Older than the window: already received.
+	}
 	if ((unsigned int) holeCount < hasReceivedPacketQueue.size())
 	{
 		if (hasReceivedPacketQueue[holeCount] == false)
+		{
 			return false; // Already received.
+		}
 		hasReceivedPacketQueue[holeCount] = false;
 	}
 	else
 	{
 		while ((unsigned int) holeCount > hasReceivedPacketQueue.size())
+		{
 			hasReceivedPacketQueue.push_back(true);
+		}
 		hasReceivedPacketQueue.push_back(false);
 	}
 	while (!hasReceivedPacketQueue.empty() && !hasReceivedPacketQueue.front())
@@ -3862,7 +4142,9 @@ void ReliabilityLayer::DiscardSplitPacketChannel(SplitPacketIdType id)
 {
 	const auto channelIt = splitPacketChannelList.find(id);
 	if (channelIt == splitPacketChannelList.end())
+	{
 		return;
+	}
 	SplitPacketChannel *channel = channelIt->second;
 	for (const auto &fragment : channel->splitPacketList.Fragments())
 	{
@@ -3894,7 +4176,9 @@ bool ReliabilityLayer::AdmitToReceiveBacklog(const InternalPacket *internalPacke
 	cost = ReceiveBacklogCost(internalPacket);
 	const uint64_t limit = receiveBacklogLimit.load(std::memory_order_relaxed);
 	if (limit == 0 || receiveBacklogBytes + cost <= limit)
+	{
 		return true;
+	}
 	// Most of what is held was acknowledged: dropping some of it would break the connection's
 	// guarantees silently. It ends instead, as it does when the remote stops acknowledging.
 	deadConnection = true;
@@ -4023,7 +4307,9 @@ void ReliabilityLayer::InsertIntoSplitPacketList(InternalPacket *internalPacket,
 
 	// If the index is 0, then this is the first packet. Record this so it can be returned to the user with download progress
 	if (internalPacket->splitPacketIndex == 0)
+	{
 		channel->firstPacket = internalPacket;
+	}
 
 	// Return download progress if we have the first packet, the list is not complete, and there are enough packets to justify it
 	if (splitMessageProgressInterval &&
@@ -4076,7 +4362,9 @@ InternalPacket *ReliabilityLayer::BuildPacketFromSplitPacketList(SplitPacketChan
 	// allocate too little.
 	uint64_t totalBits = 0;
 	for (const auto &fragment : fragments)
+	{
 		totalBits += fragment.second->dataBitLength;
+	}
 
 	InternalPacket *internalPacket = nullptr;
 	if (totalBits <= (uint64_t) (BitSize_t) -1)
@@ -4120,7 +4408,9 @@ InternalPacket *ReliabilityLayer::BuildPacketFromSplitPacketList(SplitPacketIdTy
 	// It is gone if the fragment just inserted was rejected and was its only one.
 	const auto channelIt = splitPacketChannelList.find(inSplitPacketId);
 	if (channelIt == splitPacketChannelList.end())
+	{
 		return 0;
+	}
 	splitPacketChannel = channelIt->second;
 
 #if PREALLOCATE_LARGE_MESSAGES == 1
@@ -4162,7 +4452,9 @@ InternalPacket *ReliabilityLayer::CreateInternalPacketCopy(InternalPacket *origi
 		memcpy(copy->data, original->data + dataByteOffset, dataByteLength);
 	}
 	else
+	{
 		copy->data = 0;
+	}
 
 	copy->dataBitLength = dataByteLength << 3;
 	copy->creationTime = time;
@@ -4238,9 +4530,13 @@ RakNetStatistics *ReliabilityLayer::GetStatistics(RakNetStatistics *rns) const
 	statistics.Read(*rns);
 
 	if (rns->valueOverLastSecond[USER_MESSAGE_BYTES_SENT] + rns->valueOverLastSecond[USER_MESSAGE_BYTES_RESENT] > 0)
+	{
 		rns->packetlossLastSecond = (float) ((double) rns->valueOverLastSecond[USER_MESSAGE_BYTES_RESENT] / ((double) rns->valueOverLastSecond[USER_MESSAGE_BYTES_SENT] + (double) rns->valueOverLastSecond[USER_MESSAGE_BYTES_RESENT]));
+	}
 	else
+	{
 		rns->packetlossLastSecond = 0.0f;
+	}
 
 	rns->packetlossTotal = 0.0f;
 	uint64Denominator = (rns->runningTotal[USER_MESSAGE_BYTES_SENT] + rns->runningTotal[USER_MESSAGE_BYTES_RESENT]);
@@ -4316,10 +4612,14 @@ BitSize_t ReliabilityLayer::DataDatagramCapacityBits(BitSize_t nextPacketBits)
 {
 	const BitSize_t full = GetMaxDatagramSizeExcludingMessageHeaderBits();
 	if (!piggybackAckRoom || !packetsToSendThisUpdateDatagramBoundaries.empty())
+	{
 		return full;
+	}
 	const BitSize_t withRoom = full - BYTES_TO_BITS(kPiggybackAckBytes);
 	if (datagramSizeSoFar + nextPacketBits > withRoom && datagramSizeSoFar + nextPacketBits <= full)
+	{
 		piggybackAckRoom = false;
+	}
 	return full;
 }
 //-------------------------------------------------------------------------------------------------------
@@ -4401,7 +4701,9 @@ void ReliabilityLayer::ClearPacketsAndDatagrams(void)
 void ReliabilityLayer::MoveToListHead(InternalPacket *internalPacket)
 {
 	if (internalPacket == resendLinkedListHead)
+	{
 		return;
+	}
 	if (resendLinkedListHead == 0)
 	{
 		internalPacket->resendNext = internalPacket;
@@ -4428,9 +4730,13 @@ void ReliabilityLayer::RemoveFromList(InternalPacket *internalPacket, bool modif
 	internalPacket->resendNext->resendPrev = internalPacket->resendPrev;
 	newPosition = internalPacket->resendNext;
 	if (internalPacket == resendLinkedListHead)
+	{
 		resendLinkedListHead = newPosition;
+	}
 	if (resendLinkedListHead == internalPacket)
+	{
 		resendLinkedListHead = 0;
+	}
 
 	if (modifyUnacknowledgedBytes)
 	{
@@ -4483,7 +4789,9 @@ bool ReliabilityLayer::IsResendQueueEmpty(void) const
 bool ReliabilityLayer::GetArrivalRateForAck(CCTimeType time, float &AS)
 {
 	if (!remoteSystemNeedsBAndAS)
+	{
 		return false;
+	}
 	double linkCapacity = 0, arrivalRate = 0;
 	bool hasRate = false;
 	congestionManager.OnSendAckGetBAndAS(time, &hasRate, &linkCapacity, &arrivalRate);
@@ -4561,9 +4869,13 @@ void ReliabilityLayer::RemoveFromUnreliableLinkedList(InternalPacket *internalPa
 		internalPacket->unreliableNext->unreliablePrev = internalPacket->unreliablePrev;
 		newPosition = internalPacket->unreliableNext;
 		if (internalPacket == unreliableLinkedListHead)
+		{
 			unreliableLinkedListHead = newPosition;
+		}
 		if (unreliableLinkedListHead == internalPacket)
+		{
 			unreliableLinkedListHead = 0;
+		}
 	}
 }
 //-------------------------------------------------------------------------------------------------------
@@ -4684,7 +4996,9 @@ void ReliabilityLayer::AllocInternalPacketData(InternalPacket *internalPacket, I
 		(*refCounter)->sharedDataBlock = externallyAllocatedPtr;
 	}
 	else
+	{
 		(*refCounter)->refCount++;
+	}
 	internalPacket->refCountedData = (*refCounter);
 }
 //-------------------------------------------------------------------------------------------------------
@@ -4711,12 +5025,16 @@ void ReliabilityLayer::AllocInternalPacketData(InternalPacket *internalPacket, u
 void ReliabilityLayer::FreeInternalPacketData(InternalPacket *internalPacket)
 {
 	if (internalPacket == 0)
+	{
 		return;
+	}
 
 	if (internalPacket->allocationScheme == InternalPacket::REF_COUNTED)
 	{
 		if (internalPacket->refCountedData == 0)
+		{
 			return;
+		}
 
 		internalPacket->refCountedData->refCount--;
 		if (internalPacket->refCountedData->refCount == 0)
@@ -4730,7 +5048,9 @@ void ReliabilityLayer::FreeInternalPacketData(InternalPacket *internalPacket)
 	else if (internalPacket->allocationScheme == InternalPacket::NORMAL)
 	{
 		if (internalPacket->data == 0)
+		{
 			return;
+		}
 
 		std::free(internalPacket->data);
 		internalPacket->data = 0;
@@ -4756,7 +5076,9 @@ BitSize_t ReliabilityLayer::GetMaxDatagramSizeExcludingMessageHeaderBits(void)
 void ReliabilityLayer::InitHeapWeights(void)
 {
 	for (int priorityLevel = 0; priorityLevel < static_cast<int>(MafiaNet::NUMBER_OF_PRIORITIES); priorityLevel++)
+	{
 		outgoingPacketBufferNextWeights[priorityLevel] = (1 << priorityLevel) * priorityLevel + priorityLevel;
+	}
 }
 //-------------------------------------------------------------------------------------------------------
 reliabilityHeapWeightType ReliabilityLayer::GetNextWeight(int priorityLevel)
@@ -4768,7 +5090,9 @@ reliabilityHeapWeightType ReliabilityLayer::GetNextWeight(int priorityLevel)
 		reliabilityHeapWeightType weight = outgoingPacketBuffer.front().weight;
 		reliabilityHeapWeightType min = weight - (1 << peekPL) * peekPL + peekPL;
 		if (next < min)
+		{
 			next = min + (1 << priorityLevel) * priorityLevel + priorityLevel;
+		}
 		outgoingPacketBufferNextWeights[priorityLevel] = next + (1 << priorityLevel) * (priorityLevel + 1) + priorityLevel;
 	}
 	else

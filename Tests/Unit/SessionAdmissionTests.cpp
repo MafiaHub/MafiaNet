@@ -103,6 +103,10 @@ TEST(SessionAdmissionMessageIds, AreDistinctFromTheOtherHandshakeIds)
 {
 	const int ids[] = {ID_SESSION_CONFIG_REQUEST, ID_SESSION_CONFIG, ID_SESSION_CONFIG_REJECTED, ID_SESSION_CONFIG_STATUS, ID_SESSION_CONFIG_ABANDONED};
 	for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i)
+	{
 		for (size_t j = i + 1; j < sizeof(ids) / sizeof(ids[0]); ++j)
+		{
 			EXPECT_NE(ids[i], ids[j]);
+		}
+	}
 }

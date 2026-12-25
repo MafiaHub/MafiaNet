@@ -77,9 +77,13 @@ int main(void)
 	printf("Difficulty: Intermediate\n\n");
 
 	if (masterClient.Connect("127.0.0.1", 60000))
+	{
 		printf("Master client connecting...\n");
+	}
 	else
+	{
 		printf("Master client failed to start or connect.\n");
+	}
 
 	printf("(Q)uit\n(q)uery master server\n(l)ist server\n(d)elist server\n(D)isconnect from the master server.\n(a)dd rule\n(r)emove rule\n(p)ing server list\n(C)onnect to the master server.\n(c)onnect to another game, using NAT punch-through with master server, bypassing most NATs\n(SPACE) print server list\n");
 	char buff[256];
@@ -89,7 +93,9 @@ int main(void)
 		{
 			READCHAR(buff);
 			if (ch == 'Q')
+			{
 				break;
+			}
 			if (ch == 'q')
 			{
 				masterClient.ClearQueryRules();
@@ -123,9 +129,13 @@ int main(void)
 			else if (ch == 'C')
 			{
 				if (masterClient.Connect("127.0.0.1", 60000))
+				{
 					printf("Master client connecting...\n");
+				}
 				else
+				{
 					printf("Master client failed to start or connect.\n");
+				}
 			}
 			else if (ch == 'a')
 			{
@@ -178,34 +188,58 @@ int main(void)
 						printf("%i. ", index);
 						outputString = masterClient.GetServerListRuleAsString(index, "IP", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%s:", outputString);
+						}
 						else
+						{
 							printf("NO_IP:");
+						}
 						outputInt = masterClient.GetServerListRuleAsInt(index, "Port", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%i ", outputInt);
+						}
 						else
+						{
 							printf("NO_PORT ");
+						}
 						outputInt = masterClient.GetServerListRuleAsInt(index, "Ping", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%i ", outputInt);
+						}
 						else
+						{
 							printf("NO_PING ");
+						}
 						outputString = masterClient.GetServerListRuleAsString(index, "Game type", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%s ", outputString);
+						}
 						else
+						{
 							printf("NO_GT ");
+						}
 						outputString = masterClient.GetServerListRuleAsString(index, "Game name", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%s ", outputString);
+						}
 						else
+						{
 							printf("NO_GN ");
+						}
 						outputInt = masterClient.GetServerListRuleAsInt(index, "Score", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%i\n", outputInt);
+						}
 						else
+						{
 							printf("NO_SCORE\n");
+						}
 					}
 				}
 			}

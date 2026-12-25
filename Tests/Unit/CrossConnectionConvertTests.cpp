@@ -98,7 +98,9 @@ void RunCrossConnectRounds(unsigned short clientMaxIncoming)
 		client->CloseConnection(client->GetSystemAddressFromIndex(0), true, 0);
 		net.Step(1000);
 		for (const ConnectionState state : {client->GetConnectionState(serverAddress), server->GetConnectionState(clientAddress)})
+		{
 			ASSERT_TRUE(state == IS_DISCONNECTED || state == IS_NOT_CONNECTED) << "state " << state;
+		}
 	}
 }
 }
@@ -130,7 +132,9 @@ GuidOrderedPair AddGuidOrderedPair(SimulatedNetwork &net)
 	RakPeer *a = net.AddPeer(1, 1);
 	RakPeer *b = net.AddPeer(1, 1);
 	if (a->GetMyGUID().g < b->GetMyGUID().g)
+	{
 		return {a, b};
+	}
 	return {b, a};
 }
 
@@ -144,7 +148,9 @@ size_t CountOf(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
 	size_t n = 0;
 	for (const auto &message : net.Inbox(peer))
+	{
 		n += message.id == id;
+	}
 	return n;
 }
 
@@ -154,7 +160,9 @@ std::vector<uint32_t> NumbersReceived(SimulatedNetwork &net, const RakPeer *peer
 	for (const auto &message : net.Inbox(peer))
 	{
 		if (message.id != ID_TEST_PAYLOAD || message.data.size() < 5)
+		{
 			continue;
+		}
 		BitStream bs(const_cast<unsigned char *>(message.data.data()), (unsigned int) message.data.size(), false);
 		bs.IgnoreBytes(1);
 		uint32_t number = 0;
@@ -192,7 +200,9 @@ void ExpectBothDirectionsDeliver(SimulatedNetwork &net, RakPeer *a, const System
 	                         { return NumbersReceived(net, a).size() >= count && NumbersReceived(net, b).size() >= count; }, 10000));
 	std::vector<uint32_t> expected(count);
 	for (uint32_t i = 0; i < count; ++i)
+	{
 		expected[i] = i;
+	}
 	EXPECT_EQ(expected, NumbersReceived(net, a));
 	EXPECT_EQ(expected, NumbersReceived(net, b));
 	EXPECT_EQ(0u, a->GetStatistics(aToB)->droppedUnauthenticatedDatagrams);
@@ -217,14 +227,17 @@ struct Reply2Counter
 	{
 		net.SetTap([this](const SystemAddress &from, const SystemAddress &, const char *data, int length)
 		           {
-			           if (length > 0 && (unsigned char) data[0] == ID_OPEN_CONNECTION_REPLY_2)
-				           senders.push_back(from); });
+			           if (length > 0 && (unsigned char) data[0] == ID_OPEN_CONNECTION_REPLY_2){
+				           senders.push_back(from);
+} });
 	}
 	size_t From(const SystemAddress &address) const
 	{
 		size_t n = 0;
 		for (const SystemAddress &s : senders)
+		{
 			n += s == address;
+		}
 		return n;
 	}
 };

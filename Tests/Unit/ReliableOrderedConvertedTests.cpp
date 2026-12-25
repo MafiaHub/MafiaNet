@@ -78,7 +78,9 @@ void StreamAndVerify(SimulatedNetwork &net, RakPeer *sender, RakPeer *receiver, 
 	{
 		size_t n = 0;
 		for (const auto &message : net.Inbox(receiver))
+		{
 			n += message.id == kStreamId;
+		}
 		return n;
 	};
 	ASSERT_TRUE(net.RunUntil([&]
@@ -89,7 +91,9 @@ void StreamAndVerify(SimulatedNetwork &net, RakPeer *sender, RakPeer *receiver, 
 	for (const auto &message : net.Inbox(receiver))
 	{
 		if (message.id != kStreamId)
+		{
 			continue;
+		}
 		ASSERT_LT(expected, sent.size()) << "more messages arrived than were sent";
 
 		BitStream bs(const_cast<unsigned char *>(message.data.data()), (unsigned int) message.data.size(), false);

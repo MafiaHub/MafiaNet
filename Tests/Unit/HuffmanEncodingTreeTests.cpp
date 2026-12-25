@@ -32,7 +32,9 @@ void BuildUniformTree(HuffmanEncodingTree &tree, unsigned int frequency)
 {
 	unsigned int freq[256];
 	for (int i = 0; i < 256; i++)
+	{
 		freq[i] = frequency;
+	}
 	tree.GenerateFromFrequencyTable(freq);
 }
 
@@ -40,7 +42,9 @@ std::vector<unsigned char> AllBytes()
 {
 	std::vector<unsigned char> bytes(256);
 	for (int i = 0; i < 256; i++)
+	{
 		bytes[i] = (unsigned char) i;
+	}
 	return bytes;
 }
 } // namespace huffman_encoding_tree_tests_detail
@@ -97,7 +101,9 @@ TEST(HuffmanEncodingTree, DecodeCountsCharactersPastMaxButNeverWritesThem)
 	EXPECT_EQ(input.size(), count);
 	EXPECT_EQ(0, memcmp(input.data(), out, 10));
 	for (size_t i = 10; i < sizeof(out); i++)
+	{
 		EXPECT_EQ(0xCC, out[i]) << "byte " << i << " written past maxCharsToWrite";
+	}
 	// Every bit was consumed even though the output was full.
 	EXPECT_EQ(0u, encoded.GetNumberOfUnreadBits());
 }
@@ -134,7 +140,9 @@ TEST(HuffmanEncodingTree, BitStreamOverloadRoundTrips)
 	HuffmanEncodingTree tree;
 	unsigned int freq[256];
 	for (int i = 0; i < 256; i++)
+	{
 		freq[i] = (unsigned int) (i % 7 + 1);
+	}
 	tree.GenerateFromFrequencyTable(freq);
 
 	const char text[] = "Huffman round trip through the BitStream overload";
@@ -154,7 +162,9 @@ TEST(HuffmanEncodingTree, RegeneratingReplacesTheTree)
 	BuildUniformTree(tree, 0xFFFFFFFFu);
 	unsigned int skewed[256];
 	for (int i = 0; i < 256; i++)
+	{
 		skewed[i] = 1;
+	}
 	skewed['a'] = 1000000;
 	tree.GenerateFromFrequencyTable(skewed);
 

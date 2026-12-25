@@ -66,7 +66,9 @@ UDPForwarder::ForwardEntry::ForwardEntry()
 UDPForwarder::ForwardEntry::~ForwardEntry()
 {
 	if (socket != INVALID_SOCKET)
+	{
 		closesocket__(socket);
+	}
 }
 
 UDPForwarder::UDPForwarder()
@@ -89,7 +91,9 @@ UDPForwarder::~UDPForwarder()
 void UDPForwarder::Startup(void)
 {
 	if (isRunning.load() > 0)
+	{
 		return;
+	}
 
 	++isRunning;
 
@@ -105,20 +109,28 @@ void UDPForwarder::Startup(void)
 	}
 
 	while (threadRunning.load() == 0)
+	{
 		RakSleep(30);
+	}
 }
 void UDPForwarder::Shutdown(void)
 {
 	if (isRunning.load() == 0)
+	{
 		return;
+	}
 	--isRunning;
 
 	while (threadRunning.load() > 0)
+	{
 		RakSleep(30);
+	}
 
 	unsigned int j;
 	for (j = 0; j < forwardListNotUpdated.size(); j++)
+	{
 		delete forwardListNotUpdated[j];
+	}
 	forwardListNotUpdated.clear();
 }
 void UDPForwarder::SetMaxForwardEntries(unsigned short maxEntries)
@@ -139,10 +151,14 @@ UDPForwarderResult UDPForwarder::StartForwarding(SystemAddress source, SystemAdd
 {
 	// Invalid parameters?
 	if (timeoutOnNoDataMS == 0 || timeoutOnNoDataMS > UDP_FORWARDER_MAXIMUM_TIMEOUT || source == UNASSIGNED_SYSTEM_ADDRESS || destination == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return UDPFORWARDER_INVALID_PARAMETERS;
+	}
 
 	if (isRunning.load() == 0)
+	{
 		return UDPFORWARDER_NOT_RUNNING;
+	}
 
 	unsigned int inputId = nextInputId++;
 
@@ -152,7 +168,9 @@ UDPForwarderResult UDPForwarder::StartForwarding(SystemAddress source, SystemAdd
 	sfis.timeoutOnNoDataMS = timeoutOnNoDataMS;
 	RakAssert(timeoutOnNoDataMS != 0);
 	if (forceHostAddress && forceHostAddress[0])
+	{
 		sfis.forceHostAddress = forceHostAddress;
+	}
 	sfis.socketFamily = socketFamily;
 	sfis.inputId = inputId;
 	startForwardingInput.Push(std::move(sfis));
@@ -168,9 +186,13 @@ UDPForwarderResult UDPForwarder::StartForwarding(SystemAddress source, SystemAdd
 				if (startForwardingOutput[i].result == UDPFORWARDER_SUCCESS)
 				{
 					if (forwardingPort)
+					{
 						*forwardingPort = startForwardingOutput[i].forwardingPort;
+					}
 					if (forwardingSocket)
+					{
 						*forwardingSocket = startForwardingOutput[i].forwardingSocket;
+					}
 				}
 				UDPForwarderResult res = startForwardingOutput[i].result;
 				startForwardingOutput.erase(startForwardingOutput.begin() + i);
@@ -245,12 +267,16 @@ void UDPForwarder::RecvFrom(MafiaNet::TimeMS curTime, ForwardEntry *forwardEntry
 	}
 
 	if (receivedDataLen <= 0)
+	{
 		return;
+	}
 
 	// An IPv4 peer seen through a dual-stack socket is a mapped address: compare it canonically
 	SystemAddress receivedAddr;
 	if (!SockaddrToSystemAddress(their_addr, &receivedAddr))
+	{
 		return;
+	}
 
 	SystemAddress forwardTarget;
 
@@ -273,9 +299,13 @@ void UDPForwarder::RecvFrom(MafiaNet::TimeMS curTime, ForwardEntry *forwardEntry
 			forwardEntry->addr1Confirmed = receivedAddr;
 		}
 		if (forwardEntry->addr2Confirmed != UNASSIGNED_SYSTEM_ADDRESS)
+		{
 			forwardTarget = forwardEntry->addr2Confirmed;
+		}
 		else
+		{
 			forwardTarget = forwardEntry->addr2Unconfirmed;
+		}
 	}
 	else if (matchConfirmed2 == true || (confirmed2 == false && matchUnconfirmed2 == true))
 	{
@@ -285,9 +315,13 @@ void UDPForwarder::RecvFrom(MafiaNet::TimeMS curTime, ForwardEntry *forwardEntry
 			forwardEntry->addr2Confirmed = receivedAddr;
 		}
 		if (forwardEntry->addr1Confirmed != UNASSIGNED_SYSTEM_ADDRESS)
+		{
 			forwardTarget = forwardEntry->addr1Confirmed;
+		}
 		else
+		{
 			forwardTarget = forwardEntry->addr1Unconfirmed;
+		}
 	}
 	else
 	{
@@ -298,7 +332,9 @@ void UDPForwarder::RecvFrom(MafiaNet::TimeMS curTime, ForwardEntry *forwardEntry
 	sockaddr_storage target;
 	const socklen_t targetLength = SystemAddressToSockaddr(forwardTarget, forwardEntry->dualStack, &target, forwardEntry->socketFamily);
 	if (targetLength == 0)
+	{
 		return; // this socket cannot reach that family
+	}
 	sendto__(forwardEntry->socket, data, receivedDataLen, 0, (const sockaddr *) &target, targetLength);
 
 	forwardEntry->timeLastDatagramForwarded = curTime;
@@ -316,14 +352,18 @@ static __UDPSOCKET__ BindForwardingSocket(const char *host, int family, bool dua
 	hints.ai_flags = AI_PASSIVE;         // fill in my IP for me
 	struct addrinfo *servinfo = 0, *aip; // will point to the results
 	if (getaddrinfo(host, "0", &hints, &servinfo) != 0 || servinfo == nullptr)
+	{
 		return INVALID_SOCKET;
+	}
 
 	__UDPSOCKET__ bound = INVALID_SOCKET;
 	for (aip = servinfo; aip != nullptr; aip = aip->ai_next)
 	{
 		__UDPSOCKET__ candidate = socket__(aip->ai_family, aip->ai_socktype, aip->ai_protocol);
 		if (candidate == INVALID_SOCKET)
+		{
 			continue;
+		}
 		if (aip->ai_family == AF_INET6)
 		{
 			// Always explicit, never the OS default.
@@ -391,7 +431,9 @@ void UDPForwarder::UpdateUDPForwarder(void)
 
 				const char *host = nullptr;
 				if (!sfis->forceHostAddress.empty() && sfis->forceHostAddress != "UNASSIGNED_SYSTEM_ADDRESS")
+				{
 					host = sfis->forceHostAddress.c_str();
+				}
 
 				if (sfis->socketFamily == AF_UNSPEC)
 				{
@@ -415,9 +457,13 @@ void UDPForwarder::UpdateUDPForwarder(void)
 				}
 
 				if (fe->socket == INVALID_SOCKET)
+				{
 					sfos.result = UDPFORWARDER_BIND_FAILED;
+				}
 				else
+				{
 					sfos.result = UDPFORWARDER_SUCCESS;
+				}
 
 				if (sfos.result == UDPFORWARDER_SUCCESS)
 				{
@@ -486,7 +532,9 @@ void UDPForwarder::UpdateUDPForwarder(void)
 			forwardListNotUpdated.erase(forwardListNotUpdated.begin() + i);
 		}
 		else
+		{
 			i++;
+		}
 	}
 
 	ForwardEntry *forwardEntry;
@@ -515,9 +563,13 @@ RAK_THREAD_DECLARATION(UpdateUDPForwarderGlobal)
 		// See http://www.jenkinssoftware.com/forum/index.php?topic=4033.0;topicseen
 		// Avoid 100% reported CPU usage
 		if (udpForwarder->forwardListNotUpdated.size() == 0)
+		{
 			RakSleep(30);
+		}
 		else
+		{
 			RakSleep(0);
+		}
 	}
 	--udpForwarder->threadRunning;
 

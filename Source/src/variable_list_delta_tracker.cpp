@@ -26,7 +26,9 @@ VariableListDeltaTracker::~VariableListDeltaTracker()
 {
 	unsigned int i;
 	for (i = 0; i < variableList.size(); i++)
+	{
 		std::free(variableList[i].lastData);
+	}
 }
 
 // Call before using a series of WriteVar
@@ -43,7 +45,9 @@ void VariableListDeltaTracker::FlagDirtyFromBitArray(unsigned char *bArray)
 		bool result = (bArray[readOffset >> 3] & (0x80 >> (readOffset & 7))) != 0;
 
 		if (result == true)
+		{
 			variableList[readOffset].isDirty = true;
+		}
 	}
 }
 VariableListDeltaTracker::VariableLastValueNode::VariableLastValueNode()

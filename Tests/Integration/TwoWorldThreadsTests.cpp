@@ -62,13 +62,15 @@ TEST(TwoWorldThreads, ServerAndClientWorldsReplicateFromTheirOwnThreads)
 	std::thread serverThread([&]
 	                         {
 		std::vector<flecs::entity> entities;
-		for (int i = 0; i < entityCount; ++i)
+		for (int i = 0; i < entityCount; ++i){
 			entities.push_back(server.entity().add<ecs::Replicated>().set(Position{static_cast<float>(i), 0}));
+}
 		for (int frame = 0; !stop; ++frame)
 		{
 			// Churn, so that both worlds allocate and free while the other runs.
-			for (int i = 0; i < entityCount; ++i)
+			for (int i = 0; i < entityCount; ++i){
 				entities[i].set(Position{static_cast<float>(i), move ? static_cast<float>(1 + frame % 100) : 0.0f});
+}
 			flecs::entity scratch = server.entity().set(Position{});
 			scratch.destruct();
 			server.progress();
@@ -84,8 +86,9 @@ TEST(TwoWorldThreads, ServerAndClientWorldsReplicateFromTheirOwnThreads)
 			client.each([&](flecs::entity, const ecs::Remote &, const Position &position)
 			            {
 				++count;
-				if (position.y != 0)
-					++moving; });
+				if (position.y != 0){
+					++moving;
+} });
 			mirrored = count;
 			settled = moving;
 			RakSleep(5);
@@ -93,11 +96,15 @@ TEST(TwoWorldThreads, ServerAndClientWorldsReplicateFromTheirOwnThreads)
 
 	const TimeMS start = GetTimeMS();
 	while (GetTimeMS() - start < 15000 && mirrored < entityCount)
+	{
 		RakSleep(30);
+	}
 	const int spawnedStill = settled;
 	move = true;
 	while (GetTimeMS() - start < 30000 && mirrored == entityCount && settled < entityCount)
+	{
 		RakSleep(30);
+	}
 	stop = true;
 	serverThread.join();
 	clientThread.join();

@@ -59,7 +59,9 @@ protected:
 		for (RakPeerInterface *peer : {clientDual, clientV6, clientV4, server})
 		{
 			if (peer == nullptr)
+			{
 				continue;
+			}
 			peer->Shutdown(100);
 			RakPeerInterface::DestroyInstance(peer);
 		}
@@ -72,7 +74,9 @@ protected:
 		for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(server); p != nullptr; p = SessionTestHelpers::ReceiveAndAcceptRequests(server))
 		{
 			if (p->data[0] == ID_NEW_INCOMING_CONNECTION)
+			{
 				seenFrom[p->guid.g] = p->systemAddress;
+			}
 			server->DeallocatePacket(p);
 		}
 	}
@@ -83,7 +87,9 @@ protected:
 		for (Packet *p = client->Receive(); p != nullptr; p = client->Receive())
 		{
 			if (p->data[0] == ID_DUAL_STACK_TEST && p->length == (unsigned) PAYLOAD_BYTES)
+			{
 				++received;
+			}
 			client->DeallocatePacket(p);
 		}
 	}

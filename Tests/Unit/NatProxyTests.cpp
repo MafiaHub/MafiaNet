@@ -61,10 +61,16 @@ protected:
 	void TearDown() override
 	{
 		for (int i = 0; i < 2; i++)
+		{
 			if (clients[i])
+			{
 				clients[i]->DetachPlugin(&natClients[i]);
+			}
+		}
 		if (server)
+		{
 			server->DetachPlugin(&natServer);
+		}
 	}
 
 	NatPunchthroughServer natServer;
@@ -205,18 +211,26 @@ protected:
 		for (int i = 0; i < 2; i++)
 		{
 			if (clientPeers[i])
+			{
 				clientPeers[i]->DetachPlugin(&clients[i]);
+			}
 			if (serverPeers[i])
+			{
 				serverPeers[i]->DetachPlugin(&servers[i]);
+			}
 		}
 		if (coordinatorPeer)
+		{
 			coordinatorPeer->DetachPlugin(&coordinator);
+		}
 	}
 
 	bool LogIn(int server)
 	{
 		if (!servers[server].LoginToCoordinator("pw", net.AddressOf(coordinatorPeer)))
+		{
 			return false;
+		}
 		return net.RunUntil([&]
 		                    { return !serverResults[server].events.empty() && serverResults[server].events.back() == "success"; },
 		                    2000);
@@ -297,7 +311,9 @@ TEST_F(UdpProxy, ServersThatLeaveDuringPingsLeaveAllServersBusy)
 	net.RunUntil([]
 	             { return false; }, 50);
 	for (int i = 0; i < 2; i++)
+	{
 		serverPeers[i]->CloseConnection(net.AddressOf(coordinatorPeer), true);
+	}
 
 	ASSERT_TRUE(net.RunUntil([this]
 	                         { return !clientResults[0].events.empty(); },

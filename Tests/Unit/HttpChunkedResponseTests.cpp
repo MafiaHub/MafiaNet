@@ -66,7 +66,9 @@ public:
 		SystemAddress from;
 		ptrdiff_t offset = 0;
 		if (!GetResponse(sent, host, received, from, offset))
+		{
 			return false;
+		}
 		body = offset < 0 ? std::string() : received.substr(static_cast<size_t>(offset));
 		return true;
 	}
@@ -144,7 +146,9 @@ TEST(HttpChunkedResponse, ResponseOneByteAtATimeReadsTheSameBody)
 	std::string body;
 	bool done = false;
 	for (size_t i = 0; i < response.size() && !done; ++i)
+	{
 		done = Feed(state, response.substr(i, 1), body);
+	}
 
 	EXPECT_TRUE(done);
 	EXPECT_EQ(body, "Wikipedia");
@@ -180,7 +184,9 @@ TEST(HttpChunkedResponse, ChunkSizeLineThatNeverEndsEndsTheBody)
 	std::string body;
 	bool done = Feed(state, std::string(kHeader) + "5\r\nhello\r\nz", body);
 	for (int i = 0; i < 64 && !done; ++i)
+	{
 		done = Feed(state, std::string(64, 'z'), body);
+	}
 
 	EXPECT_TRUE(done);
 	EXPECT_EQ(body, "hello");

@@ -72,7 +72,9 @@ private:
 	{
 		size_t n = 0;
 		for (MessageID seen : ids)
+		{
 			n += seen == id ? 1 : 0;
+		}
 		return n;
 	}
 
@@ -105,7 +107,9 @@ size_t InboxCount(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
 	size_t n = 0;
 	for (const auto &message : net.Inbox(peer))
+	{
 		n += message.id == id ? 1 : 0;
+	}
 	return n;
 }
 
@@ -205,7 +209,9 @@ TEST(NetworkThreadReceive, PluginWithoutTheHookStillGetsMessagesOnReceive)
 	ASSERT_TRUE(p.net.RunUntilReceived(p.server, ID_NT_CONSUMED, 2000));
 	size_t seen = 0;
 	for (MessageID id : plugin.ids)
+	{
 		seen += id == ID_NT_CONSUMED ? 1 : 0;
+	}
 	EXPECT_EQ(1u, seen);
 	p.server->DetachPlugin(&plugin);
 }
@@ -249,16 +255,26 @@ public:
 	PluginReceiveResult OnReceiveNetworkThread(Packet *packet) override
 	{
 		if (packet->data[0] == ID_TIMESTAMP)
+		{
 			sawTimestamp = true;
+		}
 		if (packet->data[0] < ID_USER_PACKET_ENUM && packet->data[0] != ID_TIMESTAMP)
+		{
 			return RR_CONTINUE_PROCESSING;
+		}
 		order.push_back(tag);
 		if (packet->data[0] == consumeId)
+		{
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
 		if (packet->data[0] == detachSelfOn)
+		{
 			GetRakPeerInterface()->DetachPlugin(this);
+		}
 		if (packet->data[0] == attachOn && toAttach != nullptr)
+		{
 			GetRakPeerInterface()->AttachPlugin(toAttach);
+		}
 		return RR_CONTINUE_PROCESSING;
 	}
 
@@ -425,7 +441,9 @@ TEST(NetworkThreadReceive, ConsumedMessagesAreFreed)
 	const unsigned int baseline = PacketCount::Outstanding(p.server);
 
 	for (int i = 0; i < 20; ++i)
+	{
 		SendId(p.client, p.net.AddressOf(p.server), ID_NT_CONSUMED);
+	}
 	ASSERT_TRUE(p.net.RunUntil([&]
 	                           { return probe.NetworkThreadCount(ID_NT_CONSUMED) == 20; }, 5000));
 	p.net.Step(50);
@@ -462,7 +480,9 @@ TEST(NetworkThreadReceive, ContinuedMessagesAreFreedByReceiveAsUsual)
 	const unsigned int baseline = PacketCount::Outstanding(p.server);
 
 	for (int i = 0; i < 20; ++i)
+	{
 		SendId(p.client, p.net.AddressOf(p.server), ID_NT_PASSED);
+	}
 	ASSERT_TRUE(p.net.RunUntil([&]
 	                           { return InboxCount(p.net, p.server, ID_NT_PASSED) == 20; }, 5000));
 	EXPECT_EQ(baseline, PacketCount::Outstanding(p.server));

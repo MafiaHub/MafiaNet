@@ -98,8 +98,9 @@ TEST(SharedPeerThreadLayout, PollerWorldAndRosterReadersOnTheirOwnThreads)
 			// The only replicated entity (ecs::FindRemote would read the server's world from this thread).
 			clientWorld.each([&](flecs::entity, const ecs::Remote &, const Position &position)
 			                 { mirroredX = position.x; });
-			if (leave && !disconnected)
+			if (leave && !disconnected){
 				disconnected = client->disconnect();
+}
 			RakSleep(5);
 		} });
 	std::thread rosterReader([&]
@@ -108,9 +109,10 @@ TEST(SharedPeerThreadLayout, PollerWorldAndRosterReadersOnTheirOwnThreads)
 		while (!stopPolling)
 		{
 			server->transport().GetPlayerList(players);
-			for (const auto &player : players)
-				if (server->transport().GetPlayerId(player.second) == player.first)
+			for (const auto &player : players){
+				if (server->transport().GetPlayerId(player.second) == player.first){
 					++rosterHits;
+}}
 			RakSleep(1);
 		} });
 

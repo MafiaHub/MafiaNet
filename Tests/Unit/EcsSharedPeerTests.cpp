@@ -109,7 +109,9 @@ struct FollowingPlugin : PluginInterface2
 	PluginReceiveResult OnReceive(Packet *packet) override
 	{
 		if (follow)
+		{
 			asked.push_back(rakPeerInterface->NotifyOnDeallocate(packet, this));
+		}
 		return RR_CONTINUE_PROCESSING;
 	}
 	void OnPacketDeallocated(const Packet *packet) override { deallocated.push_back(packet); }
@@ -330,9 +332,13 @@ TEST(SharedPeerOwner, AReconnectingGuidOwnsWhatItWasGivenBeforeItsClosureWasHand
 			while (Packet *packet = server->Receive())
 			{
 				if (packet->data[0] == wanted)
+				{
 					return packet;
+				}
 				if (packet->data[0] == ID_SESSION_CONFIG_REQUEST)
+				{
 					server->AcceptSession(packet->guid, nullptr, 0);
+				}
 				server->DeallocatePacket(packet);
 			}
 		}
@@ -394,9 +400,13 @@ TEST(SharedPeerOwner, APendingGrantDoesNotAttachToTheClosedConnectionsEntity)
 			while (Packet *packet = server->Receive())
 			{
 				if (packet->data[0] == wanted)
+				{
 					return packet;
+				}
 				if (packet->data[0] == ID_SESSION_CONFIG_REQUEST)
+				{
 					server->AcceptSession(packet->guid, nullptr, 0);
+				}
 				server->DeallocatePacket(packet);
 			}
 		}

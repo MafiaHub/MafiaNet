@@ -69,9 +69,13 @@ TEST(StatisticsThreadLive, ReadsWhileTheNetworkThreadUpdatesThem)
 			received = statistics.runningTotal[ACTUAL_BYTES_RECEIVED];
 		}
 		for (auto packet : server.incoming())
+		{
 			(void) packet;
+		}
 		for (auto packet : client.incoming())
+		{
 			(void) packet;
+		}
 		RakSleep(5);
 	}
 	EXPECT_GT(pushed, 0u);
@@ -83,7 +87,9 @@ TEST(StatisticsThreadLive, ReadsWhileTheNetworkThreadUpdatesThem)
 	while (!empty && GetTimeMS() - drain < 20000)
 	{
 		for (auto packet : server.incoming())
+		{
 			(void) packet;
+		}
 		ASSERT_NE(client->GetStatistics(toServer, &statistics), nullptr);
 		empty = statistics.runningTotal[USER_MESSAGE_BYTES_PUSHED] >= mostPushed && statistics.messagesInResendBuffer == 0 && statistics.bytesInSendBuffer[(int) Priority::Medium] == 0;
 		RakSleep(10);
@@ -114,7 +120,9 @@ TEST(StatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 	payload[0] = (char) ID_USER_PACKET_ENUM;
 	constexpr uint64_t sentToStays = 200 * 1000;
 	for (int i = 0; i < 200; ++i)
+	{
 		server->Send(payload.data(), (int) payload.size(), Priority::Medium, Reliability::Reliable, 0, toStays, false);
+	}
 
 	std::vector<SystemAddress> addresses;
 	std::vector<RakNetGUID> guids;
@@ -134,7 +142,9 @@ TEST(StatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 			connecting = false;
 		}
 		else if ((state == IS_NOT_CONNECTED || state == IS_DISCONNECTED) && !connecting)
+		{
 			connecting = churns->Connect("127.0.0.1", port, nullptr, 0) == CONNECTION_ATTEMPT_STARTED;
+		}
 		for (int i = 0; i < 100; ++i)
 		{
 			ASSERT_NE(server->GetStatistics(toStays, &statistics), nullptr);
@@ -153,11 +163,19 @@ TEST(StatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 			sawBoth += guids.size() == 2 ? 1 : 0;
 		}
 		for (Peer *peer : {&server, &stays, &churns})
+		{
 			for (auto packet : peer->incoming())
+			{
 				if (packet->data[0] == ID_SESSION_CONFIG_REQUEST)
+				{
 					(*peer)->AcceptSession(packet->guid, nullptr, 0);
+				}
 				else if (packet->data[0] == ID_CONNECTION_ATTEMPT_FAILED)
+				{
 					connecting = false;
+				}
+			}
+		}
 		RakSleep(5);
 	}
 	EXPECT_EQ(rounds, 5u);
@@ -187,6 +205,7 @@ TEST(StatisticsThreadLive, ReadsWhileThePeerShutsDown)
 		std::atomic<uint64_t> calls{0};
 		std::vector<std::thread> pollers;
 		for (unsigned i = 0; i < threads; ++i)
+		{
 			pollers.emplace_back([&, i]
 			                     {
 				RakNetStatistics statistics;
@@ -198,8 +217,9 @@ TEST(StatisticsThreadLive, ReadsWhileThePeerShutsDown)
 					calls.fetch_add(1);
 					if (i % 2 == 0)
 					{
-						if (server->GetStatistics(toClient, &statistics) != nullptr)
+						if (server->GetStatistics(toClient, &statistics) != nullptr){
 							reads.fetch_add(1);
+}
 					}
 					else
 					{
@@ -207,20 +227,27 @@ TEST(StatisticsThreadLive, ReadsWhileThePeerShutsDown)
 						reads.fetch_add(list.size());
 					}
 				} });
+		}
 		// Each round reads before the shutdown and asks again after it, waited for rather than slept on, so no round
 		// passes without having overlapped it.
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (reads.load() == 0 && std::chrono::steady_clock::now() < deadline)
+		{
 			std::this_thread::yield();
+		}
 		const uint64_t readBefore = reads.load();
 		server->Shutdown(0);
 		const uint64_t callsAtShutdown = calls.load();
 		while (calls.load() < callsAtShutdown + threads && std::chrono::steady_clock::now() < deadline)
+		{
 			std::this_thread::yield();
+		}
 		const uint64_t callsAfter = calls.load() - callsAtShutdown;
 		stop.store(true);
 		for (auto &poller : pollers)
+		{
 			poller.join();
+		}
 		EXPECT_GT(readBefore, 0u);
 		EXPECT_GE(callsAfter, threads);
 		found += reads.load();

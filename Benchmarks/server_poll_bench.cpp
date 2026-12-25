@@ -58,8 +58,12 @@ struct Backlog
 	void Fill()
 	{
 		for (auto *client : clients)
+		{
 			for (unsigned i = 0; i < kPerClient; ++i)
+			{
 				client->send(Ping{i});
+			}
+		}
 		net.RunUntil([&]
 		             { return server.backlog() >= kClients * kPerClient; }, 60000);
 	}
@@ -74,7 +78,9 @@ void PollBacklog(benchmark::State &state, PollBudget budget)
 	{
 		state.PauseTiming();
 		while (rig.server.backlog())
+		{
 			rig.server.poll();
+		}
 		rig.Fill();
 		state.ResumeTiming();
 		rig.server.poll(budget);

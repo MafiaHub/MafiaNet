@@ -173,8 +173,9 @@ TEST_F(EcsLagCompensation, InputsSayWhenTheirClientSawTheOthers)
 	bool measuring = false; // once the first values shown are no longer placed or blended
 	server.system<const Aim, const ecs::InputStatus>("Check").kind<ecs::SimulatePhase>().each([&](const Aim &aim, const ecs::InputStatus &status)
 	                                                                                          {
-		if (!measuring || !status.fresh || aim.seenTick == 0)
+		if (!measuring || !status.fresh || aim.seenTick == 0){
 			return;
+}
 		auto rewound = ecs::Rewind<Position>(server, target, status.viewTick);
 		ASSERT_TRUE(rewound.has_value());
 		worst = std::max(worst, std::abs(rewound->x - aim.seenX));
@@ -187,8 +188,9 @@ TEST_F(EcsLagCompensation, InputsSayWhenTheirClientSawTheOthers)
 		                                                                          {
 			flecs::world w = it.world();
 			flecs::entity seen(w, ecs::FindRemote(w, target));
-			if (seen.is_valid() && seen.has<ecs::Interpolated<Position>>())
-				aim = Aim{seen.get<ecs::Interpolated<Position>>().value.x, 1}; }); });
+			if (seen.is_valid() && seen.has<ecs::Interpolated<Position>>()){
+				aim = Aim{seen.get<ecs::Interpolated<Position>>().value.x, 1};
+} }); });
 	ASSERT_TRUE(RunUntil([&]
 	                     { return client.get<ecs::Timeline>().synced && Spawned(client, shooter); }));
 	shooter.add<ecs::OwnedBy>(ClientEntity(0));
@@ -220,8 +222,9 @@ TEST_F(EcsLagCompensation, OwnerWrittenValuesRewindOnTheirOwnersTime)
 	bool measuring = false; // once the first values shown are no longer placed or blended
 	server.system<const Aim, const ecs::InputStatus>("Check").kind<ecs::SimulatePhase>().each([&](const Aim &aim, const ecs::InputStatus &status)
 	                                                                                          {
-		if (!measuring || !status.fresh || aim.seenTick == 0)
+		if (!measuring || !status.fresh || aim.seenTick == 0){
 			return;
+}
 		auto rewound = ecs::Rewind<Body>(server, body, aim.seenTick);
 		ASSERT_TRUE(rewound.has_value());
 		worst = std::max(worst, std::abs(rewound->x - aim.seenX));
@@ -239,8 +242,9 @@ TEST_F(EcsLagCompensation, OwnerWrittenValuesRewindOnTheirOwnersTime)
 		                                                                           {
 			flecs::world w = it.world();
 			flecs::entity seen(w, ecs::FindRemote(w, body));
-			if (seen.is_valid() && seen.has<ecs::Interpolated<Body>>() && seen.has<ecs::Presentation>())
-				aim = Aim{seen.get<ecs::Interpolated<Body>>().value.x, seen.get<ecs::Presentation>().tick}; }); });
+			if (seen.is_valid() && seen.has<ecs::Interpolated<Body>>() && seen.has<ecs::Presentation>()){
+				aim = Aim{seen.get<ecs::Interpolated<Body>>().value.x, seen.get<ecs::Presentation>().tick};
+} }); });
 	ASSERT_TRUE(RunUntil([&]
 	                     { return AllAuthorized() && Spawned(mover, body) && Spawned(watcher, shooter) && watcher.get<ecs::Timeline>().synced; }));
 	SimulatedNetwork::LinkRule slow;
@@ -311,10 +315,12 @@ TEST_F(EcsLagCompensation, RewindIsEmptyWhileTheComponentWasAbsent)
 	server.system("Live").kind<ecs::SimulatePhase>().immediate().run([&](flecs::iter &it)
 	                                                                 {
 		const uint32_t tick = it.world().get<ecs::ReplicationTick>().value + 1;
-		if (goneFrom && tick >= goneFrom && tick < goneFrom + 3)
+		if (goneFrom && tick >= goneFrom && tick < goneFrom + 3){
 			body.remove<Position>();
-		else
-			body.set(Position{static_cast<float>(tick)}); });
+}
+		else{
+			body.set(Position{static_cast<float>(tick)});
+} });
 	Frames(10);
 	goneFrom = Now() + 1;
 	Frames(10);
@@ -340,13 +346,15 @@ TEST_F(EcsLagCompensation, AMissedInputKeepsTheViewItWasMadeWith)
 	int kept = 0, wrong = 0;
 	server.system<const ecs::InputStatus>("Check").kind<ecs::SimulatePhase>().each([&](const ecs::InputStatus &status)
 	                                                                               {
-		if (status.fresh)
+		if (status.fresh){
 			lastFresh = status.viewTick;
+}
 		else if (lastFresh >= 0)
 		{
 			++kept;
-			if (status.viewTick != lastFresh)
+			if (status.viewTick != lastFresh){
 				++wrong;
+}
 		} });
 	AddClient({}, [](flecs::world &world)
 	          {
@@ -394,12 +402,16 @@ public:
 	PluginReceiveResult OnReceive(Packet *packet) override
 	{
 		if (packet->length < 3 || packet->data[0] != ID_ECS_REPLICATION || packet->data[1] != static_cast<uint8_t>(ecs::detail::Kind::Input))
+		{
 			return RR_CONTINUE_PROCESSING;
+		}
 		BitStream in(packet->data, packet->length, false);
 		in.IgnoreBytes(2);
 		uint64_t type = 0;
 		if (ecs::detail::ReadVarUInt(in, type) && type == index)
+		{
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
 		return RR_CONTINUE_PROCESSING;
 	}
 };
@@ -415,16 +427,21 @@ TEST_F(EcsLagCompensation, TheViewIsTheOneOfTheInputsThatArrived)
 	static InputDrop drop; // outlives the peers it is attached to
 	const auto &inputs = ecs::detail::FindState(server)->inputs;
 	for (uint64_t i = 0; i < inputs.size(); ++i)
+	{
 		if (inputs[i].value.id == server.id<Crouch>())
+		{
 			drop.index = i;
+		}
+	}
 	ASSERT_NE(~uint64_t(0), drop.index);
 	double worst = 0;
 	int checked = 0;
 	bool measuring = false;
 	server.system<const ecs::InputStatus>("Check").kind<ecs::SimulatePhase>().each([&](const ecs::InputStatus &status)
 	                                                                               {
-		if (!measuring)
+		if (!measuring){
 			return;
+}
 		worst = std::max(worst, static_cast<double>(status.tick) - status.viewTick);
 		++checked; });
 	flecs::world &client = AddClient({}, [](flecs::world &world)

@@ -35,9 +35,13 @@ GameServerRule::GameServerRule()
 GameServerRule::~GameServerRule()
 {
 	if (key)
+	{
 		delete[] key;
+	}
 	if (stringValue)
+	{
 		delete[] stringValue;
+	}
 }
 
 GameServer::GameServer()
@@ -55,18 +59,22 @@ void GameServer::Clear()
 {
 	unsigned i;
 	for (i = 0; i < serverRules.size(); i++)
+	{
 		delete serverRules[i];
+	}
 	serverRules.clear();
 }
 bool GameServer::FindKey(char *key)
 {
 	unsigned i;
 	for (i = 0; i < serverRules.size(); i++)
+	{
 		if (strcmp(serverRules[i]->key, key) == 0)
 		{
 			keyIndex = i;
 			return true;
 		}
+	}
 
 	keyIndex = -1;
 	return false;
@@ -83,7 +91,9 @@ void GameServerList::Clear(void)
 {
 	unsigned i;
 	for (i = 0; i < serverList.size(); i++)
+	{
 		delete serverList[i];
+	}
 	serverList.clear();
 }
 void GameServerList::SortOnKey(char *key, bool ascending)
@@ -91,7 +101,9 @@ void GameServerList::SortOnKey(char *key, bool ascending)
 	unsigned i;
 	// Set keyindex
 	for (i = 0; i < serverList.size(); i++)
+	{
 		serverList[i]->FindKey(key);
+	}
 
 	QuickSort(0, static_cast<int>(serverList.size()) - 1, ascending);
 }
@@ -110,24 +122,38 @@ void GameServerList::QuickSort(int low, int high, bool ascending)
 int EQ(GameServer *left, GameServer *right)
 {
 	if (left->keyIndex == -1 || right->keyIndex == -1)
+	{
 		return true;
+	}
 
 	if (left->serverRules[left->keyIndex]->stringValue)
+	{
 		return strcmp(left->serverRules[left->keyIndex]->stringValue, right->serverRules[right->keyIndex]->stringValue) == 0;
+	}
 	else
+	{
 		return left->serverRules[left->keyIndex]->intValue == right->serverRules[right->keyIndex]->intValue;
+	}
 }
 int LT(GameServer *left, GameServer *right)
 {
 	if (left->keyIndex == -1)
+	{
 		return true;
+	}
 	if (right->keyIndex == -1)
+	{
 		return false;
+	}
 
 	if (left->serverRules[left->keyIndex]->stringValue)
+	{
 		return strcmp(left->serverRules[left->keyIndex]->stringValue, right->serverRules[right->keyIndex]->stringValue) < 0;
+	}
 	else
+	{
 		return left->serverRules[left->keyIndex]->intValue < right->serverRules[right->keyIndex]->intValue;
+	}
 }
 int LTEQ(GameServer *left, GameServer *right)
 {
@@ -136,14 +162,22 @@ int LTEQ(GameServer *left, GameServer *right)
 int GT(GameServer *left, GameServer *right)
 {
 	if (left->keyIndex == -1)
+	{
 		return false;
+	}
 	if (right->keyIndex == -1)
+	{
 		return true;
+	}
 
 	if (left->serverRules[left->keyIndex]->stringValue)
+	{
 		return strcmp(left->serverRules[left->keyIndex]->stringValue, right->serverRules[right->keyIndex]->stringValue) > 0;
+	}
 	else
+	{
 		return left->serverRules[left->keyIndex]->intValue > right->serverRules[right->keyIndex]->intValue;
+	}
 }
 int GTEQ(GameServer *left, GameServer *right)
 {
@@ -162,10 +196,14 @@ int GameServerList::Partition(int low, int high, bool ascending)
 		{
 			/* Move left while item < pivot */
 			while (LTEQ(serverList[left], pivot_item) && left < high)
+			{
 				left++;
+			}
 			/* Move right while item > pivot */
 			while (GT(serverList[right], pivot_item) && right > 0)
+			{
 				right--;
+			}
 			if (left < right)
 			{
 				temp = serverList[left];
@@ -176,9 +214,13 @@ int GameServerList::Partition(int low, int high, bool ascending)
 		else
 		{
 			while (GTEQ(serverList[left], pivot_item) && left < high)
+			{
 				left++;
+			}
 			while (LT(serverList[right], pivot_item) && right > 0)
+			{
 				right--;
+			}
 			if (left < right)
 			{
 				temp = serverList[left];
@@ -201,7 +243,9 @@ int GameServerList::GetIndexBySystemAddress(SystemAddress playerID)
 	for (i = 0; i < (int) serverList.size(); i++)
 	{
 		if (serverList[i]->connectionIdentifier == playerID)
+		{
 			return i;
+		}
 	}
 	return -1;
 }
@@ -280,7 +324,9 @@ bool MasterCommon::IsReservedRuleIdentifier(char *ruleIdentifier)
 	if (strcmp(ruleIdentifier, "Ping") == 0 ||
 	    strcmp(ruleIdentifier, "IP") == 0 ||
 	    strcmp(ruleIdentifier, "Port") == 0)
+	{
 		return true;
+	}
 
 	return false;
 }
@@ -331,8 +377,10 @@ void MasterCommon::HandlePong(Packet *packet)
 		}
 #ifdef _DEBUG
 		else
+		{
 			// No ping key!
 			assert(0);
+		}
 #endif
 	}
 }
@@ -510,7 +558,9 @@ void MasterCommon::SerializeServer(GameServer *gameServer, BitStream *outputBitS
 	{
 		// We don't write reserved identifiers
 		if (IsReservedRuleIdentifier(gameServer->serverRules[serverIndex]->key) == false)
+		{
 			numberOfRulesToWrite++;
+		}
 	}
 
 	// Write the server identifier
@@ -523,7 +573,9 @@ void MasterCommon::SerializeServer(GameServer *gameServer, BitStream *outputBitS
 	for (serverIndex = 0; serverIndex < gameServer->serverRules.size(); serverIndex++)
 	{
 		if (IsReservedRuleIdentifier(gameServer->serverRules[serverIndex]->key))
+		{
 			continue;
+		}
 
 		SerializeRule(gameServer->serverRules[serverIndex], outputBitStream);
 	}
@@ -554,9 +606,13 @@ GameServer *MasterCommon::DeserializeServer(BitStream *inputBitStream)
 			return 0;
 		}
 		if (IsReservedRuleIdentifier(gameServerRule->key))
+		{
 			delete gameServerRule;
+		}
 		else
+		{
 			gameServer->serverRules.push_back(gameServerRule);
+		}
 	}
 	return gameServer;
 }
@@ -580,7 +636,9 @@ void MasterCommon::UpdateServer(GameServer *destination, GameServer *source, boo
 				destination->serverRules.erase(destination->serverRules.begin() + destinationRuleIndex);
 			}
 			else
+			{
 				destinationRuleIndex++;
+			}
 		}
 	}
 
@@ -588,7 +646,9 @@ void MasterCommon::UpdateServer(GameServer *destination, GameServer *source, boo
 	for (sourceRuleIndex = 0; sourceRuleIndex < source->serverRules.size(); sourceRuleIndex++)
 	{
 		if (IsReservedRuleIdentifier(source->serverRules[sourceRuleIndex]->key))
+		{
 			continue;
+		}
 
 		// Add any fields that exist in the new and do not exist in the old
 		// Update any fields that exist in both

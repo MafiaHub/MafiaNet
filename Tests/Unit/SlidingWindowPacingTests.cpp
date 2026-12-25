@@ -26,7 +26,9 @@ TEST(SlidingWindow, IsolatedRetryKeepsTheWindowWhileAckBlackoutRestartsSlowStart
 	MafiaNet::CCRakNetSlidingWindow window;
 	window.Init(0, 1000);
 	for (unsigned i = 0; i < 10; ++i)
+	{
 		window.OnAck(100000, 0, 100000, false, 0, 0, 0, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	}
 	const auto before = window.GetCWNDLimit();
 	ASSERT_GT(before, 2000u);
 	window.OnNAK(101000, 5);
@@ -42,9 +44,13 @@ void ReportFrequentGaps(MafiaNet::CCRakNetSlidingWindow &window)
 {
 	window.Init(0, 1000);
 	for (unsigned i = 0; i < 10; ++i)
+	{
 		window.OnAck(100000, 0, 100000, false, 0, 0, 0, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	}
 	for (unsigned gap = 0; gap < 3; ++gap)
+	{
 		window.OnNAK(110000, gap);
+	}
 	window.OnAck(130000, 0, 100000, false, 0, 0, 0, true, window.GetAndIncrementNextDatagramSequenceNumber());
 }
 }
@@ -80,7 +86,9 @@ TEST(SlidingWindow, TimeoutRecoveryCreditsFreshDatagramBytesUpToHalfThePreviousW
 	MafiaNet::CCRakNetSlidingWindow window;
 	window.Init(0, 1000);
 	for (unsigned i = 0; i < 10; ++i)
+	{
 		window.OnAck(100000, 0, 100000, false, 0, 0, 1000, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	}
 	const auto oldDatagram = window.GetAndIncrementNextDatagramSequenceNumber();
 	const auto probe = window.GetAndIncrementNextDatagramSequenceNumber();
 	const auto ceiling = window.GetCWNDLimit() / 2;
@@ -93,9 +101,13 @@ TEST(SlidingWindow, TimeoutRecoveryCreditsFreshDatagramBytesUpToHalfThePreviousW
 	window.OnAck(420000, 0, 100000, false, 0, 0, 200, true, probe);
 	ASSERT_EQ(window.GetCWNDLimit(), 1200u);
 	for (unsigned i = 0; i < 3; ++i)
+	{
 		window.OnNAK(430000, oldDatagram);
+	}
 	for (unsigned i = 0; i < 4; ++i)
+	{
 		window.OnAck(440000, 0, 100000, false, 0, 0, 1500, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	}
 	ASSERT_EQ(window.GetCWNDLimit(), 5200u);
 	window.OnAck(445000, 0, 100000, false, 0, 0, 300, true, window.GetAndIncrementNextDatagramSequenceNumber());
 	EXPECT_EQ(window.GetCWNDLimit(), ceiling);
@@ -106,12 +118,18 @@ TEST(SlidingWindow, FreshLossDuringTimeoutRecoveryStillReducesTheWindow)
 	MafiaNet::CCRakNetSlidingWindow window;
 	window.Init(0, 1000);
 	for (unsigned i = 0; i < 20; ++i)
+	{
 		window.OnAck(100000, 0, 100000, false, 0, 0, 1000, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	}
 	window.OnResend(400000, 400000);
 	for (unsigned i = 0; i < 5; ++i)
+	{
 		window.OnAck(510000, 0, 100000, false, 0, 0, 1000, true, window.GetAndIncrementNextDatagramSequenceNumber());
+	}
 	for (unsigned i = 0; i < 3; ++i)
+	{
 		window.OnNAK(515000, window.GetAndIncrementNextDatagramSequenceNumber());
+	}
 	window.OnAck(530000, 0, 100000, false, 0, 0, 1000, true, window.GetAndIncrementNextDatagramSequenceNumber());
 	const auto before = window.GetCWNDLimit();
 	window.OnResend(531000, 531000);
@@ -125,7 +143,9 @@ TEST(SlidingWindow, StandingDelayReducesTheWindowAndItGrowsAfterTheQueueDrains)
 	auto ack = [&](CCTimeType time, CCTimeType rtt)
 	{ window.OnAck(time, 0, rtt, false, 0, 0, 0, true, window.GetAndIncrementNextDatagramSequenceNumber()); };
 	for (unsigned i = 0; i < 15; ++i)
+	{
 		ack(100000, 100000);
+	}
 	// End slow start, then present two complete observation windows of inflated RTT.
 	window.OnNAK(110000, 3);
 	ack(120000, 180000);
@@ -136,7 +156,9 @@ TEST(SlidingWindow, StandingDelayReducesTheWindowAndItGrowsAfterTheQueueDrains)
 	EXPECT_LT(window.GetCWNDLimit(), before);
 	const auto reduced = window.GetCWNDLimit();
 	for (unsigned i = 0; i < 10; ++i)
+	{
 		ack(300000 + i * 30000, 100000);
+	}
 	EXPECT_GT(window.GetCWNDLimit(), reduced);
 }
 #endif

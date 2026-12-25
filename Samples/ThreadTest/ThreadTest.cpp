@@ -46,9 +46,13 @@ RAK_THREAD_DECLARATION(ProducerThread)
 		//		printf("Thread %u writing...\n", i);
 		// #high - (char*)-cast hack to simply send unsigned char types to the peer - consider changing Send() to accept unsigned char (i.e. ID_USER_PACKET_ENUM exceeds 127)
 		if (i & 1)
+		{
 			peer1->Send((char *) out, 2, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, MafiaNet::UNASSIGNED_SYSTEM_ADDRESS, true);
+		}
 		else
+		{
 			peer2->Send((char *) out, 2, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, MafiaNet::UNASSIGNED_SYSTEM_ADDRESS, true);
+		}
 
 		//		printf("Thread %u done writing\n", i);
 		RakSleep(30);
@@ -65,19 +69,29 @@ RAK_THREAD_DECLARATION(ConsumerThread)
 	{
 		//		printf("Thread %u reading...\n", i);
 		if (i & 1)
+		{
 			p = Sample::ReceiveAndAcceptRequests(peer1);
+		}
 		else
+		{
 			p = Sample::ReceiveAndAcceptRequests(peer2);
+		}
 		//	printf("Thread %u done reading...\n", i);
 
 		if (p)
 		{
 			if (p->data[0] == ID_USER_PACKET_ENUM)
+			{
 				printf("Got data from thread %u\n", p->data[1]);
+			}
 			if (i & 1)
+			{
 				peer1->DeallocatePacket(p);
+			}
 			else
+			{
 				peer2->DeallocatePacket(p);
+			}
 		}
 
 		RakSleep(30);

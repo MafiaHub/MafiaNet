@@ -18,7 +18,9 @@ std::vector<unsigned char> MakeInput()
 {
 	std::vector<unsigned char> input(4096); // Compress() requires more than 2048 bytes
 	for (size_t i = 0; i < input.size(); i++)
+	{
 		input[i] = (unsigned char) ((i * 31) % 11);
+	}
 	return input;
 }
 } // namespace data_compressor_tests_detail
@@ -60,7 +62,9 @@ TEST(DataCompressor, DecompressRejectsOversizedDeclaredLength)
 	BitStream bs;
 	bs.WriteCompressed((unsigned int) 0xFFFFFFF0u); // declared output size
 	for (int i = 0; i < 256; i++)
+	{
 		bs.WriteCompressed((unsigned int) 1);
+	}
 	bs.AlignWriteToByteBoundary();
 	bs.Write((unsigned int) 8);     // eight payload bits ...
 	bs.Write((unsigned char) 0xA5); // ... cannot expand to four billion bytes

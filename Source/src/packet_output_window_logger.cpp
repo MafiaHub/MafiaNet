@@ -38,13 +38,17 @@ void PacketOutputWindowLogger::WriteLog([[maybe_unused]] const char *str) // onl
 	if (length == 0)
 	{
 		if (GetLastError() == ERROR_NO_UNICODE_TRANSLATION)
+		{
 			OutputDebugStringA(line.c_str());
+		}
 		return;
 	}
 
 	std::wstring wide(static_cast<size_t>(length), L'\0');
 	if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line.c_str(), -1, wide.data(), length))
+	{
 		OutputDebugStringW(wide.c_str());
+	}
 #endif
 }
 

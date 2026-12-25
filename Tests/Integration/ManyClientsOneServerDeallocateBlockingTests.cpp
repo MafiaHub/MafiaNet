@@ -30,24 +30,36 @@ protected:
 	{
 		server = nullptr;
 		for (int i = 0; i < clientNum; i++)
+		{
 			clientList[i] = nullptr;
+		}
 	}
 
 	void TearDown() override
 	{
 		// Check if peers were ever created (test may have been skipped)
 		if (server == nullptr)
+		{
 			return;
+		}
 
 		// Shutdown all peers before destroying to let threads clean up
 		for (int i = 0; i < clientNum; i++)
+		{
 			if (clientList[i])
+			{
 				clientList[i]->Shutdown(100);
+			}
+		}
 		server->Shutdown(100);
 
 		for (int i = 0; i < clientNum; i++)
+		{
 			if (clientList[i])
+			{
 				RakPeerInterface::DestroyInstance(clientList[i]);
+			}
+		}
 
 		RakPeerInterface::DestroyInstance(server);
 	}
@@ -226,7 +238,9 @@ TEST_F(ManyClientsOneServerDeallocateBlocking, ClientsReconnectAfterDeallocateAn
 		{
 			// Skip invalid peers
 			if (!clientList[i] || !clientList[i]->IsActive())
+			{
 				continue;
+			}
 
 			clientList[i]->GetSystemList(systemList, guidList); //Get connectionlist
 			const std::size_t len = systemList.size();
@@ -298,11 +312,17 @@ TEST_F(ManyClientsOneServerDeallocateBlocking, ClientsReconnectAfterDeallocateAn
 		else
 		{
 			if (CommonFunctions::ConnectionStateMatchesOptions(clientList[i], currentSystem, false, false, false, true) == false)
+			{
 				printf("Not calling Connect() for client %i because it is disconnecting.\n", i);
+			}
 			else if (CommonFunctions::ConnectionStateMatchesOptions(clientList[i], currentSystem, false, true, true) == false)
+			{
 				printf("Not calling Connect() for client %i  because it is connecting.\n", i);
+			}
 			else if (CommonFunctions::ConnectionStateMatchesOptions(clientList[i], currentSystem, true) == false)
+			{
 				printf("Not calling Connect() for client %i because it is connected).\n", i);
+			}
 		}
 	}
 
@@ -351,7 +371,9 @@ TEST_F(ManyClientsOneServerDeallocateBlocking, ClientsReconnectAfterDeallocateAn
 			clientList[i]->GetSystemList(systemList, guidList);
 			const std::size_t connNum = guidList.size();
 			if (connNum == 1)
+			{
 				connectedCount++;
+			}
 		}
 		printf("Active: %d, Connected: %d out of %d clients\n", activeCount, connectedCount, clientNum);
 	}

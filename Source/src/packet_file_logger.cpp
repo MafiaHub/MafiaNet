@@ -42,9 +42,13 @@ void PacketFileLogger::StartLog(const char *filenamePrefix)
 	// Open file for writing
 	char filename[256];
 	if (filenamePrefix)
+	{
 		sprintf_s(filename, "%s_%i.csv", filenamePrefix, (int) MafiaNet::GetTimeMS());
+	}
 	else
+	{
 		sprintf_s(filename, "PacketLog_%i.csv", (int) MafiaNet::GetTimeMS());
+	}
 	errno_t error = fopen_s(&packetLogFile, filename, "wt");
 	LogHeader();
 	if (error == 0)

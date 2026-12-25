@@ -30,54 +30,78 @@ Scratch::Scratch(const ValueType &type)
     : info(type.empty ? nullptr : type.info)
 {
 	if (!info || info->size <= 0)
+	{
 		return;
+	}
 	if (static_cast<std::size_t>(info->size) <= sizeof(inlined) && static_cast<std::size_t>(info->alignment) <= alignof(std::max_align_t))
+	{
 		pointer = inlined;
+	}
 	else
 	{
 		storage.resize((static_cast<std::size_t>(info->size) + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
 		pointer = storage.data();
 	}
 	if (info->hooks.ctor)
+	{
 		info->hooks.ctor(pointer, 1, info);
+	}
 	else
+	{
 		std::memset(pointer, 0, static_cast<std::size_t>(info->size));
+	}
 }
 
 bool Scratch::Assign(const void *source)
 {
 	if (!pointer || !source || (info->hooks.flags & ECS_TYPE_HOOK_COPY_ILLEGAL))
+	{
 		return false;
+	}
 	if (info->hooks.copy)
+	{
 		info->hooks.copy(pointer, source, 1, info);
+	}
 	else
+	{
 		std::memcpy(pointer, source, static_cast<std::size_t>(info->size));
+	}
 	return true;
 }
 
 Scratch::~Scratch()
 {
 	if (pointer && info->hooks.dtor)
+	{
 		info->hooks.dtor(pointer, 1, info);
+	}
 }
 
 TypedScratch::TypedScratch(const ecs_type_info_t *typeInfo)
     : info(typeInfo)
 {
 	if (!info || info->size <= 0)
+	{
 		return;
+	}
 	storage.resize((static_cast<std::size_t>(info->size) + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
 	pointer = storage.data();
 	if (info->hooks.ctor)
+	{
 		info->hooks.ctor(pointer, 1, info);
+	}
 	else
+	{
 		std::memset(pointer, 0, static_cast<std::size_t>(info->size));
+	}
 }
 
 TypedScratch::~TypedScratch()
 {
 	if (pointer && info->hooks.dtor)
+	{
 		info->hooks.dtor(pointer, 1, info);
+	}
 }
 
 namespace ecs_values_detail
@@ -113,7 +137,9 @@ uint64_t Mix(uint64_t hash, const char *text)
 std::string NameOf(flecs::world_t *world, flecs::entity_t type)
 {
 	if (const char *symbol = ecs_get_symbol(world, type))
+	{
 		return symbol;
+	}
 	return std::string(flecs::entity(world, type).path().c_str());
 }
 
@@ -127,7 +153,9 @@ ecs_primitive_kind_t ScalarKind(flecs::world_t *world, flecs::entity_t type)
 {
 	const EcsType *meta = TypeOf(world, type);
 	if (!meta)
+	{
 		return static_cast<ecs_primitive_kind_t>(0);
+	}
 	switch (meta->kind)
 	{
 	case EcsPrimitiveType:
@@ -225,7 +253,9 @@ bool Layout(flecs::world_t *world, flecs::entity_t type, uint64_t &hash, std::st
 			hash = Mix(hash, members[i].name);
 			hash = Mix(hash, static_cast<uint64_t>(members[i].count));
 			if (!Layout(world, members[i].type, hash, error, depth + 1, false))
+			{
 				return false;
+			}
 		}
 		return true;
 	}
@@ -361,7 +391,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 	{
 		uint8_t v;
 		if (!in.Read(v))
+		{
 			return false;
+		}
 		s.c = static_cast<char>(v);
 		s.u = v;
 		return true;
@@ -371,7 +403,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 	{
 		uint8_t v;
 		if (!in.Read(v))
+		{
 			return false;
+		}
 		s.u = v;
 		return true;
 	}
@@ -379,7 +413,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 	{
 		int8_t v;
 		if (!in.Read(v))
+		{
 			return false;
+		}
 		s.i = v;
 		return true;
 	}
@@ -387,7 +423,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 	{
 		uint16_t v;
 		if (!in.Read(v))
+		{
 			return false;
+		}
 		s.u = v;
 		return true;
 	}
@@ -395,7 +433,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 	{
 		int16_t v;
 		if (!in.Read(v))
+		{
 			return false;
+		}
 		s.i = v;
 		return true;
 	}
@@ -403,7 +443,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 	{
 		uint32_t v;
 		if (!in.Read(v))
+		{
 			return false;
+		}
 		s.u = v;
 		return true;
 	}
@@ -411,7 +453,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 	{
 		int32_t v;
 		if (!in.Read(v))
+		{
 			return false;
+		}
 		s.i = v;
 		return true;
 	}
@@ -426,7 +470,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 	{
 		float v;
 		if (!in.Read(v))
+		{
 			return false;
+		}
 		s.f = v;
 		return true;
 	}
@@ -436,7 +482,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 	{
 		uint64_t size;
 		if (!ReadVarUInt(in, size))
+		{
 			return false;
+		}
 		if (size == 0)
 		{
 			s.null = true;
@@ -444,7 +492,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 		}
 		--size;
 		if (size > MaxStringLength || size * 8 > in.GetNumberOfUnreadBits())
+		{
 			return false;
+		}
 		s.text.resize(static_cast<std::size_t>(size));
 		return size == 0 || in.Read(&s.text[0], static_cast<unsigned int>(size));
 	}
@@ -452,7 +502,9 @@ bool DecodeScalar(ecs_primitive_kind_t kind, Scalar &s, BitStream &in, ReadConte
 	{
 		flecs::entity_t entity = 0;
 		if (!ReadEntity(in, context, entity))
+		{
 			return false;
+		}
 		s.u = entity;
 		return true;
 	}
@@ -550,9 +602,13 @@ void AssignScalar(flecs::world_t *world, const EcsOpaque &opaque, ecs_primitive_
 		return;
 	case EcsString:
 		if (s.null && opaque.assign_null)
+		{
 			opaque.assign_null(p);
+		}
 		else
+		{
 			opaque.assign_string(p, s.text.c_str());
+		}
 		return;
 	case EcsEntity:
 		opaque.assign_entity(p, world, s.u);
@@ -608,8 +664,12 @@ int OpaqueMember(const ecs_serializer_t *ser, const char *name)
 	auto &writer = *static_cast<OpaqueWriter *>(ser->ctx);
 	writer.member = -1;
 	for (int32_t i = 0; i < writer.memberCount; ++i)
+	{
 		if (name && writer.members[i].name && std::strcmp(name, writer.members[i].name) == 0)
+		{
 			writer.member = i;
+		}
+	}
 	return writer.member < 0 ? -1 : 0;
 }
 
@@ -617,7 +677,9 @@ bool Encode(flecs::world_t *world, flecs::entity_t type, const void *p, BitStrea
 {
 	const EcsType *meta = TypeOf(world, type);
 	if (!meta || depth > MaxDepth)
+	{
 		return false;
+	}
 	const auto *bytes = static_cast<const unsigned char *>(p);
 	switch (meta->kind)
 	{
@@ -635,8 +697,12 @@ bool Encode(flecs::world_t *world, flecs::entity_t type, const void *p, BitStrea
 			const ecs_size_t size = SizeOf(world, members[m].type);
 			const int32_t elements = members[m].count > 1 ? members[m].count : 1;
 			for (int32_t e = 0; e < elements; ++e)
+			{
 				if (!Encode(world, members[m].type, bytes + members[m].offset + e * size, out, context, depth + 1))
+				{
 					return false;
+				}
+			}
 		}
 		return true;
 	}
@@ -645,8 +711,12 @@ bool Encode(flecs::world_t *world, flecs::entity_t type, const void *p, BitStrea
 		const EcsArray *array = ecs_get(world, type, EcsArray);
 		const ecs_size_t size = SizeOf(world, array->type);
 		for (int32_t e = 0; e < array->count; ++e)
+		{
 			if (!Encode(world, array->type, bytes + e * size, out, context, depth + 1))
+			{
 				return false;
+			}
+		}
 		return true;
 	}
 	case EcsOpaqueType:
@@ -658,14 +728,18 @@ bool Encode(flecs::world_t *world, flecs::entity_t type, const void *p, BitStrea
 		writer.depth = depth;
 		const EcsType *as = TypeOf(world, opaque->as_type);
 		if (as && as->kind == EcsStructType)
+		{
 			writer.members = Members(world, opaque->as_type, writer.memberCount);
+		}
 		ecs_serializer_t ser{};
 		ser.value_ = &OpaqueValue;
 		ser.member_ = &OpaqueMember;
 		ser.world = world;
 		ser.ctx = &writer;
 		if (opaque->serialize(&ser, p) != 0 || !writer.ok)
+		{
 			return false;
+		}
 		WriteVarUInt(out, writer.count);
 		writer.data.ResetReadPointer();
 		out.Write(writer.data);
@@ -680,7 +754,9 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 {
 	const EcsType *meta = TypeOf(world, type);
 	if (!meta || depth > MaxDepth)
+	{
 		return false;
+	}
 	auto *bytes = static_cast<unsigned char *>(p);
 	switch (meta->kind)
 	{
@@ -691,7 +767,9 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 		const ecs_primitive_kind_t kind = ScalarKind(world, type);
 		Scalar s;
 		if (!DecodeScalar(kind, s, in, context))
+		{
 			return false;
+		}
 		StoreScalar(kind, s, p);
 		return true;
 	}
@@ -704,8 +782,12 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 			const ecs_size_t size = SizeOf(world, members[m].type);
 			const int32_t elements = members[m].count > 1 ? members[m].count : 1;
 			for (int32_t e = 0; e < elements; ++e)
+			{
 				if (!Decode(world, members[m].type, bytes + members[m].offset + e * size, in, context, depth + 1))
+				{
 					return false;
+				}
+			}
 		}
 		return true;
 	}
@@ -714,8 +796,12 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 		const EcsArray *array = ecs_get(world, type, EcsArray);
 		const ecs_size_t size = SizeOf(world, array->type);
 		for (int32_t e = 0; e < array->count; ++e)
+		{
 			if (!Decode(world, array->type, bytes + e * size, in, context, depth + 1))
+			{
 				return false;
+			}
+		}
 		return true;
 	}
 	case EcsOpaqueType:
@@ -724,7 +810,9 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 		const EcsType *as = TypeOf(world, opaque->as_type);
 		uint64_t count;
 		if (!as || !ReadVarUInt(in, count))
+		{
 			return false;
+		}
 		switch (as->kind)
 		{
 		case EcsPrimitiveType:
@@ -732,11 +820,15 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 		case EcsBitmaskType:
 		{
 			if (count != 1)
+			{
 				return false;
+			}
 			const ecs_primitive_kind_t kind = ScalarKind(world, opaque->as_type);
 			Scalar s;
 			if (!CanAssign(*opaque, kind) || !DecodeScalar(kind, s, in, context))
+			{
 				return false;
+			}
 			AssignScalar(world, *opaque, kind, s, p);
 			return true;
 		}
@@ -745,16 +837,24 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 		{
 			const flecs::entity_t element = as->kind == EcsVectorType ? ecs_get(world, opaque->as_type, EcsVector)->type : ecs_get(world, opaque->as_type, EcsArray)->type;
 			if (count > MaxCollectionLength || !opaque->ensure_element)
+			{
 				return false;
+			}
 			if (opaque->resize)
+			{
 				opaque->resize(p, static_cast<size_t>(count));
+			}
 			else if (opaque->clear)
+			{
 				opaque->clear(p);
+			}
 			for (uint64_t e = 0; e < count; ++e)
 			{
 				void *slot = opaque->ensure_element(p, static_cast<size_t>(e));
 				if (!slot || !Decode(world, element, slot, in, context, depth + 1))
+				{
 					return false;
+				}
 			}
 			return true;
 		}
@@ -763,15 +863,21 @@ bool Decode(flecs::world_t *world, flecs::entity_t type, void *p, BitStream &in,
 			int32_t memberCount = 0;
 			const ecs_member_t *members = Members(world, opaque->as_type, memberCount);
 			if (count > static_cast<uint64_t>(memberCount) || !opaque->ensure_member)
+			{
 				return false;
+			}
 			for (uint64_t i = 0; i < count; ++i)
 			{
 				uint64_t index;
 				if (!ReadVarUInt(in, index) || index >= static_cast<uint64_t>(memberCount))
+				{
 					return false;
+				}
 				void *slot = opaque->ensure_member(p, members[index].name);
 				if (!slot || !Decode(world, members[index].type, slot, in, context, depth + 1))
+				{
 					return false;
+				}
 			}
 			return true;
 		}
@@ -859,9 +965,13 @@ bool ResolveValueType(flecs::world_t *world, flecs::entity_t type, ValueType &ou
 void EncodeComponent(flecs::world_t *world, flecs::entity_t entity, const ValueType &type, BitStream &out, const WriteContext &context)
 {
 	if (type.empty)
+	{
 		return;
+	}
 	if (const void *value = ecs_get_id(world, entity, type.id))
+	{
 		WriteValue(type, value, out, context);
+	}
 }
 
 Encoded EncodeComponent(flecs::world_t *world, flecs::entity_t entity, const ValueType &type, const WriteContext &context)
@@ -874,9 +984,13 @@ Encoded EncodeComponent(flecs::world_t *world, flecs::entity_t entity, const Val
 void SetComponent(flecs::world_t *world, flecs::entity_t entity, const ValueType &type, const void *value)
 {
 	if (type.empty)
+	{
 		ecs_add_id(world, entity, type.id);
+	}
 	else
+	{
 		ecs_set_id(world, entity, type.id, static_cast<size_t>(type.info->size), value);
+	}
 }
 
 bool ApplyComponent(flecs::world_t *world, flecs::entity_t entity, const ValueType &type, BitStream &in, ReadContext &context)
@@ -888,7 +1002,9 @@ bool ApplyComponent(flecs::world_t *world, flecs::entity_t entity, const ValueTy
 	}
 	Scratch value(type);
 	if (!ReadValue(type, value.Get(), in, context))
+	{
 		return false;
+	}
 	SetComponent(world, entity, type, value.Get());
 	return true;
 }

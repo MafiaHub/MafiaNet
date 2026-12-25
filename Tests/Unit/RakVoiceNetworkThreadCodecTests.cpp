@@ -35,7 +35,9 @@ std::vector<short> Tone(unsigned frame)
 {
 	std::vector<short> pcm(kFrameSamples);
 	for (unsigned i = 0; i < kFrameSamples; ++i)
+	{
 		pcm[i] = (short) (8000.0 * std::sin(2.0 * 3.14159265 * 440.0 * (frame * kFrameSamples + i) / kRate));
+	}
 	return pcm;
 }
 
@@ -72,15 +74,19 @@ struct CodecRig
 			voice->SetPerSpeakerOutput(true);
 		}
 		if (speakerHandler)
+		{
 			listenerVoice.SetSpeakerFrameHandler([this](RakNetGUID origin, const short *, unsigned samples)
 			                                     { heard.push_back({origin, samples}); });
+		}
 		talker->AttachPlugin(&talkerVoice);
 		listener->AttachPlugin(&listenerVoice);
 		talkerVoice.Init(kRate, kFrameBytes);
 		listenerVoice.Init(kRate, kFrameBytes);
 
 		if (!net.Connect(talker, server) || !net.Connect(listener, server))
+		{
 			return false;
+		}
 		talkerVoice.SetRelayTarget(server->GetMyGUID());
 		listenerVoice.SetRelayTarget(server->GetMyGUID());
 		return true;
@@ -89,7 +95,9 @@ struct CodecRig
 	void Stall()
 	{
 		for (RakPeer *peer : {server, talker, listener})
+		{
 			net.SetReceiveEnabled(peer, false);
+		}
 	}
 
 	// Feeds the talker 20 ms of tone per 20 ms of simulated time.
@@ -107,7 +115,9 @@ struct CodecRig
 	{
 		size_t n = 0;
 		for (const HeardFrame &h : heard)
+		{
 			n += h.origin == origin ? 1 : 0;
+		}
 		return n;
 	}
 
@@ -141,7 +151,9 @@ TEST(RakVoiceNetworkThreadCodec, ListenerHearsTheTalkerWhileEveryPeerIsStalled)
 	rig.net.Step(200);
 	EXPECT_GE(rig.HeardFrom(rig.talker->GetMyGUID()), 15u);
 	for (const HeardFrame &h : rig.heard)
+	{
 		EXPECT_EQ(kFrameSamples, h.samples);
+	}
 }
 
 TEST(RakVoiceNetworkThreadCodec, HandledFramesDoNotAlsoQueueForReceiveFrameFrom)
@@ -167,7 +179,9 @@ TEST(RakVoiceNetworkThreadCodec, WithoutAHandlerDecodedFramesQueueForReceiveFram
 	std::vector<short> out(kFrameSamples);
 	unsigned frames = 0;
 	while (rig.listenerVoice.ReceiveFrameFrom(rig.talker->GetMyGUID(), out.data()))
+	{
 		++frames;
+	}
 	EXPECT_GE(frames, 5u);
 }
 
@@ -226,19 +240,25 @@ TEST(RakVoiceNetworkThreadCodec, SettersAndGettersMayRaceAcrossThreads)
 			voice.SetVBR((i % 7) == 0);
 			voice.SetRelayTarget(RakNetGUID(i));
 			// Loopback opens a channel, so it is only toggled between Init and Deinit.
-			if ((i % 16) == 0)
+			if ((i % 16) == 0){
 				voice.Init(kRate, kFrameBytes);
-			else if ((i % 16) == 2)
+}
+			else if ((i % 16) == 2){
 				voice.SetLoopbackMode(true);
-			else if ((i % 16) == 5)
+}
+			else if ((i % 16) == 5){
 				voice.SetLoopbackMode(false);
-			else if ((i % 16) == 8)
+}
+			else if ((i % 16) == 8){
 				voice.Deinit();
+}
 			writes.fetch_add(1, std::memory_order_relaxed);
 		} });
 
 	while (writes.load(std::memory_order_relaxed) == 0)
+	{
 		std::this_thread::yield();
+	}
 
 	const unsigned writesAtStart = writes.load(std::memory_order_relaxed);
 	unsigned observed = 0;

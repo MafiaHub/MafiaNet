@@ -39,7 +39,9 @@ std::vector<Time> Times(const std::deque<StatisticsHistory::TimeAndValue> &value
 {
 	std::vector<Time> times;
 	for (const StatisticsHistory::TimeAndValue &v : values)
+	{
 		times.push_back(v.time);
+	}
 	return times;
 }
 
@@ -47,7 +49,9 @@ std::vector<std::string> Keys(const std::vector<StatisticsHistory::TimeAndValueQ
 {
 	std::vector<std::string> keys;
 	for (const StatisticsHistory::TimeAndValueQueue *q : queues)
+	{
 		keys.push_back(q->key.c_str());
+	}
 	return keys;
 }
 } // namespace statistics_history_tests_detail
@@ -177,7 +181,9 @@ TEST(StatisticsHistory, GetUniqueKeyListReplacesTheVectorWithEachKeyOnce)
 	history.GetUniqueKeyList(keys);
 	std::vector<std::string> names;
 	for (const std::string &k : keys)
+	{
 		names.push_back(k.c_str());
+	}
 	std::sort(names.begin(), names.end());
 	EXPECT_EQ((std::vector<std::string>{"a", "b", "c"}), names);
 }
@@ -265,7 +271,9 @@ TEST(StatisticsHistory, ResizeSampleSetFillsADeque)
 	EXPECT_EQ((std::vector<Time>{1010, 1030, 1050, 1070, 1090}), Times(histogram));
 	SHValueType sum = 0;
 	for (const StatisticsHistory::TimeAndValue &v : histogram)
+	{
 		sum += v.val;
+	}
 	EXPECT_EQ(550, sum); // every sample lands in exactly one bucket
 
 	// Clipping trims the front and back of the deque.
@@ -287,15 +295,21 @@ TEST(StatisticsHistory, DiscreteMergeInterleavesByTime)
 	ASSERT_TRUE(history.AddObject(StatisticsHistory::TrackedObjectData(2, 0, nullptr)));
 	const Time base = Base();
 	for (Time t : {10, 30, 50})
+	{
 		history.AddValueByObjectID(1, "k", (SHValueType) t, base + t, false);
+	}
 	for (Time t : {5, 40})
+	{
 		history.AddValueByObjectID(2, "k", (SHValueType) t, base + t, false);
+	}
 
 	StatisticsHistory::TimeAndValueQueue merged;
 	history.MergeAllObjectsOnKey("k", &merged, StatisticsHistory::DC_DISCRETE);
 	std::vector<Time> offsets;
 	for (Time t : Times(merged.values))
+	{
 		offsets.push_back(t - base);
+	}
 	EXPECT_EQ((std::vector<Time>{5, 10, 30, 40, 50}), offsets);
 	EXPECT_EQ(135, merged.GetRecentSum());
 }

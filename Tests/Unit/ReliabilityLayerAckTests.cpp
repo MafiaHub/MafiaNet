@@ -65,11 +65,17 @@ static std::vector<char> AckDatagram(uint16_t packedDelay, DatagramSequenceNumbe
 	bs.AlignWriteToByteBoundary();
 	bs.Write(packedDelay);
 	if (packedDelay != 0xFFFF)
+	{
 		bs.Write(sampleDatagram);
+	}
 	RangeList<DatagramSequenceNumberType> list;
 	for (const auto &range : ranges)
+	{
 		for (uint32_t number = range.first; number <= range.second; ++number)
+		{
 			list.Insert(DatagramSequenceNumberType(number));
+		}
+	}
 	list.Serialize(&bs, BYTES_TO_BITS(MAXIMUM_MTU_SIZE), false);
 	return std::vector<char>(bs.GetData(), bs.GetData() + bs.GetNumberOfBytesUsed());
 }
@@ -148,7 +154,9 @@ TEST(ReliabilityLayerAcks, AnOverstatedAckDelayCannotPullTheEstimateBelowThePath
 		SimulatedClockPair p;
 		p.UpdateA();
 		for (unsigned i = 0; i < 300; ++i)
+		{
 			Exchange(p, 40000, reported);
+		}
 		EXPECT_GE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 40000u + 30000u + 50000u);
 	}
 }
@@ -161,7 +169,9 @@ TEST(ReliabilityLayerAcks, AnHonestAckDelayIsTakenOutOfTheEstimate)
 	p.UpdateA();
 	Exchange(p, 40000, 0);
 	for (unsigned i = 0; i < 200; ++i)
+	{
 		Exchange(p, 55000, 15000);
+	}
 	EXPECT_LE(p.a.GetRetransmissionTimeoutForTesting(), 2 * 41000u + 30000u + 50000u);
 }
 
@@ -189,12 +199,16 @@ TEST(ReliabilityLayerAcks, RangeStartingBehindTheHistoryDoesNotSkipTheRest)
 		SendReliable(p.a, p.now);
 		p.UpdateA();
 		for (auto &datagram : p.aSock.sent)
+		{
 			p.DeliverToB(datagram);
+		}
 		p.aSock.sent.clear();
 		p.now += 25000;
 		p.UpdateB();
 		for (auto &datagram : p.bSock.sent)
+		{
 			p.DeliverToA(datagram);
+		}
 		p.bSock.sent.clear();
 		ASSERT_EQ(MessagesAwaitingAck(p.a), 0u) << "datagram " << i;
 	}
@@ -224,7 +238,9 @@ static size_t DataDatagramsForTwoMessages(unsigned secondBytes, bool ackPending,
 		SendReliable(p.b, p.now);
 		p.UpdateB();
 		for (auto &datagram : p.bSock.sent)
+		{
 			p.DeliverToA(datagram);
+		}
 	}
 	p.now += 1000;
 	std::vector<char> first(50, (char) ID_USER_PACKET_ENUM), second(secondBytes, (char) ID_USER_PACKET_ENUM);
@@ -265,6 +281,7 @@ TEST(ReliabilityLayerAcks, CarryingAcknowledgementsAddsNoDatagram)
 TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 {
 	for (const unsigned receiverTick : {10u, 16u})
+	{
 		for (unsigned phase = 0; phase < receiverTick; ++phase)
 		{
 			SCOPED_TRACE(testing::Message() << "receiver tick " << receiverTick << " phase " << phase);
@@ -280,7 +297,9 @@ TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 			auto collect = [&](MafiaNetTest::CapturingSocket &socket, bool toB)
 			{
 				for (auto &datagram : socket.sent)
+				{
 					inFlight.push_back({p.now + transit, toB, std::move(datagram)});
+				}
 				socket.sent.clear();
 			};
 			unsigned acksAlone = 0, sent = 0;
@@ -292,9 +311,13 @@ TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 					InFlight datagram = std::move(inFlight.front());
 					inFlight.pop_front();
 					if (datagram.toB)
+					{
 						p.DeliverToB(datagram.bytes);
+					}
 					else
+					{
 						p.DeliverToA(datagram.bytes);
+					}
 				}
 				if (ms % 16 == 0 && ms < 4900)
 				{
@@ -306,7 +329,9 @@ TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 				{
 					p.UpdateB();
 					for (const auto &datagram : p.bSock.sent)
+					{
 						acksAlone += IsAckDatagram(datagram) ? 1 : 0;
+					}
 				}
 				collect(p.aSock, true);
 				collect(p.bSock, false);
@@ -317,6 +342,7 @@ TEST(ReliabilityLayerAcks, OneWayTrafficOnALanIsNeverResentWhileAcksAreHeld)
 			EXPECT_EQ(stats.runningTotal[USER_MESSAGE_BYTES_RESENT], 0u);
 			EXPECT_EQ(SimulatedClockPair::Drain(p.b).size(), sent);
 		}
+	}
 }
 
 // A receiver its application updates only every ReliabilityLayer::kMaxManualUpdateIntervalMs, the longest interval
@@ -340,19 +366,27 @@ TEST(ReliabilityLayerAcks, TheTimeoutCoversTheHoldAtTheDocumentedManualCadence)
 			for (auto &datagram : toB)
 			{
 				if (oldestHeldSince == 0)
+				{
 					oldestHeldSince = p.now;
+				}
 				p.DeliverToB(datagram);
 			}
 			for (auto &datagram : toA)
+			{
 				p.DeliverToA(datagram);
+			}
 			toA.clear();
 			toB.clear();
 			if (ms % 16 == 0 && ms < 7900)
+			{
 				SendReliable(p.a, p.now, 200);
+			}
 			p.UpdateA();
 			toB.swap(p.aSock.sent);
 			if (ms % interval != phase)
+			{
 				continue;
+			}
 			p.UpdateB();
 			toA.swap(p.bSock.sent);
 			if (!toA.empty())
@@ -396,16 +430,22 @@ TEST(ReliabilityLayerAcks, FourFullDatagramsAreAcknowledgedAtOnce)
 			if (ms % 100 == 0)
 			{
 				for (unsigned i = 0; i < 12; ++i)
+				{
 					SendReliable(p.a, p.now, full);
+				}
 				SendReliable(p.b, p.now);
 			}
 			p.UpdateA();
 			for (auto &datagram : p.aSock.sent)
+			{
 				p.DeliverToB(datagram);
+			}
 			p.aSock.sent.clear();
 			p.UpdateB();
 			for (auto &datagram : p.bSock.sent)
+			{
 				p.DeliverToA(datagram);
+			}
 			p.bSock.sent.clear();
 		}
 		ASSERT_EQ(MessagesAwaitingAck(p.a), 0u);
@@ -421,7 +461,9 @@ TEST(ReliabilityLayerAcks, FourFullDatagramsAreAcknowledgedAtOnce)
 			p.aSock.sent.clear();
 			p.UpdateB();
 			for (const auto &datagram : p.bSock.sent)
+			{
 				acks += IsAckDatagram(datagram) ? 1 : 0;
+			}
 			p.bSock.sent.clear();
 		}
 		EXPECT_EQ(acks, c.acks);
@@ -446,9 +488,13 @@ TEST(ReliabilityLayerAcks, DatagramsTheSocketRefusesAreNotCounted)
 			p.now += 1000;
 			// One second of data from a alone, which b acknowledges alone, then data both ways.
 			if (ms % 50 == 0)
+			{
 				SendReliable(p.a, p.now);
+			}
 			if (ms % 50 == 25 && ms >= 1000)
+			{
 				SendReliable(p.b, p.now);
+			}
 			// Every other half second, the socket refuses all of it.
 			const bool refusing = (ms / 500) % 2 == 1;
 			p.bSock.refuse = [&](const std::vector<char> &)
@@ -458,7 +504,9 @@ TEST(ReliabilityLayerAcks, DatagramsTheSocketRefusesAreNotCounted)
 			};
 			p.UpdateA();
 			for (auto &datagram : p.aSock.sent)
+			{
 				p.DeliverToB(datagram);
+			}
 			p.aSock.sent.clear();
 			p.UpdateB();
 			for (auto &datagram : p.bSock.sent)
@@ -537,9 +585,13 @@ TEST(ReliabilityLayerAcks, BidirectionalGameTrafficCarriesItsAcknowledgements)
 				InFlight datagram = std::move(inFlight.front());
 				inFlight.pop_front();
 				if (datagram.toB)
+				{
 					p.DeliverToB(datagram.bytes);
+				}
 				else
+				{
 					p.DeliverToA(datagram.bytes);
+				}
 				(datagram.toB ? wakeB : wakeA) = true;
 			}
 			// Every 16 or 17 ms, 60 a second.

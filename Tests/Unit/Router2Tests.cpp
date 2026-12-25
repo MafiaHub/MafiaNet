@@ -44,14 +44,20 @@ protected:
 	void TearDown() override
 	{
 		if (sender)
+		{
 			sender->DetachPlugin(&router);
+		}
 	}
 
 	bool ReceivedInternal(const RakPeer *peer, unsigned char subId)
 	{
 		for (const SimulatedNetwork::Message &m : net.Inbox(peer))
+		{
 			if (m.id == ID_ROUTER_2_INTERNAL && m.data.size() >= 2 && m.data[1] == subId)
+			{
 				return true;
+			}
+		}
 		return false;
 	}
 
@@ -172,7 +178,9 @@ TEST_F(Router2Sender, ForwardingEstablishedFromARelayThatWasNotAskedIsIgnored)
 
 	EXPECT_EQ(0u, router.GetConnectionRequestIndex(endpoint));
 	for (const SimulatedNetwork::Message &m : net.Inbox(sender))
+	{
 		EXPECT_NE(m.id, ID_ROUTER_2_FORWARDING_ESTABLISHED);
+	}
 }
 
 namespace router2_tests_detail
@@ -195,7 +203,9 @@ protected:
 	void TearDown() override
 	{
 		if (endpoint)
+		{
 			endpoint->DetachPlugin(&router);
+		}
 	}
 
 	// \a from tells the endpoint that \a moved is now reached through it, at \a port.
@@ -207,7 +217,9 @@ protected:
 		bs.Write(port);
 		from->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, endpoint->GetMyGUID(), false);
 		for (int i = 0; i < 40; i++)
+		{
 			net.Step();
+		}
 	}
 	unsigned short PortOf(RakPeer *peer) { return endpoint->GetSystemAddressFromGuid(peer->GetMyGUID()).GetPort(); }
 
@@ -230,7 +242,9 @@ TEST_F(Router2Endpoint, RerouteDoesNotMoveADirectConnection)
 
 	EXPECT_EQ(before, endpoint->GetSystemAddressFromGuid(others[0]->GetMyGUID()));
 	for (const SimulatedNetwork::Message &m : net.Inbox(endpoint))
+	{
 		EXPECT_NE(m.id, ID_ROUTER_2_REROUTED);
+	}
 }
 
 // A connection that was made through a relay is moved by that relay, and by nobody else while the

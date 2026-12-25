@@ -61,7 +61,9 @@ int main(void)
 			puts("Enter server IP\n");
 			Gets(serverIP, sizeof(serverIP));
 			if (serverIP[0] == 0)
+			{
 				strcpy_s(serverIP, "127.0.0.1");
+			}
 
 			MafiaNet::SocketDescriptor socketDescriptor(0, 0);
 			rakClient->Startup(1, &socketDescriptor, 1);
@@ -81,7 +83,9 @@ int main(void)
 			break;
 		}
 		else if (ch == 'q')
+		{
 			return 0;
+		}
 		else
 		{
 			printf("Bad input.  Enter 'c' 's' or 'q'.\n");
@@ -106,7 +110,9 @@ int main(void)
 		}
 
 		if (ch == 'q')
+		{
 			break;
+		}
 
 		if (ch == 'c' && rakClient->GetSystemAddressFromIndex(0) != MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
 		{
@@ -155,9 +161,13 @@ int main(void)
 		if (packet)
 		{
 			if (packetFromServer)
+			{
 				rakServer->DeallocatePacket(packet);
+			}
 			else
+			{
 				rakClient->DeallocatePacket(packet);
+			}
 		}
 
 		ch = 0;

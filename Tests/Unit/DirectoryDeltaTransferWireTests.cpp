@@ -77,9 +77,10 @@ protected:
 		ASSERT_TRUE(net.RunUntil([&]
 		                         {
 			                         int seen = 0;
-			                         for (const SimulatedNetwork::Message &m : net.Inbox(downloader))
-				                         if (m.id == ID_USER_PACKET_ENUM)
+			                         for (const SimulatedNetwork::Message &m : net.Inbox(downloader)){
+				                         if (m.id == ID_USER_PACKET_ENUM){
 					                         ++seen;
+}}
 			                         return seen >= wanted; },
 		                         5000));
 	}

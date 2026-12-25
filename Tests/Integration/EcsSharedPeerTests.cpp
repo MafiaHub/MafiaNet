@@ -64,8 +64,9 @@ flecs::entity_t ClientEntity(flecs::world &world, PeerGuid guid)
 	flecs::entity_t found = 0;
 	world.each([&](flecs::entity entity, const ecs::ConnectedClient &connected)
 	           {
-		if (connected.guid == guid)
-			found = entity.id(); });
+		if (connected.guid == guid){
+			found = entity.id();
+} });
 	return found;
 }
 
@@ -116,7 +117,9 @@ struct Rig
 		auto listening = Server::listen(0, {4});
 		EXPECT_TRUE(listening);
 		if (!listening)
+		{
 			return;
+		}
 		server.emplace(std::move(*listening));
 		server->on<ConnectionRequested>([](const ConnectionRequest &request)
 		                                { request.accept(); });
@@ -160,7 +163,9 @@ struct Rig
 	{
 		std::size_t count = 0;
 		for (const auto &chat : chats)
+		{
 			count += chat.first == client ? 1 : 0;
+		}
 		return count;
 	}
 
@@ -175,15 +180,21 @@ struct Rig
 	{
 		server->poll(budget);
 		if (world)
+		{
 			world->progress();
+		}
 	}
 
 	void run_clients()
 	{
 		for (auto &client : clients)
+		{
 			client->poll();
+		}
 		for (auto &clientWorld : clientWorlds)
+		{
 			clientWorld->progress();
+		}
 	}
 
 	bool wait(const std::function<bool()> &condition, const std::function<void()> &pump)
@@ -211,7 +222,9 @@ struct Rig
 		auto connecting = Client::connect("127.0.0.1", TestHelpers::BoundPort(&server->transport()));
 		EXPECT_TRUE(connecting);
 		if (!connecting)
+		{
 			return false;
+		}
 		const std::size_t index = clients.size();
 		clients.push_back(std::make_unique<Client>(std::move(*connecting)));
 		ended.push_back(false);
@@ -239,7 +252,9 @@ struct Rig
 	bool send_notes_and_leave(std::size_t index, uint32_t count)
 	{
 		for (uint32_t i = 0; i < count; ++i)
+		{
 			EXPECT_NE(0u, clients[index]->send(Note{i}));
+		}
 		EXPECT_TRUE(clients[index]->disconnect(7, "bye"));
 		// The client's close completes once the server acknowledged the notification, which it received
 		// behind the notes.
@@ -274,11 +289,15 @@ struct HeldClosure : Rig
 	bool hold()
 	{
 		if (!server || !add_client())
+		{
 			return false;
+		}
 		guid = guid_of(0);
 		entity = ClientEntity(*world, guid);
 		if (!entity || !send_notes_and_leave(0, noteCount))
+		{
 			return false;
+		}
 		frame(tight);
 		EXPECT_EQ(4u, notes.size());
 		EXPECT_TRUE(leaves.empty()) << "the closure waits behind the parked notes";
@@ -487,7 +506,9 @@ TEST(EcsSharedPeer, WorldDestroyedWhileTheClosureIsHeld)
 	rig.world.reset();
 	ASSERT_TRUE(rig.frames_until_leaves(tight, 2));
 	for (const Leave &leave : rig.leaves)
+	{
 		EXPECT_EQ(noteCount, leave.notesBefore);
+	}
 	rig.server.reset();
 }
 
@@ -505,7 +526,9 @@ TEST(EcsSharedPeer, ServerDestroyedWhileTheClosureIsHeld)
 	rig.server.reset();
 	EXPECT_TRUE(rig.leaves.empty());
 	for (int i = 0; i < 3; ++i)
+	{
 		rig.world->progress();
+	}
 	EXPECT_EQ(0, ClientEntityCount(*rig.world));
 }
 
@@ -565,8 +588,9 @@ TEST(EcsSharedPeer, FindClientMapsASessionPlayerToItsClientEntity)
 	serverWorld.observer<const ecs::ConnectedClient>().event(flecs::OnSet).each([&](flecs::entity entity, const ecs::ConnectedClient &connected)
 	                                                                            {
 		++observed;
-		if (ecs::FindClient(serverWorld, connected.guid) == entity.id())
-			++observedItself; });
+		if (ecs::FindClient(serverWorld, connected.guid) == entity.id()){
+			++observedItself;
+} });
 
 	struct Node
 	{
@@ -663,7 +687,9 @@ TEST(EcsSharedPeer, FindClientGivesTheClosedConnectionsEntityUntilTheLeaveWasRep
 	EXPECT_GE(heldFrames, 2) << "the closure was parked over more than one frame";
 	ASSERT_EQ(2u, rig.leaves.size());
 	for (const Leave &leave : rig.leaves)
+	{
 		EXPECT_EQ(rig.entity, leave.found) << leave.event;
+	}
 	// The ReceivePhase that followed the poll reporting the leave dropped the client.
 	EXPECT_EQ(0u, ecs::FindClient(*rig.world, rig.guid));
 	EXPECT_FALSE(flecs::entity(*rig.world, rig.entity).is_alive());
@@ -700,7 +726,9 @@ TEST(EcsSharedPeer, FindClientGivesTheOldEntityThenTheNewOneForAReconnectBehindA
 			                     EXPECT_EQ(rig.entity, found) << "the old connection's entity until its leave was reported";
 		                     }
 		                     if (sequence.empty() || sequence.back() != found)
+		                     {
 			                     sequence.push_back(found);
+		                     }
 		                     rig.run_clients();
 	                     }));
 	const flecs::entity_t again = ecs::FindClient(*rig.world, rig.guid);
@@ -712,10 +740,14 @@ TEST(EcsSharedPeer, FindClientGivesTheOldEntityThenTheNewOneForAReconnectBehindA
 	EXPECT_EQ(rig.entity, sequence.front());
 	EXPECT_EQ(again, sequence.back());
 	for (std::size_t i = 1; i + 1 < sequence.size(); ++i)
+	{
 		EXPECT_EQ(0u, sequence[i]);
+	}
 	EXPECT_LE(sequence.size(), 3u);
 	for (const Leave &leave : rig.leaves)
+	{
 		EXPECT_EQ(rig.entity, leave.found) << leave.event;
+	}
 	// Inside PlayerJoined the new connection is not known to replication yet: by GUID, FindClient gives
 	// the previous connection's entity while that one is not dropped, else nothing.
 	ASSERT_EQ(2u, rig.foundWhenJoined.size());
@@ -756,10 +788,14 @@ TEST(EcsSharedPeer, FloodDisconnectUnderABudgetReportsInboundFloodWhileTheClient
 
 	// The flood, then the notes; all of it waits in the server's transport, which nobody polls meanwhile.
 	for (uint32_t i = 0; i < 40; ++i)
+	{
 		ASSERT_TRUE(ecs::SendToServer(*rig.clientWorlds[0], Chat{i}));
+	}
 	rig.clientWorlds[0]->progress();
 	for (uint32_t i = 0; i < manyNotes; ++i)
+	{
 		ASSERT_NE(0u, rig.clients[0]->send(Note{i}));
+	}
 	ASSERT_TRUE(rig.wait([&]
 	                     { return rig.server->backlog() >= manyNotes + 1; },
 	                     [&]
@@ -831,7 +867,9 @@ TEST(EcsSharedPeer, FloodDisconnectUnderABudgetReportsInboundFloodWhileTheClient
 	ASSERT_TRUE(again.is_alive());
 	ASSERT_NE(entity, again.id());
 	for (uint32_t i = 0; i < burst; ++i)
+	{
 		ASSERT_TRUE(ecs::SendToServer(*rig.clientWorlds[0], Chat{100 + i}));
+	}
 	EXPECT_TRUE(rig.wait([&]
 	                     { return rig.chats_from(again.id()) == burst; },
 	                     [&]

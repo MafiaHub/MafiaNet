@@ -88,7 +88,9 @@ TEST(LocalAddressOrder, LinkLocalDropped)
 	EXPECT_EQ(Ip(list[1]), "2001:db8::7");
 	EXPECT_EQ(Ip(list[2]), "fec0::1");
 	for (int i = n; i < (int) list.size(); ++i)
+	{
 		EXPECT_EQ(list[i], UNASSIGNED_SYSTEM_ADDRESS) << "index " << i;
+	}
 }
 
 TEST(LocalAddressOrder, MappedAndUnassignedDropped)
@@ -116,7 +118,9 @@ TEST(LocalAddressOrder, LoopbackDropped)
 	EXPECT_EQ(Ip(list[1]), "::2");
 	EXPECT_EQ(Ip(list[2]), "2001:db8::4");
 	for (int i = n; i < (int) list.size(); ++i)
+	{
 		EXPECT_EQ(list[i], UNASSIGNED_SYSTEM_ADDRESS) << "index " << i;
+	}
 }
 
 TEST(LocalAddressOrder, OnlyLoopbackLeavesNothing)
@@ -134,18 +138,26 @@ TEST(LocalAddressOrder, KeepsAtMostMaxInternalIds)
 	static_assert(MAXIMUM_NUMBER_OF_INTERNAL_IDS == 10, "test inputs assume 10 internal IDs");
 	std::vector<SystemAddress> list;
 	for (int i = 1; i <= 8; ++i)
+	{
 		list.push_back(Addr(("2001:db8::" + std::to_string(i)).c_str()));
+	}
 	for (int i = 1; i <= 4; ++i)
+	{
 		list.push_back(Addr(("10.0.0." + std::to_string(i)).c_str()));
+	}
 	ASSERT_EQ(list.size(), 12u);
 
 	const int n = SocketLayer::OrderInternalIds(list.data(), (int) list.size());
 
 	ASSERT_EQ(n, MAXIMUM_NUMBER_OF_INTERNAL_IDS);
 	for (int i = 0; i < 4; ++i)
+	{
 		EXPECT_EQ(Ip(list[i]), "10.0.0." + std::to_string(i + 1)) << "index " << i;
+	}
 	for (int i = 4; i < 10; ++i)
+	{
 		EXPECT_EQ(Ip(list[i]), "2001:db8::" + std::to_string(i - 3)) << "index " << i;
+	}
 	EXPECT_EQ(list[10], UNASSIGNED_SYSTEM_ADDRESS);
 	EXPECT_EQ(list[11], UNASSIGNED_SYSTEM_ADDRESS);
 }

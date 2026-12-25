@@ -40,8 +40,9 @@ protected:
 		serverAddress = net.AddressOf(server);
 		net.SetTap([this](const SystemAddress &from, const SystemAddress &to, const char *, int)
 		           {
-				if (to == serverAddress)
-					lastHeardFrom[from] = net.Now(); });
+				if (to == serverAddress){
+					lastHeardFrom[from] = net.Now();
+} });
 		for (int i = 0; i < kClients; ++i)
 		{
 			clients[i] = net.AddPeer(1);
@@ -67,7 +68,9 @@ protected:
 			const unsigned short count = ConnectionCount(clients[i]);
 			EXPECT_LE(count, 1) << "client " << i << " has " << count << " connections";
 			if (count == 1)
+			{
 				++connected;
+			}
 		}
 		return connected;
 	}
@@ -141,7 +144,9 @@ TEST_F(DroppedConnectionConvertSim, RandomDropsAndReconnectsStayConsistent)
 			for (int index = 0; index < kClients; ++index)
 			{
 				if (NextRandom() % 2 == 0)
+				{
 					clients[index]->CloseConnection(serverAddress, NextRandom() % 2 == 0, 0);
+				}
 				else if (!BusyOrConnected(index))
 				{
 					ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(clients[index], server)) << "client " << index;
@@ -169,11 +174,12 @@ TEST_F(DroppedConnectionConvertSim, RandomDropsAndReconnectsStayConsistent)
 	// refused (ID_ALREADY_CONNECTED) until the timeout clears it, so retry.
 	const bool allBack = net.RunUntil([&]
 	                                  {
-		for (int index = 0; index < kClients; ++index)
+		for (int index = 0; index < kClients; ++index){
 			if (!BusyOrConnected(index))
 			{
 				EXPECT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(clients[index], server)) << "client " << index;
 			}
+}
 		return ConnectedClients() == kClients && ConnectionCount(server) == kClients; }, 20000, 100);
 	EXPECT_TRUE(allBack) << ConnectedClients() << " clients and " << ConnectionCount(server) << " server connections";
 }

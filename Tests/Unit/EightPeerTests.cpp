@@ -27,8 +27,12 @@ int CountOf(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
 	int count = 0;
 	for (const auto &message : net.Inbox(peer))
+	{
 		if (message.id == id)
+		{
 			++count;
+		}
+	}
 	return count;
 }
 
@@ -49,7 +53,9 @@ protected:
 	void SetUp() override
 	{
 		for (int i = 0; i < kPeerNum; ++i)
+		{
 			peers[i] = net.AddPeer(kPeerNum * 2, kPeerNum);
+		}
 	}
 
 	int ConnectionsSeen(int i)
@@ -61,21 +67,30 @@ protected:
 	void ExpectNoFailures()
 	{
 		for (int i = 0; i < kPeerNum; ++i)
+		{
 			for (MessageID id : kFailureIds)
+			{
 				EXPECT_FALSE(net.Received(peers[i], id)) << "peer " << i << " received message id " << (int) id;
+			}
+		}
 	}
 
 	void ConnectMesh()
 	{
 		for (int i = 0; i < kPeerNum; ++i)
+		{
 			for (int j = i + 1; j < kPeerNum; ++j)
+			{
 				ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(peers[i], peers[j])) << i << " -> " << j;
+			}
+		}
 
 		const bool allConnected = net.RunUntil([&]
 		                                       {
-				for (int i = 0; i < kPeerNum; ++i)
-					if (ConnectionsSeen(i) < kPeerNum - 1)
+				for (int i = 0; i < kPeerNum; ++i){
+					if (ConnectionsSeen(i) < kPeerNum - 1){
 						return false;
+}}
 				return true; }, 20000);
 		ASSERT_TRUE(allConnected) << "peers failed to connect to all peers within 20s";
 	}
@@ -119,9 +134,10 @@ TEST_F(EightPeerSim, ReliableOrderedBroadcastArrivesCompleteAndInOrder)
 
 	ASSERT_TRUE(net.RunUntil([&]
 	                         {
-		for (int i = 0; i < kPeerNum; ++i)
-			if (CountOf(net, peers[i], ID_MESH_BROADCAST) < kNumPackets * (kPeerNum - 1))
+		for (int i = 0; i < kPeerNum; ++i){
+			if (CountOf(net, peers[i], ID_MESH_BROADCAST) < kNumPackets * (kPeerNum - 1)){
 				return false;
+}}
 		return true; }, 5000));
 
 	for (int i = 0; i < kPeerNum; ++i)
@@ -130,7 +146,9 @@ TEST_F(EightPeerSim, ReliableOrderedBroadcastArrivesCompleteAndInOrder)
 		for (const auto &message : net.Inbox(peers[i]))
 		{
 			if (message.id != ID_MESH_BROADCAST)
+			{
 				continue;
+			}
 			BitStream bs(const_cast<unsigned char *>(message.data.data()), (unsigned int) message.data.size(), false);
 			bs.IgnoreBytes(1);
 			int sequence = -1, sender = -1;
@@ -141,10 +159,12 @@ TEST_F(EightPeerSim, ReliableOrderedBroadcastArrivesCompleteAndInOrder)
 			++nextFrom[sender];
 		}
 		for (int j = 0; j < kPeerNum; ++j)
+		{
 			if (j != i)
 			{
 				EXPECT_EQ(kNumPackets, nextFrom[j]) << "peer " << i << " received " << nextFrom[j] << " from " << j;
 			}
+		}
 	}
 	ExpectNoFailures();
 }

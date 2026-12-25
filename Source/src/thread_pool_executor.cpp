@@ -30,8 +30,12 @@ public:
 	static bool Inside(const void *pool)
 	{
 		for (const InLoop *frame = innermost; frame != nullptr; frame = frame->previous)
+		{
 			if (frame->pool == pool)
+			{
 				return true;
+			}
+		}
 		return false;
 	}
 
@@ -66,7 +70,9 @@ struct Loop
 			{
 				std::lock_guard<std::mutex> guard(errorMutex);
 				if (!error)
+				{
 					error = std::current_exception();
+				}
 			}
 		}
 	}
@@ -96,7 +102,9 @@ struct MafiaNet::ThreadPoolExecutor::Impl
 		}
 		wake.notify_all();
 		for (std::thread &thread : threads)
+		{
 			thread.join();
+		}
 	}
 
 	void Work()
@@ -110,7 +118,9 @@ struct MafiaNet::ThreadPoolExecutor::Impl
 				wake.wait(lock, [&]
 				          { return stopping || run != seen; });
 				if (stopping)
+				{
 					return;
+				}
 				seen = run;
 				current = loop;
 			}
@@ -120,7 +130,9 @@ struct MafiaNet::ThreadPoolExecutor::Impl
 			}
 			std::lock_guard<std::mutex> lock(mutex);
 			if (--pending == 0)
+			{
 				done.notify_one();
+			}
 		}
 	}
 };
@@ -132,8 +144,10 @@ MafiaNet::ThreadPoolExecutor::ThreadPoolExecutor(unsigned int workers)
 	try
 	{
 		for (unsigned int i = 0; i < workers; ++i)
+		{
 			impl->threads.emplace_back([this]
 			                           { impl->Work(); });
+		}
 	}
 	catch (...)
 	{
@@ -161,7 +175,9 @@ unsigned int MafiaNet::ThreadPoolExecutor::GetWorkerCount() const
 void MafiaNet::ThreadPoolExecutor::ParallelFor(unsigned int count, void (*fn)(void *context, unsigned int index), void *context)
 {
 	if (count == 0)
+	{
 		return;
+	}
 	Loop loop;
 	loop.count = count;
 	loop.fn = fn;
@@ -193,5 +209,7 @@ void MafiaNet::ThreadPoolExecutor::ParallelFor(unsigned int count, void (*fn)(vo
 		impl->loop = nullptr;
 	}
 	if (loop.error)
+	{
 		std::rethrow_exception(loop.error);
+	}
 }

@@ -55,7 +55,9 @@ int main(int, char **)
 		printf("Enter remote port: ");
 		Gets(str, sizeof(str));
 		if (str[0] == 0)
+		{
 			strcpy_s(str, "60000");
+		}
 		const int intRemotePort = atoi(str);
 		if ((intRemotePort < 0) || (intRemotePort > std::numeric_limits<unsigned short>::max()))
 		{
@@ -67,7 +69,9 @@ int main(int, char **)
 		printf("Enter local port: ");
 		Gets(str, sizeof(str));
 		if (str[0] == 0)
+		{
 			strcpy_s(str, "0");
+		}
 		const int intLocalPort = atoi(str);
 		if ((intLocalPort < 0) || (intLocalPort > std::numeric_limits<unsigned short>::max()))
 		{
@@ -87,7 +91,9 @@ int main(int, char **)
 		printf("Enter local port: ");
 		Gets(str, sizeof(str));
 		if (str[0] == 0)
+		{
 			strcpy_s(str, "60000");
+		}
 		const int intLocalPort = atoi(str);
 		if ((intLocalPort < 0) || (intLocalPort > std::numeric_limits<unsigned short>::max()))
 		{
@@ -109,7 +115,9 @@ int main(int, char **)
 		{
 			int ch = _getch();
 			if (ch == 'q')
+			{
 				break;
+			}
 			else if (ch == ' ')
 			{
 				RakNetStatistics *rss;
@@ -125,15 +133,23 @@ int main(int, char **)
 				printf("Enter message size in bytes: ");
 				Gets(msgSizeStr, sizeof(msgSizeStr));
 				if (msgSizeStr[0] == 0)
+				{
 					msgSize = 4096;
+				}
 				else
+				{
 					msgSize = atoi(msgSizeStr);
+				}
 				printf("Enter times to repeatedly send message: ");
 				Gets(msgCountStr, sizeof(msgCountStr));
 				if (msgCountStr[0] == 0)
+				{
 					msgCount = 128;
+				}
 				else
+				{
 					msgCount = atoi(msgCountStr);
+				}
 				MafiaNet::BitStream bitStream;
 				for (index = 0; index < msgCount; index++)
 				{
@@ -181,9 +197,13 @@ int main(int, char **)
 				bitStream.Read(msgCount);
 				printf("%i/%i len=%i", index + 1, msgCount, packet->length);
 				if (msgSize > BITS_TO_BYTES(bitStream.GetReadOffset()) && packet->length != msgSize)
+				{
 					printf("UNDERLENGTH!\n");
+				}
 				else
+				{
 					printf("\n");
+				}
 				break;
 			}
 			default:

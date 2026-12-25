@@ -64,14 +64,22 @@ protected:
 	{
 		// Shutdown all peers before destroying to let threads clean up
 		if (client)
+		{
 			client->Shutdown(100);
+		}
 		if (server)
+		{
 			server->Shutdown(100);
+		}
 
 		if (client)
+		{
 			RakPeerInterface::DestroyInstance(client);
+		}
 		if (server)
+		{
 			RakPeerInterface::DestroyInstance(server);
+		}
 	}
 
 	RakPeerInterface *server = nullptr;

@@ -35,14 +35,18 @@ static_assert(RAKNET_PROTOCOL_VERSION >= 0 && RAKNET_PROTOCOL_VERSION <= 255, "p
 void WriteLE64(uint8_t *out, uint64_t v)
 {
 	for (int i = 0; i < 8; i++)
+	{
 		out[i] = (uint8_t) (v >> (8 * i));
+	}
 }
 
 uint64_t ReadLE64(const uint8_t *in)
 {
 	uint64_t v = 0;
 	for (int i = 0; i < 8; i++)
+	{
 		v |= (uint64_t) in[i] << (8 * i);
+	}
 	return v;
 }
 
@@ -51,7 +55,9 @@ int SequenceBytes(uint64_t sequence)
 {
 	int n = 1;
 	while (n < 8 && (sequence >> (8 * n)) != 0)
+	{
 		n++;
+	}
 	return n;
 }
 
@@ -99,9 +105,13 @@ bool CryptInfo::Deserialize(BitStream *in)
 {
 	uint8_t raw[kSerializedBytes];
 	if (!in->ReadAlignedBytes(raw, kSerializedBytes))
+	{
 		return false;
+	}
 	if (raw[0] != (uint8_t) EncryptionMode::Required && raw[0] != (uint8_t) EncryptionMode::Plaintext)
+	{
 		return false;
+	}
 	mode = (EncryptionMode) raw[0];
 	memcpy(publicKey, raw + 1, sizeof(publicKey));
 	nonce = ReadLE64(raw + 1 + sizeof(publicKey));
@@ -188,7 +198,9 @@ void SessionKeys::Wipe()
 void SecureZero(void *data, size_t length)
 {
 	if (data != nullptr && length > 0)
+	{
 		sodium_memzero(data, length);
+	}
 }
 
 void GenerateIdentityKeyPair(uint8_t publicKey[kIdentityPublicKeyBytes], uint8_t secretKey[kIdentitySecretKeyBytes])
@@ -211,9 +223,13 @@ bool IdentityPublicKeyFromSecret(const uint8_t secretKey[kIdentitySecretKeyBytes
 	const bool ok = sodium_memcmp(rebuiltSecret, secretKey, kIdentitySecretKeyBytes) == 0;
 	sodium_memzero(rebuiltSecret, sizeof(rebuiltSecret));
 	if (ok)
+	{
 		memcpy(publicKey, rebuiltPublic, kIdentityPublicKeyBytes);
+	}
 	else
+	{
 		memset(publicKey, 0, kIdentityPublicKeyBytes);
+	}
 	return ok;
 }
 
@@ -226,7 +242,9 @@ int IdentityBlock::SerializeTo(uint8_t out[kMaxSerializedBytes]) const
 {
 	out[0] = present ? 1 : 0;
 	if (!present)
+	{
 		return kAbsentBytes;
+	}
 	memcpy(out + 1, publicKey, sizeof(publicKey));
 	memcpy(out + 1 + sizeof(publicKey), signature, sizeof(signature));
 	return kPresentBytes;
@@ -243,17 +261,23 @@ bool IdentityBlock::Deserialize(BitStream *in)
 {
 	uint8_t flag;
 	if (!in->ReadAlignedBytes(&flag, 1))
+	{
 		return false;
+	}
 	if (flag == 0)
 	{
 		*this = IdentityBlock();
 		return true;
 	}
 	if (flag != 1)
+	{
 		return false;
+	}
 	uint8_t raw[kIdentityPublicKeyBytes + kIdentitySignatureBytes];
 	if (!in->ReadAlignedBytes(raw, sizeof(raw)))
+	{
 		return false;
+	}
 	present = true;
 	memcpy(publicKey, raw, sizeof(publicKey));
 	memcpy(signature, raw + sizeof(publicKey), sizeof(signature));
@@ -274,21 +298,29 @@ void BuildIdentityTranscript(const CryptInfo &clientInfo, const CryptInfo &serve
 bool SignServerIdentity(const uint8_t secretKey[kIdentitySecretKeyBytes], const CryptInfo &clientInfo, const CryptInfo &serverInfo, IdentityBlock *out)
 {
 	if (out == nullptr)
+	{
 		return false;
+	}
 	*out = IdentityBlock();
 	uint8_t publicKey[kIdentityPublicKeyBytes];
 	if (secretKey == nullptr || !IdentityPublicKeyFromSecret(secretKey, publicKey))
+	{
 		return false;
+	}
 	return SignServerIdentity(secretKey, publicKey, clientInfo, serverInfo, out);
 }
 
 bool SignServerIdentity(const uint8_t secretKey[kIdentitySecretKeyBytes], const uint8_t publicKey[kIdentityPublicKeyBytes], const CryptInfo &clientInfo, const CryptInfo &serverInfo, IdentityBlock *out)
 {
 	if (out == nullptr)
+	{
 		return false;
+	}
 	*out = IdentityBlock();
 	if (secretKey == nullptr || publicKey == nullptr)
+	{
 		return false;
+	}
 	uint8_t transcript[kIdentityTranscriptBytes];
 	BuildIdentityTranscript(clientInfo, serverInfo, transcript);
 	if (crypto_sign_ed25519_detached(out->signature, nullptr, transcript, sizeof(transcript), secretKey) != 0)
@@ -304,7 +336,9 @@ bool SignServerIdentity(const uint8_t secretKey[kIdentitySecretKeyBytes], const 
 bool VerifyServerIdentity(const IdentityBlock &identity, const CryptInfo &clientInfo, const CryptInfo &serverInfo)
 {
 	if (!identity.present)
+	{
 		return false;
+	}
 	uint8_t transcript[kIdentityTranscriptBytes];
 	BuildIdentityTranscript(clientInfo, serverInfo, transcript);
 	// libsodium rejects a non-canonical signature and a small-order public key or R.
@@ -399,32 +433,44 @@ void ReplayWindow::Reset()
 {
 	mostRecent = 0;
 	for (uint64_t &slot : received)
+	{
 		slot = UINT64_MAX; // empty
+	}
 }
 
 bool ReplayWindow::AlreadyReceived(uint64_t sequence) const
 {
 	// The maximum value marks an empty slot, so it can never be accepted.
 	if (sequence == UINT64_MAX)
+	{
 		return true;
+	}
 
 	// Written so it cannot overflow: "sequence + kSize <= mostRecent" wraps for
 	// sequences near UINT64_MAX.
 	if (mostRecent >= (uint64_t) kSize && sequence <= mostRecent - (uint64_t) kSize)
+	{
 		return true;
+	}
 
 	const uint64_t slot = received[sequence % (uint64_t) kSize];
 	if (slot == UINT64_MAX)
+	{
 		return false;
+	}
 	return slot >= sequence;
 }
 
 void ReplayWindow::Advance(uint64_t sequence)
 {
 	if (sequence == UINT64_MAX)
+	{
 		return;
+	}
 	if (sequence > mostRecent)
+	{
 		mostRecent = sequence;
+	}
 	received[sequence % (uint64_t) kSize] = sequence;
 }
 
@@ -480,26 +526,36 @@ void DatagramCipher::Clear()
 int DatagramCipher::Seal(const uint8_t *plaintext, int len, uint8_t *out, int outCapacity)
 {
 	if (!hasKeys || len < 0 || out == nullptr || (plaintext == nullptr && len > 0))
+	{
 		return -1;
+	}
 	const uint64_t sequence = nextSendSequence;
 	if (sequence == UINT64_MAX) // reserved: never sent
+	{
 		return -1;
+	}
 
 	const int n = SequenceBytes(sequence);
 	const int header = 1 + n;
 	if (outCapacity < header + kTagBytes || len > outCapacity - header - kTagBytes)
+	{
 		return -1;
+	}
 
 	const uint8_t prefix = (uint8_t) (kPrefixValidBit | ((n - 1) << 4));
 	out[0] = prefix;
 	for (int i = 0; i < n; i++)
+	{
 		out[1 + i] = (uint8_t) (sequence >> (8 * i));
+	}
 
 	uint8_t nonce[12];
 	detail::BuildNonce(sequence, nonce);
 	const uint8_t aad[2] = {(uint8_t) RAKNET_PROTOCOL_VERSION, prefix};
 	if (!detail::AeadSeal(sendKey, nonce, aad, sizeof(aad), plaintext, (size_t) len, out + header))
+	{
 		return -1;
+	}
 
 	// Consume the sequence only once the datagram exists, so a refused seal never
 	// burns a nonce and a sealed one never repeats it.
@@ -510,24 +566,38 @@ int DatagramCipher::Seal(const uint8_t *plaintext, int len, uint8_t *out, int ou
 int DatagramCipher::Open(uint8_t *datagram, int len, uint8_t **plaintextOut)
 {
 	if (plaintextOut != nullptr)
+	{
 		*plaintextOut = nullptr;
+	}
 	if (!hasKeys || datagram == nullptr || plaintextOut == nullptr || len < 1)
+	{
 		return -1;
+	}
 
 	const uint8_t prefix = datagram[0];
 	if ((prefix & kPrefixValidBit) == 0 || (prefix & 0x0F) != 0)
+	{
 		return -1;
+	}
 	const int n = ((prefix >> 4) & 0x07) + 1;
 	if (len < 1 + n + kTagBytes)
+	{
 		return -1;
+	}
 
 	uint64_t sequence = 0;
 	for (int i = 0; i < n; i++)
+	{
 		sequence |= (uint64_t) datagram[1 + i] << (8 * i);
+	}
 	if (sequence == UINT64_MAX)
+	{
 		return -1;
+	}
 	if (replay.AlreadyReceived(sequence))
+	{
 		return -1;
+	}
 
 	uint8_t nonce[12];
 	detail::BuildNonce(sequence, nonce);
@@ -535,7 +605,9 @@ int DatagramCipher::Open(uint8_t *datagram, int len, uint8_t **plaintextOut)
 	uint8_t *body = datagram + 1 + n;
 	const int bodyLen = len - 1 - n;
 	if (!detail::AeadOpen(recvKey, nonce, aad, sizeof(aad), body, (size_t) bodyLen, body))
+	{
 		return -1;
+	}
 
 	replay.Advance(sequence);
 	*plaintextOut = body;
@@ -571,7 +643,9 @@ bool HkdfExpand(const uint8_t prk[32], const uint8_t *info, size_t infoLen, uint
 {
 	constexpr size_t hashLen = crypto_auth_hmacsha256_BYTES;
 	if (okmLen > 255 * hashLen)
+	{
 		return false;
+	}
 
 	// T(0) = empty; T(i) = HMAC-SHA256(PRK, T(i-1) | info | i); OKM = T(1) | T(2) | ...
 	uint8_t t[hashLen] = {};
@@ -612,7 +686,9 @@ bool AeadSeal(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad
 bool AeadOpen(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t aadLen, const uint8_t *ct, size_t ctLen, uint8_t *out)
 {
 	if (ctLen < (size_t) kTagBytes)
+	{
 		return false;
+	}
 	unsigned long long outLen = 0;
 	const int rc = crypto_aead_chacha20poly1305_ietf_decrypt(out, &outLen, nullptr, ct, (unsigned long long) ctLen, aad, (unsigned long long) aadLen, nonce, key);
 	return rc == 0 && outLen == (unsigned long long) ctLen - kTagBytes;

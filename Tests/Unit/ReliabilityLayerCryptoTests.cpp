@@ -51,7 +51,9 @@ protected:
 		{
 			const char *first = (const char *) &payload[start];
 			if (std::search(datagram.begin(), datagram.end(), first, first + window) != datagram.end())
+			{
 				return true;
+			}
 		}
 		return false;
 	}
@@ -60,7 +62,9 @@ protected:
 	{
 		size_t largest = 0;
 		for (size_t i = 0; i < aToBLog.size(); i++)
+		{
 			largest = std::max(largest, aToBLog[i].bytes.size());
+		}
 		return largest;
 	}
 };
@@ -76,12 +80,16 @@ TEST_F(ReliabilityLayerCrypto, DeliversOrderedMessagesWhenEncrypted)
 	messages.push_back(PatternMessage(1, 3));
 	messages.push_back(PatternMessage(700, 4));
 	for (size_t i = 0; i < messages.size(); i++)
+	{
 		SendFromA(messages[i]);
+	}
 
 	ASSERT_TRUE(PumpUntilReceived(messages.size(), 30000));
 	ASSERT_EQ(messages.size(), received.size());
 	for (size_t i = 0; i < messages.size(); i++)
+	{
 		EXPECT_EQ(messages[i], received[i]) << "message " << i;
+	}
 	EXPECT_EQ(0u, DroppedUnauthenticatedAtB());
 }
 
@@ -94,7 +102,9 @@ TEST_F(ReliabilityLayerCrypto, WireBytesNeverContainPlaintextPayload)
 
 	ASSERT_FALSE(aToBLog.empty());
 	for (size_t i = 0; i < aToBLog.size(); i++)
+	{
 		EXPECT_FALSE(ContainsAnyWindowOf(aToBLog[i].bytes, msg)) << "datagram " << i << " carries the payload in clear";
+	}
 }
 
 TEST_F(ReliabilityLayerCrypto, ForgedDatagramIsDroppedAndCounted)
@@ -118,7 +128,9 @@ TEST_F(ReliabilityLayerCrypto, ForgedDatagramIsDroppedAndCounted)
 		forged[0] = (char) (forged[0] | 0x80);
 		injectToB.push_back(forged);
 		if (i % 10 == 9)
+		{
 			Tick();
+		}
 	}
 
 	ASSERT_TRUE(PumpUntilReceived(1, 30000));
@@ -141,7 +153,9 @@ TEST_F(ReliabilityLayerCrypto, ReplayedDatagramIsDropped)
 	for (size_t i = 0; i < aToBLog.size() && carrier.empty(); i++)
 	{
 		if (aToBLog[i].bytes.size() > msg.size())
+		{
 			carrier = aToBLog[i].bytes;
+		}
 	}
 	ASSERT_FALSE(carrier.empty()) << "no datagram large enough to carry the message";
 
@@ -164,7 +178,9 @@ TEST_F(ReliabilityLayerCrypto, SealedDatagramsNeverExceedMtu)
 	EXPECT_EQ(msg, received[0]);
 
 	for (size_t i = 0; i < aToBLog.size(); i++)
+	{
 		EXPECT_LE((int) aToBLog[i].bytes.size(), TEST_MTU - UDP_HEADER_SIZE) << "datagram " << i;
+	}
 	// Split fragments fill the budget: the largest sealed datagram lands within
 	// the reserved overhead of the limit, so the budget is not counted twice.
 	EXPECT_GT((int) LargestLoggedDatagram(), TEST_MTU - UDP_HEADER_SIZE - DatagramCipher::kMaxOverhead);
@@ -219,7 +235,9 @@ TEST_F(ReliabilityLayerPlaintext, PlaintextModeKeepsTodaysWireFormat)
 	// No prefix, no tag: the payload travels in clear...
 	bool sawPayload = false;
 	for (size_t i = 0; i < aToBLog.size() && !sawPayload; i++)
+	{
 		sawPayload = ContainsAnyWindowOf(aToBLog[i].bytes, msg);
+	}
 	EXPECT_TRUE(sawPayload);
 	// ...and no datagram budget is reduced by the cipher overhead: split
 	// fragments fill the full pre-encryption budget.
@@ -238,7 +256,9 @@ TEST_F(ReliabilityLayerPlaintext, RequiredModeWithoutKeysNeverEmitsCleartext)
 	SendFromA(PatternMessage(20000, 12));
 	SendFromA(PatternMessage(100, 13), Reliability::Unreliable);
 	for (int i = 0; i < 200; i++)
+	{
 		Tick();
+	}
 
 	EXPECT_TRUE(aToBLog.empty()) << aToBLog.size() << " datagrams left in clear";
 	EXPECT_GT(a.GetDroppedKeylessSendsForTesting(), 0u);
@@ -260,7 +280,9 @@ TEST_F(ReliabilityLayerPlaintext, RequiredModeWithoutKeysNeverAcceptsCleartext)
 	b.SetTimeoutTime(TEST_TIMEOUT_MS);
 	ReanchorClock(); // else b.Update below may return early and prove nothing
 	for (size_t i = 0; i < cleartext.size(); i++)
+	{
 		DeliverToB(cleartext[i]);
+	}
 	unsigned char *data = nullptr;
 	EXPECT_EQ(0u, b.Receive(&data));
 	EXPECT_EQ((uint64_t) cleartext.size(), DroppedUnauthenticatedAtB());

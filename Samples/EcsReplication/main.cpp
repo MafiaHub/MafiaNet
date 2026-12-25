@@ -144,11 +144,13 @@ struct ServerGame
 void SpawnCrates(flecs::world &world)
 {
 	for (int x = 0; x < 10; ++x)
+	{
 		for (int y = 0; y < 10; ++y)
 		{
 			const Position p{x * 100.0f, y * 100.0f};
 			world.entity().add<ecs::Replicated>().add<Crate>().set(p).set(ecs::Spatial{{p.x, p.y}});
 		}
+	}
 }
 
 // Singleton read by ClientGame: which seat this client is (its name and driving pattern).
@@ -192,8 +194,9 @@ void Report(const char *label, flecs::world &world)
 	std::string names;
 	world.each([&](flecs::entity e, const ecs::Remote &)
 	           {
-		if (e.has<arena::Crate>())
+		if (e.has<arena::Crate>()){
 			++crates;
+}
 		else if (const auto *name = e.try_get<arena::Nickname>())
 		{
 			++avatars;
@@ -219,7 +222,9 @@ PeerPtr StartPeer(unsigned short port, unsigned connections)
 	PeerPtr peer(RakPeerInterface::GetInstance());
 	SocketDescriptor socket(port, nullptr);
 	if (peer->Startup(connections, &socket, 1) != RAKNET_STARTED)
+	{
 		return nullptr;
+	}
 	peer->SetMaximumIncomingConnections(static_cast<unsigned short>(port ? connections : 0));
 	return peer;
 }
@@ -250,7 +255,9 @@ int RunServer(unsigned short port)
 {
 	PeerPtr peer = StartPeer(port, 32);
 	if (!peer)
+	{
 		return 1;
+	}
 	flecs::world world;
 	world.import <arena::ServerGame>();
 	arena::SpawnCrates(world);
@@ -267,7 +274,9 @@ int RunClient(const char *host, unsigned short port, int seconds)
 {
 	PeerPtr peer = StartPeer(0, 1);
 	if (!peer)
+	{
 		return 1;
+	}
 	flecs::world world;
 	SetUpClient(world, *peer, 0);
 	peer->Connect(host, port, nullptr, 0);
@@ -275,7 +284,9 @@ int RunClient(const char *host, unsigned short port, int seconds)
 	{
 		world.progress();
 		if (frame % 60 == 59)
+		{
 			Report("client", world);
+		}
 		RakSleep(16);
 	}
 	return 0;
@@ -287,7 +298,9 @@ int RunDemo()
 	PeerPtr serverPeer = StartPeer(port, 4);
 	PeerPtr peers[2] = {StartPeer(0, 1), StartPeer(0, 1)};
 	if (!serverPeer || !peers[0] || !peers[1])
+	{
 		return 1;
+	}
 	{
 		flecs::world server;
 		server.import <arena::ServerGame>();
@@ -303,7 +316,9 @@ int RunDemo()
 		{
 			server.progress();
 			for (auto &client : clients)
+			{
 				client.progress();
+			}
 			if (frame % 60 == 59)
 			{
 				Report("seat-0", clients[0]);
@@ -320,8 +335,12 @@ using namespace main_detail;
 int main(int argc, char **argv)
 {
 	if (argc >= 2 && std::strcmp(argv[1], "server") == 0)
+	{
 		return RunServer(static_cast<unsigned short>(argc >= 3 ? std::atoi(argv[2]) : 61234));
+	}
 	if (argc >= 3 && std::strcmp(argv[1], "client") == 0)
+	{
 		return RunClient(argv[2], static_cast<unsigned short>(argc >= 4 ? std::atoi(argv[3]) : 61234), 0);
+	}
 	return RunDemo();
 }

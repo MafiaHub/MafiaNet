@@ -40,7 +40,9 @@ void BuildMessage(std::vector<char> &out, uint32_t sequence)
 	out[0] = (char) ID_V6_TEST;
 	memcpy(&out[1], &sequence, sizeof(sequence));
 	for (size_t i = 5; i < out.size(); ++i)
+	{
 		out[i] = (char) ((sequence + i) & 0xFF);
+	}
 }
 }
 using namespace ipv6_loopback_live_tests_detail;
@@ -65,7 +67,9 @@ protected:
 		for (RakPeerInterface *peer : {client, server})
 		{
 			if (peer == nullptr)
+			{
 				continue;
+			}
 			peer->Shutdown(100);
 			RakPeerInterface::DestroyInstance(peer);
 		}
@@ -75,7 +79,9 @@ protected:
 	void Drain(RakPeerInterface *peer)
 	{
 		for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(peer); p != nullptr; p = SessionTestHelpers::ReceiveAndAcceptRequests(peer))
+		{
 			peer->DeallocatePacket(p);
+		}
 	}
 
 	RakPeerInterface *server = nullptr;
@@ -135,7 +141,9 @@ TEST_F(Ipv6LoopbackLive, ConnectAndExchange)
 				std::vector<char> expected;
 				uint32_t sequence = 0;
 				if (p->length == (unsigned) PAYLOAD_BYTES)
+				{
 					memcpy(&sequence, p->data + 1, sizeof(sequence));
+				}
 				BuildMessage(expected, received);
 				const bool intact = p->length == (unsigned) PAYLOAD_BYTES &&
 				                    memcmp(expected.data(), p->data, (size_t) PAYLOAD_BYTES) == 0;

@@ -46,12 +46,16 @@ public:
 	void OnInternalPacket(InternalPacket *p, unsigned, SystemAddress, TimeMS, int send) override
 	{
 		if (!send || p->data == nullptr || p->data[0] != ID_RAKVOICE_RELAY_DATA)
+		{
 			return;
+		}
 		++copies;
 		immediate += p->priority == Priority::Immediate;
 		withLifetime += p->expiresAt != 0;
 		if (p->allocationScheme == InternalPacket::REF_COUNTED && p->refCountedData != nullptr)
+		{
 			blocks.insert(p->refCountedData->sharedDataBlock);
+		}
 	}
 	unsigned copies = 0, immediate = 0, withLifetime = 0;
 	std::set<const unsigned char *> blocks;
@@ -86,7 +90,9 @@ struct Rig
 		{
 			talkers.push_back(net.AddPeer(1));
 			if (!net.Connect(talkers.back(), server))
+			{
 				return false;
+			}
 		}
 		for (unsigned i = 0; i < listenerCount; ++i)
 		{
@@ -98,7 +104,9 @@ struct Rig
 				net.SetLinkBothWays(server, listeners.back(), narrowPath);
 			}
 			if (!net.Connect(listeners.back(), server))
+			{
 				return false;
+			}
 			to.push_back(listeners.back()->GetMyGUID());
 		}
 		return true;
@@ -116,12 +124,16 @@ struct Rig
 		for (const auto &message : net.Inbox(listener))
 		{
 			if (message.id != ID_RAKVOICE_RELAY_DATA)
+			{
 				continue;
+			}
 			Packet view{};
 			view.data = const_cast<unsigned char *>(message.data.data());
 			view.length = static_cast<unsigned>(message.data.size());
 			if (RakVoice::ReadRelayOrigin(&view) == talker->GetMyGUID())
+			{
 				sequences.push_back(SequenceOf(message.data));
+			}
 		}
 		return sequences;
 	}
@@ -132,13 +144,17 @@ struct Rig
 		std::vector<char> filler(1000, 'f');
 		filler[0] = static_cast<char>(fillerId);
 		for (unsigned i = 0; i < 300; ++i)
+		{
 			server->Send(filler.data(), static_cast<int>(filler.size()), Priority::High, Reliability::ReliableOrdered, 0, net.AddressOf(listener), false);
+		}
 	}
 
 	~Rig()
 	{
 		if (server)
+		{
 			server->DetachPlugin(&voice);
+		}
 	}
 };
 
@@ -164,7 +180,9 @@ TEST(RakVoiceRelayDelivery, ListenersShareOneCopyOfAFrame)
 	                             { return wire.copies == 3; }, 1000));
 	EXPECT_EQ(wire.blocks.size(), 1u);
 	for (auto *listener : rig.listeners)
+	{
 		EXPECT_EQ(rig.Heard(listener, rig.talkers[0]), std::vector<unsigned short>{1});
+	}
 	rig.server->DetachPlugin(&wire);
 }
 
@@ -266,14 +284,18 @@ TEST(RakVoiceRelayBudget, ForwardsATalkerOnlyUpToItsBudget)
 	// 114-byte frames: the 1000-byte burst holds eight of them.
 	rig.voice.SetRelayRateLimit(2000, 1000);
 	for (unsigned short sequence = 1; sequence <= 30; ++sequence)
+	{
 		rig.Talk(rig.talkers[0], sequence);
+	}
 	rig.net.Step(300);
 	EXPECT_EQ(rig.Heard(rig.listeners[0], rig.talkers[0]).size(), 8u);
 	EXPECT_EQ(rig.voice.GetRelayFramesOverBudget(), 22u);
 	// The budget refills at its rate, up to the burst again.
 	rig.net.Step(1000);
 	for (unsigned short sequence = 31; sequence <= 60; ++sequence)
+	{
 		rig.Talk(rig.talkers[0], sequence);
+	}
 	rig.net.Step(300);
 	EXPECT_EQ(rig.Heard(rig.listeners[0], rig.talkers[0]).size(), 16u);
 }
@@ -284,7 +306,9 @@ TEST(RakVoiceRelayBudget, TalkersHaveSeparateBudgets)
 	ASSERT_TRUE(rig.Start(2, 1));
 	rig.voice.SetRelayRateLimit(2000, 1000);
 	for (unsigned short sequence = 1; sequence <= 30; ++sequence)
+	{
 		rig.Talk(rig.talkers[0], sequence);
+	}
 	rig.net.Step(300);
 	rig.Talk(rig.talkers[1], 1);
 	rig.net.Step(300);
@@ -300,7 +324,9 @@ TEST(RakVoiceRelayBudget, TheDefaultBudgetCarriesLoudSpeech)
 	for (unsigned flush = 0; flush < 60; ++flush)
 	{
 		for (int frame = 0; frame < 3; ++frame)
+		{
 			rig.Talk(rig.talkers[0], ++sequence, 160);
+		}
 		rig.net.Step(60);
 	}
 	rig.net.Step(300);
@@ -342,7 +368,9 @@ std::vector<short> Tone(unsigned frame)
 {
 	std::vector<short> pcm(kFrameSamples);
 	for (unsigned i = 0; i < kFrameSamples; ++i)
+	{
 		pcm[i] = static_cast<short>(8000.0 * std::sin(2.0 * 3.14159265 * 440.0 * (frame * kFrameSamples + i) / 48000.0));
+	}
 	return pcm;
 }
 } // namespace rak_voice_relay_delivery_tests_detail

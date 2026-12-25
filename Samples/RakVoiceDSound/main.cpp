@@ -218,11 +218,15 @@ int main(void)
 				printf("\nEnter IP of remote system: ");
 				Gets(ip, sizeof(ip));
 				if (ip[0] == 0)
+				{
 					strcpy_s(ip, "127.0.0.1");
+				}
 				printf("\nEnter port of remote system: ");
 				Gets(port, sizeof(port));
 				if (port[0] == 0)
+				{
 					strcpy_s(port, "60000");
+				}
 				const int intRemotePort = atoi(port);
 				if ((intRemotePort < 0) || (intRemotePort > std::numeric_limits<unsigned short>::max()))
 				{
@@ -236,9 +240,13 @@ int main(void)
 				mute = !mute;
 				MafiaNet::DSoundVoiceAdapter::Instance()->SetMute(mute);
 				if (mute)
+				{
 					printf("\nNow muted.\n");
+				}
 				else
+				{
 					printf("\nNo longer muted.\n");
+				}
 			}
 			else if (ch == 'd')
 			{
@@ -252,7 +260,9 @@ int main(void)
 				printf("%s", message);
 			}
 			else if (ch == 'q')
+			{
 				quit = true;
+			}
 			ch = 0;
 		}
 

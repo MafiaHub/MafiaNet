@@ -31,7 +31,9 @@ protected:
 	void TearDown() override
 	{
 		if (peer != nullptr)
+		{
 			peer->DetachPlugin(&readyEvent);
+		}
 	}
 
 	ReadyEvent readyEvent;

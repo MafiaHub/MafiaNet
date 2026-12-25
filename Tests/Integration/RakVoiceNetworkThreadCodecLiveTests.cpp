@@ -68,8 +68,9 @@ TEST_F(RakVoiceNetworkThreadCodecLive, ListenerHearsATalkerFedFromItsOwnThreadWi
 	}
 	listenerVoice.SetSpeakerFrameHandler([&](RakNetGUID origin, const short *, unsigned samples)
 	                                     {
-		if (origin == talkerGuid && samples == frameSamples)
-			++heard; });
+		if (origin == talkerGuid && samples == frameSamples){
+			++heard;
+} });
 	talker->AttachPlugin(&talkerVoice);
 	listener->AttachPlugin(&listenerVoice);
 	talkerVoice.Init(rate, frameSamples * sizeof(short));
@@ -90,7 +91,9 @@ TEST_F(RakVoiceNetworkThreadCodecLive, ListenerHearsATalkerFedFromItsOwnThreadWi
 	};
 	TimeMS start = GetTimeMS();
 	while (GetTimeMS() - start < 10000 && !allConnected())
+	{
 		RakSleep(30);
+	}
 	ASSERT_TRUE(allConnected());
 
 	talkerVoice.SetRelayTarget(server->GetMyGUID());
@@ -102,15 +105,18 @@ TEST_F(RakVoiceNetworkThreadCodecLive, ListenerHearsATalkerFedFromItsOwnThreadWi
 		std::vector<short> pcm(frameSamples);
 		for (unsigned frame = 0; capturing; ++frame)
 		{
-			for (unsigned i = 0; i < frameSamples; ++i)
+			for (unsigned i = 0; i < frameSamples; ++i){
 				pcm[i] = (short) (8000.0 * std::sin(2.0 * 3.14159265 * 440.0 * (frame * frameSamples + i) / rate));
+}
 			talkerVoice.SendFrame(talkerGuid, pcm.data());
 			RakSleep(20);
 		} });
 
 	start = GetTimeMS();
 	while (GetTimeMS() - start < 10000 && heard.load() < 25)
+	{
 		RakSleep(30);
+	}
 	capturing = false;
 	capture.join();
 

@@ -38,14 +38,20 @@ void SharedBottleneck(benchmark::State &state)
 	const auto address = net.AddressOf(receiver);
 	rule.lossPercent = static_cast<int>(state.range(1));
 	for (size_t flow = 0; flow < flows; ++flow)
+	{
 		net.SetLink(receiver, senders[flow], rule);
+	}
 	std::vector<SimulatedBottleneck::Rate> rates{{0, 256 * 1024}};
 	if (outage && flows == 1)
+	{
 		rates.push_back({net.Now() + reopen * 1000, 128 * 1024});
+	}
 	auto &path = pathStorage.emplace(51200, std::move(rates));
 	rule.bottleneck = &path;
 	for (size_t flow = 0; flow < flows; ++flow)
+	{
 		net.SetLink(senders[flow], receiver, rule);
+	}
 	std::array<uint32_t, 2> offered{}, delivered{};
 	std::array<char, blockBytes> block{};
 	block[0] = static_cast<char>(ID_USER_PACKET_ENUM);
@@ -54,25 +60,34 @@ void SharedBottleneck(benchmark::State &state)
 		for (const auto &m : net.Inbox(receiver))
 		{
 			if (m.id != ID_USER_PACKET_ENUM)
+			{
 				continue;
+			}
 			if (m.data.size() != blockBytes)
+			{
 				return false;
+			}
 			const size_t flow = m.data[1];
 			uint32_t sequence;
 			std::memcpy(&sequence, m.data.data() + 2, sizeof(sequence));
 			if (flow >= flows || m.systemAddress != net.AddressOf(senders[flow]) || sequence != delivered[flow])
+			{
 				return false;
+			}
 			++delivered[flow];
 		}
 		net.Inbox(receiver).clear();
 		for (size_t flow = 0; flow < flows; ++flow)
+		{
 			net.Inbox(senders[flow]).clear();
+		}
 		return true;
 	};
 	size_t recoveryFirstWait = 0;
 	uint64_t recoveryStartDrops = 0;
 	std::array<uint32_t, 2> recoveryStartDelivered{};
 	for (auto _ : state)
+	{
 		for (unsigned ms = 0; ms < 60000; ++ms)
 		{
 			if (outage && (ms == outageStart || ms == reopen))
@@ -88,6 +103,7 @@ void SharedBottleneck(benchmark::State &state)
 				}
 			}
 			for (size_t flow = 0; flow < flows; ++flow)
+			{
 				while (offered[flow] - delivered[flow] < 16)
 				{
 					block[1] = static_cast<char>(flow);
@@ -99,6 +115,7 @@ void SharedBottleneck(benchmark::State &state)
 					}
 					++offered[flow];
 				}
+			}
 			net.Step(1);
 			if (!collect())
 			{
@@ -118,9 +135,12 @@ void SharedBottleneck(benchmark::State &state)
 				state.counters["recovery_queue_p95_ms"] = *rank / 1000.0;
 				state.counters["recovery_tail_drops"] = static_cast<double>(path.drops - recoveryStartDrops);
 				for (size_t flow = 0; flow < flows; ++flow)
+				{
 					state.counters["recovery_flow" + std::to_string(flow) + "_blocks"] = delivered[flow] - recoveryStartDelivered[flow];
+				}
 			}
 		}
+	}
 	double sum = 0, squares = 0;
 	for (size_t flow = 0; flow < flows; ++flow)
 	{
@@ -163,7 +183,9 @@ void SharedCases(benchmark::Benchmark *bench)
 	{
 		bench->Args({flows, 0, 1});
 		for (int seed = 1; seed <= 5; ++seed)
+		{
 			bench->Args({flows, 2, seed});
+		}
 	}
 }
 BENCHMARK_TEMPLATE(SharedBottleneck, false)->Name("RakPeer_SharedBottleneck")->Apply(SharedCases)->ArgNames({"flows", "loss_pct", "seed"})->Iterations(1);

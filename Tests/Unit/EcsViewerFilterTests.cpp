@@ -39,7 +39,9 @@ protected:
 	{
 		StartServer();
 		for (int i = 0; i < count; ++i)
+		{
 			AddClient();
+		}
 		ASSERT_TRUE(RunUntil([&]
 		                     { return AllAuthorized(); }));
 	}

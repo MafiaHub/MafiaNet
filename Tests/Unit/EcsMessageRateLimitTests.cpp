@@ -72,7 +72,9 @@ ecs::ServerConfig Limited(InboundRateLimit limit)
 void SendChats(flecs::world &client, unsigned count, uint32_t first = 0)
 {
 	for (unsigned i = 0; i < count; ++i)
+	{
 		ASSERT_TRUE(ecs::SendToServer(client, Chat{first + i}));
+	}
 }
 
 // The Chat numbers a server world received, by sending client entity.
@@ -88,7 +90,9 @@ struct Received
 	{
 		size_t count = 0;
 		for (const auto &chat : chats)
+		{
 			count += chat.first == client.id() ? 1 : 0;
+		}
 		return count;
 	}
 };
@@ -109,7 +113,9 @@ protected:
 	{
 		StartServer(Limited(std::move(limit)));
 		for (int i = 0; i < count; ++i)
+		{
 			AddClient();
+		}
 		ASSERT_TRUE(RunUntil([&]
 		                     { return AllAuthorized(); }));
 	}
@@ -134,7 +140,9 @@ TEST_F(EcsMessageRateLimit, MessagesBeyondTheRateAreDroppedAndTheBucketRefills)
 	// In order, from the first: the bucket started full.
 	ASSERT_EQ(received.chats.size(), 10u);
 	for (uint32_t i = 0; i < 10; ++i)
+	{
 		EXPECT_EQ(received.chats[i].second, i);
+	}
 	EXPECT_EQ(ServerStats(0).messagesRateLimited, 40u);
 	EXPECT_EQ(ServerStats(0).messageFloods, 0u);
 	EXPECT_EQ(ServerStats(0).rejected, 0u);
@@ -202,9 +210,15 @@ TEST_F(EcsMessageRateLimit, FloodWithDisconnectActionClosesWithTheReasonOnBothEn
 	auto collect = [](flecs::world &world, std::vector<ecs::ReceivedPacket> &into)
 	{
 		if (const auto *packets = world.try_get<ecs::ReceivedPackets>())
+		{
 			for (const auto &packet : packets->packets)
+			{
 				if (!packet.data.empty() && packet.data[0] == ID_DISCONNECTION_NOTIFICATION)
+				{
 					into.push_back(packet);
+				}
+			}
+		}
 	};
 	uint64_t floods = 0, limited = 0;
 	SendChats(*clients[0].world, 100);
@@ -292,7 +306,9 @@ TEST_F(EcsMessageRateLimit, ServerMessagesAreNotLimited)
 	clients[0].world->observer<const ecs::Client>().event<Announce>().each([&got](flecs::iter &it, size_t, const ecs::Client &)
 	                                                                       { got.push_back(it.param<Announce>()->code); });
 	for (uint32_t i = 0; i < 50; ++i)
+	{
 		ASSERT_TRUE(ecs::SendToClients(server, Announce{i}));
+	}
 	Frames(10);
 	EXPECT_EQ(got.size(), 50u);
 	EXPECT_EQ(ServerStats(0).messagesRateLimited, 0u);
@@ -306,7 +322,9 @@ TEST_F(EcsMessageRateLimit, AClientLimitComponentReplacesTheServerLimit)
 	ClientEntity(1).set(ecs::ClientMessageLimit{Rate(2)});
 	const flecs::entity trusted = ClientEntity(0), tight = ClientEntity(1), plain = ClientEntity(2);
 	for (auto &client : clients)
+	{
 		SendChats(*client.world, 40);
+	}
 	Frames(10);
 	EXPECT_EQ(received.From(trusted), 40u);
 	EXPECT_EQ(received.From(tight), 2u);
@@ -329,7 +347,9 @@ TEST_F(EcsMessageRateLimit, AClientLimitComponentWorksWithoutAServerLimit)
 	ClientEntity(0).set(ecs::ClientMessageLimit{Rate(3)});
 	const flecs::entity limited = ClientEntity(0), free = ClientEntity(1);
 	for (auto &client : clients)
+	{
 		SendChats(*client.world, 20);
+	}
 	Frames(10);
 	EXPECT_EQ(received.From(limited), 3u);
 	EXPECT_EQ(received.From(free), 20u);

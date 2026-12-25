@@ -71,7 +71,9 @@ bool NatPunchthroughServer::User::HasConnectionAttemptToUser(User *user)
 	{
 		if (connectionAttempts[index]->recipient->guid == user->guid ||
 		    connectionAttempts[index]->sender->guid == user->guid)
+		{
 			return true;
+		}
 	}
 	return false;
 }
@@ -88,17 +90,29 @@ void NatPunchthroughServer::User::LogConnectionAttempts(std::string &rs)
 	{
 		rs += MafiaNet::FormatText("%i. SessionID=%i ", index + 1, connectionAttempts[index]->sessionId);
 		if (connectionAttempts[index]->sender == this)
+		{
 			rs += "(We are sender) ";
+		}
 		else
+		{
 			rs += "(We are recipient) ";
+		}
 		if (isReady)
+		{
 			rs += "(READY TO START) ";
+		}
 		else
+		{
 			rs += "(NOT READY TO START) ";
+		}
 		if (connectionAttempts[index]->attemptPhase == NatPunchthroughServer::ConnectionAttempt::NAT_ATTEMPT_PHASE_NOT_STARTED)
+		{
 			rs += "(NOT_STARTED). ";
+		}
 		else
+		{
 			rs += "(GETTING_RECENT_PORTS). ";
+		}
 		if (connectionAttempts[index]->sender == this)
 		{
 			connectionAttempts[index]->recipient->guid.ToString(guidStr, 128);
@@ -117,9 +131,13 @@ void NatPunchthroughServer::User::LogConnectionAttempts(std::string &rs)
 int MafiaNet::NatPunchthroughServer::NatPunchthroughUserComp(const RakNetGUID &key, User *const &data)
 {
 	if (key < data->guid)
+	{
 		return -1;
+	}
 	if (key > data->guid)
+	{
 		return 1;
+	}
 	return 0;
 }
 
@@ -131,7 +149,9 @@ NatPunchthroughServer::NatPunchthroughServer()
 	sessionId = 0;
 	natPunchthroughServerDebugInterface = 0;
 	for (int i = 0; i < MAXIMUM_NUMBER_OF_INTERNAL_IDS; i++)
+	{
 		boundAddresses[i] = UNASSIGNED_SYSTEM_ADDRESS;
+	}
 	boundAddressCount = 0;
 }
 NatPunchthroughServer::~NatPunchthroughServer()
@@ -146,9 +166,13 @@ NatPunchthroughServer::~NatPunchthroughServer()
 		{
 			connectionAttempt = user->connectionAttempts[j];
 			if (connectionAttempt->sender == user)
+			{
 				otherUser = connectionAttempt->recipient;
+			}
 			else
+			{
 				otherUser = connectionAttempt->sender;
+			}
 			otherUser->DeleteConnectionAttempt(connectionAttempt);
 		}
 		delete user;
@@ -381,7 +405,9 @@ void NatPunchthroughServer::OnNewConnection(const SystemAddress &systemAddress, 
 	user->isReady = true;
 	// A GUID already present keeps its User (as OrderedList::Insert did); the new one is dropped.
 	if (!users.emplace(rakNetGUID, user).second)
+	{
 		delete user;
+	}
 
 	//	printf("Adding to users %s\n", rakNetGUID.ToString());
 	//	printf("DEBUG users[0] guid=%s\n", users[0]->guid.ToString());
@@ -396,7 +422,9 @@ void NatPunchthroughServer::OnNATPunchthroughRequest(Packet *packet)
 	senderGuid = packet->guid;
 	const auto senderIt = users.find(senderGuid);
 	if (senderIt == users.end())
+	{
 		return; // Not (or no longer) a known connection: drop the request
+	}
 
 	ConnectionAttempt *ca = new ConnectionAttempt;
 	ca->sender = senderIt->second;
@@ -490,14 +518,20 @@ void NatPunchthroughServer::OnGetMostRecentPort(Packet *packet)
 				int senderPing = rakPeerInterface->GetAveragePing(senderSystemAddress);
 				MafiaNet::Time simultaneousAttemptTime;
 				if (targetPing == -1 || senderPing == -1)
+				{
 					simultaneousAttemptTime = time + 1500;
+				}
 				else
 				{
 					int largerPing = targetPing > senderPing ? targetPing : senderPing;
 					if (largerPing * 4 < 100)
+					{
 						simultaneousAttemptTime = time + 100;
+					}
 					else
+					{
 						simultaneousAttemptTime = time + (largerPing * 4);
+					}
 				}
 
 				if (natPunchthroughServerDebugInterface)
@@ -518,7 +552,9 @@ void NatPunchthroughServer::OnGetMostRecentPort(Packet *packet)
 				bsOut.Write(connectionAttempt->sessionId);
 				bsOut.Write(senderTargetAddress);                    // Public IP, using most recent port
 				for (j = 0; j < MAXIMUM_NUMBER_OF_INTERNAL_IDS; j++) // Internal IP
+				{
 					bsOut.Write(rakPeerInterface->GetInternalID(senderSystemAddress, j));
+				}
 				bsOut.Write(connectionAttempt->sender->guid);
 				bsOut.Write(false);
 				rakPeerInterface->Send(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, recipientSystemAddress, false);
@@ -543,7 +579,9 @@ void NatPunchthroughServer::OnGetMostRecentPort(Packet *packet)
 				bsOut.Write(connectionAttempt->sessionId);
 				bsOut.Write(recipientTargetAddress);                 // Public IP, using most recent port
 				for (j = 0; j < MAXIMUM_NUMBER_OF_INTERNAL_IDS; j++) // Internal IP
+				{
 					bsOut.Write(rakPeerInterface->GetInternalID(recipientSystemAddress, j));
+				}
 				bsOut.Write(connectionAttempt->recipient->guid);
 				bsOut.Write(true);
 				rakPeerInterface->Send(&bsOut, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, senderSystemAddress, false);
@@ -573,7 +611,9 @@ void NatPunchthroughServer::OnGetMostRecentPort(Packet *packet)
 void NatPunchthroughServer::StartPunchthroughForUser(User *user)
 {
 	if (user->isReady == false)
+	{
 		return;
+	}
 
 	ConnectionAttempt *connectionAttempt;
 	User *sender, *recipient, *otherUser;

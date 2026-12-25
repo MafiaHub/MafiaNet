@@ -36,7 +36,9 @@ public:
 	{
 		bool gotLine = false;
 		for (char c : text)
+		{
 			gotLine = ReassembleLine(&client, static_cast<unsigned char>(c));
+		}
 		return gotLine;
 	}
 	// A client as AddClient makes one, with every byte of its buffers set, as reused memory is.

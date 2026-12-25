@@ -48,32 +48,45 @@ TEST(MaximumConnectSim, MeshNeverExceedsTheConnectionLimit)
 	SimulatedNetwork net;
 	RakPeer *peers[kPeerNum];
 	for (int i = 0; i < kPeerNum; ++i)
+	{
 		peers[i] = net.AddPeer(kMaxConnections, kMaxConnections);
+	}
 
 	for (int i = 0; i < kPeerNum; ++i)
+	{
 		for (int j = i + 1; j < kPeerNum; ++j)
+		{
 			ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(peers[i], peers[j])) << i << " -> " << j;
+		}
+	}
 
 	// The limit must hold at every instant, not only once things settle.
 	const auto allAttemptsResolved = [&]
 	{
 		for (int i = 0; i < kPeerNum; ++i)
+		{
 			for (int j = 0; j < kPeerNum; ++j)
 			{
 				if (i == j)
+				{
 					continue;
+				}
 				const ConnectionState state = peers[i]->GetConnectionState(net.AddressOf(peers[j]));
 				if (state == IS_PENDING || state == IS_CONNECTING || state == IS_DISCONNECTING ||
 				    state == IS_SILENTLY_DISCONNECTING)
+				{
 					return false;
+				}
 			}
+		}
 		return true;
 	};
 	int worst = 0;
 	const bool resolved = net.RunUntil([&]
 	                                   {
-		for (int i = 0; i < kPeerNum; ++i)
+		for (int i = 0; i < kPeerNum; ++i){
 			worst = std::max(worst, ConnectionCount(peers[i]));
+}
 		return allAttemptsResolved(); }, 20000);
 	EXPECT_LE(worst, (int) kMaxConnections) << "an extra connection was allowed at some point";
 	ASSERT_TRUE(resolved) << "connection attempts still pending after 20s";
@@ -87,12 +100,14 @@ TEST(MaximumConnectSim, MeshNeverExceedsTheConnectionLimit)
 
 		// Both ends agree on every link.
 		for (int j = 0; j < kPeerNum; ++j)
+		{
 			if (i != j)
 			{
 				EXPECT_EQ(peers[i]->GetConnectionState(net.AddressOf(peers[j])) == IS_CONNECTED,
 				          peers[j]->GetConnectionState(net.AddressOf(peers[i])) == IS_CONNECTED)
 				    << "asymmetric link " << i << " <-> " << j;
 			}
+		}
 	}
 	// A full mesh would need 7 per peer: some attempts were refused, but the
 	// peers did connect rather than refusing everything. (Not every peer

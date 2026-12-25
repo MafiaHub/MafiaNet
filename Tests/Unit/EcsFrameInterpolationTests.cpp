@@ -95,8 +95,9 @@ protected:
 		avatar = server.entity().add<ecs::Replicated>().set(Position{});
 		server.system("MoveMover").kind<ecs::SimulatePhase>().run([this](flecs::iter &)
 		                                                          {
-			if (mover.is_alive())
-				mover.set(Position{mover.get<Position>().x + moverStep}); });
+			if (mover.is_alive()){
+				mover.set(Position{mover.get<Position>().x + moverStep});
+} });
 		ecs::ClientConfig config;
 		config.predictControlled = true;
 		config.frameInterpolation = frameInterpolation;
@@ -162,8 +163,9 @@ TEST_F(EcsFrame, AShotTheServerHasNotAdoptedIsShownTheSameWay)
 	flecs::entity shot;
 	client.system("Fire").kind<ecs::SimulatePhase>().immediate().run([&](flecs::iter &it)
 	                                                                 {
-		if (!shot.is_valid())
-			shot = it.world().entity().add<ecs::Replicated>().set(ecs::PreSpawned{7}).set(Position{}).set(Drive{3}); });
+		if (!shot.is_valid()){
+			shot = it.world().entity().add<ecs::Replicated>().set(ecs::PreSpawned{7}).set(Position{}).set(Drive{3});
+} });
 	Frames(3);
 	ASSERT_TRUE(shot.is_alive());
 	ASSERT_TRUE(shot.has<ecs::Interpolated<Position>>());
@@ -223,8 +225,12 @@ public:
 			Frame();
 			shown.push_back(Shown(Mirror(client, mover)));
 			if (present)
+			{
 				for (float fraction : {0.2f, 0.6f})
+				{
 					ecs::PresentFrame(client, fraction);
+				}
+			}
 		}
 		return shown;
 	}
@@ -383,7 +389,9 @@ TEST_F(EcsFrame, AnEntityPlacedAfterAClockResyncIsNotBlended)
 	flecs::entity shown = Mirror(client, mover);
 	const uint32_t resyncs = client.get<ecs::Timeline>().interpolationResyncs;
 	for (int burst = 0; burst < 60; ++burst)
+	{
 		server.progress();
+	}
 	float before = Shown(shown);
 	bool placed = false;
 	for (int i = 0; i < 60 && !placed; ++i)

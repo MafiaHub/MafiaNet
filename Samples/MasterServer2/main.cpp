@@ -199,7 +199,9 @@ void main_RakNet_Get(void)
 								}
 
 								if (arraySize == 0)
+								{
 									printf("No results.\n");
+								}
 
 								break;
 							}

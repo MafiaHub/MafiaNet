@@ -43,7 +43,9 @@ std::map<SystemAddress, std::vector<uint32_t>> NumbersBySender(SimulatedNetwork 
 	for (const auto &message : net.Inbox(peer))
 	{
 		if (message.id != ID_BATCH_PAYLOAD)
+		{
 			continue;
+		}
 		BitStream bs(const_cast<unsigned char *>(message.data.data()), (unsigned int) message.data.size(), false);
 		bs.IgnoreBytes(1);
 		uint32_t number = 0;
@@ -57,7 +59,9 @@ std::vector<uint32_t> Sequence(uint32_t count)
 {
 	std::vector<uint32_t> numbers;
 	for (uint32_t i = 0; i < count; ++i)
+	{
 		numbers.push_back(i);
+	}
 	return numbers;
 }
 
@@ -91,15 +95,18 @@ TEST(CycleSendBatch, EachConnectionReceivesItsOwnDatagramsInOrderUnderLoss)
 	lossy.lossPercent = 20;
 	lossy.delayMs = 5;
 	for (RakPeer *client : clients)
+	{
 		net.SetLinkBothWays(client, server, lossy);
+	}
 
 	// Every datagram the server sends goes to one of its clients: the batch keeps each datagram's destination.
 	std::map<SystemAddress, uint64_t> serverDatagramsTo;
 	const SystemAddress serverAddress = net.AddressOf(server);
 	net.SetTap([&](const SystemAddress &from, const SystemAddress &to, const char *, int)
 	           {
-		           if (from == serverAddress)
-			           ++serverDatagramsTo[to]; });
+		           if (from == serverAddress){
+			           ++serverDatagramsTo[to];
+} });
 
 	for (uint32_t n = 0; n < kMessages; ++n)
 	{
@@ -114,16 +121,22 @@ TEST(CycleSendBatch, EachConnectionReceivesItsOwnDatagramsInOrderUnderLoss)
 	auto everythingDelivered = [&]
 	{
 		if (NumbersBySender(net, server).size() != kClients)
+		{
 			return false;
+		}
 		for (const auto &sender : NumbersBySender(net, server))
 		{
 			if (sender.second.size() != kMessages)
+			{
 				return false;
+			}
 		}
 		for (RakPeer *client : clients)
 		{
 			if (NumbersBySender(net, client)[serverAddress].size() != kMessages)
+			{
 				return false;
+			}
 		}
 		return true;
 	};
@@ -146,13 +159,17 @@ TEST(CycleSendBatch, EachConnectionReceivesItsOwnDatagramsInOrderUnderLoss)
 	// The acks of the batched cycle drain every resend buffer once the links are clean again.
 	SimulatedNetwork::LinkRule clean;
 	for (RakPeer *client : clients)
+	{
 		net.SetLinkBothWays(client, server, clean);
+	}
 	auto resendBuffersEmpty = [&]
 	{
 		for (RakPeer *client : clients)
 		{
 			if (InResendBuffer(server, net.AddressOf(client)) != 0 || InResendBuffer(client, serverAddress) != 0)
+			{
 				return false;
+			}
 		}
 		return true;
 	};

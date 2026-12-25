@@ -35,9 +35,13 @@ public:
 	{
 		sent.fetch_add(1, std::memory_order_relaxed);
 		if (kind == DatagramKind::Ack)
+		{
 			ackOnly.fetch_add(1, std::memory_order_release);
+		}
 		else if (kind == DatagramKind::Nak)
+		{
 			nakOnly.fetch_add(1, std::memory_order_release);
+		}
 	}
 
 	/// The kinds are read before the total, with acquire: an ACK or NAK datagram counted (release) was counted in

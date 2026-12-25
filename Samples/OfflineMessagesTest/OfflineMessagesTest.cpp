@@ -75,9 +75,13 @@ int main(void)
 			if (packet->data[0] == ID_ADVERTISE_SYSTEM)
 			{
 				if (packet->length > 1)
+				{
 					printf("Got Advertise system with data: %s\n", packet->data + 1);
+				}
 				else
+				{
 					printf("Got Advertise system with no data\n");
+				}
 				printf("Was sent from GUID %s\n", MafiaNet::to_string(packet->guid).c_str());
 
 				printf("Sending ping from %s\n", MafiaNet::to_string(peer2->GetGuidFromSystemAddress(MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)).c_str());
@@ -94,9 +98,13 @@ int main(void)
 				bsIn.Read(packetTime);
 				dataLength = packet->length - sizeof(unsigned char) - sizeof(MafiaNet::TimeMS);
 				if (peer2->IsLocalIP(MafiaNet::to_string(packet->systemAddress, false).c_str()))
+				{
 					printf("ID_UNCONNECTED_PONG from our own");
+				}
 				else
+				{
 					printf("ID_UNCONNECTED_PONG from");
+				}
 				printf(" %s on %p.\nPing is %i\nData is %i bytes long.\n", MafiaNet::to_string(packet->systemAddress).c_str(), peer2, curTime - packetTime, dataLength);
 				printf("Was sent from GUID %s\n", MafiaNet::to_string(packet->guid).c_str());
 

@@ -148,7 +148,9 @@ TEST(StringTable, FullTablePreservesEveryWireIndexAndCompressesNewStrings)
 	StringTable table;
 	// Equal-width names sort numerically. The extra name would shift every index.
 	for (int i = 0; i < 256; ++i)
+	{
 		table.AddString(std::to_string(1000 + i).c_str());
+	}
 	table.AddString("0000");
 
 	for (int i = 0; i < 256; ++i)

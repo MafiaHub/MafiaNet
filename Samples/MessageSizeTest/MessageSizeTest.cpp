@@ -44,7 +44,9 @@ int main(int, char **)
 	while (sender->NumberOfConnections() == 0 && MafiaNet::GetTimeMS() - started < 5000)
 	{
 		while (auto *packet = Sample::ReceiveAndAcceptRequests(receiver))
+		{
 			receiver->DeallocatePacket(packet);
+		}
 		RakSleep(1);
 	}
 	if (sender->NumberOfConnections() == 0)
@@ -57,7 +59,9 @@ int main(int, char **)
 	unsigned char data[4000];
 	data[0] = ID_USER_PACKET_ENUM;
 	for (unsigned int i = 1; i < 4000; i++)
+	{
 		data[i] = i % 256;
+	}
 	int stride, sum;
 	int sendCount, receiveCount;
 	for (stride = 1; stride < 2000; stride++)
@@ -90,19 +94,29 @@ int main(int, char **)
 			}
 			RakSleep(30);
 			if (receiveCount == sendCount)
+			{
 				break;
+			}
 		}
 
 		if (sendCount == receiveCount)
+		{
 			printf("Stride=%i Sends=%i Receives=%i\n", stride, sendCount, receiveCount);
+		}
 		else
+		{
 			printf("ERROR! Stride=%i Sends=%i Receives=%i\n", stride, sendCount, receiveCount);
+		}
 	}
 
 	if (sender)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(sender);
+	}
 	if (receiver)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(receiver);
+	}
 
 	return 1;
 }

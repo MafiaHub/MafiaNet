@@ -78,9 +78,13 @@ int main(void)
 	if (str[0] == 0)
 	{
 		if (rakServer)
+		{
 			localPort = 60000;
+		}
 		else
+		{
 			localPort = 0;
+		}
 	}
 	else
 	{
@@ -104,11 +108,15 @@ int main(void)
 		printf("Enter remote IP: ");
 		Gets(remoteIP, sizeof(remoteIP));
 		if (remoteIP[0] == 0)
+		{
 			strcpy_s(remoteIP, "127.0.0.1");
+		}
 		printf("Enter remote port: ");
 		Gets(str, sizeof(str));
 		if (str[0] == 0)
+		{
 			remotePort = 60000;
+		}
 		else
 		{
 			const int intRemotePort = atoi(str);
@@ -156,21 +164,29 @@ int main(void)
 			else if (ch == 'd')
 			{
 				if (sendinterval > 1)
+				{
 					sendinterval /= 2;
+				}
 				printf("Send interval is now %i\n", sendinterval);
 			}
 			if (ch == 'h')
+			{
 				printf("Hit 'h' for help.\nHit 'q' to quit\n'i' to increase send interval\n'd' to decrease send interval\n'+' to increase packet size\n'-' to decrease packet size.\nSpace to show current statistics\n");
+			}
 			else if (ch == '+')
 			{
 				if (packetSize < 8192)
+				{
 					packetSize *= 2;
+				}
 				printf("Packet size is now %i\n", packetSize);
 			}
 			else if (ch == '-')
 			{
 				if (packetSize > 1)
+				{
 					packetSize /= 2;
+				}
 				printf("Packet size is now %i\n", packetSize);
 			}
 			else if (ch == ' ')
@@ -197,9 +213,13 @@ int main(void)
 
 		// get packets
 		if (rakServer)
+		{
 			p = Sample::ReceiveAndAcceptRequests(rakServer);
+		}
 		else
+		{
 			p = rakClient->Receive();
+		}
 
 		if (p)
 		{
@@ -228,13 +248,19 @@ int main(void)
 			default:
 				// Relay
 				if (rakServer)
+				{
 					rakServer->Send((char *) p->data, p->length, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, p->systemAddress, true);
+				}
 			}
 
 			if (rakServer)
+			{
 				rakServer->DeallocatePacket(p);
+			}
 			else
+			{
 				rakClient->DeallocatePacket(p);
+			}
 		}
 
 		if ((rakServer && rakServer->NumberOfConnections() > 0) ||
@@ -264,9 +290,13 @@ int main(void)
 	}
 
 	if (rakServer)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(rakServer);
+	}
 	else
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(rakClient);
+	}
 
 	return 1;
 }

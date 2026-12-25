@@ -136,7 +136,9 @@ public:
 			// A field read past the end leaves the value untouched and marks
 			// the archive failed: input from a remote peer must never assert.
 			if (failed || !bs.Read(value))
+			{
 				failed = true;
+			}
 		}
 		else
 		{

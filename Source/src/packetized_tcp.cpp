@@ -42,7 +42,9 @@ PTCPHeader ReadLengthPrefix(const unsigned char *header)
 	PTCPHeader length;
 	std::memcpy(&length, header, sizeof(length));
 	if (MafiaNet::BitStream::DoEndianSwap())
+	{
 		MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) &length, sizeof(length));
+	}
 	return length;
 }
 } // namespace packetized_tcp_detail
@@ -55,7 +57,9 @@ PacketizedTCP::PacketizedTCP()
 PacketizedTCP::~PacketizedTCP()
 {
 	for (Packet *packet : waitingPackets)
+	{
 		DeallocatePacket(packet);
+	}
 	ClearAllConnections();
 }
 
@@ -72,7 +76,9 @@ void PacketizedTCP::Stop(void)
 {
 	TCPInterface::Stop();
 	for (Packet *packet : waitingPackets)
+	{
 		DeallocatePacket(packet);
+	}
 	waitingPackets.clear();
 	ClearAllConnections();
 }
@@ -83,7 +89,9 @@ void PacketizedTCP::Send(const char *data, unsigned length, const SystemAddress 
 	dataLength = length;
 #ifndef __BITSTREAM_NATIVE_END
 	if (MafiaNet::BitStream::DoEndianSwap())
+	{
 		MafiaNet::BitStream::ReverseBytes((unsigned char *) &length, (unsigned char *) &dataLength, sizeof(dataLength));
+	}
 #else
 	dataLength = length;
 #endif
@@ -99,25 +107,37 @@ void PacketizedTCP::Send(const char *data, unsigned length, const SystemAddress 
 bool PacketizedTCP::SendList(const char **data, const unsigned int *lengths, const int numParameters, const SystemAddress &systemAddress, bool broadcast)
 {
 	if (isStarted.load() == 0)
+	{
 		return false;
+	}
 	if (data == 0)
+	{
 		return false;
+	}
 	if (systemAddress == UNASSIGNED_SYSTEM_ADDRESS && broadcast == false)
+	{
 		return false;
+	}
 	PTCPHeader totalLengthOfUserData = 0;
 	int i;
 	for (i = 0; i < numParameters; i++)
 	{
 		if (lengths[i] > 0)
+		{
 			totalLengthOfUserData += lengths[i];
+		}
 	}
 	if (totalLengthOfUserData == 0)
+	{
 		return false;
+	}
 
 	PTCPHeader dataLength;
 #ifndef __BITSTREAM_NATIVE_END
 	if (MafiaNet::BitStream::DoEndianSwap())
+	{
 		MafiaNet::BitStream::ReverseBytes((unsigned char *) &totalLengthOfUserData, (unsigned char *) &dataLength, sizeof(dataLength));
+	}
 #else
 	dataLength = totalLengthOfUserData;
 #endif
@@ -170,11 +190,15 @@ Packet *PacketizedTCP::Receive(void)
 
 	unsigned int i;
 	for (i = 0; i < messageHandlerList.size(); i++)
+	{
 		messageHandlerList[i]->Update();
+	}
 
 	Packet *outgoingPacket = ReturnOutgoingPacket();
 	if (outgoingPacket)
+	{
 		return outgoingPacket;
+	}
 
 	Packet *incomingPacket;
 	incomingPacket = TCPInterface::ReceiveInt();
@@ -197,7 +221,9 @@ Packet *PacketizedTCP::Receive(void)
 			incomingPacket = 0;
 		}
 		else
+		{
 			waitingPackets.push_back(incomingPacket);
+		}
 
 		incomingPacket = TCPInterface::ReceiveInt();
 	}
@@ -223,7 +249,9 @@ void PacketizedTCP::OnBytesReceived(const SystemAddress &systemAddress, std::vec
 			break;
 		}
 		if (stream.size() - offset - HEADER_LENGTH < static_cast<std::size_t>(dataLength))
+		{
 			break;
+		}
 
 		Packet *outgoingPacket = new Packet;
 		outgoingPacket->length = dataLength;
@@ -238,7 +266,9 @@ void PacketizedTCP::OnBytesReceived(const SystemAddress &systemAddress, std::vec
 			break; // Out of memory: keep the bytes and try again on the next read
 		}
 		if (dataLength != 0)
+		{
 			std::memcpy(outgoingPacket->data, stream.data() + offset + HEADER_LENGTH, dataLength);
+		}
 		waitingPackets.push_back(outgoingPacket);
 		offset += HEADER_LENGTH + dataLength;
 	}
@@ -256,10 +286,14 @@ void PacketizedTCP::OnBytesReceived(const SystemAddress &systemAddress, std::vec
 
 	// A large message still on its way: return ID_DOWNLOAD_PROGRESS each time another 64 KiB arrived
 	if (extractedAny || stream.size() < HEADER_LENGTH)
+	{
 		return;
+	}
 	const std::size_t newWritten = stream.size();
 	if (newWritten / PROGRESS_CHUNK_SIZE == oldWritten / PROGRESS_CHUNK_SIZE)
+	{
 		return;
+	}
 
 	const PTCPHeader dataLength = ReadLengthPrefix(stream.data());
 	Packet *outgoingPacket = new Packet;
@@ -330,13 +364,17 @@ void PacketizedTCP::CloseConnection(SystemAddress systemAddress)
 void PacketizedTCP::RemoveFromConnectionList(const SystemAddress &sa)
 {
 	if (sa == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return;
+	}
 	connections.erase(sa);
 }
 void PacketizedTCP::AddToConnectionList(const SystemAddress &sa)
 {
 	if (sa == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return;
+	}
 	// A fresh stream: a reconnect from the same address does not inherit old bytes.
 	connections[sa].clear();
 }

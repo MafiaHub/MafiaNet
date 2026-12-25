@@ -639,7 +639,9 @@ public:
 	{
 		std::string value;
 		if (!ReadString(value, N - 1))
+		{
 			return false;
+		}
 		std::memcpy(text, value.c_str(), value.size() + 1);
 		return true;
 	}
@@ -649,7 +651,9 @@ public:
 	{
 		std::string value;
 		if (!StringCompressor::Instance()->DecodeString(&value, 0, this) || value.size() >= N)
+		{
 			return false;
+		}
 		std::memcpy(text, value.c_str(), value.size() + 1);
 		return true;
 	}
@@ -787,9 +791,13 @@ template <class templateType>
 inline bool BitStream::Serialize(bool writeToBitstream, templateType &inOutTemplateVar)
 {
 	if (writeToBitstream)
+	{
 		Write(inOutTemplateVar);
+	}
 	else
+	{
 		return Read(inOutTemplateVar);
+	}
 	return true;
 }
 
@@ -797,9 +805,13 @@ template <class templateType>
 inline bool BitStream::SerializeDelta(bool writeToBitstream, templateType &inOutCurrentValue, const templateType &lastValue)
 {
 	if (writeToBitstream)
+	{
 		WriteDelta(inOutCurrentValue, lastValue);
+	}
 	else
+	{
 		return ReadDelta(inOutCurrentValue);
+	}
 	return true;
 }
 
@@ -807,9 +819,13 @@ template <class templateType>
 inline bool BitStream::SerializeDelta(bool writeToBitstream, templateType &inOutCurrentValue)
 {
 	if (writeToBitstream)
+	{
 		WriteDelta(inOutCurrentValue);
+	}
 	else
+	{
 		return ReadDelta(inOutCurrentValue);
+	}
 	return true;
 }
 
@@ -817,9 +833,13 @@ template <class templateType>
 inline bool BitStream::SerializeCompressed(bool writeToBitstream, templateType &inOutTemplateVar)
 {
 	if (writeToBitstream)
+	{
 		WriteCompressed(inOutTemplateVar);
+	}
 	else
+	{
 		return ReadCompressed(inOutTemplateVar);
+	}
 	return true;
 }
 
@@ -827,9 +847,13 @@ template <class templateType>
 inline bool BitStream::SerializeCompressedDelta(bool writeToBitstream, templateType &inOutCurrentValue, const templateType &lastValue)
 {
 	if (writeToBitstream)
+	{
 		WriteCompressedDelta(inOutCurrentValue, lastValue);
+	}
 	else
+	{
 		return ReadCompressedDelta(inOutCurrentValue);
+	}
 	return true;
 }
 //Stoppedhere
@@ -837,18 +861,26 @@ template <class templateType>
 inline bool BitStream::SerializeCompressedDelta(bool writeToBitstream, templateType &inOutCurrentValue)
 {
 	if (writeToBitstream)
+	{
 		WriteCompressedDelta(inOutCurrentValue);
+	}
 	else
+	{
 		return ReadCompressedDelta(inOutCurrentValue);
+	}
 	return true;
 }
 
 inline bool BitStream::Serialize(bool writeToBitstream, char *inOutByteArray, const unsigned int numberOfBytes)
 {
 	if (writeToBitstream)
+	{
 		Write(inOutByteArray, numberOfBytes);
+	}
 	else
+	{
 		return Read(inOutByteArray, numberOfBytes);
+	}
 	return true;
 }
 
@@ -856,9 +888,13 @@ template <class serializationType, class sourceType>
 bool BitStream::SerializeCasted(bool writeToBitstream, sourceType &value)
 {
 	if (writeToBitstream)
+	{
 		WriteCasted<serializationType>(value);
+	}
 	else
+	{
 		return ReadCasted<serializationType>(value);
+	}
 	return true;
 }
 
@@ -872,9 +908,13 @@ template <class templateType>
 bool BitStream::SerializeBitsFromIntegerRange(bool writeToBitstream, templateType &value, const templateType minimum, const templateType maximum, const int requiredBits, bool allowOutsideRange)
 {
 	if (writeToBitstream)
+	{
 		WriteBitsFromIntegerRange(value, minimum, maximum, requiredBits, allowOutsideRange);
+	}
 	else
+	{
 		return ReadBitsFromIntegerRange(value, minimum, maximum, requiredBits, allowOutsideRange);
+	}
 	return true;
 }
 
@@ -882,9 +922,13 @@ template <class templateType>
 inline bool BitStream::SerializeNormVector(bool writeToBitstream, templateType &x, templateType &y, templateType &z)
 {
 	if (writeToBitstream)
+	{
 		WriteNormVector(x, y, z);
+	}
 	else
+	{
 		return ReadNormVector(x, y, z);
+	}
 	return true;
 }
 
@@ -892,9 +936,13 @@ template <class templateType>
 inline bool BitStream::SerializeVector(bool writeToBitstream, templateType &x, templateType &y, templateType &z)
 {
 	if (writeToBitstream)
+	{
 		WriteVector(x, y, z);
+	}
 	else
+	{
 		return ReadVector(x, y, z);
+	}
 	return true;
 }
 
@@ -902,9 +950,13 @@ template <class templateType>
 inline bool BitStream::SerializeNormQuat(bool writeToBitstream, templateType &w, templateType &x, templateType &y, templateType &z)
 {
 	if (writeToBitstream)
+	{
 		WriteNormQuat(w, x, y, z);
+	}
 	else
+	{
 		return ReadNormQuat(w, x, y, z);
+	}
 	return true;
 }
 
@@ -916,18 +968,26 @@ inline bool BitStream::SerializeOrthMatrix(
     templateType &m20, templateType &m21, templateType &m22)
 {
 	if (writeToBitstream)
+	{
 		WriteOrthMatrix(m00, m01, m02, m10, m11, m12, m20, m21, m22);
+	}
 	else
+	{
 		return ReadOrthMatrix(m00, m01, m02, m10, m11, m12, m20, m21, m22);
+	}
 	return true;
 }
 
 inline bool BitStream::SerializeBits(bool writeToBitstream, unsigned char *inOutByteArray, const BitSize_t numberOfBitsToSerialize, const bool rightAlignedBits)
 {
 	if (writeToBitstream)
+	{
 		WriteBits(inOutByteArray, numberOfBitsToSerialize, rightAlignedBits);
+	}
 	else
+	{
 		return ReadBits(inOutByteArray, numberOfBitsToSerialize, rightAlignedBits);
+	}
 	return true;
 }
 
@@ -946,7 +1006,9 @@ inline void BitStream::Write(const templateType &inTemplateVar)
 #pragma warning(disable : 4127) // conditional expression is constant
 #endif
 	if (sizeof(inTemplateVar) == 1)
+	{
 		WriteBits((unsigned char *) &inTemplateVar, sizeof(templateType) * 8, true);
+	}
 	else
 	{
 #ifndef __BITSTREAM_NATIVE_END
@@ -974,7 +1036,9 @@ inline void BitStream::WritePtr(templateType *inTemplateVar)
 #pragma warning(disable : 4127) // conditional expression is constant
 #endif
 	if (sizeof(templateType) == 1)
+	{
 		WriteBits((unsigned char *) inTemplateVar, sizeof(templateType) * 8, true);
+	}
 	else
 	{
 #ifndef __BITSTREAM_NATIVE_END
@@ -996,9 +1060,13 @@ template <>
 inline void BitStream::Write(const bool &inTemplateVar)
 {
 	if (inTemplateVar)
+	{
 		Write1();
+	}
 	else
+	{
 		Write0();
+	}
 }
 
 
@@ -1027,7 +1095,9 @@ inline void BitStream::Write(const SystemAddress &inTemplateVar)
 		Write((unsigned char) 6);
 		unsigned char hidden[16];
 		for (int i = 0; i < 16; i++)
+		{
 			hidden[i] = (unsigned char) ~var2.address.addr6.sin6_addr.s6_addr[i];
+		}
 		WriteBits(hidden, sizeof(hidden) * 8, true);
 		unsigned short p = var2.GetPortNetworkOrder();
 		WriteBits((unsigned char *) &p, sizeof(unsigned short) * 8, true);
@@ -1148,7 +1218,9 @@ inline void BitStream::WriteCompressed(const templateType &inTemplateVar)
 #pragma warning(disable : 4127) // conditional expression is constant
 #endif
 	if (sizeof(inTemplateVar) == 1)
+	{
 		WriteCompressed((unsigned char *) &inTemplateVar, sizeof(templateType) * 8, true);
+	}
 	else
 	{
 #ifndef __BITSTREAM_NATIVE_END
@@ -1195,9 +1267,13 @@ inline void BitStream::WriteCompressed(const float &inTemplateVar)
 	RakAssert(inTemplateVar > -1.01f && inTemplateVar < 1.01f);
 	float varCopy = inTemplateVar;
 	if (varCopy < -1.0f)
+	{
 		varCopy = -1.0f;
+	}
 	if (varCopy > 1.0f)
+	{
 		varCopy = 1.0f;
+	}
 	Write((unsigned short) ((varCopy + 1.0f) * 32767.5f));
 }
 
@@ -1208,9 +1284,13 @@ inline void BitStream::WriteCompressed(const double &inTemplateVar)
 	RakAssert(inTemplateVar > -1.01 && inTemplateVar < 1.01);
 	double varCopy = inTemplateVar;
 	if (varCopy < -1.0f)
+	{
 		varCopy = -1.0f;
+	}
 	if (varCopy > 1.0f)
+	{
 		varCopy = 1.0f;
+	}
 	Write((uint32_t) ((varCopy + 1.0) * 2147483648.0));
 }
 
@@ -1314,7 +1394,9 @@ inline bool BitStream::Read(templateType &outTemplateVar)
 #pragma warning(disable : 4127) // conditional expression is constant
 #endif
 	if (sizeof(outTemplateVar) == 1)
+	{
 		return ReadBits((unsigned char *) &outTemplateVar, sizeof(templateType) * 8, true);
+	}
 	else
 	{
 #ifndef __BITSTREAM_NATIVE_END
@@ -1340,12 +1422,18 @@ template <>
 inline bool BitStream::Read(bool &outTemplateVar)
 {
 	if (GetNumberOfUnreadBits() == 0)
+	{
 		return false;
+	}
 
 	if (data[readOffset >> 3] & (0x80 >> (readOffset & 7))) // Is it faster to just write it out here?
+	{
 		outTemplateVar = true;
+	}
 	else
+	{
 		outTemplateVar = false;
+	}
 
 	// Has to be on a different line for Mac
 	readOffset++;
@@ -1362,11 +1450,15 @@ inline bool BitStream::Read(SystemAddress &outTemplateVar)
 	// short or unknown-version data without asserting.
 	unsigned char ipVersion;
 	if (!Read(ipVersion))
+	{
 		return false;
+	}
 	if (ipVersion == 4)
 	{
 		if (GetNumberOfUnreadBits() < 6 * 8)
+		{
 			return false;
+		}
 		outTemplateVar = UNASSIGNED_SYSTEM_ADDRESS;
 		outTemplateVar.address.addr4.sin_family = AF_INET;
 		// Don't endian swap the address or port
@@ -1381,13 +1473,17 @@ inline bool BitStream::Read(SystemAddress &outTemplateVar)
 	if (ipVersion == 6)
 	{
 		if (GetNumberOfUnreadBits() < 18 * 8)
+		{
 			return false;
+		}
 		memset(&outTemplateVar.address.addr6, 0, sizeof(outTemplateVar.address.addr6));
 		outTemplateVar.address.addr6.sin6_family = AF_INET6;
 		unsigned char hidden[16];
 		ReadBits(hidden, sizeof(hidden) * 8, true);
 		for (int i = 0; i < 16; i++)
+		{
 			outTemplateVar.address.addr6.sin6_addr.s6_addr[i] = (unsigned char) ~hidden[i];
+		}
 		ReadBits((unsigned char *) &outTemplateVar.address.addr6.sin6_port, sizeof(outTemplateVar.address.addr6.sin6_port) * 8, true);
 		// A mapped address never travels as IPv6; normalise to IPv4
 		outTemplateVar.UnmapIPv4();
@@ -1402,7 +1498,9 @@ inline bool BitStream::Read(uint24_t &outTemplateVar)
 {
 	AlignReadToByteBoundary();
 	if (GetNumberOfUnreadBits() < 3 * 8)
+	{
 		return false;
+	}
 
 	if (IsBigEndian() == false)
 	{
@@ -1456,7 +1554,9 @@ inline bool BitStream::ReadDelta(templateType &outTemplateVar)
 	bool success;
 	success = Read(dataWritten);
 	if (success && dataWritten)
+	{
 		success = Read(outTemplateVar);
+	}
 	return success;
 }
 
@@ -1482,7 +1582,9 @@ inline bool BitStream::ReadCompressed(templateType &outTemplateVar)
 #pragma warning(disable : 4127) // conditional expression is constant
 #endif
 	if (sizeof(outTemplateVar) == 1)
+	{
 		return ReadCompressed((unsigned char *) &outTemplateVar, sizeof(templateType) * 8, true);
+	}
 	else
 	{
 #ifndef __BITSTREAM_NATIVE_END
@@ -1582,7 +1684,9 @@ inline bool BitStream::ReadCompressedDelta(templateType &outTemplateVar)
 	bool success;
 	success = Read(dataWritten);
 	if (success && dataWritten)
+	{
 		success = ReadCompressed(outTemplateVar);
+	}
 	return success;
 }
 
@@ -1693,28 +1797,44 @@ void BitStream::WriteOrthMatrix(
 	float sum;
 	sum = 1 + m00 + m11 + m22;
 	if (sum < 0.0f)
+	{
 		sum = 0.0f;
+	}
 	qw = sqrt(sum) / 2;
 	sum = 1 + m00 - m11 - m22;
 	if (sum < 0.0f)
+	{
 		sum = 0.0f;
+	}
 	qx = sqrt(sum) / 2;
 	sum = 1 - m00 + m11 - m22;
 	if (sum < 0.0f)
+	{
 		sum = 0.0f;
+	}
 	qy = sqrt(sum) / 2;
 	sum = 1 - m00 - m11 + m22;
 	if (sum < 0.0f)
+	{
 		sum = 0.0f;
+	}
 	qz = sqrt(sum) / 2;
 	if (qw < 0.0)
+	{
 		qw = 0.0;
+	}
 	if (qx < 0.0)
+	{
 		qx = 0.0;
+	}
 	if (qy < 0.0)
+	{
 		qy = 0.0;
+	}
 	if (qz < 0.0)
+	{
 		qz = 0.0;
+	}
 	qx = _copysign((double) qx, (double) (m21 - m12));
 	qy = _copysign((double) qy, (double) (m02 - m20));
 	qz = _copysign((double) qz, (double) (m10 - m01));
@@ -1747,7 +1867,9 @@ bool BitStream::ReadBitsFromIntegerRange(templateType &value, const templateType
 		bool isOutsideRange;
 		Read(isOutsideRange);
 		if (isOutsideRange)
+		{
 			return Read(value);
+		}
 	}
 	unsigned char output[sizeof(templateType)];
 	memset(output, 0, sizeof(output));
@@ -1755,7 +1877,9 @@ bool BitStream::ReadBitsFromIntegerRange(templateType &value, const templateType
 	if (success)
 	{
 		if (IsBigEndian() == true)
+		{
 			ReverseBytesInPlace(output, sizeof(output));
+		}
 		memcpy(&value, output, sizeof(output));
 
 		value += minimum;
@@ -1783,7 +1907,9 @@ bool BitStream::ReadVector(templateType &x, templateType &y, templateType &z)
 	float magnitude;
 	//unsigned short sx,sy,sz;
 	if (!Read(magnitude))
+	{
 		return false;
+	}
 	if (magnitude > 0.00001f)
 	{
 		//	Read(sx);
@@ -1797,7 +1923,9 @@ bool BitStream::ReadVector(templateType &x, templateType &y, templateType &z)
 		ReadCompressed(cx);
 		ReadCompressed(cy);
 		if (!ReadCompressed(cz))
+		{
 			return false;
+		}
 		x = cx;
 		y = cy;
 		z = cz;
@@ -1826,24 +1954,36 @@ bool BitStream::ReadNormQuat(templateType &w, templateType &x, templateType &y, 
 	Read(cx);
 	Read(cy);
 	if (!Read(cz))
+	{
 		return false;
+	}
 
 	// Calculate w from x,y,z
 	x = (templateType) (cx / 65535.0);
 	y = (templateType) (cy / 65535.0);
 	z = (templateType) (cz / 65535.0);
 	if (cxNeg)
+	{
 		x = -x;
+	}
 	if (cyNeg)
+	{
 		y = -y;
+	}
 	if (czNeg)
+	{
 		z = -z;
+	}
 	float difference = 1.0f - x * x - y * y - z * z;
 	if (difference < 0.0f)
+	{
 		difference = 0.0f;
+	}
 	w = (templateType) (sqrt(difference));
 	if (cwNeg)
+	{
 		w = -w;
+	}
 
 	return true;
 }
@@ -1856,7 +1996,9 @@ bool BitStream::ReadOrthMatrix(
 {
 	float qw, qx, qy, qz;
 	if (!ReadNormQuat(qw, qx, qy, qz))
+	{
 		return false;
+	}
 
 	// Quat to orthogonal rotation matrix
 	// http://www.euclideanspace.com/maths/geometry/rotations/conversions/quaternionToMatrix/index.htm

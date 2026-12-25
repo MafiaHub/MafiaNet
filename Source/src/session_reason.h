@@ -20,10 +20,14 @@ constexpr std::size_t kFramedReasonBytes = 5;
 inline std::string EncodeReason(uint32_t code, std::string_view detail, bool framed = false)
 {
 	if (code == 0 && !framed && (detail.empty() || detail.front() != '\0'))
+	{
 		return std::string(detail);
+	}
 	std::string body(kFramedReasonBytes, '\0');
 	for (std::size_t i = 0; i < 4; ++i)
+	{
 		body[1 + i] = static_cast<char>((code >> (24 - 8 * i)) & 0xFF);
+	}
 	body.append(detail.data(), detail.size());
 	return body;
 }
@@ -37,10 +41,14 @@ struct Reason
 inline Reason DecodeReason(const unsigned char *body, std::size_t length)
 {
 	if (length < kFramedReasonBytes || body[0] != 0)
+	{
 		return {0, std::string(reinterpret_cast<const char *>(body), length)};
+	}
 	uint32_t code = 0;
 	for (std::size_t i = 1; i < kFramedReasonBytes; ++i)
+	{
 		code = (code << 8) | body[i];
+	}
 	return {code, std::string(reinterpret_cast<const char *>(body) + kFramedReasonBytes, length - kFramedReasonBytes)};
 }
 }

@@ -39,7 +39,9 @@ struct Heard
 	{
 		unsigned n = 0;
 		for (const auto &e : byOrigin)
+		{
 			n += static_cast<unsigned>(e.second.size());
+		}
 		return n;
 	}
 };
@@ -47,7 +49,9 @@ struct Heard
 void AddFrame(Heard &heard, const unsigned char *data, unsigned length)
 {
 	if (length <= RAKVOICE_RELAY_HEADER_SIZE || data[RAKVOICE_RELAY_OFFSET_VERSION] != RAKVOICE_RELAY_FORMAT_VERSION)
+	{
 		return;
+	}
 	uint64_t origin;
 	unsigned short sequence;
 	std::memcpy(&origin, data + RAKVOICE_RELAY_OFFSET_ORIGIN, sizeof(origin));
@@ -61,7 +65,9 @@ Heard Read(std::vector<SimulatedNetwork::Message> &inbox)
 	for (const auto &message : inbox)
 	{
 		if (message.id != ID_RAKVOICE_RELAY_DATA || message.data.size() <= RAKVOICE_RELAY_OFFSET_VERSION)
+		{
 			continue;
+		}
 		++heard.datagrams;
 		const unsigned char *d = message.data.data();
 		const unsigned n = static_cast<unsigned>(message.data.size());
@@ -78,7 +84,9 @@ Heard Read(std::vector<SimulatedNetwork::Message> &inbox)
 			std::memcpy(&length, d + offset, sizeof(length));
 			offset += sizeof(length);
 			if (length > n - offset)
+			{
 				break;
+			}
 			AddFrame(heard, d + offset, length);
 			offset += length;
 		}
@@ -94,7 +102,9 @@ public:
 	void OnInternalPacket(InternalPacket *p, unsigned, SystemAddress, TimeMS, int send) override
 	{
 		if (send && p->data != nullptr && p->data[0] == ID_RAKVOICE_RELAY_DATA)
+		{
 			++datagrams;
+		}
 	}
 	unsigned datagrams = 0;
 };
@@ -121,7 +131,9 @@ struct Rig
 		{
 			talkers.push_back(net.AddPeer(1));
 			if (!net.Connect(talkers.back(), server))
+			{
 				return false;
+			}
 		}
 		for (unsigned i = 0; i < listenerCount; ++i)
 		{
@@ -133,7 +145,9 @@ struct Rig
 				net.SetLinkBothWays(server, listeners.back(), narrowPath);
 			}
 			if (!net.Connect(listeners.back(), server))
+			{
 				return false;
+			}
 			to.push_back(listeners.back()->GetMyGUID());
 		}
 		return true;
@@ -149,7 +163,9 @@ struct Rig
 	~Rig()
 	{
 		if (server)
+		{
 			server->DetachPlugin(&voice);
+		}
 	}
 };
 } // namespace rak_voice_relay_batching_tests_detail
@@ -168,7 +184,9 @@ TEST(RakVoiceRelayBatching, AListenerGetsItsTalkersInOneDatagram)
 	ASSERT_TRUE(rig.Start(4, 2, 10));
 	rig.server->AttachPlugin(&wire);
 	for (auto *talker : rig.talkers)
+	{
 		rig.Talk(talker, 7);
+	}
 	rig.net.Step(100);
 	for (auto *listener : rig.listeners)
 	{
@@ -177,7 +195,9 @@ TEST(RakVoiceRelayBatching, AListenerGetsItsTalkersInOneDatagram)
 		EXPECT_EQ(heard.batches, 1u);
 		ASSERT_EQ(heard.byOrigin.size(), 4u);
 		for (auto *talker : rig.talkers)
+		{
 			EXPECT_EQ(heard.byOrigin.at(talker->GetMyGUID().g), std::vector<unsigned short>{7});
+		}
 	}
 	EXPECT_EQ(wire.datagrams, 2u);
 	EXPECT_EQ(rig.voice.GetRelayBatchesSent(), 2u);
@@ -190,7 +210,9 @@ TEST(RakVoiceRelayBatching, WithoutBatchingEachFrameIsItsOwnDatagram)
 	Rig rig;
 	ASSERT_TRUE(rig.Start(4, 1, 0));
 	for (auto *talker : rig.talkers)
+	{
 		rig.Talk(talker, 1);
+	}
 	rig.net.Step(100);
 	const Heard heard = Read(rig.net.Inbox(rig.listeners[0]));
 	EXPECT_EQ(heard.datagrams, 4u);
@@ -219,7 +241,9 @@ TEST(RakVoiceRelayBatching, AFullBatchGoesAtOnceAndNothingIsLost)
 	ASSERT_TRUE(rig.Start(1, 1, 1000));
 	// 118 bytes with its length: nine fit under RAKVOICE_RELAY_BATCH_MAX_BYTES.
 	for (unsigned short sequence = 1; sequence <= 20; ++sequence)
+	{
 		rig.Talk(rig.talkers[0], sequence);
+	}
 	rig.net.Step(100);
 	Heard heard = Read(rig.net.Inbox(rig.listeners[0]));
 	EXPECT_EQ(heard.batches, 2u);
@@ -229,7 +253,9 @@ TEST(RakVoiceRelayBatching, AFullBatchGoesAtOnceAndNothingIsLost)
 	EXPECT_EQ(heard.batches, 3u);
 	std::vector<unsigned short> expected;
 	for (unsigned short sequence = 1; sequence <= 20; ++sequence)
+	{
 		expected.push_back(sequence);
+	}
 	EXPECT_EQ(heard.byOrigin.at(rig.talkers[0]->GetMyGUID().g), expected);
 }
 
@@ -263,11 +289,15 @@ TEST(RakVoiceRelayBatching, ANarrowListenerGetsItsBatchesSplitAndWhole)
 	ASSERT_TRUE(rig.Start(1, 2, 1000));
 	// Two full batches (about 1,060 bytes each) and a third that waits: more than a 576-byte path carries whole.
 	for (unsigned short sequence = 1; sequence <= 20; ++sequence)
+	{
 		rig.Talk(rig.talkers[0], sequence);
+	}
 	rig.net.Step(1100);
 	std::vector<unsigned short> expected;
 	for (unsigned short sequence = 1; sequence <= 20; ++sequence)
+	{
 		expected.push_back(sequence);
+	}
 	for (RakPeer *listener : rig.listeners)
 	{
 		const Heard heard = Read(rig.net.Inbox(listener));
@@ -354,7 +384,9 @@ std::vector<short> Tone(unsigned frame, double hz)
 {
 	std::vector<short> pcm(kFrameSamples);
 	for (unsigned i = 0; i < kFrameSamples; ++i)
+	{
 		pcm[i] = static_cast<short>(8000.0 * std::sin(2.0 * 3.14159265 * hz * (frame * kFrameSamples + i) / 48000.0));
+	}
 	return pcm;
 }
 } // namespace rak_voice_relay_batching_tests_detail
@@ -402,9 +434,13 @@ TEST(RakVoiceRelayBatching, AListenerDecodesEveryFrameOfItsBatches)
 	EXPECT_GT(host.GetRelayBatchesSent(), 0u);
 	EXPECT_LT(host.GetRelayBatchesSent(), host.GetRelayBatchedFrames());
 	for (int i = 0; i < 2; ++i)
+	{
 		EXPECT_GE(decoded[talkers[i]->GetMyGUID().g], 15u) << "talker " << i;
+	}
 	for (int i = 0; i < 2; ++i)
+	{
 		talkers[i]->DetachPlugin(&talkerVoice[i]);
+	}
 	listener->DetachPlugin(&listenerVoice);
 	server->DetachPlugin(&host);
 }

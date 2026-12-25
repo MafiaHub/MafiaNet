@@ -46,9 +46,13 @@ TelnetTransport::~TelnetTransport()
 {
 	Stop();
 	if (sendSuffix)
+	{
 		std::free(sendSuffix);
+	}
 	if (sendPrefix)
+	{
 		std::free(sendPrefix);
+	}
 }
 bool TelnetTransport::Start(unsigned short port, bool serverMode)
 {
@@ -60,11 +64,15 @@ bool TelnetTransport::Start(unsigned short port, bool serverMode)
 void TelnetTransport::Stop(void)
 {
 	if (tcpInterface == 0)
+	{
 		return;
+	}
 	tcpInterface->Stop();
 	unsigned i;
 	for (i = 0; i < remoteClients.size(); i++)
+	{
 		delete remoteClients[i];
+	}
 	remoteClients.clear();
 	delete tcpInterface;
 	tcpInterface = 0;
@@ -72,10 +80,14 @@ void TelnetTransport::Stop(void)
 void TelnetTransport::Send(SystemAddress systemAddress, const char *data, ...)
 {
 	if (tcpInterface == 0)
+	{
 		return;
+	}
 
 	if (data == 0 || data[0] == 0)
+	{
 		return;
+	}
 
 	char text[REMOTE_MAX_TEXT_INPUT];
 	size_t prefixLength;
@@ -110,10 +122,14 @@ void TelnetTransport::CloseConnection(SystemAddress systemAddress)
 Packet *TelnetTransport::Receive(void)
 {
 	if (tcpInterface == 0)
+	{
 		return 0;
+	}
 	Packet *p = tcpInterface->Receive();
 	if (p == 0)
+	{
 		return 0;
+	}
 
 	/*
 	if (p->data[0]==255)
@@ -135,7 +151,9 @@ Packet *TelnetTransport::Receive(void)
 	for (i = 0; i < remoteClients.size(); i++)
 	{
 		if (remoteClients[i]->systemAddress == p->systemAddress)
+		{
 			remoteClient = remoteClients[i];
+		}
 	}
 	//RakAssert(remoteClient);
 	if (remoteClient == 0)
@@ -151,7 +169,9 @@ Packet *TelnetTransport::Receive(void)
 		{
 			// Up arrow, return last string
 			for (i = 0; remoteClient->textInput[i]; i++)
+			{
 				remoteClient->textInput[i] = 8;
+			}
 			strcat_s(remoteClient->textInput, remoteClient->lastSentTextInput);
 			tcpInterface->Send((const char *) remoteClient->textInput, (unsigned int) strlen(remoteClient->textInput), p->systemAddress, false);
 			strcpy_s(remoteClient->textInput, remoteClient->lastSentTextInput);
@@ -230,7 +250,9 @@ Packet *TelnetTransport::Receive(void)
 void TelnetTransport::DeallocatePacket(Packet *packet)
 {
 	if (tcpInterface == 0)
+	{
 		return;
+	}
 	std::free(packet->data);
 	delete packet;
 }
@@ -351,7 +373,9 @@ void TelnetTransport::SetSendPrefix(const char *prefix)
 void TelnetTransport::AutoAllocate(void)
 {
 	if (tcpInterface == 0)
+	{
 		tcpInterface = new TCPInterface;
+	}
 }
 bool TelnetTransport::ReassembleLine(TelnetTransport::TelnetClient *remoteClient, unsigned char c)
 {

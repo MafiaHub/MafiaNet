@@ -65,7 +65,9 @@ void SendToThread::Deref(void)
 
 			// Blocks still waiting to be sent are dropped; free them together with the reusable ones.
 			for (unsigned i = 0; i < threadPool.InputSize(); i++)
+			{
 				objectQueue.Push(std::unique_ptr<SendToThreadBlock>(threadPool.GetInputAtIndex(i)));
+			}
 			threadPool.ClearInput();
 			objectQueue.Clear();
 		}
@@ -75,7 +77,9 @@ SendToThread::SendToThreadBlock *SendToThread::AllocateBlock(void)
 {
 	// The caller hands the block to ProcessBlock; the worker thread returns it to objectQueue once sent.
 	if (auto recycled = objectQueue.TryPop())
+	{
 		return recycled->release();
+	}
 	return new SendToThreadBlock;
 }
 void SendToThread::ProcessBlock(SendToThread::SendToThreadBlock *threadedSend)

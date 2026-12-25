@@ -119,9 +119,13 @@ struct RecordingSocket : RakNetSocket2
 	{
 		const unsigned index = sendCalls++;
 		if (failFrom >= 0 && index >= (unsigned) failFrom)
+		{
 			return -1;
+		}
 		if (failOnly >= 0 && index == (unsigned) failOnly)
+		{
 			return -1;
+		}
 		sent.push_back({std::string(p->data, (size_t) p->length),
 		                p->systemAddress.GetPort(), p->ttl});
 		return p->length; // Send() reports bytes, not a datagram count
@@ -194,8 +198,9 @@ TEST(DriveBatchedSend, SkipsAPermanentlyFailedMessageAndSendsTheRest)
 	int sent = DriveBatchedSend(5, [&](unsigned offset, unsigned count)
 	                            {
 		offsets.push_back(offset);
-		if (offset == 2)
+		if (offset == 2){
 			return -EMSGSIZE; // the third datagram is the bad one
+}
 		return (int) std::min(count, 1u); });
 	EXPECT_EQ(sent, 4) << "only the bad datagram should be lost";
 	EXPECT_EQ(offsets, (std::vector<unsigned>{0u, 1u, 2u, 3u, 4u}));
@@ -298,8 +303,9 @@ TEST(ClassifySendmmsgErrno, DrivesTheBatchTailPastAPermanentFailure)
 	int sent = DriveBatchedSend(5, [&](unsigned offset, unsigned remaining)
 	                            {
 		offsets.push_back(offset);
-		if (offset == 0)
+		if (offset == 0){
 			return ClassifySendmmsgErrno(EMSGSIZE);
+}
 		return (int) remaining; });
 	EXPECT_EQ(sent, 4);
 	EXPECT_EQ(offsets, (std::vector<unsigned>{0, 1}));
@@ -313,8 +319,9 @@ TEST(ClassifySendmmsgErrno, StopsTheBatchTailOnATransientFailure)
 	int sent = DriveBatchedSend(5, [&](unsigned offset, unsigned)
 	                            {
 		offsets.push_back(offset);
-		if (offset == 0)
+		if (offset == 0){
 			return 2; // two accepted, then the buffer fills up
+}
 		return ClassifySendmmsgErrno(ENOBUFS); });
 	EXPECT_EQ(sent, 2);
 	EXPECT_EQ(offsets, (std::vector<unsigned>{0, 2}));
@@ -427,7 +434,9 @@ TEST(DispatchRecvBatch, DispatchesEachReceivedDatagramAndFreesTheTail)
 	std::vector<RNS2RecvStruct> storage(allocated);
 	RNS2RecvStruct *slots[allocated];
 	for (unsigned i = 0; i < allocated; ++i)
+	{
 		slots[i] = &storage[i];
+	}
 
 	int lens[allocated] = {11, 22, 0, 0};
 	sockaddr_storage addrs[allocated] = {
@@ -457,7 +466,9 @@ TEST(DispatchRecvBatch, FreesZeroLengthDatagramsInsteadOfDispatching)
 	std::vector<RNS2RecvStruct> storage(allocated);
 	RNS2RecvStruct *slots[allocated];
 	for (unsigned i = 0; i < allocated; ++i)
+	{
 		slots[i] = &storage[i];
+	}
 
 	int lens[allocated] = {0, 22, 0};
 	sockaddr_storage addrs[allocated] = {
@@ -480,7 +491,9 @@ TEST(DispatchRecvBatch, FreesEverythingWhenNothingReceived)
 	std::vector<RNS2RecvStruct> storage(allocated);
 	RNS2RecvStruct *slots[allocated];
 	for (unsigned i = 0; i < allocated; ++i)
+	{
 		slots[i] = &storage[i];
+	}
 
 	int lens[allocated] = {0, 0, 0};
 	sockaddr_storage addrs[allocated] = {{}, {}, {}};
@@ -499,7 +512,9 @@ TEST(DispatchRecvBatch, FreesDatagramsWhoseSourceAddressCannotBeDecoded)
 	std::vector<RNS2RecvStruct> storage(allocated);
 	RNS2RecvStruct *slots[allocated];
 	for (unsigned i = 0; i < allocated; ++i)
+	{
 		slots[i] = &storage[i];
+	}
 
 	int lens[allocated] = {11, 22};
 	sockaddr_storage addrs[allocated] = {MakeFamily(AF_UNSPEC),
@@ -526,7 +541,9 @@ TEST(DispatchRecvBatch, ClampsAReceivedCountLargerThanTheAllocation)
 	std::vector<RNS2RecvStruct> storage(allocated);
 	RNS2RecvStruct *slots[allocated];
 	for (unsigned i = 0; i < allocated; ++i)
+	{
 		slots[i] = &storage[i];
+	}
 
 	int lens[allocated] = {11, 22};
 	sockaddr_storage addrs[allocated] = {MakeV4("10.0.0.1", 1111),
@@ -564,7 +581,9 @@ std::vector<RNS2RecvStruct *> MakeSlots(unsigned n)
 {
 	std::vector<RNS2RecvStruct *> v(n);
 	for (unsigned i = 0; i < n; ++i)
+	{
 		v[i] = SlotId(i);
+	}
 	return v;
 }
 }
@@ -579,7 +598,9 @@ TEST(CompactRecvSlots, ShiftsSurvivorsToTheFrontPreservingOrder)
 
 	ASSERT_EQ(remaining, 5u);
 	for (unsigned i = 0; i < remaining; ++i)
+	{
 		EXPECT_EQ(slots[i], SlotId(i + 3)) << "survivor " << i << " is not the expected slot";
+	}
 }
 
 TEST(CompactRecvSlots, ConsumingNothingLeavesTheArrayUntouched)
@@ -634,7 +655,9 @@ TEST(CompactRecvSlots, RepeatedPartialPassesNeverLoseOrDuplicateASlot)
 
 		// Record what the loop would have handed to the event handler.
 		for (unsigned i = 0; i < consumed; ++i)
+		{
 			dispatched.push_back(slots[i]);
+		}
 
 		allocated = CompactRecvSlots(slots.data(), allocated, consumed);
 
@@ -647,7 +670,9 @@ TEST(CompactRecvSlots, RepeatedPartialPassesNeverLoseOrDuplicateASlot)
 
 		// Refill exactly like the loop does, behind the survivors.
 		for (; allocated < capacity; ++allocated)
+		{
 			slots[allocated] = SlotId(nextId++);
+		}
 	}
 
 	// Every slot ever created was either dispatched once or is still held.
@@ -733,10 +758,12 @@ TEST(DriveBatchedSend, ReportsWhichDatagramsWereAccepted)
 	RNS2SendBatchResults::Report(sends, 6, true); // from an attempt before this one: the last stands
 	const int sent = DriveBatchedSend(sends, 6, [&](unsigned offset, unsigned) -> int
 	                                  {
-		if (offset == 0)
+		if (offset == 0){
 			return 2;
-		if (offset == 2)
+}
+		if (offset == 2){
 			return -1;
+}
 		return offset == 3 ? 1 : 0; });
 	EXPECT_EQ(sent, 3);
 	EXPECT_EQ(results.Accepted(sent), 0b001011u);
@@ -773,7 +800,9 @@ DatagramStatistics CountsOfABatchOfFour(RakNetSocket2 &socket)
 	{
 		RNS2SendBatch batch;
 		for (const DatagramKind kind : {DatagramKind::Data, DatagramKind::Ack, DatagramKind::Nak, DatagramKind::Data})
+		{
 			batch.Add(&socket, MakeDest(1), "x", 1, &counters, kind);
+		}
 	}
 	DatagramStatistics statistics;
 	counters.Read(statistics);
@@ -999,8 +1028,10 @@ TEST(RNS2SendBatch, FlushesAtTheBatchBoundaryInsteadOfOverrunning)
 
 	ASSERT_EQ(socket.sent.size(), (size_t) MMSG_BATCH_MAX + 3);
 	for (unsigned i = 0; i < MMSG_BATCH_MAX + 3; ++i)
+	{
 		EXPECT_EQ(socket.sent[i].payload, std::string(1, (char) ('a' + (i % 26))))
 		    << "datagram " << i << " out of order or corrupted across the boundary";
+	}
 }
 
 TEST(RNS2SendBatch, KeepsEachDatagramsOwnDestination)

@@ -52,7 +52,9 @@ bool MasterClient::Connect(char *host, int masterServerPort)
 void MasterClient::Disconnect(void)
 {
 	if (IsConnected())
+	{
 		DelistServer();
+	}
 
 	rakPeer->Shutdown(100);
 }
@@ -67,7 +69,9 @@ bool MasterClient::IsConnected(void)
 void MasterClient::AddQueryRule(char *ruleIdentifier)
 {
 	if (ruleIdentifier && IsReservedRuleIdentifier(ruleIdentifier) == false)
+	{
 		StringCompressor::Instance()->EncodeString(ruleIdentifier, 256, &ruleIdentifierList);
+	}
 }
 void MasterClient::ClearQueryRules(void)
 {
@@ -79,7 +83,9 @@ void MasterClient::QueryMasterServer(void)
 	// Request to the master server for the list of servers that contain at least one of the specified keys
 	outgoingBitStream.Write((unsigned char) ID_QUERY_MASTER_SERVER);
 	if (ruleIdentifierList.GetNumberOfBitsUsed() > 0)
+	{
 		outgoingBitStream.WriteBits(ruleIdentifierList.GetData(), ruleIdentifierList.GetNumberOfBitsUsed(), false);
+	}
 	rakPeer->Send(&outgoingBitStream, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 
@@ -144,7 +150,9 @@ bool MasterClient::OnReceive(RakPeerInterface *peer, Packet *packet)
 void MasterClient::ConnectionAttemptNotification(char *serverIP, unsigned short serverPort)
 {
 	if (serverIP == 0)
+	{
 		return;
+	}
 
 	BitStream bitStream(23);
 	bitStream.Write((unsigned char) ID_RELAYED_CONNECTION_NOTIFICATION);
@@ -180,7 +188,9 @@ void MasterClient::HandleServerListResponse(Packet *packet, bool overwriteExisti
 	inputBitStream.IgnoreBits(8 * sizeof(unsigned char));
 
 	if (inputBitStream.ReadCompressed(numberOfServers) == false)
+	{
 		return;
+	}
 
 	currentTime = MafiaNet::GetTime();
 
@@ -225,7 +235,9 @@ void MasterClient::HandleServerListResponse(Packet *packet, bool overwriteExisti
 			gameServerList.serverList.erase(gameServerList.serverList.begin() + serverIndex);
 		}
 		else
+		{
 			serverIndex++;
+		}
 	}
 
 	OnGameServerListQueryComplete();
@@ -251,7 +263,9 @@ void MasterClient::PostRule(char *ruleIdentifier, char *stringData, int intData)
 	if (ruleIdentifier)
 	{
 		if (IsReservedRuleIdentifier(ruleIdentifier))
+		{
 			return;
+		}
 
 		localServerModified |= UpdateServerRule(&localServer, ruleIdentifier, stringData, intData);
 	}
@@ -260,7 +274,9 @@ void MasterClient::PostRule(char *ruleIdentifier, char *stringData, int intData)
 void MasterClient::RemoveRule(char *ruleIdentifier)
 {
 	if (ruleIdentifier)
+	{
 		localServerModified |= RemoveServerRule(&localServer, ruleIdentifier);
+	}
 }
 
 void MasterClient::OnLostConnection(void)

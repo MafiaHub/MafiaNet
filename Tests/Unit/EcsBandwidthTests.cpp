@@ -82,7 +82,9 @@ protected:
 	{
 		std::vector<flecs::entity> crowd;
 		for (int i = 0; i < count; ++i)
+		{
 			crowd.push_back(server.entity().add<ecs::Replicated>().set(Sample{}));
+		}
 		return crowd;
 	}
 
@@ -107,20 +109,25 @@ TEST_F(EcsBandwidth, BudgetDefersButEveryEntityKeepsUpdating)
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     {
-		for (auto &e : crowd)
-			if (!Spawned(client, e))
+		for (auto &e : crowd){
+			if (!Spawned(client, e)){
 				return false;
+}}
 		return true; }));
 	auto &updates = CountUpdates(client);
 	for (uint32_t frame = 1; frame <= 120; ++frame)
 	{
 		for (size_t i = 0; i < crowd.size(); ++i)
+		{
 			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+		}
 		Frame();
 	}
 	EXPECT_GT(ServerStats(0).deferredMutations, 0u);
 	for (auto &e : crowd)
+	{
 		EXPECT_GE(updates[Mirror(client, e).id()], 10) << "an entity starved";
+	}
 	// The bytes per pass stay near the budget.
 	const auto stats = ServerStats(0);
 	EXPECT_LT(stats.mutationBytes / 120, 400u + 200u);
@@ -130,24 +137,31 @@ TEST_F(EcsBandwidth, HigherPriorityIsSentMoreOften)
 {
 	auto crowd = Crowd(40);
 	for (int i = 0; i < 5; ++i)
+	{
 		crowd[static_cast<size_t>(i)].set(ecs::ReplicationPriority{8.0f});
+	}
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     {
-		for (auto &e : crowd)
-			if (!Spawned(client, e))
+		for (auto &e : crowd){
+			if (!Spawned(client, e)){
 				return false;
+}}
 		return true; }));
 	auto &updates = CountUpdates(client);
 	for (uint32_t frame = 1; frame <= 120; ++frame)
 	{
 		for (size_t i = 0; i < crowd.size(); ++i)
+		{
 			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+		}
 		Frame();
 	}
 	int important = 0, ordinary = 0;
 	for (size_t i = 0; i < crowd.size(); ++i)
+	{
 		(i < 5 ? important : ordinary) += updates[Mirror(client, crowd[i]).id()];
+	}
 	const double perImportant = important / 5.0, perOrdinary = ordinary / 35.0;
 	EXPECT_GT(perImportant, 2.0 * perOrdinary);
 }
@@ -159,13 +173,18 @@ TEST_F(EcsBandwidth, ConvergesOnceChangesStop)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(client, crowd.back()); }));
 	for (uint32_t frame = 1; frame <= 30; ++frame)
+	{
 		for (size_t i = 0; i < crowd.size(); ++i)
+		{
 			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+		}
+	}
 	ASSERT_TRUE(RunUntil([&]
 	                     {
-		for (auto &e : crowd)
-			if (!Spawned(client, e) || Mirror(client, e).get<Sample>().value != 30)
+		for (auto &e : crowd){
+			if (!Spawned(client, e) || Mirror(client, e).get<Sample>().value != 30){
 				return false;
+}}
 		return true; }));
 }
 
@@ -197,13 +216,17 @@ protected:
 		for (int frame = 1; frame <= frames; ++frame)
 		{
 			for (auto &e : entities)
+			{
 				e.set(Sample{static_cast<uint32_t>(frame)});
+			}
 			Frame();
 		}
 		observer.destruct();
 		std::map<flecs::entity_t, int> byServer;
 		for (auto &e : entities)
+		{
 			byServer[e.id()] = (*counts)[Mirror(client, e).id()];
+		}
 		return byServer;
 	}
 };
@@ -287,7 +310,9 @@ TEST_F(EcsTiers, ProximityRanksSetTheRates)
 	for (uint32_t frame = 1; frame <= 120; ++frame)
 	{
 		for (flecs::entity e : {first, second, third, fourth})
+		{
 			e.set(Sample{frame});
+		}
 		Frame();
 	}
 	observer.destruct();
@@ -400,7 +425,9 @@ TEST_F(EcsTraffic, FramingAroundTheValuesStaysSmall)
 	// the message's entries).
 	std::vector<flecs::entity> entities;
 	for (int i = 0; i < 40; ++i)
+	{
 		entities.push_back(server.entity().add<ecs::Replicated>().set(Sample{}).set(Level{0}));
+	}
 	AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(*clients[0].world, entities.back()); }));
@@ -410,7 +437,9 @@ TEST_F(EcsTraffic, FramingAroundTheValuesStaysSmall)
 	for (uint32_t frame = 1; frame <= 30; ++frame)
 	{
 		for (auto &e : entities)
+		{
 			e.set(Level{static_cast<uint8_t>(frame)});
+		}
 		Frame();
 	}
 	const auto after = ClientEntity(0).get<ecs::ReplicationStats>();
@@ -431,7 +460,9 @@ TEST_F(EcsTraffic, MixedRuleSetsAndBaselinesConverge)
 	lossy.delayMs = 30;
 	std::vector<flecs::entity> entities;
 	for (int i = 0; i < 30; ++i)
+	{
 		entities.push_back(server.entity().add<ecs::Replicated>().set(Sample{}).set(Level{0}));
+	}
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(client, entities.back()); }));
@@ -439,13 +470,19 @@ TEST_F(EcsTraffic, MixedRuleSetsAndBaselinesConverge)
 	for (uint32_t frame = 1; frame <= 120; ++frame)
 	{
 		if (frame % 10 == 0)
+		{
 			entities.push_back(server.entity().add<ecs::Replicated>().set(Sample{}).set(Level{0}));
+		}
 		for (size_t i = 0; i < entities.size(); ++i)
 		{
 			if (i % 3 != 2)
+			{
 				entities[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+			}
 			if (i % 3 != 0)
+			{
 				entities[i].set(Level{static_cast<uint8_t>(frame + i)});
+			}
 		}
 		Frame();
 	}
@@ -454,13 +491,16 @@ TEST_F(EcsTraffic, MixedRuleSetsAndBaselinesConverge)
 	                     {
 		for (size_t i = 0; i < entities.size(); ++i)
 		{
-			if (!Spawned(client, entities[i]))
+			if (!Spawned(client, entities[i])){
 				return false;
+}
 			const flecs::entity mirror = Mirror(client, entities[i]);
-			if (mirror.get<Sample>().value != entities[i].get<Sample>().value || mirror.get<Sample>().padding[6] != entities[i].get<Sample>().padding[6])
+			if (mirror.get<Sample>().value != entities[i].get<Sample>().value || mirror.get<Sample>().padding[6] != entities[i].get<Sample>().padding[6]){
 				return false;
-			if (mirror.get<Level>().value != entities[i].get<Level>().value)
+}
+			if (mirror.get<Level>().value != entities[i].get<Level>().value){
 				return false;
+}
 		}
 		return true; }));
 	EXPECT_EQ(0u, client.get<ecs::ReplicationStats>().rejected);
@@ -510,9 +550,13 @@ public:
 		config.executor = executor;
 		StartServer(config);
 		for (uint32_t i = 0; i < Entities; ++i)
+		{
 			entities.push_back(server.entity().add<ecs::Replicated>().set(TextOf(0, i)));
+		}
 		for (std::size_t c = 0; c < Clients; ++c)
+		{
 			AddClient();
+		}
 		EXPECT_TRUE(RunUntil([&]
 		                     { return Mirrored(0); }));
 		for (uint32_t c = 0; c < Clients; ++c)
@@ -527,11 +571,15 @@ public:
 		for (uint32_t frame = 1; frame <= Last; ++frame)
 		{
 			for (uint32_t i = 0; i < Entities; ++i)
+			{
 				entities[i].set(TextOf(frame, i));
+			}
 			Frame();
 			ExpectWholeValues();
 			if (frame >= Settled)
+			{
 				ExpectOverflow();
+			}
 		}
 		EXPECT_TRUE(RunUntil([&]
 		                     { return Mirrored(Last); }));
@@ -552,9 +600,15 @@ private:
 	bool Mirrored(uint32_t frame)
 	{
 		for (auto &client : clients)
+		{
 			for (uint32_t i = 0; i < Entities; ++i)
+			{
 				if (!Spawned(*client.world, entities[i]) || Mirror(*client.world, entities[i]).get<Text>().frame != frame)
+				{
 					return false;
+				}
+			}
+		}
 		return true;
 	}
 
@@ -562,11 +616,13 @@ private:
 	void ExpectWholeValues()
 	{
 		for (auto &client : clients)
+		{
 			for (uint32_t i = 0; i < Entities; ++i)
 			{
 				const Text shown = Mirror(*client.world, entities[i]).get<Text>(); // a copy: GCC takes a reference here for one to a temporary
 				EXPECT_EQ(TextOf(shown.frame, i).text, shown.text) << "frame " << shown.frame << " entity " << i;
 			}
+		}
 	}
 
 	// The pass just run found every slot taken and served clients whose baseline is in none of them.
@@ -579,7 +635,9 @@ private:
 			EXPECT_EQ((static_cast<uint64_t>(side.tick) << 8) | Cache::Slots, cache.published.load());
 			std::set<uint32_t> baselines, shared, alone;
 			for (const auto &slot : cache.slots)
+			{
 				shared.insert(slot.base);
+			}
 			for (const auto &[guid, client] : side.clients)
 			{
 				const uint32_t base = client.known.at(entity).ackedTick;
@@ -588,7 +646,9 @@ private:
 				                        { return sent.second.tick == side.tick && std::count(sent.second.entities.begin(), sent.second.entities.end(), entity.id()); }));
 				baselines.insert(base);
 				if (!shared.count(base))
+				{
 					alone.insert(base);
+				}
 			}
 			EXPECT_EQ(Clients, baselines.size());
 			EXPECT_EQ(Clients - Cache::Slots, alone.size());
@@ -628,11 +688,15 @@ TEST(EcsEncodeCache, PrivateBodiesKeepBoundedStorageBetweenPasses)
 				taken.back()->bits.bytes.resize(i % 2 ? 40 : PrivateBodies::KeptBodyBytes + 1);
 			}
 			for (std::size_t i = 0; i < taken.size(); ++i)
+			{
 				ASSERT_EQ(i, taken[i]->base);
+			}
 		}
 		ASSERT_EQ(PrivateBodies::KeptBodies, kept.size());
 		for (std::size_t i = 0; i < kept.size(); ++i)
+		{
 			ASSERT_TRUE(i % 2 ? kept[i].bits.bytes.capacity() >= 40 : kept[i].bits.bytes.capacity() <= PrivateBodies::KeptBodyBytes) << i;
+		}
 	}
 	// A small pass uses what is there.
 	const auto *first = &kept.front();
@@ -672,13 +736,17 @@ protected:
 		for (uint32_t frame = 1; frame <= 60; ++frame)
 		{
 			for (flecs::entity e : entities)
+			{
 				e.set(Sample{frame});
+			}
 			Frame();
 		}
 		observer.destruct();
 		std::vector<int> result;
 		for (flecs::entity e : entities)
+		{
 			result.push_back((*counts)[Mirror(client, e).id()]);
+		}
 		return result;
 	}
 
@@ -692,9 +760,10 @@ protected:
 		ClientEntity(0).set(observer);
 		EXPECT_TRUE(RunUntil([&]
 		                     {
-			for (flecs::entity e : entities)
-				if (!Spawned(client, e))
+			for (flecs::entity e : entities){
+				if (!Spawned(client, e)){
 					return false;
+}}
 			return true; }));
 		Frames(5);
 		return client;
@@ -775,9 +844,10 @@ protected:
 		ClientEntity(0).set(ecs::InterestObserver{{100, 100}, 200, 220});
 		EXPECT_TRUE(RunUntil([&]
 		                     {
-			for (flecs::entity e : entities)
-				if (!Spawned(client, e))
+			for (flecs::entity e : entities){
+				if (!Spawned(client, e)){
 					return false;
+}}
 			return true; }));
 		Frames(5);
 		return client;
@@ -792,13 +862,17 @@ protected:
 		for (uint32_t frame = 1; frame <= 60; ++frame)
 		{
 			for (flecs::entity e : entities)
+			{
 				e.set(Sample{frame});
+			}
 			Frame();
 		}
 		observer.destruct();
 		std::vector<int> result;
 		for (flecs::entity e : entities)
+		{
 			result.push_back((*counts)[Mirror(client, e).id()]);
+		}
 		return result;
 	}
 
@@ -981,13 +1055,17 @@ TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffWhenMutationsExpire)
 	serverPeer->SetPerConnectionOutgoingBandwidthLimit(16000); // 2 KB/s
 	std::vector<flecs::entity> crowd;
 	for (int i = 0; i < 40; ++i)
+	{
 		crowd.push_back(At(100.0f + static_cast<float>(i), 120));
+	}
 	Connect(crowd);
 	float highest = 0;
 	for (uint32_t frame = 1; frame <= 300; ++frame)
 	{
 		for (size_t i = 0; i < crowd.size(); ++i)
+		{
 			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+		}
 		Frame();
 		highest = std::max(highest, ServerStats(0).tierScale);
 	}
@@ -995,7 +1073,9 @@ TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffWhenMutationsExpire)
 	ASSERT_TRUE(serverPeer->GetStatistics(net.AddressOf(clients[0].peer), &stats));
 	double queued = 0;
 	for (double bytes : stats.bytesInSendBuffer)
+	{
 		queued += bytes;
+	}
 	EXPECT_LT(queued, 16384.0);
 	EXPECT_GT(stats.expiredUnreliableMessages, 0u);
 	EXPECT_GE(highest, 4.0f);
@@ -1013,14 +1093,18 @@ TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffACongestedClientAndRecovers)
 	serverPeer->SetPerConnectionOutgoingBandwidthLimit(16000); // 2 KB/s
 	std::vector<flecs::entity> crowd;
 	for (int i = 0; i < 40; ++i)
+	{
 		crowd.push_back(At(100.0f + static_cast<float>(i), 120));
+	}
 	Connect(crowd);
 	uint32_t frame = 0;
 	auto churn = [&]
 	{
 		++frame;
 		for (size_t i = 0; i < crowd.size(); ++i)
+		{
 			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+		}
 	};
 	// The scale grows while the queue stays over the threshold, never past the maximum.
 	float highest = 0;
@@ -1045,7 +1129,9 @@ TEST_F(EcsRankRefresh, AdaptiveScaleBacksOffACongestedClientAndRecovers)
 		server.set(ecs::Server{serverPeer, lowered});
 	}
 	else
+	{
 		ADD_FAILURE() << "the scale was " << ServerStats(0).tierScale << " when the maximum was lowered";
+	}
 	// Changes stop: the queue drains and the scale steps back.
 	EXPECT_TRUE(RunUntil([&]
 	                     { return ServerStats(0).tierScale == 1; }, 20000));
@@ -1073,7 +1159,9 @@ protected:
 		config.rankTiers = {{4, nearTicks}, {0, farTicks}};
 		StartServer(config);
 		for (int i = 0; i < 40; ++i)
+		{
 			crowd.push_back(At(101.0f + static_cast<float>(i), 100));
+		}
 		client = &Connect(crowd);
 		serverPeer->SetPerConnectionOutgoingBandwidthLimit(linkBitsPerSecond);
 	}
@@ -1088,7 +1176,9 @@ protected:
 	{
 		++frame;
 		for (size_t i = 0; i < crowd.size(); ++i)
+		{
 			crowd[i].set(Noisy(frame, static_cast<uint32_t>(i)));
+		}
 		Frame();
 	}
 
@@ -1104,7 +1194,9 @@ protected:
 	{
 		constexpr int frames = 600;
 		for (int i = 0; i < frames; ++i)
+		{
 			Churn();
+		}
 		auto counts = std::make_shared<std::map<flecs::entity_t, int>>();
 		auto observer = client->observer<Sample>().event(flecs::OnSet).each([counts](flecs::entity e, Sample &)
 		                                                                    { ++(*counts)[e.id()]; });
@@ -1122,7 +1214,9 @@ protected:
 		outcome.expiredShare = static_cast<double>(Expired() - expired) / messages;
 		outcome.messages = messages / frames;
 		for (size_t i = 0; i < crowd.size(); ++i)
+		{
 			(i < 4 ? outcome.nearby : outcome.distant) += (*counts)[Mirror(*client, crowd[i]).id()] / (i < 4 ? 4.0 : 36.0) / frames;
+		}
 		return outcome;
 	}
 
@@ -1200,7 +1294,9 @@ TEST_F(EcsAdaptiveTiers, AnEntityDueMoreOftenThanMessagesGoKeepsItsInterval)
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(*client, unranked); }));
 	for (int i = 0; i < 300; ++i)
+	{
 		Churn();
+	}
 	EXPECT_GT(ServerStats(0).tierScale, 1.0f);
 	// The link opens, and messages still go only every third pass for a while.
 	serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
@@ -1219,11 +1315,15 @@ TEST_F(EcsAdaptiveTiers, TurningItOnForgetsWhatExpiredBefore)
 		serverPeer->SetPerConnectionOutgoingBandwidthLimit(100000);
 		const uint64_t before = Expired();
 		for (int i = 0; i < 200; ++i)
+		{
 			Churn();
+		}
 		EXPECT_GT(Expired(), before);
 		serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
 		for (int i = 0; i < 100; ++i)
+		{
 			Churn();
+		}
 		const uint64_t settled = Expired();
 		SetAdaptive(4);
 		for (int i = 0; i < 100; ++i)
@@ -1245,7 +1345,9 @@ TEST_F(EcsAdaptiveTiers, TiersComingBackStartFromNow)
 	flecs::entity owner = ClientEntity(0);
 	// Known without the observer too.
 	for (flecs::entity e : crowd)
+	{
 		e.add<ecs::VisibleTo>(owner);
+	}
 	const ecs::InterestObserver observer = owner.get<ecs::InterestObserver>();
 	for (const bool clearTiers : {true, false})
 	{
@@ -1253,7 +1355,9 @@ TEST_F(EcsAdaptiveTiers, TiersComingBackStartFromNow)
 		serverPeer->SetPerConnectionOutgoingBandwidthLimit(100000);
 		SetAdaptive(4);
 		for (int i = 0; i < 200; ++i)
+		{
 			Churn();
+		}
 		ASSERT_GT(ServerStats(0).tierScale, 1.5f);
 
 		const auto tiers = config.rankTiers;
@@ -1263,15 +1367,21 @@ TEST_F(EcsAdaptiveTiers, TiersComingBackStartFromNow)
 			SetAdaptive(4);
 		}
 		else
+		{
 			owner.remove<ecs::InterestObserver>();
+		}
 		const uint64_t before = Expired();
 		for (int i = 0; i < 200; ++i)
+		{
 			Churn();
+		}
 		EXPECT_GT(Expired(), before);
 		EXPECT_FLOAT_EQ(1.0f, ServerStats(0).tierScale);
 		serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
 		for (int i = 0; i < 100; ++i)
+		{
 			Churn();
+		}
 		const uint64_t settled = Expired();
 
 		if (clearTiers)
@@ -1280,7 +1390,9 @@ TEST_F(EcsAdaptiveTiers, TiersComingBackStartFromNow)
 			SetAdaptive(4);
 		}
 		else
+		{
 			owner.set(observer);
+		}
 		const uint64_t ranks = ServerStats(0).tierRanks;
 		for (int i = 0; i < 100; ++i)
 		{
@@ -1303,33 +1415,46 @@ TEST_F(EcsAdaptiveTiers, AHeldEntityGoesWhenTheMessagesStopBeingHeld)
 		serverPeer->SetPerConnectionOutgoingBandwidthLimit(60000);
 		SetAdaptive(4);
 		for (int i = 0; i < 200; ++i)
+		{
 			Churn();
+		}
 		EXPECT_GT(ServerStats(0).tierScale, 1.0f);
 		serverPeer->SetPerConnectionOutgoingBandwidthLimit(0);
 		for (int i = 0; i < 400 + phase; ++i)
+		{
 			Churn();
+		}
 		EXPECT_FLOAT_EQ(1.0f, ServerStats(0).tierScale);
 		std::map<flecs::entity_t, uint32_t> last;
 		for (const flecs::entity &entity : crowd)
+		{
 			last[Mirror(*client, entity).id()] = frame;
+		}
 		ASSERT_EQ(crowd.size(), last.size());
 		uint32_t longest = 0;
 		auto observer = client->observer<Sample>().event(flecs::OnSet).each([&](flecs::entity e, Sample &)
 		                                                                    {
 			auto it = last.find(e.id());
-			if (it == last.end())
+			if (it == last.end()){
 				return;
+}
 			longest = std::max(longest, frame - it->second);
 			it->second = frame; });
 		for (int i = 0; i < 24; ++i)
+		{
 			Churn();
+		}
 		SetAdaptive(1);
 		for (int i = 0; i < 48; ++i)
+		{
 			Churn();
+		}
 		observer.destruct();
 		// The time since the last update too: one that stopped going would not lengthen a gap above.
 		for (const auto &entry : last)
+		{
 			longest = std::max(longest, frame - entry.second);
+		}
 		EXPECT_LE(longest, 14u);
 	}
 }

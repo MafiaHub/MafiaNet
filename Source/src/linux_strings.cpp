@@ -29,11 +29,15 @@ int _strnicmp(const char *s1, const char *s2, size_t n)
 char *_strlwr(char *str)
 {
 	if (str == 0)
+	{
 		return 0;
+	}
 	for (int i = 0; str[i]; i++)
 	{
 		if (str[i] >= 'A' && str[i] <= 'Z')
+		{
 			str[i] += 'a' - 'A';
+		}
 	}
 	return str;
 }

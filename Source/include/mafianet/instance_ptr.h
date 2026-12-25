@@ -26,7 +26,9 @@ struct InstanceDeleter
 	void operator()(T *p) const noexcept
 	{
 		if (p)
+		{
 			T::DestroyInstance(p);
+		}
 	}
 };
 

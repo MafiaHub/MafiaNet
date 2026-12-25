@@ -58,7 +58,9 @@ std::set<std::string> Names(const FileList &list)
 {
 	std::set<std::string> names;
 	for (unsigned i = 0; i < list.fileList.size(); ++i)
+	{
 		names.insert(list.fileList[i].filename.c_str());
+	}
 	return names;
 }
 } // namespace file_list_directory_tests_detail
@@ -188,7 +190,9 @@ TEST(FileListDirectory, SubdirectoryKeepsItsPrefixAndStoresHashBeforeData)
 	ASSERT_NE(node.data, nullptr);
 	unsigned int hash = SuperFastHashFile((tree.root / "sub" / "b.bin").string().c_str());
 	if (BitStream::DoEndianSwap())
+	{
 		BitStream::ReverseBytesInPlace(reinterpret_cast<unsigned char *>(&hash), sizeof(hash));
+	}
 	EXPECT_EQ(std::memcmp(node.data, &hash, sizeof(hash)), 0);
 	EXPECT_EQ(std::string(node.data + sizeof(hash), node.fileLengthBytes), std::string(20, 'x'));
 }
@@ -236,7 +240,9 @@ TEST(FileListDirectory, PopulateHashOnlyWritesFourByteSuperFastHash)
 	ASSERT_NE(node.data, nullptr);
 	unsigned int expected = SuperFastHashFile((tree.root / "a.bin").string().c_str());
 	if (BitStream::DoEndianSwap())
+	{
 		BitStream::ReverseBytesInPlace(reinterpret_cast<unsigned char *>(&expected), sizeof(expected));
+	}
 	EXPECT_EQ(std::memcmp(node.data, &expected, sizeof(expected)), 0);
 }
 

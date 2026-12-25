@@ -75,7 +75,9 @@ int main(void)
 		{
 			READCHAR(buff);
 			if (ch == 'q')
+			{
 				break;
+			}
 			else if (ch == 'p')
 			{
 				serverListSize = masterServer.GetServerListSize();
@@ -90,29 +92,49 @@ int main(void)
 						printf("%i. ", index);
 						outputString = masterServer.GetServerListRuleAsString(index, "IP", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%s:", outputString);
+						}
 						else
+						{
 							printf("NO_IP:");
+						}
 						outputInt = masterServer.GetServerListRuleAsInt(index, "Port", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%i ", outputInt);
+						}
 						else
+						{
 							printf("NO_PORT ");
+						}
 						outputString = masterServer.GetServerListRuleAsString(index, "Game type", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%s ", outputString);
+						}
 						else
+						{
 							printf("NIL_GT ");
+						}
 						outputString = masterServer.GetServerListRuleAsString(index, "Game name", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%s ", outputString);
+						}
 						else
+						{
 							printf("NIL_GN ");
+						}
 						outputInt = masterServer.GetServerListRuleAsInt(index, "Score", &identiferFound);
 						if (identiferFound)
+						{
 							printf("%i\n", outputInt);
+						}
 						else
+						{
 							printf("NO_SCORE\n");
+						}
 					}
 				}
 			}

@@ -83,9 +83,13 @@ int main(void)
 	char str[256];
 	Gets(str, sizeof(str));
 	if (str[0] == 0)
+	{
 		localPort = 60000;
+	}
 	else
+	{
 		localPort = atoi(str);
+	}
 	SocketDescriptor sd(localPort, 0);
 	if (rakPeer->Startup(8, &sd, 1) != RAKNET_STARTED)
 	{
@@ -111,9 +115,13 @@ int main(void)
 		while (p)
 		{
 			if (p->data[0] == ID_NEW_INCOMING_CONNECTION)
+			{
 				printf("ID_NEW_INCOMING_CONNECTION\n");
+			}
 			else if (p->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+			{
 				printf("ID_CONNECTION_REQUEST_ACCEPTED\n");
+			}
 
 			rakPeer->DeallocatePacket(p);
 			p = Sample::ReceiveAndAcceptRequests(rakPeer);
@@ -128,7 +136,9 @@ int main(void)
 				printf("Enter application directory\n");
 				Gets(str, sizeof(str));
 				if (str[0] == 0)
+				{
 					strcpy(str, "C:/RakNet");
+				}
 				directoryDeltaTransfer.SetApplicationDirectory(str);
 				printf("This directory will be prefixed to upload and download subdirectories.\n");
 			}
@@ -152,9 +162,13 @@ int main(void)
 				unsigned short setId;
 				setId = directoryDeltaTransfer.DownloadFromSubdirectory(subdir, outputSubdir, true, rakPeer->GetSystemAddressFromIndex(0), &transferCallback, MafiaNet::Priority::High, 0, nullptr);
 				if (setId == (unsigned short) -1)
+				{
 					printf("Download failed.  Host unreachable.\n");
+				}
 				else
+				{
 					printf("Downloading set %i\n", setId);
+				}
 			}
 			else if (ch == 'c')
 			{
@@ -167,14 +181,20 @@ int main(void)
 				printf("Enter host IP: ");
 				Gets(host, sizeof(host));
 				if (host[0] == 0)
+				{
 					strcpy(host, "127.0.0.1");
+				}
 				unsigned short remotePort;
 				printf("Enter host port: ");
 				Gets(str, sizeof(str));
 				if (str[0] == 0)
+				{
 					remotePort = 60000;
+				}
 				else
+				{
 					remotePort = atoi(str);
+				}
 				rakPeer->Connect(host, remotePort, 0, 0);
 				printf("Connecting.\n");
 			}

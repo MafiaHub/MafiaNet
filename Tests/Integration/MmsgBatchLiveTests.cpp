@@ -62,7 +62,9 @@ void BuildMessage(std::vector<char> &out, uint32_t sequence)
 	out[3] = (char) ((sequence >> 16) & 0xFF);
 	out[4] = (char) ((sequence >> 24) & 0xFF);
 	for (size_t i = 5; i < out.size(); ++i)
+	{
 		out[i] = (char) ((sequence + i) & 0xFF);
+	}
 }
 
 // Returns false with a reason if the packet is not exactly the message that
@@ -120,10 +122,16 @@ bool ConnectLocally(Peer &server, Peer &client, unsigned maxConnections,
 	       !(server->NumberOfConnections() >= 1 && client->NumberOfConnections() >= 1))
 	{
 		for (auto pkt : server.incoming())
+		{
 			if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+			{
 				server->AcceptSession(pkt->guid, nullptr, 0);
+			}
+		}
 		for (auto pkt : client.incoming())
+		{
 			(void) pkt;
+		}
 		RakSleep(15);
 	}
 	if (server->NumberOfConnections() < 1 || client->NumberOfConnections() < 1)
@@ -180,7 +188,9 @@ TEST(MmsgBatchLive, LargeReliableOrderedBurstArrivesIntactAndInOrder)
 		for (auto pkt : server.incoming())
 		{
 			if (pkt->data[0] != ID_BATCH_TEST)
+			{
 				continue; // connection bookkeeping
+			}
 
 			uint32_t sequence = 0;
 			std::string why;
@@ -199,7 +209,9 @@ TEST(MmsgBatchLive, LargeReliableOrderedBurstArrivesIntactAndInOrder)
 			++received;
 		}
 		for (auto pkt : client.incoming())
+		{
 			(void) pkt;
+		}
 		RakSleep(5);
 	}
 
@@ -251,11 +263,19 @@ TEST(MmsgBatchLive, ConcurrentSendersAreEachAttributedToTheRightPeer)
 	while (GetTimeMS() < deadline && server->NumberOfConnections() < CLIENT_COUNT)
 	{
 		for (auto pkt : server.incoming())
+		{
 			if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+			{
 				server->AcceptSession(pkt->guid, nullptr, 0);
+			}
+		}
 		for (unsigned c = 0; c < CLIENT_COUNT; ++c)
+		{
 			for (auto pkt : clients[c].incoming())
+			{
 				(void) pkt;
+			}
+		}
 		RakSleep(15);
 	}
 	ASSERT_EQ(server->NumberOfConnections(), CLIENT_COUNT) << "clients did not all connect";
@@ -290,7 +310,9 @@ TEST(MmsgBatchLive, ConcurrentSendersAreEachAttributedToTheRightPeer)
 		for (auto pkt : server.incoming())
 		{
 			if (pkt->data[0] != ID_BATCH_TEST)
+			{
 				continue;
+			}
 
 			uint32_t sequence = 0;
 			std::string why;
@@ -308,8 +330,12 @@ TEST(MmsgBatchLive, ConcurrentSendersAreEachAttributedToTheRightPeer)
 			    << "message " << sequence << " attributed to the wrong peer";
 		}
 		for (unsigned c = 0; c < CLIENT_COUNT; ++c)
+		{
 			for (auto pkt : clients[c].incoming())
+			{
 				(void) pkt;
+			}
+		}
 		RakSleep(5);
 	}
 
@@ -370,7 +396,9 @@ TEST(MmsgBatchLive, SustainedBidirectionalTrafficStaysIntact)
 			for (auto pkt : server.incoming())
 			{
 				if (pkt->data[0] != ID_BATCH_TEST)
+				{
 					continue;
+				}
 				uint32_t sequence = 0;
 				std::string why;
 				ASSERT_TRUE(VerifyMessage(pkt->data, pkt->length, &sequence, &why)) << why;
@@ -380,7 +408,9 @@ TEST(MmsgBatchLive, SustainedBidirectionalTrafficStaysIntact)
 			for (auto pkt : client.incoming())
 			{
 				if (pkt->data[0] != ID_BATCH_TEST)
+				{
 					continue;
+				}
 				uint32_t sequence = 0;
 				std::string why;
 				ASSERT_TRUE(VerifyMessage(pkt->data, pkt->length, &sequence, &why)) << why;

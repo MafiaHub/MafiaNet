@@ -39,7 +39,9 @@ void SendPayload(RakPeer *from, const RakNetGUID &to, unsigned int bytes)
 	BitStream bs;
 	bs.Write(ID_TEST_PAYLOAD);
 	for (unsigned int i = 1; i < bytes; i++)
+	{
 		bs.Write(static_cast<unsigned char>(i));
+	}
 	ASSERT_NE(0u, from->Send(&bs, Priority::High, Reliability::ReliableOrdered, 0, to, false));
 }
 } // namespace peer_system_list_tests_detail
@@ -51,7 +53,9 @@ TEST(PeerSystemList, GetSystemListReturnsEveryConnectedPeer)
 	RakPeer *server = net.AddPeer(4, 4);
 	RakPeer *clients[3] = {net.AddPeer(1), net.AddPeer(1), net.AddPeer(1)};
 	for (RakPeer *client : clients)
+	{
 		ASSERT_TRUE(net.Connect(client, server));
+	}
 
 	std::vector<SystemAddress> addresses;
 	std::vector<RakNetGUID> guids;
@@ -63,7 +67,9 @@ TEST(PeerSystemList, GetSystemListReturnsEveryConnectedPeer)
 	ASSERT_EQ(addresses.size(), 3u);
 	ASSERT_EQ(guids.size(), 3u);
 	for (std::size_t i = 0; i < guids.size(); i++)
+	{
 		EXPECT_EQ(server->GetGuidFromSystemAddress(addresses[i]), guids[i]) << "index " << i;
+	}
 	for (RakPeer *client : clients)
 	{
 		const RakNetGUID guid = client->GetMyGUID();
@@ -83,7 +89,9 @@ TEST(PeerSystemList, GetStatisticsListIsIndexAlignedWithGuids)
 	RakPeer *server = net.AddPeer(4, 4);
 	RakPeer *clients[3] = {net.AddPeer(1), net.AddPeer(1), net.AddPeer(1)};
 	for (RakPeer *client : clients)
+	{
 		ASSERT_TRUE(net.Connect(client, server));
+	}
 
 	// A distinct amount of user data to each client, so each connection's
 	// statistics identify the client they belong to.
@@ -94,7 +102,9 @@ TEST(PeerSystemList, GetStatisticsListIsIndexAlignedWithGuids)
 		SendPayload(server, clients[k]->GetMyGUID(), 1000 * (k + 1));
 	}
 	for (RakPeer *client : clients)
+	{
 		ASSERT_TRUE(net.RunUntilReceived(client, ID_TEST_PAYLOAD, 2000));
+	}
 
 	std::vector<SystemAddress> addresses;
 	std::vector<RakNetGUID> guids;
@@ -402,7 +412,9 @@ TEST(PeerSystemList, ShutdownWaitsForAReaderOfTheSlots)
 		// scheduler has not run yet proves nothing either way. Without the wait it never says so, and is done.
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (!server->ShutdownHeldBySlotReader() && !shutDown.load() && std::chrono::steady_clock::now() < deadline)
+		{
 			std::this_thread::yield();
+		}
 		EXPECT_TRUE(server->ShutdownHeldBySlotReader());
 		EXPECT_FALSE(shutDown.load());
 	}

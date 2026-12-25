@@ -141,7 +141,9 @@ unsigned TotalBits(const lanes::ValueType &type)
 {
 	unsigned bits = 0;
 	for (const auto &lane : type.lanes)
+	{
 		bits += lane.bits;
+	}
 	return bits;
 }
 }
@@ -164,10 +166,14 @@ TEST(EcsBitCodes, FixedWidthVarBitsAndGapsRoundTrip)
 	}
 	const std::vector<uint64_t> varValues = {0, 15, 16, 255, 256, 65535, 65536, 0xffffffffull, 0x100000000ull, std::numeric_limits<uint64_t>::max()};
 	for (uint64_t v : varValues)
+	{
 		lanes::WriteVarBits(out, v);
+	}
 	const std::vector<uint64_t> gaps = {0, 7, 8, 63, 64, 1023, 1024, 0xffffffffull};
 	for (uint64_t g : gaps)
+	{
 		lanes::WriteGap(out, g);
+	}
 
 	for (const auto &[value, bits] : fixed)
 	{
@@ -204,6 +210,7 @@ TEST(EcsBitCodes, SmallValuesAreShort)
 TEST(EcsBitCodes, RuleSetsRoundTripAndPickTheSmallerForm)
 {
 	for (uint32_t ruleCount : {1u, 5u, 16u, 40u, 64u})
+	{
 		for (uint64_t mask : {uint64_t(0), uint64_t(1), uint64_t(0x5), uint64_t(1) << (ruleCount - 1), ruleCount == 64 ? ~uint64_t(0) : (uint64_t(1) << ruleCount) - 1})
 		{
 			BitStream out;
@@ -212,6 +219,7 @@ TEST(EcsBitCodes, RuleSetsRoundTripAndPickTheSmallerForm)
 			ASSERT_TRUE(lanes::ReadRuleSet(out, read, ruleCount));
 			EXPECT_EQ(mask & (ruleCount == 64 ? ~uint64_t(0) : (uint64_t(1) << ruleCount) - 1), read);
 		}
+	}
 	// One rule of 40: a count and one index (1 + 6 + 6 bits), not 40 mask bits.
 	BitStream one;
 	lanes::WriteRuleSet(one, uint64_t(1) << 33, 40);
@@ -257,7 +265,9 @@ TEST(EcsLanes, UnboundedQuantizationIsASignedInteger)
 	ASSERT_EQ(1u, type.lanes.size());
 	EXPECT_EQ(lanes::LaneKind::Signed, type.lanes[0].kind);
 	for (double metres : {0.0, 1.2345, -98765.4321, 1e12})
+	{
 		EXPECT_NEAR(metres, ValueOf<Altitude>(type, LanesOf(type, Altitude{metres})).metres, 0.00051);
+	}
 }
 
 TEST(EcsLanes, SmallestThreeKeepsTheRotation)
@@ -453,9 +463,13 @@ TEST(EcsDeltaSizes, AcknowledgedBaselinesAndExtrapolationShrinkMutations)
 		client.set(ecs::Client{clientPeer});
 		flecs::entity e = server.entity().add<ecs::Replicated>();
 		if (extrapolate)
+		{
 			e.set(Glider{0});
+		}
 		else
+		{
 			e.set(Drifter{0});
+		}
 		EXPECT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(clientPeer, serverPeer));
 		// A real round trip: baselines are several ticks old.
 		SimulatedNetwork::LinkRule link;
@@ -468,9 +482,13 @@ TEST(EcsDeltaSizes, AcknowledgedBaselinesAndExtrapolationShrinkMutations)
 			client.progress();
 		};
 		for (int i = 0; i < 100 && !ecs::FindRemote(client, e); ++i)
+		{
 			frame();
+		}
 		for (int i = 0; i < 20; ++i)
+		{
 			frame();
+		}
 		uint64_t before = 0;
 		server.each([&](const ecs::ConnectedClient &, const ecs::ReplicationStats &s)
 		            { before = s.mutationBytes; });
@@ -479,16 +497,22 @@ TEST(EcsDeltaSizes, AcknowledgedBaselinesAndExtrapolationShrinkMutations)
 			// 25 m/s at 100 ticks per second, from far away: big absolute values, steady steps.
 			const float x = 5000.0f + static_cast<float>(i) * 0.25f;
 			if (extrapolate)
+			{
 				e.set(Glider{x});
+			}
 			else
+			{
 				e.set(Drifter{x});
+			}
 			frame();
 		}
 		uint64_t after = 0;
 		server.each([&](const ecs::ConnectedClient &, const ecs::ReplicationStats &s)
 		            { after = s.mutationBytes; });
 		for (int i = 0; i < 20; ++i)
+		{
 			frame();
+		}
 		const flecs::entity mirror(client, ecs::FindRemote(client, e));
 		const float x = extrapolate ? mirror.get<Glider>().x : mirror.get<Drifter>().x;
 		EXPECT_NEAR(5050.0f, x, 0.011) << "window " << window;
@@ -510,7 +534,9 @@ TEST_F(EcsDelta, ConvergesUnderLossWithAShortWindow)
 	StartServer(config);
 	std::vector<flecs::entity> entities;
 	for (int i = 0; i < 20; ++i)
+	{
 		entities.push_back(server.entity().add<ecs::Replicated>().set(Position{static_cast<float>(i), 0, 0}).set(Stats{}));
+	}
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return AllAuthorized() && Spawned(client, entities.back()); }));
@@ -539,8 +565,9 @@ TEST_F(EcsDelta, ConvergesUnderLossWithAShortWindow)
 		{
 			const flecs::entity mirror = Mirror(client, entities[i]);
 			if (std::fabs(mirror.get<Position>().x - entities[i].get<Position>().x) > 0.006f || mirror.get<Stats>().health != entities[i].get<Stats>().health ||
-			    mirror.get<Stats>().name != entities[i].get<Stats>().name)
+			    mirror.get<Stats>().name != entities[i].get<Stats>().name){
 				return false;
+}
 		}
 		return true; }));
 	EXPECT_EQ(0u, ClientStats(client).rejected);
@@ -580,7 +607,9 @@ TEST(EcsEntropy, RoundTripsAnyBitsAndShrinksPatterns)
 		// Patterned data: a repeated 13-bit shape with a little noise, like entries of one type.
 		BitStream plain;
 		for (BitSize_t i = 0; i < bits; ++i)
+		{
 			plain.Write((i % 13 == 3 || i % 13 == 7 || random() % 50 == 0) != 0);
+		}
 		BitStream packed;
 		lanes::CompressBits(plain.GetData(), plain.GetNumberOfBitsUsed(), packed);
 		BitStream back;
@@ -605,7 +634,9 @@ TEST(EcsEntropy, MalformedInputIsRefusedWithoutHarm)
 	std::mt19937 random(9);
 	BitStream plain;
 	for (int i = 0; i < 4000; ++i)
+	{
 		plain.Write(random() % 3 == 0);
+	}
 	BitStream packed;
 	lanes::CompressBits(plain.GetData(), plain.GetNumberOfBitsUsed(), packed);
 	// Truncated: refused.
@@ -617,7 +648,9 @@ TEST(EcsEntropy, MalformedInputIsRefusedWithoutHarm)
 	{
 		std::vector<unsigned char> bytes(1 + random() % 64);
 		for (auto &b : bytes)
+		{
 			b = static_cast<unsigned char>(random());
+		}
 		BitStream garbage(bytes.data(), static_cast<unsigned int>(bytes.size()), true);
 		BitStream result;
 		if (lanes::DecompressBits(garbage, result))
@@ -646,7 +679,9 @@ TEST(EcsEntropy, CompressedMessagesReplicateAndAreSmaller)
 		client.set(ecs::Client{clientPeer});
 		std::vector<flecs::entity> entities;
 		for (int i = 0; i < 200; ++i)
+		{
 			entities.push_back(server.entity().add<ecs::Replicated>().set(Position{static_cast<float>(i), 0, 0}));
+		}
 		EXPECT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(clientPeer, serverPeer));
 		auto frame = [&]
 		{
@@ -655,17 +690,25 @@ TEST(EcsEntropy, CompressedMessagesReplicateAndAreSmaller)
 			client.progress();
 		};
 		for (int i = 0; i < 100 && !ecs::FindRemote(client, entities.back()); ++i)
+		{
 			frame();
+		}
 		for (int tick = 1; tick <= 100; ++tick)
 		{
 			for (size_t i = 0; i < entities.size(); ++i)
+			{
 				entities[i].set(Position{static_cast<float>(i) + tick * 0.05f, 0, 0});
+			}
 			frame();
 		}
 		for (int i = 0; i < 10; ++i)
+		{
 			frame();
+		}
 		for (size_t i = 0; i < entities.size(); ++i)
+		{
 			EXPECT_NEAR(static_cast<float>(i) + 5.0f, flecs::entity(client, ecs::FindRemote(client, entities[i])).get<Position>().x, 0.006);
+		}
 		uint64_t bytes = 0;
 		server.each([&](const ecs::ConnectedClient &, const ecs::ReplicationStats &s)
 		            { bytes = s.mutationBytes + s.updateBytes; });

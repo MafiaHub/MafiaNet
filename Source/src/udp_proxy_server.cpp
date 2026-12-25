@@ -45,9 +45,13 @@ void UDPProxyServer::SetResultHandler(UDPProxyServerResultHandler *rh)
 bool UDPProxyServer::LoginToCoordinator(const std::string &password, SystemAddress coordinatorAddress)
 {
 	if (loggingInCoordinators.count(coordinatorAddress) != 0)
+	{
 		return false;
+	}
 	if (loggedInCoordinators.count(coordinatorAddress) != 0)
+	{
 		return false;
+	}
 	MafiaNet::BitStream outgoingBs;
 	outgoingBs.Write((MessageID) ID_UDP_PROXY_GENERAL);
 	outgoingBs.Write((MessageID) ID_UDP_PROXY_LOGIN_REQUEST_FROM_SERVER_TO_COORDINATOR);
@@ -96,21 +100,29 @@ PluginReceiveResult UDPProxyServer::OnReceive(Packet *packet)
 				{
 				case ID_UDP_PROXY_NO_PASSWORD_SET_FROM_COORDINATOR_TO_SERVER:
 					if (resultHandler)
+					{
 						resultHandler->OnNoPasswordSet(password, this);
+					}
 					break;
 				case ID_UDP_PROXY_WRONG_PASSWORD_FROM_COORDINATOR_TO_SERVER:
 					if (resultHandler)
+					{
 						resultHandler->OnWrongPassword(password, this);
+					}
 					break;
 				case ID_UDP_PROXY_ALREADY_LOGGED_IN_FROM_COORDINATOR_TO_SERVER:
 					if (resultHandler)
+					{
 						resultHandler->OnAlreadyLoggedIn(password, this);
+					}
 					break;
 				case ID_UDP_PROXY_LOGIN_SUCCESS_FROM_COORDINATOR_TO_SERVER:
 					// RakAssert(loggedInCoordinators.GetIndexOf(packet->systemAddress)==(unsigned int)-1);
 					loggedInCoordinators.insert(packet->systemAddress);
 					if (resultHandler)
+					{
 						resultHandler->OnLoginSuccess(password, this);
+					}
 					break;
 				}
 			}
@@ -143,7 +155,9 @@ void UDPProxyServer::OnRakPeerShutdown(void)
 void UDPProxyServer::OnAttach(void)
 {
 	if (rakPeerInterface->IsActive())
+	{
 		OnRakPeerStartup();
+	}
 }
 void UDPProxyServer::OnDetach(void)
 {
@@ -158,7 +172,9 @@ void UDPProxyServer::OnForwardingRequestFromCoordinatorToServer(Packet *packet)
 	// What the coordinator sent: a request cut short is dropped, and a timeout out of range is
 	// refused by StartForwarding and reported back, not asserted on.
 	if (!incomingBs.Read(sourceAddress) || !incomingBs.Read(targetAddress) || !incomingBs.Read(timeoutOnNoDataMS))
+	{
 		return;
+	}
 
 	unsigned short forwardingPort = 0;
 	UDPForwarderResult success = udpForwarder.StartForwarding(sourceAddress, targetAddress, timeoutOnNoDataMS, 0, socketFamily, &forwardingPort, 0);
@@ -170,7 +186,9 @@ void UDPProxyServer::OnForwardingRequestFromCoordinatorToServer(Packet *packet)
 	outgoingBs.Write(serverPublicIp);
 	outgoingBs.Write((unsigned char) success);
 	if (success == UDPFORWARDER_SUCCESS || success == UDPFORWARDER_FORWARDING_ALREADY_EXISTS)
+	{
 		outgoingBs.Write(forwardingPort);
+	}
 	rakPeerInterface->Send(&outgoingBs, MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 0, packet->systemAddress, false);
 }
 

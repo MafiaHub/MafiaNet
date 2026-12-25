@@ -92,7 +92,9 @@ TEST_F(HandshakeChallengeTest, RejectsFlippedBit)
 	const SystemAddress from = Addr("192.168.1.5", 4000);
 	const uint64_t c = challenge.Generate(kStart, from);
 	for (int bit = 0; bit < 64; bit++)
+	{
 		EXPECT_FALSE(challenge.Verify(c ^ (1ull << bit), kStart, from)) << "bit " << bit;
+	}
 }
 
 TEST_F(HandshakeChallengeTest, DifferentSecretsDisagree)

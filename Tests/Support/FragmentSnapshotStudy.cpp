@@ -34,14 +34,18 @@ Bytes Encode(unsigned sequence, unsigned offset, unsigned size, unsigned char id
 	data[0] = id;
 	std::memcpy(data.data() + 1, &sequence, sizeof(uint32_t));
 	for (unsigned i = 0; i < size; ++i)
+	{
 		data[headerBytes + i] = Value(sequence, offset + i);
+	}
 	return data;
 }
 
 unsigned Percentile(std::vector<unsigned> &samples, unsigned percent)
 {
 	if (samples.empty())
+	{
 		return 0;
+	}
 	auto nth = samples.begin() + (percent * samples.size() + 99) / 100 - 1;
 	std::nth_element(samples.begin(), nth, samples.end());
 	return *nth;
@@ -57,13 +61,19 @@ public:
 	void OnInternalPacket(InternalPacket *packet, unsigned, SystemAddress, TimeMS, int sending) override
 	{
 		if (!sending || packet->timesSent != 1 || (packet->splitPacketCount && packet->splitPacketIndex != 0))
+		{
 			return;
+		}
 		if (BITS_TO_BYTES(packet->dataBitLength) < headerBytes || (packet->data[0] != firstPart && packet->data[0] != ID_USER_PACKET_ENUM))
+		{
 			return;
+		}
 		uint32_t sequence;
 		std::memcpy(&sequence, packet->data + 1, sizeof(sequence));
 		if (sequence > warmCount)
+		{
 			delays.push_back(now - (sequence - 1) * 1000 / hz);
+		}
 	}
 	unsigned hz, now = 0, warmCount = 0;
 	std::vector<unsigned> delays;
@@ -78,7 +88,9 @@ public:
 	void OnInternalPacket(InternalPacket *p, unsigned, SystemAddress, TimeMS, int sending) override
 	{
 		if (sending || !p->splitPacketCount)
+		{
 			return;
+		}
 		if (p->splitPacketCount != 2 || p->splitPacketIndex > 1 || p->reliability != Reliability::Reliable)
 		{
 			valid = false;
@@ -90,7 +102,9 @@ public:
 		// Retries keep their 24-bit message number. A reused 16-bit split ID carries newer numbers.
 		const unsigned distance = (message - last) & 0xffffffu;
 		if (last != unseen && (distance == 0 || distance >= 0x800000u))
+		{
 			return;
+		}
 		last = message;
 		auto &sizes = assembly.sizes;
 		auto &part = sizes[p->splitPacketIndex];
@@ -101,7 +115,9 @@ public:
 		}
 		part = BITS_TO_BYTES(p->dataBitLength);
 		if (p->splitPacketIndex == 0)
+		{
 			firstFragmentBytes = static_cast<unsigned>(part);
+		}
 		held += part;
 		if (sizes[0] && sizes[1])
 		{
@@ -141,7 +157,9 @@ bool SendSnapshot(RakPeer &server, SystemAddress address, Policy policy, unsigne
 			const unsigned size = id == firstPart ? splitAt : stateBytes - splitAt;
 			const auto data = Encode(sequence, offset, size, id);
 			if (server.SendDatagram(reinterpret_cast<const char *>(data.data()), static_cast<int>(data.size()), Priority::High, Reliability::Unreliable, 0, address).status != DatagramSendStatus::Queued)
+			{
 				return false;
+			}
 		}
 		return true;
 	}
@@ -156,7 +174,9 @@ unsigned Calibrate(SimulatedNetwork &net, RakPeer &sender, RakPeer &client, Nati
 	if (!SendSnapshot(sender, net.AddressOf(&client), Policy::Promoted, 0, 0) ||
 	    !net.RunUntilReceived(&client, ID_USER_PACKET_ENUM, 1000) ||
 	    native.firstFragmentBytes <= headerBytes || native.firstFragmentBytes >= stateBytes)
+	{
 		return 0;
+	}
 	net.Step(300);
 	net.Inbox(&client).clear();
 	return native.firstFragmentBytes - headerBytes;
@@ -176,27 +196,43 @@ public:
 	void Expire(unsigned ms)
 	{
 		if (!pending.empty() && ms - began >= fragmentTimeoutMs)
+		{
 			Discard();
+		}
 	}
 	bool Receive(SimulatedNetwork::Message &message, unsigned ms, std::size_t otherStreamsHeld = 0)
 	{
 		if (message.id < ID_USER_PACKET_ENUM)
+		{
 			return true;
+		}
 		if (message.data.size() < headerBytes)
+		{
 			return false;
+		}
 		uint32_t sequence;
 		std::memcpy(&sequence, message.data.data() + 1, sizeof(sequence));
 		if (!sequence || sequence > result.publications)
+		{
 			return false;
+		}
 		if (message.id == ID_USER_PACKET_ENUM)
+		{
 			return message.data.size() == stateBytes + headerBytes && Complete(sequence, message.data.data() + headerBytes, ms);
+		}
 		if (message.id != firstPart && message.id != lastPart)
+		{
 			return false;
+		}
 		const unsigned size = message.id == firstPart ? splitAt : stateBytes - splitAt;
 		if (message.data.size() != size + headerBytes)
+		{
 			return false;
+		}
 		if (sequence < newest || (sequence == newest && (pending.empty() || pending[0] == message.id)))
+		{
 			return true;
+		}
 		if (sequence > newest)
 		{
 			newest = sequence;
@@ -222,18 +258,28 @@ private:
 	bool Complete(unsigned sequence, const unsigned char *data, unsigned ms)
 	{
 		for (unsigned i = 0; i < stateBytes; ++i)
+		{
 			if (data[i] != Value(sequence, i))
+			{
 				return false;
+			}
+		}
 		if (sequence > warmPublications)
+		{
 			++result.completed;
+		}
 		result.firstCompleted |= sequence == 1;
 		if (sequence > result.latest)
 		{
 			result.latest = sequence;
 			if (sequence > warmPublications)
+			{
 				++result.applied;
+			}
 			if (sequence == 2)
+			{
 				result.secondAppliedAtMs = ms;
+			}
 		}
 		return true;
 	}
@@ -254,7 +300,9 @@ Result Run(Policy policy, unsigned hz, unsigned lossPercent, unsigned seed, unsi
 {
 	Result result;
 	if (hz != 30 && hz != 60)
+	{
 		return result;
+	}
 	NativeAssembly native;
 	SendQueueProbe queue(hz);
 	SimulatedNetwork::LinkRule path;
@@ -268,12 +316,16 @@ Result Run(Policy policy, unsigned hz, unsigned lossPercent, unsigned seed, unsi
 	path.delayMs = 50;
 	net.SetLinkBothWays(server, client, path);
 	if (!net.Connect(client, server))
+	{
 		return result;
+	}
 	source = net.AddressOf(server);
 	destination = net.AddressOf(client);
 	const unsigned splitAt = Calibrate(net, *server, *client, native);
 	if (!splitAt)
+	{
 		return result;
+	}
 	server->AttachPlugin(&queue);
 	Receiver receiver(result, splitAt);
 	unsigned warmCount = 0;
@@ -285,8 +337,9 @@ Result Run(Policy policy, unsigned hz, unsigned lossPercent, unsigned seed, unsi
 	server->SetPerConnectionOutgoingBandwidthLimit(256 * 1024 * 8);
 	net.SetTap([&](const SystemAddress &from, const SystemAddress &, const char *, int bytes)
 	           {
-		if (measuring)
+		if (measuring){
 			result.udpBytes += bytes;
+}
 		if (from == source && drop != Drop::None)
 		{
 			// The two data packets have distinct sizes. Control packets are below 350 bytes.
@@ -305,7 +358,9 @@ Result Run(Policy policy, unsigned hz, unsigned lossPercent, unsigned seed, unsi
 		if (ms == warmupMs)
 		{
 			if (!native.valid || (warmupMs && !result.latest))
+			{
 				return result;
+			}
 			warmCount = result.publications;
 			queue.warmCount = warmCount;
 			queue.delays.clear();
@@ -317,14 +372,20 @@ Result Run(Policy policy, unsigned hz, unsigned lossPercent, unsigned seed, unsi
 		{
 			++result.publications;
 			if (!SendSnapshot(*server, destination, policy, result.publications, splitAt))
+			{
 				return result;
+			}
 		}
 		queue.now = ms + 1;
 		net.Step(1);
 		receiver.Expire(ms + 1);
 		for (auto &message : net.Inbox(client))
+		{
 			if (!receiver.Receive(message, ms + 1))
+			{
 				return result;
+			}
+		}
 		net.Inbox(client).clear();
 		if (measuring && ms < cutoff && result.latest)
 		{
@@ -352,7 +413,9 @@ BurstResult RunBurst(Policy policy, unsigned hz, unsigned outageMs, unsigned see
 	constexpr unsigned char controlId = ID_USER_PACKET_ENUM + 3;
 	BurstResult result;
 	if ((hz != 30 && hz != 60) || outageMs > 1000 || (headroomPercent != 20 && headroomPercent != 60))
+	{
 		return result;
+	}
 	const unsigned reopen = outageStart + outageMs, finish = reopen + afterReopen;
 	const unsigned totalHz = streams * hz;
 	// Payload offered by the snapshots and controls plus headroom for headers and recovery.
@@ -366,11 +429,15 @@ BurstResult RunBurst(Policy policy, unsigned hz, unsigned outageMs, unsigned see
 	path.delayMs = 50;
 	net.SetLinkBothWays(sender, client, path);
 	if (!net.Connect(client, sender))
+	{
 		return result;
+	}
 	const auto destination = net.AddressOf(client);
 	const unsigned splitAt = Calibrate(net, *sender, *client, native);
 	if (!splitAt)
+	{
 		return result;
+	}
 	native.peak = 0;
 	path.reorderPerThousand = 5;
 	path.reorderDelayMs = 25;
@@ -382,7 +449,9 @@ BurstResult RunBurst(Policy policy, unsigned hz, unsigned outageMs, unsigned see
 	std::vector<Receiver> receivers;
 	receivers.reserve(streams);
 	for (auto &state : states)
+	{
 		receivers.emplace_back(state, splitAt);
+	}
 	std::array<bool, streams> fresh{};
 	unsigned freshCount = 0, published = 0;
 	std::vector<unsigned> latencies;
@@ -393,7 +462,9 @@ BurstResult RunBurst(Policy policy, unsigned hz, unsigned outageMs, unsigned see
 		{
 			if (!result.reliableDelivered || std::any_of(states.begin(), states.end(), [](const Result &state)
 			                                             { return !state.applied; }))
+			{
 				return result;
+			}
 			dropsAtStart = net.DatagramsDropped();
 			path.dark = true;
 			net.SetLink(sender, client, path);
@@ -408,7 +479,9 @@ BurstResult RunBurst(Policy policy, unsigned hz, unsigned outageMs, unsigned see
 		{
 			const auto data = Encode(result.reliableSent, 0, 96 - headerBytes, controlId);
 			if (!sender->Send(reinterpret_cast<const char *>(data.data()), static_cast<int>(data.size()), Priority::High, Reliability::ReliableOrdered, 0, destination, false))
+			{
 				return result;
+			}
 			++result.reliableSent;
 		}
 		// The sequence identifies both publication time and stream, in round-robin order.
@@ -417,50 +490,74 @@ BurstResult RunBurst(Policy policy, unsigned hz, unsigned outageMs, unsigned see
 			states[published % streams].publications = published + 1;
 			++published;
 			if (!SendSnapshot(*sender, destination, policy, published, splitAt))
+			{
 				return result;
+			}
 		}
 		net.Step(1);
 		const unsigned now = ms + 1;
 		for (auto &receiver : receivers)
+		{
 			receiver.Expire(now);
+		}
 		for (auto &message : net.Inbox(client))
 		{
 			if (message.id < ID_USER_PACKET_ENUM)
+			{
 				continue;
+			}
 			if (message.id == controlId)
 			{
 				const unsigned expected = result.reliableDelivered;
 				if (expected >= result.reliableSent || message.data != Encode(expected, 0, 96 - headerBytes, controlId))
+				{
 					return result;
+				}
 				++result.reliableDelivered;
 				const unsigned sentAt = expected * controlPeriod;
 				if (sentAt >= outageStart - 100 && sentAt < reopen + 2000)
+				{
 					latencies.push_back(now - sentAt);
+				}
 				continue;
 			}
 			if (message.data.size() < headerBytes)
+			{
 				return result;
+			}
 			uint32_t sequence;
 			std::memcpy(&sequence, message.data.data() + 1, sizeof(sequence));
 			if (!sequence || sequence > published)
+			{
 				return result;
+			}
 			const unsigned stream = (sequence - 1) % streams;
 			auto &state = states[stream];
 			size_t otherHeld = 0;
 			for (unsigned i = 0; i < streams; ++i)
+			{
 				if (i != stream)
+				{
 					otherHeld += states[i].remainingPartialBytes;
+				}
+			}
 			// Include simultaneous partials in other streams and the current receive's output copy.
 			if (!receivers[stream].Receive(message, now, otherHeld))
+			{
 				return result;
+			}
 			result.peakAssemblyBytes = std::max(result.peakAssemblyBytes, state.peakAssemblyBytes);
 			if (!fresh[stream] && state.latest && (state.latest - 1) * 1000 / totalHz >= reopen)
 			{
 				if (!freshCount)
+				{
 					result.firstFreshMs = now - reopen;
+				}
 				fresh[stream] = true;
 				if (++freshCount == streams)
+				{
 					result.allFreshMs = now - reopen;
+				}
 			}
 		}
 		net.Inbox(client).clear();
@@ -470,15 +567,21 @@ BurstResult RunBurst(Policy policy, unsigned hz, unsigned outageMs, unsigned see
 	{
 		completed += state.completed;
 		if (state.remainingPartialBytes)
+		{
 			return result;
+		}
 	}
 	if (policy == Policy::Promoted && (completed != published || native.held != 0))
+	{
 		return result;
+	}
 	result.fifoDrops = fifo.drops;
 	result.latencySamples = static_cast<unsigned>(latencies.size());
 	result.reliableP99Ms = Percentile(latencies, 99);
 	if (policy == Policy::Promoted)
+	{
 		result.peakAssemblyBytes = native.peak;
+	}
 	result.valid = native.valid && freshCount == streams && result.reliableDelivered == result.reliableSent &&
 	               result.latencySamples > 0 && (!outageMs || result.outageDrops > 0);
 	return result;

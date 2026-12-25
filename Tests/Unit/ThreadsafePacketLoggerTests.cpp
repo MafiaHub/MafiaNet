@@ -54,11 +54,15 @@ TEST(ThreadsafePacketLogger, ManyLinesBetweenUpdatesAreAllKept)
 	// More than the old ring buffer's initial capacity, to cover growth.
 	RecordingLogger logger;
 	for (int i = 0; i < 100; i++)
+	{
 		logger.Log(std::to_string(i).c_str());
+	}
 	logger.Update();
 	ASSERT_EQ(logger.written.size(), 100u);
 	for (int i = 0; i < 100; i++)
+	{
 		EXPECT_EQ(logger.written[i], std::to_string(i));
+	}
 }
 
 TEST(ThreadsafePacketLogger, DestroyingWithUnwrittenLinesFreesThem)

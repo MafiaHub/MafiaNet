@@ -67,17 +67,25 @@ protected:
 	{
 		Inventory inventory;
 		for (int i = 0; i < size; ++i)
+		{
 			inventory.items.push_back({"item/kind/" + std::to_string(i % 7), i});
+		}
 		return inventory;
 	}
 
 	static bool Same(const Inventory &a, const Inventory &b)
 	{
 		if (a.items.size() != b.items.size())
+		{
 			return false;
+		}
 		for (size_t i = 0; i < a.items.size(); ++i)
+		{
 			if (a.items[i].kind != b.items[i].kind || a.items[i].count != b.items[i].count)
+			{
 				return false;
+			}
+		}
 		return true;
 	}
 };
@@ -140,16 +148,22 @@ TEST_F(EcsVectors, GrowingShrinkingAndEditingConvergeUnderLoss)
 			break;
 		case 1:
 			if (!inventory.items.empty())
+			{
 				inventory.items.erase(inventory.items.begin() + static_cast<long>(next() % inventory.items.size()));
+			}
 			break;
 		default:
 			if (!inventory.items.empty())
+			{
 				inventory.items[next() % inventory.items.size()].count = frame;
+			}
 			break;
 		}
 		slots.values.resize(next() % 6);
 		for (auto &value : slots.values)
+		{
 			value = static_cast<int32_t>(next() % 100);
+		}
 		e.set(inventory).set(slots);
 		Frame();
 	}

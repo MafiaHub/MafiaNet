@@ -29,21 +29,33 @@ using namespace MafiaNet;
 int MafiaNet::ReadyEvent::RemoteSystemCompByGuid(const RakNetGUID &key, const RemoteSystem &data)
 {
 	if (key < data.rakNetGuid)
+	{
 		return -1;
+	}
 	else if (key == data.rakNetGuid)
+	{
 		return 0;
+	}
 	else
+	{
 		return 1;
+	}
 }
 
 int MafiaNet::ReadyEvent::ReadyEventNodeComp(const int &key, ReadyEvent::ReadyEventNode *const &data)
 {
 	if (key < data->eventId)
+	{
 		return -1;
+	}
 	else if (key == data->eventId)
+	{
 		return 0;
+	}
 	else
+	{
 		return 1;
+	}
 }
 
 STATIC_FACTORY_DEFINITIONS(ReadyEvent, ReadyEvent);
@@ -146,13 +158,19 @@ bool ReadyEvent::IsEventCompletionProcessing(int eventId) const
 		bool allAllReady = true;
 		ReadyEventNode *ren = readyEventNodeList[eventIndex];
 		if (ren->eventStatus == ID_READY_EVENT_FORCE_ALL_SET)
+		{
 			return false;
+		}
 		for (unsigned i = 0; i < ren->systemList.size(); i++)
 		{
 			if (ren->systemList[i].lastReceivedStatus == ID_READY_EVENT_ALL_SET)
+			{
 				anyAllReady = true;
+			}
 			else
+			{
 				allAllReady = false;
+			}
 		}
 		return anyAllReady == true && allAllReady == false;
 	}
@@ -191,7 +209,9 @@ bool ReadyEvent::AddToWaitList(int eventId, RakNetGUID guid)
 	bool eventExists;
 	unsigned eventIndex = FindEventIndex(eventId, &eventExists);
 	if (eventExists == false)
+	{
 		eventIndex = CreateNewEvent(eventId, false);
+	}
 
 	// Don't do this, otherwise if we are trying to start a 3 player game, it will not allow the 3rd player to hit ready if the first two players have already done so
 	//if (IsLocked(eventIndex))
@@ -216,7 +236,9 @@ bool ReadyEvent::AddToWaitList(int eventId, RakNetGUID guid)
 	}
 
 	if (numAdded > 0)
+	{
 		UpdateReadyStatus(eventIndex);
+	}
 	return numAdded > 0;
 }
 bool ReadyEvent::RemoveFromWaitList(int eventId, RakNetGUID guid)
@@ -241,7 +263,9 @@ bool ReadyEvent::RemoveFromWaitList(int eventId, RakNetGUID guid)
 				readyEventNodeList[eventIndex]->systemList.erase(readyEventNodeList[eventIndex]->systemList.begin() + systemIndex);
 
 				if (isCompleted == false && IsEventCompletedByIndex(eventIndex))
+				{
 					PushCompletionPacket(readyEventNodeList[eventIndex]->eventId);
+				}
 
 				UpdateReadyStatus(eventIndex);
 
@@ -295,13 +319,21 @@ ReadyEventSystemStatus ReadyEvent::GetReadyStatus(int eventId, RakNetGUID guid)
 		ReadyEventNode *ren = readyEventNodeList[readyIndex];
 		unsigned systemIndex = FindSystemIndex(ren->systemList, guid, &objectExists);
 		if (objectExists == false)
+		{
 			return RES_NOT_WAITING;
+		}
 		if (ren->systemList[systemIndex].lastReceivedStatus == ID_READY_EVENT_SET)
+		{
 			return RES_READY;
+		}
 		if (ren->systemList[systemIndex].lastReceivedStatus == ID_READY_EVENT_UNSET)
+		{
 			return RES_WAITING;
+		}
 		if (ren->systemList[systemIndex].lastReceivedStatus == ID_READY_EVENT_ALL_SET)
+		{
 			return RES_ALL_READY;
+		}
 	}
 
 	return RES_UNKNOWN_EVENT;
@@ -389,16 +421,22 @@ void ReadyEvent::OnReadyEventPacketUpdate(Packet *packet)
 		{
 			// Just return if no change
 			if (ren->systemList[systemIndex].lastReceivedStatus == packet->data[0])
+			{
 				return;
+			}
 
 			bool wasCompleted = IsEventCompletedByIndex(readyIndex);
 			ren->systemList[systemIndex].lastReceivedStatus = packet->data[0];
 			// If forced all set, doesn't matter what the new packet is
 			if (ren->eventStatus == ID_READY_EVENT_FORCE_ALL_SET)
+			{
 				return;
+			}
 			UpdateReadyStatus(readyIndex);
 			if (wasCompleted == false && IsEventCompletedByIndex(readyIndex))
+			{
 				PushCompletionPacket(readyIndex);
+			}
 		}
 	}
 }
@@ -415,7 +453,9 @@ void ReadyEvent::OnReadyEventQuery(Packet *packet)
 		unsigned systemIndex = FindSystemIndex(readyEventNodeList[readyIndex]->systemList, packet->guid, &objectExists);
 		// Force the non-default send, because our initial send may have arrived at a system that didn't yet create the ready event
 		if (objectExists)
+		{
 			SendReadyUpdate(readyIndex, systemIndex, true);
+		}
 	}
 }
 void ReadyEvent::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
@@ -435,16 +475,26 @@ bool ReadyEvent::SetEventByIndex(int eventIndex, bool isReady)
 {
 	ReadyEventNode *ren = readyEventNodeList[eventIndex];
 	if ((ren->eventStatus == ID_READY_EVENT_ALL_SET || ren->eventStatus == ID_READY_EVENT_SET) && isReady == true)
+	{
 		return false; // Success - no change
+	}
 	if (ren->eventStatus == ID_READY_EVENT_UNSET && isReady == false)
+	{
 		return false; // Success - no change
+	}
 	if (ren->eventStatus == ID_READY_EVENT_FORCE_ALL_SET)
+	{
 		return false; // Can't change
+	}
 
 	if (isReady)
+	{
 		ren->eventStatus = ID_READY_EVENT_SET;
+	}
 	else
+	{
 		ren->eventStatus = ID_READY_EVENT_UNSET;
+	}
 
 	UpdateReadyStatus(eventIndex);
 
@@ -462,12 +512,20 @@ bool ReadyEvent::IsEventCompletedByIndex(unsigned eventIndex) const
 	ReadyEventNode *ren = readyEventNodeList[eventIndex];
 	unsigned i;
 	if (ren->eventStatus == ID_READY_EVENT_FORCE_ALL_SET)
+	{
 		return true;
+	}
 	if (ren->eventStatus != ID_READY_EVENT_ALL_SET)
+	{
 		return false;
+	}
 	for (i = 0; i < ren->systemList.size(); i++)
+	{
 		if (ren->systemList[i].lastReceivedStatus != ID_READY_EVENT_ALL_SET)
+		{
 			return false;
+		}
+	}
 	return true;
 }
 
@@ -486,9 +544,13 @@ unsigned ReadyEvent::CreateNewEvent(int eventId, bool isReady)
 	ReadyEventNode *ren = new ReadyEventNode;
 	ren->eventId = eventId;
 	if (isReady == false)
+	{
 		ren->eventStatus = ID_READY_EVENT_UNSET;
+	}
 	else
+	{
 		ren->eventStatus = ID_READY_EVENT_SET;
+	}
 	bool objectExists;
 	const unsigned eventIndex = FindEventIndex(eventId, &objectExists);
 	// Every caller checks the event does not exist yet.
@@ -579,12 +641,16 @@ void ReadyEvent::RemoveFromAllLists(RakNetGUID guid)
 
 		systemIndex = FindSystemIndex(readyEventNodeList[eventIndex]->systemList, guid, &systemExists);
 		if (systemExists)
+		{
 			readyEventNodeList[eventIndex]->systemList.erase(readyEventNodeList[eventIndex]->systemList.begin() + systemIndex);
+		}
 
 		UpdateReadyStatus(eventIndex);
 
 		if (isCompleted == false && IsEventCompletedByIndex(eventIndex))
+		{
 			PushCompletionPacket(readyEventNodeList[eventIndex]->eventId);
+		}
 	}
 }
 void ReadyEvent::PushCompletionPacket(unsigned eventId)

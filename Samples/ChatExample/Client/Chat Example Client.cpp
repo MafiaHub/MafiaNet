@@ -80,7 +80,9 @@ int main(void)
 	puts("Enter the client port to listen on");
 	Gets(clientPort, sizeof(clientPort));
 	if (clientPort[0] == 0)
+	{
 		strcpy_s(clientPort, "0");
+	}
 	const int intClientPort = atoi(clientPort);
 	if ((intClientPort < 0) || (intClientPort > std::numeric_limits<unsigned short>::max()))
 	{
@@ -92,14 +94,18 @@ int main(void)
 	Gets(ip, sizeof(ip));
 	client->AllowConnectionResponseIPMigration(false);
 	if (ip[0] == 0)
+	{
 		strcpy_s(ip, "127.0.0.1");
+	}
 	// strcpy_s(ip, "natpunch.slikesoft.com");
 
 
 	puts("Enter the port to connect to");
 	Gets(serverPort, sizeof(serverPort));
 	if (serverPort[0] == 0)
+	{
 		strcpy_s(serverPort, "1234");
+	}
 	int intServerPort = atoi(serverPort);
 	if ((intServerPort < 0) || (intServerPort > std::numeric_limits<unsigned short>::max()))
 	{
@@ -172,7 +178,9 @@ int main(void)
 				char str[32];
 				Gets(str, sizeof(str));
 				if (str[0] == 0)
+				{
 					strcpy_s(str, "0");
+				}
 				int index = atoi(str);
 				client->CloseConnection(client->GetSystemAddressFromIndex(index), false);
 				printf("Disconnecting.\n");
@@ -190,9 +198,13 @@ int main(void)
 			{
 				bool b = client->Startup(8, &socketDescriptor, 1) == MafiaNet::RAKNET_STARTED;
 				if (b)
+				{
 					printf("Started.\n");
+				}
 				else
+				{
 					printf("Startup failed.\n");
+				}
 				continue;
 			}
 
@@ -202,12 +214,16 @@ int main(void)
 				printf("Enter server ip: ");
 				Gets(ip, sizeof(ip));
 				if (ip[0] == 0)
+				{
 					strcpy_s(ip, "127.0.0.1");
+				}
 
 				printf("Enter server port: ");
 				Gets(serverPort, sizeof(serverPort));
 				if (serverPort[0] == 0)
+				{
 					strcpy_s(serverPort, "1234");
+				}
 				intServerPort = atoi(serverPort);
 				if ((intServerPort < 0) || (intServerPort > std::numeric_limits<unsigned short>::max()))
 				{
@@ -218,7 +234,9 @@ int main(void)
 				bool b = client->Connect(ip, static_cast<unsigned short>(intServerPort), "Rumpelstiltskin", (int) strlen("Rumpelstiltskin")) == MafiaNet::CONNECTION_ATTEMPT_STARTED;
 
 				if (b)
+				{
 					puts("Attempting connection");
+				}
 				else
 				{
 					puts("Bad connection attempt.  Terminating.");
@@ -230,7 +248,9 @@ int main(void)
 			if (strcmp(message, "ping") == 0)
 			{
 				if (client->GetSystemAddressFromIndex(0) != MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
+				{
 					client->Ping(client->GetSystemAddressFromIndex(0));
+				}
 
 				continue;
 			}
@@ -238,7 +258,9 @@ int main(void)
 			if (strcmp(message, "getlastping") == 0)
 			{
 				if (client->GetSystemAddressFromIndex(0) != MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
+				{
 					printf("Last ping is %i\n", client->GetLastPing(client->GetSystemAddressFromIndex(0)));
+				}
 
 				continue;
 			}

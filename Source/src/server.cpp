@@ -21,7 +21,9 @@ public:
 		auto key = connection.key();
 		auto it = clients.find(key.guid);
 		if (it == clients.end() || it->second.generation != key.generation || it->second.closing)
+		{
 			return std::nullopt;
+		}
 		auto id = transport().playerRoster->Accept(key.guid, key.generation);
 		if (id && !it->second.joined)
 		{
@@ -40,15 +42,21 @@ public:
 	{
 		auto it = clients.find(key.guid);
 		if (it == clients.end() || it->second.generation != key.generation || it->second.closing)
+		{
 			return 0;
+		}
 		if (static_cast<unsigned char>(channel) >= NUMBER_OF_ORDERED_STREAMS || !current(key) ||
 		    static_cast<unsigned>(priority) >= NUMBER_OF_PRIORITIES || static_cast<unsigned>(reliability) >= NUMBER_OF_RELIABILITIES)
+		{
 			return 0;
+		}
 		using Slot = RakPeer::RemoteSystemStruct;
 		const auto receipt = transport().IncrementNextSendReceipt();
 		if (!transport().SendBuffered(bytes, bits, priority, reliability, channel, ToGuid(key.guid), false,
 		                              close ? Slot::DISCONNECT_ASAP : Slot::NO_ACTION, receipt, true, key.generation))
+		{
 			return 0;
+		}
 		it->second.closing = close;
 		return receipt;
 	}
@@ -58,7 +66,9 @@ public:
 		std::string notification(1, static_cast<char>(ID_DISCONNECTION_NOTIFICATION));
 		notification += EncodeReason(code, detail);
 		if (!send(key, notification.data(), BYTES_TO_BITS(static_cast<BitSize_t>(notification.size())), Reliability::ReliableOrdered, Priority::High, 0, true))
+		{
 			return false;
+		}
 		auto &client = clients.at(key.guid);
 		client.code = code;
 		client.detail = std::string(detail);
@@ -68,7 +78,9 @@ public:
 	SessionAcceptResult answer(ConnectionKey key, SessionDecision decision, std::string_view data, ConnectionSlot slot = ConnectionSlot::Public)
 	{
 		if (data.size() > MAXIMUM_SESSION_CONFIG_SIZE)
+		{
 			return SessionAcceptResult::InvalidPayload;
+		}
 		return transport().QueueSessionCommand(ToGuid(key.guid), decision, data.data(), static_cast<unsigned int>(data.size()), key.generation, slot);
 	}
 
@@ -76,14 +88,20 @@ public:
 	{
 		auto guid = transport().GetPlayerGuid(id);
 		if (!guid)
+		{
 			return std::nullopt;
+		}
 		auto it = clients.find(*guid);
 		if (it == clients.end() || !it->second.joined)
+		{
 			return std::nullopt;
+		}
 		ConnectionKey key{*guid, it->second.generation};
 		auto info = current(key);
 		if (!info || info->id != id)
+		{
 			return std::nullopt;
+		}
 		return Player(ClientConnection(owner, key), id);
 	}
 
@@ -96,8 +114,9 @@ public:
 		transport().playerRoster->VisitPlayers([&](PlayerId id, PeerGuid guid, uint64_t generation)
 		                                       {
 			const auto it = clients.find(guid);
-			if (it != clients.end() && it->second.joined && it->second.generation == generation)
-				result.push_back(Player(ClientConnection(owner, {guid, generation}), id)); });
+			if (it != clients.end() && it->second.joined && it->second.generation == generation){
+				result.push_back(Player(ClientConnection(owner, {guid, generation}), id));
+} });
 		return result;
 	}
 
@@ -127,7 +146,9 @@ public:
 	{
 		auto &handler = std::get<Server::Handler<Event>>(handlers);
 		if (handler)
+		{
 			handler(event);
+		}
 	}
 };
 }
@@ -182,7 +203,9 @@ std::optional<int> ClientConnection::ping() const
 	auto state = state_.lock();
 	auto info = state ? state->current(key_) : std::nullopt;
 	if (info && info->ping >= 0)
+	{
 		return info->ping;
+	}
 	return std::nullopt;
 }
 
@@ -206,7 +229,9 @@ Result<Server> Server::listen(unsigned short port, ServerCapacity capacity, Inbo
 {
 	auto started = Peer::server().port(port).capacity(capacity).inbound_rate_limit(std::move(inbound)).start();
 	if (!started)
+	{
 		return Result<Server>::err(started.error());
+	}
 	return Result<Server>::ok(Server(std::move(*started)));
 }
 
@@ -235,7 +260,9 @@ std::vector<ConnectionRequest> Server::pending_requests() const
 	auto pending = state_->pending_requests();
 	result.reserve(pending.size());
 	for (auto &request : pending)
+	{
 		result.push_back(ConnectionRequest(state_, std::move(request)));
+	}
 	return result;
 }
 
@@ -248,7 +275,9 @@ std::optional<ClientConnection> Server::connection(const Sender &sender) const
 {
 	ConnectionKey key{sender.peer_guid(), sender.packet().connectionGeneration};
 	if (!key.generation || !state_->current(key))
+	{
 		return std::nullopt;
+	}
 	return ClientConnection(state_, key);
 }
 
@@ -261,7 +290,9 @@ constexpr uint64_t kParkFactor = 8;
 bool IsLifecycle(const Packet &packet)
 {
 	if (!packet.connectionGeneration || !packet.length)
+	{
 		return false;
+	}
 	switch (packet.data[0])
 	{
 	case ID_SESSION_CONFIG_REQUEST:
@@ -296,7 +327,9 @@ void Server::poll(PollBudget budget)
 {
 	const auto state = state_;
 	if (state->polling)
+	{
 		return;
+	}
 	state->polling = true;
 	struct Reset
 	{
@@ -313,12 +346,16 @@ void Server::poll(PollBudget budget)
 	auto take = [&](PeerGuid guid)
 	{
 		if (handled >= limit)
+		{
 			return false;
+		}
 		if (perConnection != kUnbounded)
 		{
 			auto &own = handledPerConnection[guid];
 			if (own >= perConnection)
+			{
 				return false;
+			}
 			++own;
 		}
 		++handled;
@@ -363,7 +400,9 @@ void Server::poll(PollBudget budget)
 			{
 				auto it = state->clients.find(key.guid);
 				if (it == state->clients.end() || it->second.generation != key.generation)
+				{
 					return;
+				}
 				auto reason = packet->data[0] == ID_CONNECTION_LOST                      ? LeaveReason::ConnectionLost
 				              : packet->disconnectCause == DisconnectCause::InboundFlood ? LeaveReason::InboundFlood
 				                                                                         : LeaveReason::Disconnected;
@@ -375,7 +414,9 @@ void Server::poll(PollBudget budget)
 				}
 				state->clients.erase(it);
 				if (packet->playerId != PlayerId{})
+				{
 					state->emit<PlayerLeft>({key, packet->playerId, reason, sent.detail, sent.code});
+				}
 				state->emit<ClientDisconnected>({key, reason, std::move(sent.detail), sent.code});
 				return;
 			}
@@ -387,7 +428,9 @@ void Server::poll(PollBudget budget)
 	{
 		auto [it, added] = state->parked.try_emplace(guid);
 		if (added)
+		{
 			state->parkedOrder.push_back(guid);
+		}
 		it->second.push_back(std::move(packet));
 		++state->parkedCount;
 	};
@@ -407,15 +450,21 @@ void Server::poll(PollBudget budget)
 				flush_joins();
 				// A lifecycle event costs nothing but stays behind this connection's earlier packets.
 				if (!IsLifecycle(*queue.front()) && !take(guid))
+				{
 					break;
+				}
 				process(queue.front());
 				queue.pop_front();
 				--state->parkedCount;
 			}
 			if (queue.empty())
+			{
 				state->parked.erase(guid);
+			}
 			else
+			{
 				state->parkedOrder.push_back(guid);
+			}
 		}
 	};
 
@@ -433,7 +482,9 @@ void Server::poll(PollBudget budget)
 		flush_joins();
 		auto packet = state->peer.receive();
 		if (!packet)
+		{
 			break;
+		}
 		const PeerGuid guid = ToPeerGuid(packet->guid);
 		if (state->parked.count(guid))
 		{
@@ -442,7 +493,9 @@ void Server::poll(PollBudget budget)
 			++parkedNow;
 		}
 		else if (IsLifecycle(*packet) || take(guid))
+		{
 			process(packet);
+		}
 		else
 		{
 			park(guid, std::move(packet));
@@ -458,7 +511,9 @@ void Server::poll(PollBudget budget)
 		handledPerConnection.clear();
 		serve_parked();
 		if (state->parkedCount == before)
+		{
 			break;
+		}
 	}
 	flush_joins();
 	state->lastPoll = {static_cast<uint32_t>(handled), state->parkedCount + state->transport().GetReceiveBufferSize()};

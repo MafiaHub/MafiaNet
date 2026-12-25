@@ -119,7 +119,9 @@ int main(void)
 	char str[256];
 	Gets(str, sizeof(str));
 	if (str[0] == 0)
+	{
 		localPort = 60000;
+	}
 	else
 	{
 		const int intLocalPort = atoi(str);
@@ -191,9 +193,13 @@ int main(void)
 			sysAddrZero = sa;
 		}
 		if (tcp1.HasLostConnection() != MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
+		{
 			printf("ID_DISCONNECTION_NOTIFICATION\n");
+		}
 		if (tcp1.HasFailedConnectionAttempt() != MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
+		{
 			printf("ID_CONNECTION_ATTEMPT_FAILED\n");
+		}
 		sa = tcp1.HasCompletedConnectionAttempt();
 		if (sa != MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
 		{
@@ -221,11 +227,17 @@ int main(void)
 				sysAddrZero = p->systemAddress;
 			}
 			else if (p->data[0] == ID_DISCONNECTION_NOTIFICATION)
+			{
 				printf("ID_DISCONNECTION_NOTIFICATION\n");
+			}
 			else if (p->data[0] == ID_CONNECTION_LOST)
+			{
 				printf("ID_CONNECTION_LOST\n");
+			}
 			else if (p->data[0] == ID_CONNECTION_ATTEMPT_FAILED)
+			{
 				printf("ID_CONNECTION_ATTEMPT_FAILED\n");
+			}
 			rakPeer->DeallocatePacket(p);
 			p = Sample::ReceiveAndAcceptRequests(rakPeer);
 #endif
@@ -239,7 +251,9 @@ int main(void)
 				printf("Enter application directory\n");
 				Gets(str, sizeof(str));
 				if (str[0] == 0)
+				{
 					strcpy_s(str, "C:/Temp");
+				}
 				directoryDeltaTransfer.SetApplicationDirectory(str);
 				printf("This directory will be prefixed to upload and download subdirectories.\n");
 			}
@@ -264,9 +278,13 @@ int main(void)
 
 				setId = directoryDeltaTransfer.DownloadFromSubdirectory(subdir, outputSubdir, true, sysAddrZero, &transferCallback, MafiaNet::Priority::High, 0, 0);
 				if (setId == (unsigned short) -1)
+				{
 					printf("Download failed.  Host unreachable.\n");
+				}
 				else
+				{
 					printf("Downloading set %i\n", setId);
+				}
 			}
 			else if (ch == 'c')
 			{
@@ -279,12 +297,16 @@ int main(void)
 				printf("Enter host IP: ");
 				Gets(host, sizeof(host));
 				if (host[0] == 0)
+				{
 					strcpy_s(host, "127.0.0.1");
+				}
 				unsigned short remotePort;
 				printf("Enter host port: ");
 				Gets(str, sizeof(str));
 				if (str[0] == 0)
+				{
 					remotePort = 60000;
+				}
 				else
 				{
 					const int intRemotePort = atoi(str);

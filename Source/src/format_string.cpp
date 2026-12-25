@@ -24,7 +24,9 @@ std::string MafiaNet::FormatText(const char *format, ...)
 	const int length = std::vsnprintf(nullptr, 0, format, args);
 	va_end(args);
 	if (length < 0)
+	{
 		return {};
+	}
 	std::string result(static_cast<size_t>(length), '\0');
 	va_start(args, format);
 	std::vsnprintf(result.data(), result.size() + 1, format, args);

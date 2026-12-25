@@ -377,7 +377,9 @@ public:
 		SecureZero(identityKey_, sizeof(identityKey_));
 		hasIdentityKey_ = secretKey != nullptr;
 		if (hasIdentityKey_)
+		{
 			std::memcpy(identityKey_, secretKey, sizeof(identityKey_));
+		}
 		return *this;
 	}
 
@@ -408,7 +410,9 @@ public:
 			return Result<Peer>::err(e);
 		}
 		if (!password_.empty())
+		{
 			peer->SetIncomingPassword(password_.c_str(), (int) password_.size());
+		}
 		peer->SetMaximumPendingSessions(static_cast<unsigned short>(capacity_.pending), static_cast<unsigned short>(capacity_.pending_per_address));
 		peer->SetMaximumIncomingConnections(static_cast<unsigned short>(capacity_.connected), static_cast<unsigned short>(capacity_.reserved));
 		StartupResult sr = peer->Startup(capacity_.connected + capacity_.pending, &sd, 1);
@@ -497,7 +501,9 @@ public:
 	{
 		pinned_ = publicKey != nullptr;
 		if (pinned_)
+		{
 			std::memcpy(pin_.serverIdentity, publicKey, sizeof(pin_.serverIdentity));
+		}
 		return *this;
 	}
 

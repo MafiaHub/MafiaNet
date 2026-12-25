@@ -50,7 +50,9 @@ void RecordingSlot(BitStream *userData, Packet *, void *context)
 	userData->Read(value);
 	ctx->log->calls.push_back(std::string(ctx->tag) + ":" + std::to_string(value));
 	if (ctx->log->interruptAfterFirst)
+	{
 		ctx->log->rpc->InterruptSignal();
+	}
 }
 
 void CountingFunction(BitStream *, Packet *, void *context)
@@ -135,7 +137,9 @@ TEST(RPCSlot, HandleStaysValidAcrossRegistrationsAndRehash)
 
 	// Enough other identifiers to force the table to rehash several times.
 	for (int i = 0; i < 2000; i++)
+	{
 		rpc.RegisterSlot(("other" + std::to_string(i)).c_str(), RecordingSlot, &first, 0);
+	}
 	rpc.RegisterSlot("stable", RecordingSlot, &later, 0);
 
 	EXPECT_EQ(slot, rpc.GetLocalSlot("stable"));

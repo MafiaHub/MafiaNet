@@ -50,7 +50,9 @@ int main(int argc, char **argv)
 			for (const auto &entry : std::filesystem::directory_iterator(arg))
 			{
 				if (!entry.is_regular_file())
+				{
 					continue;
+				}
 				failures += RunFile(entry.path());
 				++ran;
 			}

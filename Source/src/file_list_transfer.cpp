@@ -77,7 +77,9 @@ FileListReceiver::FileListReceiver()
 FileListReceiver::~FileListReceiver()
 {
 	for (auto &entry : pushedFiles)
+	{
 		std::free(entry.second.flrMemoryBlock);
+	}
 }
 
 STATIC_FACTORY_DEFINITIONS(FileListTransfer, FileListTransfer)
@@ -86,7 +88,9 @@ void FileListTransfer::FileToPushRecipient::DeleteThis(void)
 {
 	////	filesToPushMutex.Lock();
 	for (FileToPush *ftp : filesToPush)
+	{
 		delete ftp;
+	}
 	////	filesToPushMutex.Unlock();
 	delete this;
 }
@@ -135,7 +139,9 @@ void FileListTransfer::StartIncrementalReadThreads(int numThreads, int threadPri
 unsigned short FileListTransfer::SetupReceive(FileListTransferCBInterface *handler, bool deleteHandler, SystemAddress allowedSender)
 {
 	if (rakPeerInterface && rakPeerInterface->GetConnectionState(allowedSender) != IS_CONNECTED)
+	{
 		return (unsigned short) -1;
+	}
 	FileListReceiver *receiver;
 
 	if (fileListReceivers.count(setId) != 0)
@@ -143,7 +149,9 @@ unsigned short FileListTransfer::SetupReceive(FileListTransferCBInterface *handl
 		receiver = fileListReceivers.at(setId);
 		receiver->downloadHandler->OnDereference();
 		if (receiver->deleteDownloadHandler)
+		{
 			delete receiver->downloadHandler;
+		}
 		delete receiver;
 		fileListReceivers.erase(setId);
 	}
@@ -159,14 +167,18 @@ unsigned short FileListTransfer::SetupReceive(FileListTransferCBInterface *handl
 	fileListReceivers[setId] = receiver;
 	oldId = setId;
 	if (++setId == (unsigned short) -1)
+	{
 		setId = 0;
+	}
 	return oldId;
 }
 
 void FileListTransfer::Send(FileList *fileList, MafiaNet::RakPeerInterface *rakPeer, SystemAddress recipient, unsigned short setID, MafiaNet::Priority priority, char orderingChannel, IncrementalReadInterface *_incrementalReadInterface, unsigned int _chunkSize)
 {
 	for (unsigned int flpcIndex = 0; flpcIndex < fileListProgressCallbacks.size(); flpcIndex++)
+	{
 		fileList->AddCallback(fileListProgressCallbacks[flpcIndex]);
+	}
 
 	unsigned int i, totalLength;
 	MafiaNet::BitStream outBitstream;
@@ -192,9 +204,13 @@ void FileListTransfer::Send(FileList *fileList, MafiaNet::RakPeerInterface *rakP
 		outBitstream.WriteCompressed(totalLength);
 
 		if (rakPeer)
+		{
 			rakPeer->Send(&outBitstream, priority, MafiaNet::Reliability::ReliableOrdered, orderingChannel, recipient, false);
+		}
 		else
+		{
 			SendUnified(&outBitstream, priority, MafiaNet::Reliability::ReliableOrdered, orderingChannel, recipient, false);
+		}
 
 		std::deque<FileToPush *> filesToPush;
 
@@ -281,24 +297,34 @@ void FileListTransfer::Send(FileList *fileList, MafiaNet::RakPeerInterface *rakP
 			// more. A call that finds the set already finished does nothing.
 			const unsigned int window = threadPool.WasStarted() ? 1 : referencePushWindow;
 			for (unsigned int primed = 0; primed < window; ++primed)
+			{
 				SendIRIToAddress(recipient, setID);
+			}
 			return;
 		}
 		else
 		{
 			for (unsigned int flpcIndex = 0; flpcIndex < fileListProgressCallbacks.size(); flpcIndex++)
+			{
 				fileListProgressCallbacks[flpcIndex]->OnFilePushesComplete(recipient, setID);
+			}
 		}
 	}
 	else
 	{
 		for (unsigned int flpcIndex = 0; flpcIndex < fileListProgressCallbacks.size(); flpcIndex++)
+		{
 			fileListProgressCallbacks[flpcIndex]->OnFilePushesComplete(recipient, setID);
+		}
 
 		if (rakPeer)
+		{
 			rakPeer->Send(&outBitstream, priority, MafiaNet::Reliability::ReliableOrdered, orderingChannel, recipient, false);
+		}
 		else
+		{
 			SendUnified(&outBitstream, priority, MafiaNet::Reliability::ReliableOrdered, orderingChannel, recipient, false);
+		}
 	}
 }
 
@@ -313,10 +339,14 @@ bool FileListTransfer::DecodeSetHeader(Packet *packet)
 	// A set nobody set up (SetupReceive), one that is another system's, a second header, a file ahead of
 	// its header: all of it is what a connected peer chose to send, so none of it is a RakAssert.
 	if (fileListReceivers.count(setID) == 0)
+	{
 		return false;
+	}
 	fileListReceiver = fileListReceivers.at(setID);
 	if (fileListReceiver->allowedSender != packet->systemAddress)
+	{
 		return false;
+	}
 
 	inBitStream.Read(anythingToWrite);
 
@@ -344,7 +374,9 @@ bool FileListTransfer::DecodeSetHeader(Packet *packet)
 			fileListReceiver->downloadHandler->OnDereference();
 			fileListReceivers.erase(setID);
 			if (fileListReceiver->deleteDownloadHandler)
+			{
 				delete fileListReceiver->downloadHandler;
+			}
 			delete fileListReceiver;
 		}
 
@@ -379,7 +411,9 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 	inBitStream >> onFileStruct.context;
 	// inBitStream.Read(onFileStruct.context);
 	if (!inBitStream.Read(onFileStruct.setID))
+	{
 		return false;
+	}
 	FileListReceiver *fileListReceiver;
 	if (fileListReceivers.count(onFileStruct.setID) == 0)
 	{
@@ -392,7 +426,9 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 	}
 	// The header sets what the callbacks report about the set, and is sent before its files.
 	if (fileListReceiver->gotSetHeader == false)
+	{
 		return false;
+	}
 
 	if (StringCompressor::Instance()->DecodeString(onFileStruct.fileName, 512, &inBitStream) == false)
 	{
@@ -400,11 +436,15 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 	}
 
 	if (!inBitStream.ReadCompressed(onFileStruct.fileIndex) || !inBitStream.ReadCompressed(onFileStruct.byteLengthOfThisFile))
+	{
 		return false;
+	}
 	inBitStream.AlignReadToByteBoundary();
 	// A whole file is in its message: a length the message does not carry is not allocated.
 	if (isTheFullFile && onFileStruct.byteLengthOfThisFile > BITS_TO_BYTES(inBitStream.GetNumberOfUnreadBits()))
+	{
 		return false;
+	}
 
 	onFileStruct.numberOfFilesInThisSet = fileListReceiver->setCount;
 	onFileStruct.byteLengthOfThisSet = fileListReceiver->setTotalFinalLength;
@@ -414,7 +454,9 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 		// The storage first: a file that cannot be allocated is not counted as downloaded.
 		onFileStruct.fileData = (char *) std::malloc((size_t) onFileStruct.byteLengthOfThisFile);
 		if (onFileStruct.fileData == nullptr && onFileStruct.byteLengthOfThisFile != 0)
+		{
 			return false;
+		}
 		onFileStruct.bytesDownloadedForThisFile = onFileStruct.byteLengthOfThisFile;
 		fileListReceiver->setTotalDownloadedLength += onFileStruct.byteLengthOfThisFile;
 		onFileStruct.bytesDownloadedForThisSet = fileListReceiver->setTotalDownloadedLength;
@@ -429,7 +471,9 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 	if (isTheFullFile)
 	{
 		if (onFileStruct.byteLengthOfThisFile != 0)
+		{
 			inBitStream.Read((char *) onFileStruct.fileData, onFileStruct.byteLengthOfThisFile);
+		}
 
 		FileListTransferCBInterface::FileProgressStruct fps;
 		fps.onFileStruct = &onFileStruct;
@@ -453,9 +497,13 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 		// Either we are using IncrementalReadInterface and it was a small file or
 		// We are not using IncrementalReadInterface
 		if (fileListReceiver->downloadHandler->OnFile(&onFileStruct))
+		{
 			std::free(onFileStruct.fileData);
+		}
 		if (!IsReceiverLive(onFileStruct.setID, fileListReceiver))
+		{
 			return true;
+		}
 
 		fileListReceiver->filesReceived++;
 
@@ -473,7 +521,9 @@ bool FileListTransfer::DecodeFile(Packet *packet, bool isTheFullFile)
 			{
 				fileListReceiver->downloadHandler->OnDereference();
 				if (fileListReceiver->deleteDownloadHandler)
+				{
 					delete fileListReceiver->downloadHandler;
+				}
 				fileListReceivers.erase(onFileStruct.setID);
 				delete fileListReceiver;
 			}
@@ -554,7 +604,9 @@ void FileListTransfer::Clear(void)
 	{
 		entry.second->downloadHandler->OnDereference();
 		if (entry.second->deleteDownloadHandler)
+		{
 			delete entry.second->downloadHandler;
+		}
 		delete entry.second;
 	}
 
@@ -586,7 +638,9 @@ void FileListTransfer::CancelReceive(unsigned short inSetId)
 	FileListReceiver *fileListReceiver = fileListReceivers.at(inSetId);
 	fileListReceiver->downloadHandler->OnDereference();
 	if (fileListReceiver->deleteDownloadHandler)
+	{
 		delete fileListReceiver->downloadHandler;
+	}
 	delete fileListReceiver;
 	fileListReceivers.erase(inSetId);
 }
@@ -602,7 +656,9 @@ void FileListTransfer::RemoveReceiver(SystemAddress systemAddress)
 			threadPool.RemoveInputAtIndex(i);
 		}
 		else
+		{
 			i++;
+		}
 	}
 	threadPool.UnlockInput();
 
@@ -616,13 +672,17 @@ void FileListTransfer::RemoveReceiver(SystemAddress systemAddress)
 			it = fileListReceivers.erase(it);
 		}
 		else
+		{
 			++it;
+		}
 	}
 	for (FileListReceiver *receiver : removed)
 	{
 		receiver->downloadHandler->OnDereference();
 		if (receiver->deleteDownloadHandler)
+		{
 			delete receiver->downloadHandler;
+		}
 		delete receiver;
 	}
 
@@ -636,7 +696,9 @@ void FileListTransfer::RemoveReceiver(SystemAddress systemAddress)
 
 			// Tell the user that this recipient was lost
 			for (unsigned int flpcIndex = 0; flpcIndex < fileListProgressCallbacks.size(); flpcIndex++)
+			{
 				fileListProgressCallbacks[flpcIndex]->OnSendAborted(ftpr->systemAddress);
+			}
 
 			fileToPushRecipientList.erase(fileToPushRecipientList.begin() + i);
 			// Taken out of the list
@@ -656,16 +718,22 @@ bool FileListTransfer::IsHandlerActive(unsigned short inSetId)
 void FileListTransfer::AddCallback(FileListProgress *cb)
 {
 	if (cb == 0)
+	{
 		return;
+	}
 
 	if (std::find(fileListProgressCallbacks.begin(), fileListProgressCallbacks.end(), cb) == fileListProgressCallbacks.end())
+	{
 		fileListProgressCallbacks.push_back(cb);
+	}
 }
 void FileListTransfer::RemoveCallback(FileListProgress *cb)
 {
 	const auto it = std::find(fileListProgressCallbacks.begin(), fileListProgressCallbacks.end(), cb);
 	if (it != fileListProgressCallbacks.end())
+	{
 		fileListProgressCallbacks.erase(it);
+	}
 }
 void FileListTransfer::ClearCallbacks(void)
 {
@@ -702,13 +770,17 @@ void FileListTransfer::Update(void)
 			it = fileListReceivers.erase(it);
 			receiver->downloadHandler->OnDereference();
 			if (receiver->deleteDownloadHandler)
+			{
 				delete receiver->downloadHandler;
+			}
 			delete receiver;
 			// The handler may have changed the map; resume after the erased key.
 			it = fileListReceivers.upper_bound(key);
 		}
 		else
+		{
 			++it;
+		}
 	}
 }
 void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
@@ -738,13 +810,17 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 		inBitStream.IgnoreBits(8);
 		// A peer can send ID_DOWNLOAD_PROGRESS itself, and the part length divides the file length below.
 		if (partLength == 0)
+		{
 			return;
+		}
 		// The header is appended to every chunk, which we continue to read after this statement flrMemoryBlock
 	}
 
 	inBitStream >> onFileStruct.context;
 	if (!inBitStream.Read(onFileStruct.setID))
+	{
 		return;
+	}
 
 	// This is not a progress notification, it is actually the entire packet
 	if (isTheFullFile == true)
@@ -767,7 +843,9 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 	}
 	// The header sets what the callbacks report about the set, and is sent before its files.
 	if (fileListReceiver->gotSetHeader == false)
+	{
 		return;
+	}
 
 	if (StringCompressor::Instance()->DecodeString(onFileStruct.fileName, 512, &inBitStream) == false)
 	{
@@ -781,7 +859,9 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 	bool lastChunk = false;
 	if (!inBitStream.ReadCompressed(onFileStruct.fileIndex) || !inBitStream.ReadCompressed(onFileStruct.byteLengthOfThisFile) ||
 	    !inBitStream.ReadCompressed(offset) || !inBitStream.ReadCompressed(chunkLength) || !inBitStream.Read(lastChunk))
+	{
 		return;
+	}
 	bool finished = lastChunk && isTheFullFile;
 
 	inBitStream.AlignReadToByteBoundary();
@@ -791,20 +871,30 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 	// The length the first chunk declared stands for the whole file: the block was allocated for it.
 	const unsigned int fileLength = pushed == fileListReceiver->pushedFiles.end() ? onFileStruct.byteLengthOfThisFile : pushed->second.length;
 	if (onFileStruct.byteLengthOfThisFile != fileLength)
+	{
 		return;
+	}
 	if (isTheFullFile && (chunkLength > unreadBytes || static_cast<uint64_t>(offset) + chunkLength > fileLength))
+	{
 		return;
+	}
 
 	if (isTheFullFile == false)
+	{
 		fileListReceiver->partLength = partLength;
+	}
 
 	FLR_MemoryBlock mb;
 	if (pushed == fileListReceiver->pushedFiles.end())
 	{
 		if (onFileStruct.byteLengthOfThisFile <= SLNET_MAX_RETRIEVABLE_FILESIZE)
+		{
 			mb.flrMemoryBlock = (char *) std::malloc(onFileStruct.byteLengthOfThisFile);
+		}
 		else
+		{
 			mb.flrMemoryBlock = nullptr;
+		}
 		mb.length = onFileStruct.byteLengthOfThisFile;
 		fileListReceiver->pushedFiles.emplace(onFileStruct.fileIndex, mb);
 	}
@@ -815,9 +905,13 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 
 	unsigned int amountToRead;
 	if (isTheFullFile)
+	{
 		amountToRead = chunkLength;
+	}
 	else
+	{
 		amountToRead = unreadBytes;
+	}
 
 	FileListTransferCBInterface::FileProgressStruct fps;
 
@@ -858,14 +952,22 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 	unsigned int totalNotifications;
 	unsigned int currentNotificationIndex;
 	if (chunkLength == 0 || chunkLength == onFileStruct.byteLengthOfThisFile)
+	{
 		totalNotifications = 1;
+	}
 	else
+	{
 		totalNotifications = onFileStruct.byteLengthOfThisFile / chunkLength + 1;
+	}
 
 	if (chunkLength == 0)
+	{
 		currentNotificationIndex = 0;
+	}
 	else
+	{
 		currentNotificationIndex = offset / chunkLength;
+	}
 
 	fps.onFileStruct = &onFileStruct;
 	fps.partCount = currentNotificationIndex;
@@ -882,19 +984,29 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 	{
 		char *oldFileData = fps.onFileStruct->fileData;
 		if (fps.partCount == 0)
+		{
 			fps.firstDataChunk = fps.iriDataChunk;
+		}
 		if (fps.partTotal == 1)
+		{
 			fps.onFileStruct->fileData = fps.iriDataChunk;
+		}
 		fileListReceiver->downloadHandler->OnFileProgress(&fps);
 		if (!IsReceiverLive(onFileStruct.setID, fileListReceiver))
+		{
 			return;
+		}
 
 		// Incremental read interface sent us a file chunk
 		// This is the last file chunk we were waiting for to consider the file done
 		if (fileListReceiver->downloadHandler->OnFile(&onFileStruct))
+		{
 			std::free(oldFileData);
+		}
 		if (!IsReceiverLive(onFileStruct.setID, fileListReceiver))
+		{
 			return;
+		}
 		fileListReceiver->pushedFiles.erase(onFileStruct.fileIndex);
 
 		fileListReceiver->filesReceived++;
@@ -914,7 +1026,9 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 				fileListReceiver->downloadHandler->OnDereference();
 				fileListReceivers.erase(onFileStruct.setID);
 				if (fileListReceiver->deleteDownloadHandler)
+				{
 					delete fileListReceiver->downloadHandler;
+				}
 				delete fileListReceiver;
 			}
 		}
@@ -926,7 +1040,9 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 			// 12/23/09 Don't use OnReferencePush anymore, just use OnFileProgress
 			fileListReceiver->downloadHandler->OnFileProgress(&fps);
 			if (!IsReceiverLive(onFileStruct.setID, fileListReceiver))
+			{
 				return;
+			}
 
 			if (fps.allocateIrIDataChunkAutomatically == false)
 			{
@@ -941,9 +1057,13 @@ void FileListTransfer::OnReferencePush(Packet *packet, bool isTheFullFile)
 
 			totalNotifications = onFileStruct.byteLengthOfThisFile / fileListReceiver->partLength + 1;
 			if (isTheFullFile == false)
+			{
 				currentNotificationIndex = (offset + partCount * fileListReceiver->partLength) / fileListReceiver->partLength;
+			}
 			else
+			{
 				currentNotificationIndex = (offset + chunkLength) / fileListReceiver->partLength;
+			}
 			fps.partCount = currentNotificationIndex;
 			fps.partTotal = totalNotifications;
 
@@ -1091,7 +1211,9 @@ int SendIRIToAddressCB(FileListTransfer::ThreadData threadData, bool *returnOutp
 			outBitstream.Write(done);
 
 			for (unsigned int flpcIndex = 0; flpcIndex < fileListTransfer->fileListProgressCallbacks.size(); flpcIndex++)
+			{
 				fileListTransfer->fileListProgressCallbacks[flpcIndex]->OnFilePush(ftp->fileListNode.filename.c_str(), ftp->fileListNode.fileLengthBytes, ftp->currentOffset - bytesRead, bytesRead, done, systemAddress, setId);
+			}
 
 			dataBlocks[0] = (char *) outBitstream.GetData();
 			lengths[0] = outBitstream.GetNumberOfBytesUsed();
@@ -1114,7 +1236,9 @@ int SendIRIToAddressCB(FileListTransfer::ThreadData threadData, bool *returnOutp
 					////ftpr->filesToPushMutex.Unlock();
 
 					for (unsigned int flpcIndex = 0; flpcIndex < fileListTransfer->fileListProgressCallbacks.size(); flpcIndex++)
+					{
 						fileListTransfer->fileListProgressCallbacks[flpcIndex]->OnFilePushesComplete(systemAddress, setId);
+					}
 
 					// Remove ftpr from fileToPushRecipientList
 					fileListTransfer->RemoveFromList(ftpr);

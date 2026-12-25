@@ -237,10 +237,12 @@ TEST_F(EcsHierarchy, DeletingTheParentDespawnsTheFamily)
 	flecs::entity wheel = Replicated().child_of(car);
 	server.system("Move").kind<ecs::SimulatePhase>().run([&](flecs::iter &)
 	                                                     {
-		if (car.is_alive())
+		if (car.is_alive()){
 			car.set(Position{car.get<Position>().x + 1});
-		if (wheel.is_alive())
-			wheel.set(Position{wheel.get<Position>().x + 1}); });
+}
+		if (wheel.is_alive()){
+			wheel.set(Position{wheel.get<Position>().x + 1});
+} });
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Spawned(client, wheel) && Mirror(client, wheel).has<ecs::Interpolated<Position>>(); }));
 	const flecs::entity_t carMirror = Mirror(client, car).id(), wheelMirror = Mirror(client, wheel).id();
@@ -400,7 +402,9 @@ TEST_F(EcsHierarchyLinger, AParentDroppedByAClockResyncKeepsTheChild)
 	flecs::world &client = StartDriving();
 	const uint32_t resyncs = client.get<ecs::Timeline>().interpolationResyncs;
 	for (int burst = 0; burst < 60; ++burst)
+	{
 		server.progress();
+	}
 	ASSERT_TRUE(RunUntil([&]
 	                     { return client.get<ecs::Timeline>().interpolationResyncs > resyncs; }));
 	ASSERT_FALSE(client.is_alive(carMirror));

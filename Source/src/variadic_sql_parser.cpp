@@ -40,8 +40,12 @@ unsigned int GetTypeMappingIndex(char c)
 {
 	unsigned int i;
 	for (i = 0; i < (unsigned int) NUM_TYPE_MAPPINGS; i++)
+	{
 		if (typeMappings[i].inputType == c)
+		{
 			return i;
+		}
+	}
 	return (unsigned int) -1;
 }
 const char *VariadicSQLParser::GetTypeMappingAtIndex(int i)
@@ -76,7 +80,9 @@ void VariadicSQLParser::GetTypeMappingIndices(const char *format, std::vector<In
 void VariadicSQLParser::ExtractArguments(va_list argptr, const std::vector<IndexAndType> &indices, char ***argumentBinary, int **argumentLengths)
 {
 	if (indices.empty())
+	{
 		return;
+	}
 
 	size_t i;
 	*argumentBinary = new char *[indices.size()];
@@ -98,7 +104,9 @@ void VariadicSQLParser::ExtractArguments(va_list argptr, const std::vector<Index
 			paramData[i] = (char *) std::malloc(paramLength[i]);
 			memcpy(paramData[i], &val, paramLength[i]);
 			if (MafiaNet::BitStream::IsNetworkOrder() == false)
+			{
 				MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) paramData[i], paramLength[i]);
+			}
 		}
 		break;
 		case 's':
@@ -116,7 +124,9 @@ void VariadicSQLParser::ExtractArguments(va_list argptr, const std::vector<Index
 			paramData[i] = (char *) std::malloc(paramLength[i]);
 			memcpy(paramData[i], &val, paramLength[i]);
 			if (MafiaNet::BitStream::IsNetworkOrder() == false)
+			{
 				MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) paramData[i], paramLength[i]);
+			}
 		}
 		break;
 			/*
@@ -141,7 +151,9 @@ void VariadicSQLParser::ExtractArguments(va_list argptr, const std::vector<Index
 			paramData[i] = (char *) std::malloc(paramLength[i]);
 			memcpy(paramData[i], &val, paramLength[i]);
 			if (MafiaNet::BitStream::IsNetworkOrder() == false)
+			{
 				MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) paramData[i], paramLength[i]);
+			}
 		}
 		break;
 		case 'a':
@@ -158,11 +170,15 @@ void VariadicSQLParser::ExtractArguments(va_list argptr, const std::vector<Index
 void VariadicSQLParser::FreeArguments(const std::vector<IndexAndType> &indices, char **argumentBinary, int *argumentLengths)
 {
 	if (indices.empty())
+	{
 		return;
+	}
 
 	size_t i;
 	for (i = 0; i < indices.size(); i++)
+	{
 		std::free(argumentBinary[i]);
+	}
 	delete[] argumentBinary;
 	delete[] argumentLengths;
 }

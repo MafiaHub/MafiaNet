@@ -109,10 +109,14 @@ BitStream::BitStream(unsigned char *_data, const unsigned int lengthInBytes, boo
 			memcpy(data, _data, (size_t) lengthInBytes);
 		}
 		else
+		{
 			data = 0;
+		}
 	}
 	else
+	{
 		data = (unsigned char *) _data;
+	}
 }
 
 // Use this if you pass a pointer copy to the constructor (_copyData==false) and want to overallocate to prevent reallocation
@@ -127,7 +131,9 @@ void BitStream::SetNumberOfBitsAllocated(const BitSize_t lengthInBits)
 BitStream::~BitStream()
 {
 	if (copyData && numberOfBitsAllocated > (BITSTREAM_STACK_ALLOCATION_SIZE << 3))
+	{
 		std::free(data); // Use realloc and free so we are more efficient than delete and new for resizing
+	}
 }
 
 void BitStream::Reset(void)
@@ -157,7 +163,9 @@ void BitStream::Reset(void)
 void BitStream::Write(const char *inputByteArray, const unsigned int numberOfBytes)
 {
 	if (numberOfBytes == 0)
+	{
 		return;
+	}
 
 	// Optimization:
 	if ((numberOfBitsUsed & 7) == 0)
@@ -178,7 +186,9 @@ void BitStream::Write(BitStream *bitStream)
 void BitStream::Write(BitStream *bitStream, BitSize_t numberOfBits)
 {
 	if (numberOfBits > bitStream->GetNumberOfUnreadBits())
+	{
 		return;
+	}
 
 	AddBitsAndReallocate(numberOfBits);
 	BitSize_t numberOfBitsMod8;
@@ -214,8 +224,10 @@ void BitStream::Write(BitStream *bitStream, BitSize_t numberOfBits)
 		{
 			// Existing byte
 			if (bitStream->data[bitStream->readOffset >> 3] & (0x80 >> (bitStream->readOffset & 7)))
+			{
 				data[numberOfBitsUsed >> 3] |= 0x80 >> (numberOfBitsMod8); // Set the bit to 1
 				                                                           // else 0, do nothing
+			}
 		}
 
 		bitStream->readOffset++;
@@ -233,7 +245,9 @@ void BitStream::Write(BitStream &bitStream)
 bool BitStream::Read(BitStream *bitStream, BitSize_t numberOfBits)
 {
 	if (GetNumberOfUnreadBits() < numberOfBits)
+	{
 		return false;
+	}
 	bitStream->Write(this, numberOfBits);
 	return true;
 }
@@ -245,7 +259,9 @@ bool BitStream::Read(BitStream *bitStream)
 bool BitStream::Read(BitStream &bitStream, BitSize_t numberOfBits)
 {
 	if (GetNumberOfUnreadBits() < numberOfBits)
+	{
 		return false;
+	}
 	bitStream.Write(this, numberOfBits);
 	return true;
 }
@@ -261,7 +277,9 @@ bool BitStream::Read(char *outByteArray, const unsigned int numberOfBytes)
 	// Compare wide: numberOfBytes << 3 wraps in 32 bits for lengths of 512 MB
 	// and up, and a wrapped check let memcpy read past the stream.
 	if ((uint64_t) numberOfBytes * 8 > GetNumberOfUnreadBits())
+	{
 		return false;
+	}
 
 	// Optimization:
 	if ((readOffset & 7) == 0)
@@ -296,7 +314,9 @@ void BitStream::Write0(void)
 
 	// New bytes need to be zeroed
 	if ((numberOfBitsUsed & 7) == 0)
+	{
 		data[numberOfBitsUsed >> 3] = 0;
+	}
 
 	numberOfBitsUsed++;
 }
@@ -309,9 +329,13 @@ void BitStream::Write1(void)
 	BitSize_t numberOfBitsMod8 = numberOfBitsUsed & 7;
 
 	if (numberOfBitsMod8 == 0)
+	{
 		data[numberOfBitsUsed >> 3] = 0x80;
+	}
 	else
+	{
 		data[numberOfBitsUsed >> 3] |= 0x80 >> (numberOfBitsMod8); // Set the bit to 1
+	}
 
 	numberOfBitsUsed++;
 }
@@ -366,14 +390,18 @@ bool BitStream::ReadAlignedBytes(unsigned char *inOutByteArray, const unsigned i
 #endif
 
 	if (numberOfBytesToRead <= 0)
+	{
 		return false;
+	}
 
 	// Byte align
 	AlignReadToByteBoundary();
 
 	// Wide, as in Read(char*, unsigned int): a 32-bit shift wraps.
 	if ((uint64_t) numberOfBytesToRead * 8 > GetNumberOfUnreadBits())
+	{
 		return false;
+	}
 
 	// Write the data
 	memcpy(inOutByteArray, data + (readOffset >> 3), (size_t) numberOfBytesToRead);
@@ -389,11 +417,17 @@ bool BitStream::ReadAlignedBytesSafe(char *inOutByteArray, int &inputLength, con
 bool BitStream::ReadAlignedBytesSafe(char *inOutByteArray, unsigned int &inputLength, const unsigned int maxBytesToRead)
 {
 	if (ReadCompressed(inputLength) == false)
+	{
 		return false;
+	}
 	if (inputLength > maxBytesToRead)
+	{
 		inputLength = maxBytesToRead;
+	}
 	if (inputLength == 0)
+	{
 		return true;
+	}
 	return ReadAlignedBytes((unsigned char *) inOutByteArray, inputLength);
 }
 bool BitStream::ReadAlignedBytesSafeAlloc(std::unique_ptr<unsigned char[]> &outByteArray, int &inputLength, const unsigned int maxBytesToRead)
@@ -404,14 +438,22 @@ bool BitStream::ReadAlignedBytesSafeAlloc(std::unique_ptr<unsigned char[]> &outB
 {
 	outByteArray.reset();
 	if (ReadCompressed(inputLength) == false)
+	{
 		return false;
+	}
 	if (inputLength > maxBytesToRead)
+	{
 		inputLength = maxBytesToRead;
+	}
 	if (inputLength == 0)
+	{
 		return true;
+	}
 	outByteArray.reset(new unsigned char[inputLength]);
 	if (ReadAlignedBytes(outByteArray.get(), inputLength))
+	{
 		return true;
+	}
 	// Do not hand back a buffer with nothing read into it.
 	outByteArray.reset();
 	return false;
@@ -445,11 +487,15 @@ void BitStream::WriteBits(const unsigned char *inByteArray, BitSize_t numberOfBi
 		dataByte = *(inputPtr++);
 
 		if (numberOfBitsToWrite < 8 && rightAlignedBits) // rightAlignedBits means in the case of a partial byte, the bits are aligned from the right (bit 0) rather than the left (as in the normal internal representation)
-			dataByte <<= 8 - numberOfBitsToWrite;        // shift left to get the bits on the left, as in our internal representation
+		{
+			dataByte <<= 8 - numberOfBitsToWrite; // shift left to get the bits on the left, as in our internal representation
+		}
 
 		// Writing to a new byte each time
 		if (numberOfBitsUsedMod8 == 0)
+		{
 			*(data + (numberOfBitsUsed >> 3)) = dataByte;
+		}
 		else
 		{
 			// Copy over the new data.
@@ -556,10 +602,14 @@ bool BitStream::ReadBits(unsigned char *inOutByteArray, BitSize_t numberOfBitsTo
 	//	RakAssert( numberOfBitsToRead > 0 );
 #endif
 	if (numberOfBitsToRead <= 0)
+	{
 		return false;
+	}
 
 	if (GetNumberOfUnreadBits() < numberOfBitsToRead)
+	{
 		return false;
+	}
 
 
 	const BitSize_t readOffsetMod8 = readOffset & 7;
@@ -581,8 +631,10 @@ bool BitStream::ReadBits(unsigned char *inOutByteArray, BitSize_t numberOfBitsTo
 	{
 		*(inOutByteArray + offset) |= *(data + (readOffset >> 3)) << (readOffsetMod8); // First half
 
-		if (readOffsetMod8 > 0 && numberOfBitsToRead > 8 - (readOffsetMod8))                         // If we have a second half, we didn't read enough bytes in the first half
+		if (readOffsetMod8 > 0 && numberOfBitsToRead > 8 - (readOffsetMod8)) // If we have a second half, we didn't read enough bytes in the first half
+		{
 			*(inOutByteArray + offset) |= *(data + (readOffset >> 3) + 1) >> (8 - (readOffsetMod8)); // Second half (overlaps byte boundary)
+		}
 
 		if (numberOfBitsToRead >= 8)
 		{
@@ -598,12 +650,16 @@ bool BitStream::ReadBits(unsigned char *inOutByteArray, BitSize_t numberOfBitsTo
 			{
 
 				if (alignBitsToRight)
+				{
 					*(inOutByteArray + offset) >>= -neg;
+				}
 
 				readOffset += 8 + neg;
 			}
 			else
+			{
 				readOffset += 8;
+			}
 
 			offset++;
 
@@ -644,7 +700,9 @@ bool BitStream::ReadCompressed(unsigned char *inOutByteArray,
 		bool b;
 
 		if (Read(b) == false)
+		{
 			return false;
+		}
 
 		if (b) // Check that bit
 		{
@@ -656,7 +714,9 @@ bool BitStream::ReadCompressed(unsigned char *inOutByteArray,
 			// Read the rest of the bytes
 
 			if (ReadBits(inOutByteArray, (currentByte + 1) << 3) == false)
+			{
 				return false;
+			}
 
 			return true;
 		}
@@ -666,25 +726,33 @@ bool BitStream::ReadCompressed(unsigned char *inOutByteArray,
 	// Otherwise we read a 0 and the 8 bytes
 	//RakAssert(readOffset+1 <=numberOfBitsUsed); // If this assert is hit the stream wasn't long enough to read from
 	if (readOffset + 1 > numberOfBitsUsed)
+	{
 		return false;
+	}
 
 	bool b = false;
 
 	if (Read(b) == false)
+	{
 		return false;
+	}
 
 	if (b) // Check that bit
 	{
 
 		if (ReadBits(inOutByteArray + currentByte, 4) == false)
+		{
 			return false;
+		}
 
 		inOutByteArray[currentByte] |= halfByteMatch; // We have to set the high 4 bits since these are set to 0 by ReadBits
 	}
 	else
 	{
 		if (ReadBits(inOutByteArray + currentByte, 8) == false)
+		{
 			return false;
+		}
 	}
 
 	return true;
@@ -708,7 +776,9 @@ void BitStream::AddBitsAndReallocate(const BitSize_t numberOfBitsToWrite)
 		/// Cap to 1 meg buffer to save on huge allocations
 		newNumberOfBitsAllocated = (numberOfBitsToWrite + numberOfBitsUsed) * 2;
 		if (newNumberOfBitsAllocated - (numberOfBitsToWrite + numberOfBitsUsed) > 1048576)
+		{
 			newNumberOfBitsAllocated = numberOfBitsToWrite + numberOfBitsUsed + 1048576;
+		}
 
 		//		BitSize_t newByteOffset = BITS_TO_BYTES( numberOfBitsAllocated );
 		// Use realloc and free so we are more efficient than delete and new for resizing
@@ -736,7 +806,9 @@ void BitStream::AddBitsAndReallocate(const BitSize_t numberOfBitsToWrite)
 	}
 
 	if (newNumberOfBitsAllocated > numberOfBitsAllocated)
+	{
 		numberOfBitsAllocated = newNumberOfBitsAllocated;
+	}
 }
 BitSize_t BitStream::GetNumberOfBitsAllocated(void) const
 {
@@ -803,7 +875,9 @@ int BitStream::NumberOfLeadingZeroes(uint8_t x)
 	}
 	y = x >> 1;
 	if (y != 0)
+	{
 		return n - 2;
+	}
 	return (int) (n - x);
 }
 int BitStream::NumberOfLeadingZeroes(int16_t x)
@@ -836,7 +910,9 @@ int BitStream::NumberOfLeadingZeroes(uint16_t x)
 	}
 	y = x >> 1;
 	if (y != 0)
+	{
 		return n - 2;
+	}
 	return (int) (n - x);
 }
 int BitStream::NumberOfLeadingZeroes(int32_t x)
@@ -875,7 +951,9 @@ int BitStream::NumberOfLeadingZeroes(uint32_t x)
 	}
 	y = x >> 1;
 	if (y != 0)
+	{
 		return n - 2;
+	}
 	return (int) (n - x);
 }
 int BitStream::NumberOfLeadingZeroes(int64_t x)
@@ -920,7 +998,9 @@ int BitStream::NumberOfLeadingZeroes(uint64_t x)
 	}
 	y = x >> 1;
 	if (y != 0)
+	{
 		return n - 2;
+	}
 	return (int) (n - x);
 }
 
@@ -944,19 +1024,29 @@ void BitStream::PrintBits(char *out) const
 		BitSize_t stop;
 
 		if (counter == (numberOfBitsUsed - 1) >> 3)
+		{
 			stop = 8 - (((numberOfBitsUsed - 1) & 7) + 1);
+		}
 		else
+		{
 			stop = 0;
+		}
 
 		for (BitSize_t counter2 = 7; counter2 >= stop; counter2--)
 		{
 			if ((data[counter] >> counter2) & 1)
+			{
 				out[strIndex++] = '1';
+			}
 			else
+			{
 				out[strIndex++] = '0';
+			}
 
 			if (counter2 == 0)
+			{
 				break;
+			}
 		}
 
 		out[strIndex++] = ' ';
@@ -981,19 +1071,29 @@ void BitStream::PrintBits(char *out, size_t outLength) const
 		BitSize_t stop;
 
 		if (counter == (numberOfBitsUsed - 1) >> 3)
+		{
 			stop = 8 - (((numberOfBitsUsed - 1) & 7) + 1);
+		}
 		else
+		{
 			stop = 0;
+		}
 
 		for (BitSize_t counter2 = 7; counter2 >= stop; counter2--)
 		{
 			if ((data[counter] >> counter2) & 1)
+			{
 				out[strIndex++] = '1';
+			}
 			else
+			{
 				out[strIndex++] = '0';
+			}
 
 			if (counter2 == 0)
+			{
 				break;
+			}
 		}
 
 		out[strIndex++] = ' ';
@@ -1139,7 +1239,9 @@ void BitStream::AssertCopyData(void)
 		}
 
 		else
+		{
 			data = 0;
+		}
 	}
 }
 bool BitStream::IsNetworkOrderInternal(void)
@@ -1152,7 +1254,9 @@ bool BitStream::IsNetworkOrderInternal(void)
 void BitStream::ReverseBytes(unsigned char *inByteArray, unsigned char *inOutByteArray, const unsigned int length)
 {
 	for (BitSize_t i = 0; i < length; i++)
+	{
 		inOutByteArray[i] = inByteArray[length - i - 1];
+	}
 }
 void BitStream::ReverseBytesInPlace(unsigned char *inOutData, const unsigned int length)
 {
@@ -1169,7 +1273,9 @@ void BitStream::ReverseBytesInPlace(unsigned char *inOutData, const unsigned int
 void BitStream::WriteString(std::string_view value)
 {
 	if (value.size() > MAX_STRING_BYTES)
+	{
 		throw std::length_error("BitStream string exceeds maximum length");
+	}
 	Write(static_cast<uint32_t>(value.size()));
 	WriteAlignedBytes(reinterpret_cast<const unsigned char *>(value.data()), static_cast<unsigned int>(value.size()));
 }
@@ -1178,10 +1284,14 @@ bool BitStream::ReadString(std::string &value, size_t maxBytes)
 {
 	uint32_t size;
 	if (!Read(size) || size > MAX_STRING_BYTES || size > maxBytes)
+	{
 		return false;
+	}
 	const BitSize_t padding = (8 - (GetReadOffset() & 7)) & 7;
 	if (GetNumberOfUnreadBits() < padding || size > (GetNumberOfUnreadBits() - padding) / 8)
+	{
 		return false;
+	}
 	AlignReadToByteBoundary();
 	value.assign(reinterpret_cast<const char *>(data + GetReadOffset() / 8), size);
 	IgnoreBytes(size);
@@ -1198,7 +1308,9 @@ bool BitStream::ReadAlignedVar8(char *inOutByteArray)
 {
 	RakAssert((readOffset & 7) == 0);
 	if (GetNumberOfUnreadBits() < 1 * 8)
+	{
 		return false;
+	}
 
 	inOutByteArray[0] = data[(readOffset >> 3) + 0];
 	readOffset += 1 * 8;
@@ -1227,7 +1339,9 @@ bool BitStream::ReadAlignedVar16(char *inOutByteArray)
 {
 	RakAssert((readOffset & 7) == 0);
 	if (GetNumberOfUnreadBits() < 2 * 8)
+	{
 		return false;
+	}
 #ifndef __BITSTREAM_NATIVE_END
 	if (DoEndianSwap())
 	{
@@ -1271,7 +1385,9 @@ bool BitStream::ReadAlignedVar32(char *inOutByteArray)
 {
 	RakAssert((readOffset & 7) == 0);
 	if (GetNumberOfUnreadBits() < 4 * 8)
+	{
 		return false;
+	}
 #ifndef __BITSTREAM_NATIVE_END
 	if (DoEndianSwap())
 	{
@@ -1300,9 +1416,13 @@ bool BitStream::ReadFloat16(float &outFloat, float floatMin, float floatMax)
 		RakAssert(floatMax > floatMin);
 		outFloat = floatMin + ((float) percentile / 65535.0f) * (floatMax - floatMin);
 		if (outFloat < floatMin)
+		{
 			outFloat = floatMin;
+		}
 		else if (outFloat > floatMax)
+		{
 			outFloat = floatMax;
+		}
 		return true;
 	}
 	return false;
@@ -1310,9 +1430,13 @@ bool BitStream::ReadFloat16(float &outFloat, float floatMin, float floatMax)
 bool BitStream::SerializeFloat16(bool writeToBitstream, float &inOutFloat, float floatMin, float floatMax)
 {
 	if (writeToBitstream)
+	{
 		WriteFloat16(inOutFloat, floatMin, floatMax);
+	}
 	else
+	{
 		return ReadFloat16(inOutFloat, floatMin, floatMax);
+	}
 	return true;
 }
 void BitStream::WriteFloat16(float inOutFloat, float floatMin, float floatMax)
@@ -1328,8 +1452,12 @@ void BitStream::WriteFloat16(float inOutFloat, float floatMin, float floatMax)
 	}
 	float percentile = 65535.0f * (inOutFloat - floatMin) / (floatMax - floatMin);
 	if (percentile < 0.0)
+	{
 		percentile = 0.0;
+	}
 	if (percentile > 65535.0f)
+	{
 		percentile = 65535.0f;
+	}
 	Write((unsigned short) percentile);
 }

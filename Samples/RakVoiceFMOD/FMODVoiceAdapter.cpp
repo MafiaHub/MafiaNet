@@ -76,23 +76,31 @@ bool FMODVoiceAdapter::SetupAdapter(FMOD::System *fmodSystem, RakVoice *rakVoice
 
 	fmodErr = fmodSystem->createSound(0, FMOD_2D | FMOD_SOFTWARE | FMOD_OPENUSER, &exinfo, &recSound);
 	if (fmodErr != FMOD_OK)
+	{
 		return false;
+	}
 
 	// Create the FMOD sound used to play incoming sound data
 	fmodErr = fmodSystem->createSound(0, FMOD_2D | FMOD_SOFTWARE | FMOD_OPENUSER, &exinfo, &sound);
 	if (fmodErr != FMOD_OK)
+	{
 		return false;
+	}
 
 	// Start playing the sound used for output
 	sound->setMode(FMOD_LOOP_NORMAL);
 	fmodErr = fmodSystem->playSound(FMOD_CHANNEL_REUSE, sound, false, &channel);
 	if (fmodErr != FMOD_OK)
+	{
 		return false;
+	}
 
 	// Start recording
 	fmodErr = fmodSystem->recordStart(0, recSound, true);
 	if (fmodErr != FMOD_OK)
+	{
 		return false;
+	}
 
 	return true;
 }
@@ -110,7 +118,9 @@ void FMODVoiceAdapter::Release(void)
 	FMOD_RESULT err;
 
 	if (fmodSystem == nullptr)
+	{
 		return;
+	}
 
 	// Stop recording
 	bool recording = false;

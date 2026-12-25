@@ -65,7 +65,9 @@ struct CapturingSocket : public MafiaNet::RakNetSocket2
 	{
 		std::vector<char> datagram(sendParameters->data, sendParameters->data + sendParameters->length);
 		if (refuse && refuse(datagram))
+		{
 			return -1;
+		}
 		sent.push_back(std::move(datagram));
 		return sendParameters->length;
 	}
@@ -118,7 +120,9 @@ struct ReliabilityLayerPair
 	{
 		const CCTimeType real = MafiaNet::GetTimeUS();
 		if (real > now)
+		{
 			now = real;
+		}
 	}
 
 	void UpdateA() { a.Update(&aSock, bAddr, MAXIMUM_MTU_SIZE, now, 0, handlers, &rnr, updateBitStream); }
@@ -284,7 +288,9 @@ protected:
 	{
 		const CCTimeType real = MafiaNet::GetTimeUS();
 		if (real > now)
+		{
 			now = real;
+		}
 	}
 
 	// Runs a real X25519 exchange (a initiates) and installs the resulting
@@ -309,12 +315,16 @@ protected:
 	bool DropAToB(int datagramBytes)
 	{
 		if (datagramBytes > aToBDropOverBytes)
+		{
 			return true;
+		}
 		if (aToBLossPercent > 0)
 		{
 			lcgState = lcgState * 1664525u + 1013904223u;
 			if ((int) (lcgState % 100u) < aToBLossPercent)
+			{
 				return true;
+			}
 		}
 		return false;
 	}
@@ -322,7 +332,9 @@ protected:
 	bool DropBToA()
 	{
 		if (bToALossPercent == 0)
+		{
 			return false;
+		}
 		bToALcgState = bToALcgState * 1664525u + 1013904223u;
 		return (int) ((bToALcgState >> 8) % 100u) < bToALossPercent;
 	}
@@ -353,15 +365,21 @@ protected:
 			logged.mtuAtSend = a.GetCurrentMtuBytes();
 			aToBLog.push_back(logged);
 			if (DropAToB((int) aSock.sent[i].size()))
+			{
 				continue;
+			}
 			if (dropAToBIf && dropAToBIf(aSock.sent[i]))
+			{
 				continue;
+			}
 			DeliverToB(aSock.sent[i]);
 		}
 		aSock.sent.clear();
 
 		for (size_t i = 0; i < injectToB.size(); i++)
+		{
 			DeliverToB(injectToB[i]);
+		}
 		injectToB.clear();
 
 		for (size_t i = 0; i < bSock.sent.size(); i++)
@@ -369,7 +387,9 @@ protected:
 			// The black hole under test is one-directional: the return path only
 			// ever sees plain loss.
 			if (DropBToA())
+			{
 				continue;
+			}
 			a.HandleSocketReceiveFromConnectedPlayer(&bSock.sent[i][0], (unsigned int) bSock.sent[i].size(),
 			                                         bAddr, handlers, TEST_MTU, &aSock, &rnr, now, updateBitStream);
 		}
@@ -393,11 +413,15 @@ protected:
 		{
 			Tick();
 			if (received.size() >= wantMessages)
+			{
 				return true;
+			}
 			EXPECT_FALSE(a.IsDeadConnection());
 			EXPECT_FALSE(b.IsDeadConnection());
 			if (a.IsDeadConnection() || b.IsDeadConnection())
+			{
 				return false;
+			}
 		}
 		return received.size() >= wantMessages;
 	}
@@ -406,7 +430,9 @@ protected:
 	void PumpFor(int ms)
 	{
 		for (int elapsed = 0; elapsed < ms; elapsed += 10)
+		{
 			Tick();
+		}
 	}
 
 	static std::vector<unsigned char> PatternMessage(size_t bytes, unsigned char seed)
@@ -414,7 +440,9 @@ protected:
 		std::vector<unsigned char> msg(bytes);
 		msg[0] = 200; // stay clear of internal message ids
 		for (size_t i = 1; i < bytes; i++)
+		{
 			msg[i] = (unsigned char) (seed + i * 31);
+		}
 		return msg;
 	}
 };

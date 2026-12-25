@@ -67,9 +67,13 @@ bool Delivered(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 	for (const SimulatedNetwork::Message &message : net.Inbox(peer))
 	{
 		if (message.id == id)
+		{
 			return true;
+		}
 		if (message.id == ID_TIMESTAMP && message.data.size() > kInnerIdOffset && message.data[kInnerIdOffset] == id)
+		{
 			return true;
+		}
 	}
 	return false;
 }

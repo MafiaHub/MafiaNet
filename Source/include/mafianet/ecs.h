@@ -140,7 +140,9 @@ std::optional<T> Rewind(flecs::world &world, flecs::entity entity, double tick)
 {
 	T value{};
 	if (detail::RewindValue(world, entity.id(), world.component<T>().id(), tick, &value))
+	{
 		return value;
+	}
 	return std::nullopt;
 }
 

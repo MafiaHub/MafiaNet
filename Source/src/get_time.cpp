@@ -64,12 +64,18 @@ MafiaNet::TimeUS NormalizeTime(MafiaNet::TimeUS timeIn)
 	{
 		diff = timeIn - lastNormalizedInputValue;
 		if (diff > GET_TIME_SPIKE_LIMIT)
+		{
 			lastNormalizedReturnedValue += GET_TIME_SPIKE_LIMIT;
+		}
 		else
+		{
 			lastNormalizedReturnedValue += diff;
+		}
 	}
 	else
+	{
 		lastNormalizedReturnedValue += GET_TIME_SPIKE_LIMIT;
+	}
 
 	lastNormalizedInputValue = timeIn;
 	lastNormalizedReturnedValueCopy = lastNormalizedReturnedValue;
@@ -168,7 +174,9 @@ void MafiaNet::SetTimeSourceOverride(TimeSourceUS source)
 MafiaNet::TimeUS MafiaNet::GetSteadyTimeUS()
 {
 	if (TimeSourceUS source = g_timeSourceOverride.load(std::memory_order_acquire))
+	{
 		return source();
+	}
 	using Clock = std::chrono::steady_clock;
 	static const auto origin = Clock::now();
 	return static_cast<TimeUS>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - origin).count());
@@ -177,7 +185,9 @@ MafiaNet::TimeUS MafiaNet::GetSteadyTimeUS()
 MafiaNet::TimeUS MafiaNet::GetTimeUS(void)
 {
 	if (TimeSourceUS source = g_timeSourceOverride.load(std::memory_order_acquire))
+	{
 		return source();
+	}
 
 
 #if defined(_WIN32)

@@ -94,7 +94,9 @@ TEST(PeerHandle, LoopbackIdBranchesAndIncomingRange)
 		for (PacketPtr pkt = server.receive(); pkt; pkt = server.receive())
 		{
 			if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+			{
 				server->AcceptSession(pkt->guid, nullptr, 0);
+			}
 		}
 		for (PacketPtr pkt = client.receive(); pkt; pkt = client.receive())
 		{
@@ -161,7 +163,9 @@ TEST(PeerHandle, LoopbackIdBranchesAndIncomingRange)
 		for (auto pkt : server.incoming())
 		{
 			if (pkt.id() == PEERHANDLE_TS_ID)
+			{
 				++rangeReceived;
+			}
 		}
 		// Keep the client side drained via the range form as well.
 		for (auto pkt : client.incoming())

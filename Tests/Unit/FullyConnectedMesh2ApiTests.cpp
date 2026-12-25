@@ -47,7 +47,9 @@ protected:
 		// Everyone joins through peer 0; ConnectionGraph2 tells them about each other and FCM2
 		// connects them, completing the mesh.
 		for (int i = 1; i < kPeers; i++)
+		{
 			ASSERT_TRUE(net.Connect(peers[i], peers[0])) << "peer " << i << " -> peer 0";
+		}
 		ASSERT_TRUE(net.RunUntil([this]
 		                         { return MeshComplete() && AllAgreeOnHost(); }, 10000))
 		    << "mesh never completed";
@@ -56,8 +58,12 @@ protected:
 	bool MeshComplete()
 	{
 		for (int i = 0; i < kPeers; i++)
+		{
 			if (fcm2[i].GetParticipantCount() != (unsigned int) (kPeers - 1))
+			{
 				return false;
+			}
+		}
 		return true;
 	}
 
@@ -66,7 +72,9 @@ protected:
 		for (int i = 0; i < kPeers; i++)
 		{
 			if (peers[i] == nullptr)
+			{
 				continue;
+			}
 			peers[i]->DetachPlugin(&graph[i]);
 			peers[i]->DetachPlugin(&fcm2[i]);
 		}
@@ -76,10 +84,16 @@ protected:
 	{
 		const RakNetGUID host = fcm2[0].GetConnectedHost();
 		if (host == UNASSIGNED_RAKNET_GUID)
+		{
 			return false;
+		}
 		for (int i = 1; i < kPeers; i++)
+		{
 			if (fcm2[i].GetConnectedHost() != host)
+			{
 				return false;
+			}
+		}
 		return true;
 	}
 
@@ -87,8 +101,12 @@ protected:
 	{
 		std::vector<RakNetGUID> others;
 		for (int i = 0; i < kPeers; i++)
+		{
 			if (i != self)
+			{
 				others.push_back(peers[i]->GetMyGUID());
+			}
+		}
 		std::sort(others.begin(), others.end());
 		return others;
 	}

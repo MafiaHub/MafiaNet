@@ -36,9 +36,13 @@ struct ChatMessage
 void Pump(Peer &server, Dispatcher &serverD, Peer &client, Dispatcher &clientD)
 {
 	for (auto pkt : server.incoming())
+	{
 		serverD.dispatch(pkt);
+	}
 	for (auto pkt : client.incoming())
+	{
 		clientD.dispatch(pkt);
+	}
 }
 }
 using namespace typed_send_live_tests_detail;
@@ -104,12 +108,20 @@ TEST_F(TypedSendLive, SendDeliversTypedMessagesAndBroadcastReachesAllPeers)
 	while (GetTimeMS() - start < 10000 && server->NumberOfConnections() < 2)
 	{
 		for (auto pkt : server.incoming())
+		{
 			if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+			{
 				server->AcceptSession(pkt->guid, nullptr, 0);
+			}
+		}
 		for (auto pkt : clientA.incoming())
+		{
 			(void) pkt;
+		}
 		for (auto pkt : clientB.incoming())
+		{
 			(void) pkt;
+		}
 		RakSleep(30);
 	}
 	ASSERT_GE(server->NumberOfConnections(), 2u) << "Both clients did not connect within 10s";
@@ -126,7 +138,9 @@ TEST_F(TypedSendLive, SendDeliversTypedMessagesAndBroadcastReachesAllPeers)
 	{
 		Pump(server, serverD, clientA, clientAD);
 		for (auto pkt : clientB.incoming())
+		{
 			clientBD.dispatch(pkt);
+		}
 		RakSleep(30);
 	}
 	ASSERT_TRUE(chatReceived >= 1 && lastChat == m1)
@@ -145,7 +159,9 @@ TEST_F(TypedSendLive, SendDeliversTypedMessagesAndBroadcastReachesAllPeers)
 	{
 		Pump(server, serverD, clientA, clientAD);
 		for (auto pkt : clientB.incoming())
+		{
 			clientBD.dispatch(pkt);
+		}
 		RakSleep(30);
 	}
 	ASSERT_TRUE(chatReceived >= 2 && lastChat == m2)
@@ -161,11 +177,17 @@ TEST_F(TypedSendLive, SendDeliversTypedMessagesAndBroadcastReachesAllPeers)
 	while (GetTimeMS() - start < 5000 && (chatA < 1 || chatB < 1))
 	{
 		for (auto pkt : server.incoming())
+		{
 			serverD.dispatch(pkt);
+		}
 		for (auto pkt : clientA.incoming())
+		{
 			clientAD.dispatch(pkt);
+		}
 		for (auto pkt : clientB.incoming())
+		{
 			clientBD.dispatch(pkt);
+		}
 		RakSleep(30);
 	}
 	ASSERT_TRUE(chatA >= 1 && chatB >= 1)

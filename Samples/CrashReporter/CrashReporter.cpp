@@ -74,20 +74,28 @@ LONG ProcessException(struct _EXCEPTION_POINTERS *ExceptionInfo)
 		{
 			// Write to a temporary directory if the user doesn't want the dump on the harddrive.
 			if (!GetTempPathA(_MAX_PATH, dumpFilepath))
+			{
 				dumpFilepath[0] = 0;
+			}
 		}
 		unsigned i, dumpFilenameLen;
 		strcpy_s(dumpFilename, appDescriptor);
 		dumpFilenameLen = (unsigned) strlen(appDescriptor);
 		for (i = 0; i < dumpFilenameLen; i++)
+		{
 			if (dumpFilename[i] == ':' || dumpFilename[i] == '/' || dumpFilename[i] == '\\')
+			{
 				dumpFilename[i] = '.'; // Remove illegal characters from filename
+			}
+		}
 		strcat_s(dumpFilepath, dumpFilename);
 		strcat_s(dumpFilepath, ".dmp");
 
 		HANDLE hFile = CreateFileA(dumpFilepath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 		if (hFile == INVALID_HANDLE_VALUE)
+		{
 			return EXCEPTION_CONTINUE_SEARCH;
+		}
 
 		MINIDUMP_EXCEPTION_INFORMATION eInfo;
 		eInfo.ThreadId = GetCurrentThreadId();
@@ -102,7 +110,9 @@ LONG ProcessException(struct _EXCEPTION_POINTERS *ExceptionInfo)
 		        ExceptionInfo ? &eInfo : nullptr,
 		        nullptr,
 		        nullptr) == false)
+		{
 			return EXCEPTION_CONTINUE_SEARCH;
+		}
 
 		CloseHandle(hFile);
 	}
@@ -119,7 +129,9 @@ LONG ProcessException(struct _EXCEPTION_POINTERS *ExceptionInfo)
 			sprintf_s(silentModeEmailBody, "%s%s version %s has crashed.\r\nIt was compiled on %s %s.\r\n", CrashReporter::controls.emailBody, CrashReporter::controls.appName, CrashReporter::controls.appVersion, __DATE__, __TIME__);
 
 			if (CrashReporter::controls.actionToTake & AOC_WRITE_TO_DISK)
+			{
 				sprintf_s(silentModeEmailBody + strlen(silentModeEmailBody), 1024 - strlen(silentModeEmailBody), "Minidump written to %s \r\n", dumpFilepath);
+			}
 
 			// Silently send email with attachment
 			EmailSender emailSender;
@@ -152,7 +164,9 @@ LONG ProcessException(struct _EXCEPTION_POINTERS *ExceptionInfo)
 			sprintf_s(silentModeEmailBody, "%s%s version %s has crashed.\r\nIt was compiled on %s %s.\r\n", CrashReporter::controls.emailBody, CrashReporter::controls.appName, CrashReporter::controls.appVersion, __DATE__, __TIME__);
 
 			if (CrashReporter::controls.actionToTake & AOC_WRITE_TO_DISK)
+			{
 				sprintf_s(silentModeEmailBody + strlen(silentModeEmailBody), 1024 - strlen(silentModeEmailBody), "Minidump written to %s \r\n", dumpFilepath);
+			}
 
 			// Silently send email with attachment
 			EmailSender emailSender;

@@ -44,9 +44,13 @@ using namespace MafiaNet;
 int MafiaNet::VoiceChannelComp(const RakNetGUID &key, VoiceChannel *const &data)
 {
 	if (key < data->guid)
+	{
 		return -1;
+	}
 	if (key == data->guid)
+	{
 		return 0;
+	}
 	return 1;
 }
 
@@ -151,7 +155,9 @@ void RakVoice::Init(unsigned short newSampleRate, unsigned newBufferSizeBytes)
 	bufferedOutputCount = newBufferSizeBytes / SAMPLESIZE;
 	bufferedOutput = (float *) std::malloc(sizeof(float) * bufferedOutputCount);
 	for (unsigned i = 0; i < bufferedOutputCount; i++)
+	{
 		bufferedOutput[i] = 0.0f;
+	}
 	zeroBufferedOutput = false;
 
 	if (relayMode && rakPeerInterface != nullptr)
@@ -247,7 +253,9 @@ bool RakVoice::SetOrderingChannels(char frameChannel, char controlChannel)
 	const int frame = static_cast<signed char>(frameChannel);
 	const int control = static_cast<signed char>(controlChannel);
 	if (frame < 0 || frame >= NUMBER_OF_ORDERED_STREAMS || control < 0 || control >= NUMBER_OF_ORDERED_STREAMS)
+	{
 		return false;
+	}
 	frameOrderingChannel = frameChannel;
 	controlOrderingChannel = controlChannel;
 	return true;
@@ -266,7 +274,9 @@ void RakVoice::SetMaxDecodedSpeakers(unsigned maxSpeakers)
 	// this class is willing to hold at all, so a larger request cannot be granted and
 	// storing it would misreport the effective cap through GetMaxDecodedSpeakers.
 	if (maxSpeakers > RAKVOICE_MAX_RELAY_SPEAKERS)
+	{
 		maxSpeakers = RAKVOICE_MAX_RELAY_SPEAKERS;
+	}
 
 	maxDecodedSpeakers = maxSpeakers;
 }
@@ -285,7 +295,9 @@ unsigned RakVoice::CountRelaySpeakers(void) const
 	for (unsigned i = 0; i < voiceChannels.size(); i++)
 	{
 		if (voiceChannels[i]->guid != self)
+		{
 			count++;
+		}
 	}
 
 	return count;
@@ -305,13 +317,17 @@ bool RakVoice::EvictIdlestRelaySpeaker(MafiaNet::TimeMS now)
 		// Never the self-keyed channel: it holds the outgoing encoder, is never decoded into,
 		// and so would always look like the idlest candidate.
 		if (channel->guid == self)
+		{
 			continue;
+		}
 
 		// Unsigned subtraction, so a lastDecode stamped in the future (a clock that moved
 		// backwards) wraps to a huge idle time and would make that channel look like the best
 		// victim. Treat it as freshly active instead.
 		if (now < channel->lastDecode)
+		{
 			continue;
+		}
 
 		const MafiaNet::TimeMS idle = now - channel->lastDecode;
 		if (victim == (unsigned) -1 || idle > victimIdle)
@@ -322,7 +338,9 @@ bool RakVoice::EvictIdlestRelaySpeaker(MafiaNet::TimeMS now)
 	}
 
 	if (victim == (unsigned) -1 || victimIdle < RAKVOICE_RELAY_EVICT_IDLE_MS)
+	{
 		return false;
+	}
 
 	FreeChannelMemory(victim, true);
 	return true;
@@ -331,7 +349,9 @@ bool RakVoice::EvictIdlestRelaySpeaker(MafiaNet::TimeMS now)
 RakNetGUID RakVoice::ReadRelayOrigin(Packet *packet)
 {
 	if (packet == nullptr)
+	{
 		return UNASSIGNED_RAKNET_GUID;
+	}
 	return ReadRelayOriginBytes(packet->data, packet->length);
 }
 
@@ -339,11 +359,15 @@ RakNetGUID RakVoice::ReadRelayOriginBytes(const unsigned char *data, unsigned le
 {
 	// Offsets are derived in voice.h, so this stays correct as the header grows.
 	if (data == nullptr || length < RAKVOICE_RELAY_OFFSET_ORIGIN + sizeof(uint64_t))
+	{
 		return UNASSIGNED_RAKNET_GUID;
+	}
 
 	// Reject unknown wire formats (a batch among them) before trusting any field position.
 	if (data[RAKVOICE_RELAY_OFFSET_VERSION] != RAKVOICE_RELAY_FORMAT_VERSION)
+	{
 		return UNASSIGNED_RAKNET_GUID;
+	}
 
 	RakNetGUID origin;
 	memcpy(&origin.g, data + RAKVOICE_RELAY_OFFSET_ORIGIN, sizeof(uint64_t));
@@ -356,10 +380,14 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 	// Forward the payload untouched. The origin GUID is already in the header, written by
 	// the talker, so the server does not need to rewrite anything and never decodes.
 	if (packet == nullptr || rakPeerInterface == nullptr)
+	{
 		return;
+	}
 
 	if (recipients == nullptr || count <= 0)
+	{
 		return;
+	}
 
 	// Validate centrally rather than trusting each host to remember. A host that
 	// forgets any of these is silently exploitable, so the safe path is the default
@@ -367,16 +395,22 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 	if (packet->length <= RAKVOICE_RELAY_HEADER_SIZE ||
 	    packet->length > RAKVOICE_RELAY_HEADER_SIZE + RAKVOICE_MAX_OPUS_PACKET_SIZE ||
 	    packet->data[0] != ID_RAKVOICE_RELAY_DATA)
+	{
 		return;
+	}
 
 	// Anti-impersonation: the origin is written by the client, so a modified client
 	// could stamp another player's GUID and be relayed as them. packet->guid is the
 	// transport-authenticated sender and is the only trustworthy identity here.
 	if (ReadRelayOrigin(packet) != packet->guid)
+	{
 		return;
+	}
 
 	if (!TakeRelayBudget(packet->guid, packet->length, MafiaNet::GetTimeMS()))
+	{
 		return;
+	}
 
 	MafiaNet::DatagramSendOptions options;
 	// Immediate: a frame is placed near the front of each listener's queue instead of behind the
@@ -407,19 +441,25 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 			for (int i = 0; i < count; i++)
 			{
 				if (recipients[i] == UNASSIGNED_RAKNET_GUID)
+				{
 					continue;
+				}
 				if (!fits)
 				{
 					auto waiting = relayBatches.find(recipients[i].g);
 					if (waiting != relayBatches.end())
+					{
 						TakeRelayBatch(recipients[i].g, waiting->second, ready);
+					}
 					continue;
 				}
 				RelayBatch &batch = relayBatches[recipients[i].g];
 				// Full: what it holds goes now, and this frame starts the next one.
 				if (batch.frames > 0 &&
 				    batch.bytes.size() - RAKVOICE_RELAY_BATCH_HEADER_SIZE + sizeof(uint16_t) + frameLength > RAKVOICE_RELAY_BATCH_MAX_BYTES)
+				{
 					TakeRelayBatch(recipients[i].g, batch, ready);
+				}
 				if (batch.frames == 0)
 				{
 					batch.bytes.clear();
@@ -436,12 +476,16 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 				batch.lastUsedAt = now;
 				// Full: no frame fits any more (a frame is at least its header and one byte), so it goes now.
 				if (batch.bytes.size() - RAKVOICE_RELAY_BATCH_HEADER_SIZE + sizeof(uint16_t) + RAKVOICE_RELAY_HEADER_SIZE + 1 > RAKVOICE_RELAY_BATCH_MAX_BYTES)
+				{
 					TakeRelayBatch(recipients[i].g, batch, ready);
+				}
 			}
 		}
 		SendRelayBatches(ready);
 		if (fits)
+		{
 			return;
+		}
 	}
 	else if (relayBatchingUsed)
 	{
@@ -453,7 +497,9 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 			{
 				auto waiting = relayBatches.find(recipients[i].g);
 				if (waiting != relayBatches.end())
+				{
 					TakeRelayBatch(recipients[i].g, waiting->second, ready);
+				}
 			}
 		}
 		SendRelayBatches(ready);
@@ -462,7 +508,9 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 	const MafiaNet::DatagramFanOutResult fanOut =
 	    rakPeerInterface->SendDatagramToMany((const char *) packet->data, (int) packet->length, options, recipients, (unsigned) count);
 	if (fanOut.queued == (unsigned) count)
+	{
 		return;
+	}
 
 	// A listener whose path has stepped down below the frame (MTU 576, and Opus well past any voice bitrate)
 	// was skipped: it gets the frame split, with the same lifetime until its first part is sent. One that is
@@ -472,7 +520,9 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 	{
 		const unsigned limit = rakPeerInterface->GetMaxUnfragmentedPayload(recipients[i], options.reliability);
 		if (limit != 0 && limit < packet->length)
+		{
 			rakPeerInterface->SendDatagram((const char *) packet->data, (int) packet->length, options, recipients[i]);
+		}
 	}
 }
 
@@ -481,7 +531,9 @@ void RakVoice::SetRelayBatching(MafiaNet::TimeMS maxDelayMs)
 	// Turned off, what waits is not sent from this thread: the network thread sends it (UpdateNetworkThread, or the
 	// next RelayFrame for those listeners), so it still leaves before any frame relayed after this call.
 	if (maxDelayMs > 0)
+	{
 		relayBatchingUsed = true;
+	}
 	relayBatchDelayMs = maxDelayMs;
 }
 
@@ -504,7 +556,9 @@ uint64_t RakVoice::GetRelayBatchedFrames(void) const
 void RakVoice::TakeRelayBatch(uint64_t listener, RelayBatch &batch, std::vector<OutgoingBatch> &out)
 {
 	if (batch.frames > 0)
+	{
 		out.push_back(OutgoingBatch{listener, std::move(batch.bytes), batch.frames});
+	}
 	batch.bytes = std::vector<unsigned char>();
 	batch.frames = 0;
 }
@@ -513,7 +567,9 @@ void RakVoice::TakeRelayBatch(uint64_t listener, RelayBatch &batch, std::vector<
 void RakVoice::SendRelayBatches(std::vector<OutgoingBatch> &batches)
 {
 	if (batches.empty() || rakPeerInterface == nullptr)
+	{
 		return;
+	}
 	MafiaNet::DatagramSendOptions options;
 	// As a frame alone: ahead of the backlog, unreliable, dropped once too old to play.
 	options.priority = MafiaNet::Priority::Immediate;
@@ -548,13 +604,17 @@ void RakVoice::SendRelayBatches(std::vector<OutgoingBatch> &batches)
 void RakVoice::FlushRelayBatches(bool all)
 {
 	if (!relayBatchingUsed)
+	{
 		return;
+	}
 	std::lock_guard<std::mutex> order(relayOrderMutex);
 	std::vector<OutgoingBatch> ready;
 	{
 		std::lock_guard<std::mutex> lock(relayBatchMutex);
 		if (relayBatches.empty())
+		{
 			return;
+		}
 		const MafiaNet::TimeMS now = MafiaNet::GetTimeMS();
 		const MafiaNet::TimeMS delay = relayBatchDelayMs;
 		for (auto entry = relayBatches.begin(); entry != relayBatches.end();)
@@ -562,13 +622,19 @@ void RakVoice::FlushRelayBatches(bool all)
 			RelayBatch &batch = entry->second;
 			// TimeMS wraps: compared as differences.
 			if (batch.frames > 0 && (all || delay == 0 || (MafiaNet::TimeMS)(now - batch.firstFrameAt) >= delay))
+			{
 				TakeRelayBatch(entry->first, batch, ready);
+			}
 			// A listener sent nothing for a second leaves the table: it stays as small as who is hearing someone,
 			// also when its connection closed before a last frame was queued for it.
 			if (batch.frames == 0 && (MafiaNet::TimeMS)(now - batch.lastUsedAt) > 1000)
+			{
 				entry = relayBatches.erase(entry);
+			}
 			else
+			{
 				++entry;
+			}
 		}
 	}
 	SendRelayBatches(ready);
@@ -578,7 +644,9 @@ bool RakVoice::TakeRelayBudget(RakNetGUID talker, unsigned bytes, MafiaNet::Time
 {
 	std::lock_guard<std::mutex> lock(relayBudgetMutex);
 	if (relayBytesPerSecond == 0)
+	{
 		return true;
+	}
 	auto inserted = relayBudgets.emplace(talker.g, RelayBudget{(double) relayBurstBytes, now});
 	RelayBudget &budget = inserted.first->second;
 	// TimeMS is 32 bits and wraps every 49.7 days: unsigned subtraction measures across the wrap, and a
@@ -614,7 +682,9 @@ void RakVoice::CloseVoiceChannel(RakNetGUID recipient)
 	// relay host -- would still be sent ID_RAKVOICE_CLOSE_CHANNEL on a clean disconnect,
 	// which a client with no RakVoice attached sees as an unknown packet id.
 	if (!HasVoiceChannel(recipient))
+	{
 		return;
+	}
 
 	FreeChannelMemory(recipient);
 	MafiaNet::BitStream out;
@@ -636,7 +706,9 @@ void RakVoice::CloseAllChannels(void)
 		const RakNetGUID guid = voiceChannels[index]->guid;
 		SendUnified(&out, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, controlOrderingChannel, guid, false);
 		if (index < voiceChannels.size() && voiceChannels[index]->guid == guid)
+		{
 			FreeChannelMemory(index, true);
+		}
 	}
 }
 
@@ -657,9 +729,13 @@ bool RakVoice::SendFrame(RakNetGUID recipient, void *inputBuffer)
 
 		totalBufferSize = bufferSizeBytes * FRAME_OUTGOING_BUFFER_COUNT;
 		if (channel->outgoingWriteIndex >= channel->outgoingReadIndex)
+		{
 			remainingBufferSize = totalBufferSize - (channel->outgoingWriteIndex - channel->outgoingReadIndex);
+		}
 		else
+		{
 			remainingBufferSize = channel->outgoingReadIndex - channel->outgoingWriteIndex;
+		}
 
 		RakAssert(remainingBufferSize > 0 && remainingBufferSize <= totalBufferSize);
 
@@ -670,7 +746,9 @@ bool RakVoice::SendFrame(RakNetGUID recipient, void *inputBuffer)
 		channel->outgoingWriteIndex += bufferSizeBytes;
 		RakAssert(channel->outgoingWriteIndex <= totalBufferSize);
 		if (channel->outgoingWriteIndex == totalBufferSize)
+		{
 			channel->outgoingWriteIndex = 0;
+		}
 
 		if (bufferSizeBytes >= remainingBufferSize)
 		{
@@ -692,7 +770,9 @@ bool RakVoice::IsSendingVoiceDataTo(RakNetGUID recipient)
 	index = FindVoiceChannel(recipient, &objectExists);
 
 	if (objectExists)
+	{
 		return voiceChannels[index]->isSendingVoiceData;
+	}
 	return false;
 }
 
@@ -703,11 +783,17 @@ void RakVoice::ReceiveFrame(void *outputBuffer)
 	for (unsigned i = 0; i < bufferSizeBytes / SAMPLESIZE; i++)
 	{
 		if (bufferedOutput[i] > 32767.0f)
+		{
 			out[i] = 32767;
+		}
 		else if (bufferedOutput[i] < -32768.0f)
+		{
 			out[i] = -32768;
+		}
 		else
+		{
 			out[i] = (short) bufferedOutput[i];
+		}
 	}
 
 	zeroBufferedOutput = true;
@@ -750,9 +836,13 @@ unsigned RakVoice::GetBufferedBytesToSend(RakNetGUID guid) const
 		{
 			channel = voiceChannels[index];
 			if (channel->outgoingWriteIndex >= channel->outgoingReadIndex)
+			{
 				return channel->outgoingWriteIndex - channel->outgoingReadIndex;
+			}
 			else
+			{
 				return channel->outgoingWriteIndex + (totalBufferSize - channel->outgoingReadIndex);
+			}
 		}
 	}
 	else
@@ -762,9 +852,13 @@ unsigned RakVoice::GetBufferedBytesToSend(RakNetGUID guid) const
 		{
 			channel = voiceChannels[i];
 			if (channel->outgoingWriteIndex >= channel->outgoingReadIndex)
+			{
 				total += channel->outgoingWriteIndex - channel->outgoingReadIndex;
+			}
 			else
+			{
 				total += channel->outgoingWriteIndex + (totalBufferSize - channel->outgoingReadIndex);
+			}
 		}
 		return total;
 	}
@@ -786,9 +880,13 @@ unsigned RakVoice::GetBufferedBytesToReturn(RakNetGUID guid) const
 		{
 			channel = voiceChannels[index];
 			if (channel->incomingReadIndex <= channel->incomingWriteIndex)
+			{
 				return channel->incomingWriteIndex - channel->incomingReadIndex;
+			}
 			else
+			{
 				return totalBufferSize - channel->incomingReadIndex + channel->incomingWriteIndex;
+			}
 		}
 	}
 	else
@@ -798,9 +896,13 @@ unsigned RakVoice::GetBufferedBytesToReturn(RakNetGUID guid) const
 		{
 			channel = voiceChannels[i];
 			if (channel->incomingReadIndex <= channel->incomingWriteIndex)
+			{
 				total += channel->incomingWriteIndex - channel->incomingReadIndex;
+			}
 			else
+			{
 				total += totalBufferSize - channel->incomingReadIndex + channel->incomingWriteIndex;
+			}
 		}
 		return total;
 	}
@@ -831,13 +933,17 @@ void RakVoice::DropRelayBatches(void)
 void RakVoice::Update(void)
 {
 	if (networkThreadCodec == false)
+	{
 		RunCodec();
+	}
 }
 
 void RakVoice::UpdateNetworkThread(void)
 {
 	if (networkThreadCodec)
+	{
 		RunCodec();
+	}
 	// Also once no longer a relay host: what was batched before still goes.
 	FlushRelayBatches(false);
 }
@@ -870,7 +976,9 @@ void RakVoice::RunCodec(void)
 	// genuinely nothing to do -- including for a relay host, whose channel list is always
 	// empty (OnOpenChannelRequest refuses to open one while bufferedOutput is null).
 	if (!IsInitialized())
+	{
 		return;
+	}
 
 	tempOutput[0] = ID_RAKVOICE_DATA;
 
@@ -880,9 +988,13 @@ void RakVoice::RunCodec(void)
 	if (zeroBufferedOutput)
 	{
 		for (i = 0; i < bufferedOutputCount; i++)
+		{
 			bufferedOutput[i] = 0.0f;
+		}
 		for (i = 0; i < voiceChannels.size(); i++)
+		{
 			voiceChannels[i]->copiedOutgoingBufferToBufferedOutput = false;
+		}
 		zeroBufferedOutput = false;
 	}
 
@@ -898,15 +1010,21 @@ void RakVoice::RunCodec(void)
 		{
 			channel = voiceChannels[i - 1];
 			if (channel->guid == selfGuid)
+			{
 				continue;
+			}
 			if (currentTime - channel->lastDecode > RAKVOICE_RELAY_CHANNEL_TIMEOUT_MS)
+			{
 				FreeChannelMemory(i - 1, true);
+			}
 		}
 	}
 
 	// A gap behind the last frame of a burst must not wait for the next burst to be noticed.
 	for (i = 0; i < voiceChannels.size(); i++)
+	{
 		SettleHeldFrames(voiceChannels[i], currentTime);
+	}
 
 	for (i = 0; i < voiceChannels.size(); i++)
 	{
@@ -917,9 +1035,13 @@ void RakVoice::RunCodec(void)
 			channel->isSendingVoiceData = false;
 
 			if (channel->outgoingWriteIndex >= channel->outgoingReadIndex)
+			{
 				bytesAvailable = channel->outgoingWriteIndex - channel->outgoingReadIndex;
+			}
 			else
+			{
 				bytesAvailable = channel->outgoingWriteIndex + (totalBufferSize - channel->outgoingReadIndex);
+			}
 
 			opusBlockSize = channel->frameSizeSamples * SAMPLESIZE;
 			opusFramesAvailable = bytesAvailable / opusBlockSize;
@@ -962,12 +1084,16 @@ void RakVoice::RunCodec(void)
 						{
 							float floatSamples[RNNOISE_FRAME_SIZE];
 							for (int s = 0; s < RNNOISE_FRAME_SIZE; s++)
+							{
 								floatSamples[s] = (float) samples[s];
+							}
 
 							rnnoise_process_frame(channel->denoiser, floatSamples, floatSamples);
 
 							for (int s = 0; s < RNNOISE_FRAME_SIZE; s++)
+							{
 								samples[s] = (short) floatSamples[s];
+							}
 						}
 					}
 
@@ -978,7 +1104,9 @@ void RakVoice::RunCodec(void)
 					channel->outgoingReadIndex = (channel->outgoingReadIndex + opusBlockSize) % totalBufferSize;
 
 					if (encodedBytes == 0)
+					{
 						continue;
+					}
 
 					channel->isSendingVoiceData = true;
 
@@ -1040,9 +1168,13 @@ void RakVoice::RunCodec(void)
 		if (perSpeakerOutput == false && channel->copiedOutgoingBufferToBufferedOutput == false)
 		{
 			if (channel->incomingReadIndex <= channel->incomingWriteIndex)
+			{
 				bytesWaitingToReturn = channel->incomingWriteIndex - channel->incomingReadIndex;
+			}
 			else
+			{
 				bytesWaitingToReturn = totalBufferSize - channel->incomingReadIndex + channel->incomingWriteIndex;
+			}
 
 			if (bytesWaitingToReturn == 0)
 			{
@@ -1061,7 +1193,9 @@ void RakVoice::RunCodec(void)
 				{
 					channel->incomingWriteIndex = channel->incomingReadIndex + bufferSizeBytes;
 					if (channel->incomingWriteIndex >= totalBufferSize)
+					{
 						channel->incomingWriteIndex -= totalBufferSize;
+					}
 				}
 
 				short *in = (short *) (channel->incomingBuffer + channel->incomingReadIndex);
@@ -1072,7 +1206,9 @@ void RakVoice::RunCodec(void)
 
 				channel->incomingReadIndex += bufferSizeBytes;
 				if (channel->incomingReadIndex >= totalBufferSize)
+				{
 					channel->incomingReadIndex -= totalBufferSize;
+				}
 			}
 		}
 	}
@@ -1086,7 +1222,9 @@ PluginReceiveResult RakVoice::OnReceive(Packet *packet)
 	// Every branch below dispatches on data[0]; an empty packet would read past the
 	// buffer before any handler gets a chance to validate.
 	if (packet == nullptr || packet->length == 0)
+	{
 		return RR_CONTINUE_PROCESSING;
+	}
 
 	switch (packet->data[0])
 	{
@@ -1106,7 +1244,9 @@ PluginReceiveResult RakVoice::OnReceive(Packet *packet)
 		// A relay host never decodes. OnReceiveNetworkThread relays these before they are
 		// queued; one only gets here if it was queued just before SetRelayHost() took effect.
 		if (relayHost)
+		{
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
 		OnRelayVoiceData(packet);
 		return RR_STOP_PROCESSING_AND_DEALLOCATE;
 	}
@@ -1117,7 +1257,9 @@ PluginReceiveResult RakVoice::OnReceive(Packet *packet)
 PluginReceiveResult RakVoice::OnReceiveNetworkThread(Packet *packet)
 {
 	if (packet == nullptr || packet->length == 0)
+	{
 		return RR_CONTINUE_PROCESSING;
+	}
 
 	// Decoded here rather than in OnReceive, so a listener keeps hearing while Receive() waits.
 	if (networkThreadCodec && !relayHost)
@@ -1137,7 +1279,9 @@ PluginReceiveResult RakVoice::OnReceiveNetworkThread(Packet *packet)
 	}
 
 	if (!relayHost || packet->data[0] != ID_RAKVOICE_RELAY_DATA)
+	{
 		return RR_CONTINUE_PROCESSING;
+	}
 
 	relayFrameHandlerMutex.Lock();
 	// Re-checked under the lock: SetRelayHost(nullptr) may have run since the test above.
@@ -1174,18 +1318,26 @@ void RakVoice::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID
 	(void) systemAddress;
 
 	if (lostConnectionReason == LCR_CLOSED_BY_USER)
+	{
 		CloseVoiceChannel(rakNetGUID);
+	}
 	else
+	{
 		FreeChannelMemory(rakNetGUID);
+	}
 }
 
 void RakVoice::OnOpenChannelRequest(Packet *packet)
 {
 	if (HasVoiceChannel(packet->guid))
+	{
 		return;
+	}
 
 	if (bufferedOutput == nullptr)
+	{
 		return;
+	}
 
 	OpenChannel(packet);
 
@@ -1198,14 +1350,18 @@ void RakVoice::OnOpenChannelRequest(Packet *packet)
 void RakVoice::OnOpenChannelReply(Packet *packet)
 {
 	if (HasVoiceChannel(packet->guid))
+	{
 		return;
+	}
 
 	// Same guard as OnOpenChannelRequest. Without it an unsolicited reply opens a
 	// channel on an uninitialised instance, where bufferSizeBytes is 0 and the rings
 	// below are allocated empty. Off the relay path the encoder create would fail
 	// first and bail, but a decode-only relay channel skips that create entirely.
 	if (bufferedOutput == nullptr)
+	{
 		return;
+	}
 
 	OpenChannel(packet);
 }
@@ -1263,7 +1419,9 @@ void RakVoice::OpenChannel(Packet *packet)
 	if (error != OPUS_OK || channel->decoder == nullptr)
 	{
 		if (channel->encoder)
+		{
 			opus_encoder_destroy(channel->encoder);
+		}
 		RakAssert(0);
 		delete channel;
 		return;
@@ -1276,9 +1434,13 @@ void RakVoice::OpenChannel(Packet *packet)
 		opus_encoder_ctl(channel->encoder, OPUS_SET_DTX(defaultVADState ? 1 : 0));
 		opus_encoder_ctl(channel->encoder, OPUS_SET_SIGNAL(defaultSignalType));
 		if (defaultBitrate > 0)
+		{
 			opus_encoder_ctl(channel->encoder, OPUS_SET_BITRATE(defaultBitrate));
+		}
 		if (defaultComplexity >= 0)
+		{
 			opus_encoder_ctl(channel->encoder, OPUS_SET_COMPLEXITY(defaultComplexity));
+		}
 
 		// In-band FEC: every frame carries a low-bitrate copy of the one before, which
 		// DecodeIntoChannel's receiver decodes when that one never arrives.
@@ -1312,7 +1474,9 @@ void RakVoice::OpenChannel(Packet *packet)
 	channel->incomingSeeded = false;
 	channel->lastEmit = 0;
 	for (unsigned slot = 0; slot < RAKVOICE_REORDER_WINDOW; slot++)
+	{
 		channel->held[slot].valid = false;
+	}
 
 	bool objectExists;
 	const unsigned insertAt = FindVoiceChannel(packet->guid, &objectExists);
@@ -1329,7 +1493,9 @@ void RakVoice::SetVAD(bool enable)
 	{
 		// Decode-only relay channels have no encoder.
 		if (voiceChannels[index]->encoder == nullptr)
+		{
 			continue;
+		}
 		opus_encoder_ctl(voiceChannels[index]->encoder, OPUS_SET_DTX(enable ? 1 : 0));
 	}
 }
@@ -1348,9 +1514,13 @@ void RakVoice::SetEncoderBitrate(int bitsPerSecond)
 	{
 		// Decode-only relay channels have no encoder.
 		if (voiceChannels[index]->encoder == nullptr)
+		{
 			continue;
+		}
 		if (bitsPerSecond > 0)
+		{
 			opus_encoder_ctl(voiceChannels[index]->encoder, OPUS_SET_BITRATE(bitsPerSecond));
+		}
 	}
 }
 
@@ -1363,9 +1533,13 @@ void RakVoice::SetEncoderComplexity(int complexity)
 	{
 		// Decode-only relay channels have no encoder.
 		if (voiceChannels[index]->encoder == nullptr)
+		{
 			continue;
+		}
 		if (defaultComplexity >= 0)
+		{
 			opus_encoder_ctl(voiceChannels[index]->encoder, OPUS_SET_COMPLEXITY(defaultComplexity));
+		}
 	}
 }
 
@@ -1377,7 +1551,9 @@ void RakVoice::SetVBR(bool enable)
 	{
 		// Decode-only relay channels have no encoder.
 		if (voiceChannels[index]->encoder == nullptr)
+		{
 			continue;
+		}
 		opus_encoder_ctl(voiceChannels[index]->encoder, OPUS_SET_VBR(enable ? 1 : 0));
 	}
 }
@@ -1390,7 +1566,9 @@ void RakVoice::SetSignalType(int signalType)
 	{
 		// Decode-only relay channels have no encoder.
 		if (voiceChannels[index]->encoder == nullptr)
+		{
 			continue;
+		}
 		opus_encoder_ctl(voiceChannels[index]->encoder, OPUS_SET_SIGNAL(signalType));
 	}
 }
@@ -1433,18 +1611,26 @@ void RakVoice::FreeChannelMemory(unsigned index, bool removeIndex)
 	channel = voiceChannels[index];
 
 	if (channel->encoder)
+	{
 		opus_encoder_destroy(channel->encoder);
+	}
 	if (channel->decoder)
+	{
 		opus_decoder_destroy(channel->decoder);
+	}
 	if (channel->denoiser)
+	{
 		rnnoise_destroy(channel->denoiser);
+	}
 
 	std::free(channel->incomingBuffer);
 	std::free(channel->outgoingBuffer);
 	delete channel;
 
 	if (removeIndex)
+	{
 		voiceChannels.erase(voiceChannels.begin() + index);
+	}
 }
 
 void RakVoice::OnVoiceData(Packet *packet)
@@ -1458,7 +1644,9 @@ void RakVoice::OnVoiceData(Packet *packet)
 	// payload length below would underflow to a huge unsigned value that reaches
 	// opus_decode. Remote-triggerable, so it is checked before anything else.
 	if (packet->length <= (unsigned) headerSize)
+	{
 		return;
+	}
 
 	index = FindVoiceChannel(packet->guid, &objectExists);
 	if (objectExists)
@@ -1479,7 +1667,9 @@ void RakVoice::DecodeIntoChannel(VoiceChannel *channel, unsigned short packetMes
 	channel->lastDecode = now;
 
 	if (payloadLength == 0 || payloadLength > RAKVOICE_MAX_FRAME_PAYLOAD)
+	{
 		return;
+	}
 
 	// The first frame heard defines where the stream is. Seeding from zero instead would read
 	// every frame of a sender whose counter has passed 32767 as late, and drop them all.
@@ -1494,14 +1684,18 @@ void RakVoice::DecodeIntoChannel(VoiceChannel *channel, unsigned short packetMes
 
 	// Already decoded or concealed.
 	if (ahead > ((unsigned short) -1) / 2)
+	{
 		return;
+	}
 
 	// Too far ahead to be a reordering: the stream moved on while we were not hearing it.
 	// Nothing held can still be played in order, so start again from this frame.
 	if (ahead >= RAKVOICE_REORDER_WINDOW)
 	{
 		for (unsigned slot = 0; slot < RAKVOICE_REORDER_WINDOW; slot++)
+		{
 			channel->held[slot].valid = false;
+		}
 		opus_decoder_ctl(channel->decoder, OPUS_RESET_STATE);
 		channel->incomingMessageNumber = packetMessageNumber;
 	}
@@ -1517,7 +1711,9 @@ void RakVoice::DecodeIntoChannel(VoiceChannel *channel, unsigned short packetMes
 
 	VoiceChannel::HeldFrame &slot = channel->held[packetMessageNumber % RAKVOICE_REORDER_WINDOW];
 	if (slot.valid && slot.sequence == packetMessageNumber)
+	{
 		return;
+	}
 
 	slot.valid = true;
 	slot.sequence = packetMessageNumber;
@@ -1534,7 +1730,9 @@ void RakVoice::DrainHeldFrames(VoiceChannel *channel, MafiaNet::TimeMS now)
 	{
 		VoiceChannel::HeldFrame &slot = channel->held[channel->incomingMessageNumber % RAKVOICE_REORDER_WINDOW];
 		if (slot.valid == false || slot.sequence != channel->incomingMessageNumber)
+		{
 			return;
+		}
 
 		slot.valid = false;
 		DecodeFrame(channel, slot.payload, slot.bytes, false);
@@ -1546,7 +1744,9 @@ void RakVoice::DrainHeldFrames(VoiceChannel *channel, MafiaNet::TimeMS now)
 void RakVoice::SettleHeldFrames(VoiceChannel *channel, MafiaNet::TimeMS now)
 {
 	if (channel->decoder == nullptr)
+	{
 		return;
+	}
 
 	for (;;)
 	{
@@ -1559,7 +1759,9 @@ void RakVoice::SettleHeldFrames(VoiceChannel *channel, MafiaNet::TimeMS now)
 		{
 			const VoiceChannel::HeldFrame &slot = channel->held[index];
 			if (slot.valid == false)
+			{
 				continue;
+			}
 
 			held++;
 			const unsigned short ahead = slot.sequence - channel->incomingMessageNumber;
@@ -1569,14 +1771,20 @@ void RakVoice::SettleHeldFrames(VoiceChannel *channel, MafiaNet::TimeMS now)
 				nearest = index;
 			}
 			if (slot.arrival < oldest)
+			{
 				oldest = slot.arrival;
+			}
 		}
 
 		if (held == 0)
+		{
 			return;
+		}
 
 		if (held < RAKVOICE_REORDER_MAX_HELD && now - oldest < RAKVOICE_REORDER_WAIT_MS)
+		{
 			return;
+		}
 
 		// The missing frames are filled in place, so everything after them keeps its timing.
 		// In time they are extrapolated from the audio before; late, they are silence and the
@@ -1589,14 +1797,20 @@ void RakVoice::SettleHeldFrames(VoiceChannel *channel, MafiaNet::TimeMS now)
 		const unsigned filled = whole ? gap - 1u : RAKVOICE_MAX_CONCEALED_FRAMES;
 
 		if (inTime == false)
+		{
 			opus_decoder_ctl(channel->decoder, OPUS_RESET_STATE);
+		}
 
 		for (unsigned i = 0; i < filled; i++)
 		{
 			if (inTime)
+			{
 				DecodeFrame(channel, nullptr, 0, false);
+			}
 			else
+			{
 				WriteSilenceToChannel(channel);
+			}
 		}
 
 		if (whole)
@@ -1631,24 +1845,34 @@ void RakVoice::DecodeFrame(VoiceChannel *channel, const unsigned char *payload, 
 	// A frame the codec rejects is concealed rather than dropped, so the stream keeps its length
 	// and the frames after it stay where they belong.
 	if (samples <= 0 && payload != nullptr)
+	{
 		samples = opus_decode(channel->decoder, nullptr, 0, decodedBuffer, decodedFrameSize, 0);
+	}
 
 	if (samples > 0)
+	{
 		WriteOutputToChannel(channel, (char *) decodedBuffer, samples * SAMPLESIZE);
+	}
 }
 
 int RakVoice::EncodeFrame(VoiceChannel *channel, short *samples, unsigned char *out, int capacity)
 {
 	int encodedBytes = opus_encode(channel->encoder, samples, channel->frameSizeSamples, out, (opus_int32) capacity);
 	if (encodedBytes < 0)
+	{
 		return 0;
+	}
 
 	if (defaultVADState == false)
+	{
 		return encodedBytes;
+	}
 
 	// DTX: a packet this small is a DTX packet, carrying nothing to play.
 	if (encodedBytes <= 2)
+	{
 		return 0;
+	}
 
 	// Still in DTX, yet a whole frame: Opus codes one every 400ms of silence to refresh the far
 	// end's comfort noise. The receiver here never runs comfort-noise generation -- it cannot
@@ -1656,7 +1880,9 @@ int RakVoice::EncodeFrame(VoiceChannel *channel, short *samples, unsigned char *
 	// burst of noise in the middle of the silence.
 	opus_int32 inDtx = 0;
 	if (opus_encoder_ctl(channel->encoder, OPUS_GET_IN_DTX(&inDtx)) == OPUS_OK && inDtx != 0)
+	{
 		return 0;
+	}
 
 	return encodedBytes;
 }
@@ -1666,16 +1892,22 @@ VoiceChannel *RakVoice::GetOrCreateChannel(RakNetGUID origin)
 	bool objectExists;
 	unsigned index = FindVoiceChannel(origin, &objectExists);
 	if (objectExists)
+	{
 		return voiceChannels[index];
+	}
 
 	if (IsInitialized() == false)
+	{
 		return nullptr;
+	}
 
 	// Each new origin costs a decoder plus two bufferSizeBytes*100 rings. Without a
 	// cap, fabricated origins -- from a compromised host, or a sender spoofing them --
 	// drive unbounded allocation held for RAKVOICE_RELAY_CHANNEL_TIMEOUT_MS.
 	if (voiceChannels.size() >= RAKVOICE_MAX_RELAY_SPEAKERS)
+	{
 		return nullptr;
+	}
 
 	// Application decode cap, on top of that memory backstop. Counted excluding the
 	// self-keyed encoder channel, so a caller asking for N decoders gets N.
@@ -1685,7 +1917,9 @@ VoiceChannel *RakVoice::GetOrCreateChannel(RakNetGUID origin)
 		// so decoders follow whoever is actually talking. Refuses only when every current
 		// speaker is still active, which is also what stops decoder churn.
 		if (EvictIdlestRelaySpeaker(MafiaNet::GetTimeMS()) == false)
+		{
 			return nullptr;
+		}
 	}
 
 	// Lazily allocate a decoder the first time we hear from this speaker. Relay speakers are
@@ -1710,7 +1944,9 @@ VoiceChannel *RakVoice::GetOrCreateChannel(RakNetGUID origin)
 void RakVoice::OnRelayVoiceData(Packet *packet)
 {
 	if (packet->length <= RAKVOICE_RELAY_OFFSET_VERSION)
+	{
 		return;
+	}
 
 	if (packet->data[RAKVOICE_RELAY_OFFSET_VERSION] != RAKVOICE_RELAY_BATCH_VERSION)
 	{
@@ -1731,10 +1967,14 @@ void RakVoice::OnRelayVoiceData(Packet *packet)
 		memcpy(&frameLength, packet->data + offset, sizeof(uint16_t));
 		offset += sizeof(uint16_t);
 		if (frameLength > packet->length - offset)
+		{
 			return;
+		}
 		const unsigned char *frame = packet->data + offset;
 		if (frameLength > RAKVOICE_RELAY_HEADER_SIZE && frame[0] == ID_RAKVOICE_RELAY_DATA)
+		{
 			OnRelayFrameBytes(frame, frameLength);
+		}
 		offset += frameLength;
 	}
 }
@@ -1742,19 +1982,27 @@ void RakVoice::OnRelayVoiceData(Packet *packet)
 void RakVoice::OnRelayFrameBytes(const unsigned char *data, unsigned length)
 {
 	if (length <= RAKVOICE_RELAY_HEADER_SIZE)
+	{
 		return;
+	}
 
 	// Unknown wire format: drop silently and early, before reading any other field.
 	if (data[RAKVOICE_RELAY_OFFSET_VERSION] != RAKVOICE_RELAY_FORMAT_VERSION)
+	{
 		return;
+	}
 
 	RakNetGUID origin = ReadRelayOriginBytes(data, length);
 	if (origin == UNASSIGNED_RAKNET_GUID || origin == rakPeerInterface->GetMyGUID())
+	{
 		return;
+	}
 
 	VoiceChannel *channel = GetOrCreateChannel(origin);
 	if (channel == nullptr)
+	{
 		return;
+	}
 
 	// Reuse the existing decode path by handing it the payload in the same shape the
 	// non-relay decoder gets, keyed on the channel we just resolved.
@@ -1770,7 +2018,9 @@ bool RakVoice::ReceiveFrameFrom(RakNetGUID origin, void *out)
 	bool objectExists;
 	unsigned index = FindVoiceChannel(origin, &objectExists);
 	if (!objectExists)
+	{
 		return false;
+	}
 
 	VoiceChannel *channel = voiceChannels[index];
 	unsigned totalBufferSize = bufferSizeBytes * FRAME_INCOMING_BUFFER_COUNT;
@@ -1780,7 +2030,9 @@ bool RakVoice::ReceiveFrameFrom(RakNetGUID origin, void *out)
 	                         : totalBufferSize - channel->incomingReadIndex + channel->incomingWriteIndex;
 
 	if (available < bufferSizeBytes)
+	{
 		return false;
+	}
 
 	char *dst = (char *) out;
 	unsigned firstChunk = totalBufferSize - channel->incomingReadIndex;
@@ -1796,7 +2048,9 @@ bool RakVoice::ReceiveFrameFrom(RakNetGUID origin, void *out)
 
 	channel->incomingReadIndex += bufferSizeBytes;
 	if (channel->incomingReadIndex >= totalBufferSize)
+	{
 		channel->incomingReadIndex -= totalBufferSize;
+	}
 
 	return true;
 }
@@ -1812,7 +2066,9 @@ void RakVoice::GetActiveSpeakers(std::vector<RakNetGUID> &out)
 	for (const VoiceChannel *channel : voiceChannels)
 	{
 		if (channel->guid == self)
+		{
 			continue;
+		}
 		out.push_back(channel->guid);
 	}
 }
@@ -1830,9 +2086,13 @@ void RakVoice::WriteOutputToChannel(VoiceChannel *channel, char *dataToWrite, in
 
 	totalBufferSize = bufferSizeBytes * FRAME_INCOMING_BUFFER_COUNT;
 	if (channel->incomingWriteIndex >= channel->incomingReadIndex)
+	{
 		remainingBufferSize = totalBufferSize - (channel->incomingWriteIndex - channel->incomingReadIndex);
+	}
 	else
+	{
 		remainingBufferSize = channel->incomingReadIndex - channel->incomingWriteIndex;
+	}
 
 	if (channel->incomingWriteIndex + bytesToWrite <= totalBufferSize)
 	{
@@ -1851,6 +2111,8 @@ void RakVoice::WriteOutputToChannel(VoiceChannel *channel, char *dataToWrite, in
 		RakAssert(0); // Buffer overflow warning
 		channel->incomingReadIndex += bufferSizeBytes;
 		if (channel->incomingReadIndex >= totalBufferSize)
+		{
 			channel->incomingReadIndex -= totalBufferSize;
+		}
 	}
 }

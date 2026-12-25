@@ -66,7 +66,9 @@ int main(void)
 		printf("Enter the server port\n");
 		Gets(serverPort, sizeof(serverPort));
 		if (serverPort[0] == 0)
+		{
 			strcpy_s(serverPort, "60001");
+		}
 		const int intServerPort = atoi(serverPort);
 		if ((intServerPort < 0) || (intServerPort > std::numeric_limits<unsigned short>::max()))
 		{
@@ -81,7 +83,9 @@ int main(void)
 		b = server->Startup(2, &socketDescriptor, 1) == MafiaNet::RAKNET_STARTED;
 		server->SetMaximumIncomingConnections(2);
 		if (b)
+		{
 			printf("Server started, waiting for connections.\n");
+		}
 		else
 		{
 			printf("Server failed to start.  Terminating.\n");
@@ -97,7 +101,9 @@ int main(void)
 		printf("Enter the client port to listen on, or 0\n");
 		Gets(clientPort, sizeof(clientPort));
 		if (clientPort[0] == 0)
+		{
 			strcpy_s(clientPort, "60000");
+		}
 		const int intClientPort = atoi(clientPort);
 		if ((intClientPort < 0) || (intClientPort > std::numeric_limits<unsigned short>::max()))
 		{
@@ -109,7 +115,9 @@ int main(void)
 		printf("Enter the port to ping\n");
 		Gets(serverPort, sizeof(serverPort));
 		if (serverPort[0] == 0)
+		{
 			strcpy_s(serverPort, "60001");
+		}
 		const int intServerPort = atoi(serverPort);
 		if ((intServerPort < 0) || (intServerPort > std::numeric_limits<unsigned short>::max()))
 		{
@@ -137,15 +145,21 @@ int main(void)
 		quitTime = MafiaNet::GetTimeMS() + 5000;
 	}
 	else
+	{
 		quitTime = MafiaNet::GetTimeMS() + atoi(str) * 1000;
+	}
 
 	// Loop for input
 	while (MafiaNet::GetTimeMS() < quitTime)
 	{
 		if (server)
+		{
 			p = Sample::ReceiveAndAcceptRequests(server);
+		}
 		else
+		{
 			p = client->Receive();
+		}
 
 		if (p == 0)
 		{
@@ -153,7 +167,9 @@ int main(void)
 			continue;
 		}
 		if (server)
+		{
 			server->DeallocatePacket(p);
+		}
 		else
 		{
 			if (p->data[0] == ID_UNCONNECTED_PONG)
@@ -180,9 +196,13 @@ int main(void)
 
 	// We're done with the network
 	if (server)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(server);
+	}
 	if (client)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(client);
+	}
 
 	return 0;
 }

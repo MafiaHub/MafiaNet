@@ -69,7 +69,9 @@ TEST(StringCompressor, DecodeIntoSmallBufferTruncatesInsideIt)
 	EXPECT_EQ(7u, strlen(output));
 	EXPECT_EQ(0, strncmp(output, text, strlen(output)));
 	for (size_t i = 8; i < sizeof(output); i++)
+	{
 		EXPECT_EQ(0x55, (unsigned char) output[i]) << "byte " << i << " written past maxCharsToWrite";
+	}
 }
 
 TEST(StringCompressor, GeneratedLanguageRoundTripsAndReplacesThePreviousTree)

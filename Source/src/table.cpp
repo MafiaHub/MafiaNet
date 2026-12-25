@@ -37,9 +37,13 @@ char *AllocateCellBuffer(const char *source, std::size_t length)
 {
 	char *buffer = static_cast<char *>(std::malloc(length + 1));
 	if (buffer == nullptr)
+	{
 		return nullptr;
+	}
 	if (length > 0)
+	{
 		std::memcpy(buffer, source, length);
+	}
 	buffer[length] = 0;
 	return buffer;
 }
@@ -50,7 +54,9 @@ char *AllocateCellBuffer(const char *source, std::size_t length)
 std::size_t OwnedLength(const Table::Cell &cell)
 {
 	if (!(cell.i > 0.0)) // also NaN
+	{
 		return 0;
+	}
 	constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
 	return cell.i >= static_cast<double>(kMax) ? kMax : static_cast<std::size_t>(cell.i);
 }
@@ -60,7 +66,9 @@ std::size_t OwnedLength(const Table::Cell &cell)
 int BinaryLengthOf(double numericValue)
 {
 	if (!(numericValue > 0.0) || numericValue >= static_cast<double>(std::numeric_limits<int>::max()))
+	{
 		return 0;
+	}
 	return static_cast<int>(numericValue);
 }
 
@@ -90,7 +98,9 @@ Table::Cell::~Cell()
 Table::Cell &Table::Cell::operator=(const Table::Cell &input)
 {
 	if (this == &input)
+	{
 		return *this;
+	}
 	isEmpty = input.isEmpty;
 	i = input.i;
 	ptr = input.ptr;
@@ -172,14 +182,20 @@ void Table::Cell::Get(char *output, int *outputLength)
 	RakAssert(isEmpty == false);
 	const std::size_t length = c ? OwnedLength(*this) : 0;
 	if (length > 0)
+	{
 		std::memcpy(output, c, length);
+	}
 	if (outputLength)
+	{
 		*outputLength = (int) length;
+	}
 }
 std::string Table::Cell::ToString(ColumnType columnType)
 {
 	if (isEmpty)
+	{
 		return {};
+	}
 
 	if (columnType == NUMERIC)
 	{
@@ -223,20 +239,28 @@ void Table::Cell::SetByType(double numericValue, char *charValue, void *inPtr, C
 		SetPtr(inPtr);
 	}
 	else
+	{
 		Clear();
+	}
 }
 Table::ColumnType Table::Cell::EstimateColumnType(void) const
 {
 	if (c)
 	{
 		if (i != 0.0f)
+		{
 			return BINARY;
+		}
 		else
+		{
 			return STRING;
+		}
 	}
 
 	if (ptr)
+	{
 		return POINTER;
+	}
 	return NUMERIC;
 }
 void Table::Cell::Clear(void)
@@ -281,36 +305,48 @@ Table::Table(const Table &input)
 Table &Table::operator=(const Table &input)
 {
 	if (this == &input)
+	{
 		return *this;
+	}
 
 	Clear();
 
 	for (unsigned columnIndex = 0; columnIndex < input.GetColumnCount(); columnIndex++)
+	{
 		AddColumn(input.ColumnName(columnIndex), input.GetColumnType(columnIndex));
+	}
 
 	for (const auto &entry : input.rows)
+	{
 		AddRow(entry.first, entry.second->cells, false);
+	}
 
 	return *this;
 }
 unsigned Table::AddColumn(const char columnName[_TABLE_MAX_COLUMN_NAME_LENGTH], ColumnType columnType)
 {
 	if (columnName[0] == 0)
+	{
 		return (unsigned) -1;
+	}
 
 	// Add this column.
 	columns.push_back(Table::ColumnDescriptor(columnName, columnType));
 
 	// Extend the rows by one
 	for (auto &entry : rows)
+	{
 		entry.second->cells.push_back(std::make_unique<Cell>());
+	}
 
 	return (unsigned) columns.size() - 1;
 }
 void Table::RemoveColumn(unsigned columnIndex)
 {
 	if (columnIndex >= columns.size())
+	{
 		return;
+	}
 
 	columns.erase(columns.begin() + columnIndex);
 
@@ -324,8 +360,12 @@ void Table::RemoveColumn(unsigned columnIndex)
 unsigned Table::ColumnIndex(const char *columnName) const
 {
 	for (std::size_t columnIndex = 0; columnIndex < columns.size(); columnIndex++)
+	{
 		if (strcmp(columnName, columns[columnIndex].columnName) == 0)
+		{
 			return (unsigned) columnIndex;
+		}
+	}
 	return (unsigned) -1;
 }
 unsigned Table::ColumnIndex(char columnName[_TABLE_MAX_COLUMN_NAME_LENGTH]) const
@@ -335,16 +375,24 @@ unsigned Table::ColumnIndex(char columnName[_TABLE_MAX_COLUMN_NAME_LENGTH]) cons
 char *Table::ColumnName(unsigned index) const
 {
 	if (index >= columns.size())
+	{
 		return 0;
+	}
 	else
+	{
 		return (char *) columns[index].columnName;
+	}
 }
 Table::ColumnType Table::GetColumnType(unsigned index) const
 {
 	if (index >= columns.size())
+	{
 		return (Table::ColumnType) 0;
+	}
 	else
+	{
 		return columns[index].columnType;
+	}
 }
 unsigned Table::GetColumnCount(void) const
 {
@@ -357,11 +405,15 @@ unsigned Table::GetRowCount(void) const
 Table::Row *Table::AddRow(unsigned rowId)
 {
 	if (rows.count(rowId) != 0)
+	{
 		return nullptr; // Already exists
+	}
 	auto newRow = std::make_unique<Row>();
 	newRow->cells.reserve(columns.size());
 	for (std::size_t columnIndex = 0; columnIndex < columns.size(); columnIndex++)
+	{
 		newRow->cells.push_back(std::make_unique<Cell>());
+	}
 	Row *row = newRow.get();
 	rows.emplace(rowId, std::move(newRow));
 	return row;
@@ -369,7 +421,9 @@ Table::Row *Table::AddRow(unsigned rowId)
 Table::Row *Table::AddRow(unsigned rowId, const std::vector<Cell> &initialCellValues)
 {
 	if (rows.count(rowId) != 0)
+	{
 		return nullptr; // Already exists
+	}
 	auto newRow = std::make_unique<Row>();
 	newRow->cells.reserve(columns.size());
 	for (std::size_t columnIndex = 0; columnIndex < columns.size(); columnIndex++)
@@ -382,7 +436,9 @@ Table::Row *Table::AddRow(unsigned rowId, const std::vector<Cell> &initialCellVa
 			newRow->cells.push_back(std::move(cell));
 		}
 		else
+		{
 			newRow->cells.push_back(std::make_unique<Cell>());
+		}
 	}
 	Row *row = newRow.get();
 	rows.emplace(rowId, std::move(newRow));
@@ -401,12 +457,18 @@ void FillCells(Table::Row &newRow, const std::vector<Table::ColumnDescriptor> &c
 		if (initial && initial->isEmpty == false)
 		{
 			if (copyCells == false)
+			{
 				newRow.cells.push_back(std::make_unique<Table::Cell>(initial->i, initial->c, initial->ptr, columns[columnIndex].columnType));
+			}
 			else
+			{
 				newRow.cells.push_back(std::make_unique<Table::Cell>(*initial));
+			}
 		}
 		else
+		{
 			newRow.cells.push_back(std::make_unique<Table::Cell>());
+		}
 	}
 }
 } // namespace table_detail
@@ -415,7 +477,9 @@ using namespace table_detail;
 Table::Row *Table::AddRow(unsigned rowId, const std::vector<Cell *> &initialCellValues, bool copyCells)
 {
 	if (rows.count(rowId) != 0)
+	{
 		return nullptr; // Already exists
+	}
 	auto newRow = std::make_unique<Row>();
 	FillCells(*newRow, columns, initialCellValues, copyCells);
 	Row *row = newRow.get();
@@ -425,7 +489,9 @@ Table::Row *Table::AddRow(unsigned rowId, const std::vector<Cell *> &initialCell
 Table::Row *Table::AddRow(unsigned rowId, const std::vector<std::unique_ptr<Cell>> &initialCellValues, bool copyCells)
 {
 	if (rows.count(rowId) != 0)
+	{
 		return nullptr; // Already exists
+	}
 	auto newRow = std::make_unique<Row>();
 	FillCells(*newRow, columns, initialCellValues, copyCells);
 	Row *row = newRow.get();
@@ -437,16 +503,22 @@ Table::Row *Table::AddRowColumns(unsigned rowId, Row *row, const std::vector<uns
 	// Called on the result table: column k of this table is column columnIndices[k] of the source,
 	// with the same type (QueryTable added it that way).
 	if (rows.count(rowId) != 0)
+	{
 		return nullptr;
+	}
 	auto newRow = std::make_unique<Row>();
 	newRow->cells.reserve(columnIndices.size());
 	for (std::size_t columnIndex = 0; columnIndex < columnIndices.size(); columnIndex++)
 	{
 		const Cell &source = *row->cells[columnIndices[columnIndex]];
 		if (source.isEmpty == false)
+		{
 			newRow->cells.push_back(std::make_unique<Cell>(source.i, source.c, source.ptr, columns[columnIndex].columnType));
+		}
 		else
+		{
 			newRow->cells.push_back(std::make_unique<Cell>());
+		}
 	}
 	Row *added = newRow.get();
 	rows.emplace(rowId, std::move(newRow));
@@ -459,7 +531,9 @@ bool Table::RemoveRow(unsigned rowId)
 void Table::RemoveRows(Table *tableContainingRowIDs)
 {
 	for (const auto &entry : tableContainingRowIDs->GetRows())
+	{
 		rows.erase(entry.first);
+	}
 }
 bool Table::UpdateCell(unsigned rowId, unsigned columnIndex, int value)
 {
@@ -592,10 +666,14 @@ Table::Row *Table::GetRowByID(unsigned rowId) const
 Table::Row *Table::GetRowByIndex(unsigned rowIndex, unsigned *key) const
 {
 	if (rowIndex >= rows.size())
+	{
 		return nullptr;
+	}
 	const auto entry = std::next(rows.begin(), (std::ptrdiff_t) rowIndex);
 	if (key)
+	{
 		*key = entry->first;
+	}
 	return entry->second.get();
 }
 
@@ -611,20 +689,28 @@ void Table::QueryTable(unsigned *columnIndicesSubset, unsigned numColumnSubset, 
 		for (unsigned i = 0; i < numColumnSubset; i++)
 		{
 			if (columnIndicesSubset[i] < columns.size())
+			{
 				columnIndicesToReturn.push_back(columnIndicesSubset[i]);
+			}
 		}
 	}
 	else
 	{
 		for (std::size_t i = 0; i < columns.size(); i++)
+		{
 			columnIndicesToReturn.push_back((unsigned) i);
+		}
 	}
 
 	if (columnIndicesToReturn.empty())
+	{
 		return; // No valid columns specified
+	}
 
 	for (const unsigned columnIndex : columnIndicesToReturn)
+	{
 		result->AddColumn(columns[columnIndex].columnName, columns[columnIndex].columnType);
+	}
 
 	// Get the column indices of the filter queries.
 	std::vector<unsigned> inclusionFilterColumnIndices;
@@ -633,11 +719,17 @@ void Table::QueryTable(unsigned *columnIndicesSubset, unsigned numColumnSubset, 
 		for (unsigned i = 0; i < numInclusionFilters; i++)
 		{
 			if (inclusionFilters[i].columnName[0])
+			{
 				inclusionFilters[i].columnIndex = ColumnIndex(inclusionFilters[i].columnName);
+			}
 			if (inclusionFilters[i].columnIndex < columns.size())
+			{
 				inclusionFilterColumnIndices.push_back(inclusionFilters[i].columnIndex);
+			}
 			else
+			{
 				inclusionFilterColumnIndices.push_back((unsigned) -1);
+			}
 		}
 	}
 
@@ -645,7 +737,9 @@ void Table::QueryTable(unsigned *columnIndicesSubset, unsigned numColumnSubset, 
 	{
 		// All rows, in ascending row id order
 		for (const auto &entry : rows)
+		{
 			QueryRow(inclusionFilterColumnIndices, columnIndicesToReturn, entry.first, entry.second.get(), inclusionFilters, result);
+		}
 	}
 	else
 	{
@@ -654,7 +748,9 @@ void Table::QueryTable(unsigned *columnIndicesSubset, unsigned numColumnSubset, 
 		{
 			Row *row = GetRowByID(rowIds[i]);
 			if (row)
+			{
 				QueryRow(inclusionFilterColumnIndices, columnIndicesToReturn, rowIds[i], row, inclusionFilters, result);
+			}
 		}
 	}
 }
@@ -680,14 +776,19 @@ void Table::QueryRow(const std::vector<unsigned> &inclusionFilterColumnIndices, 
 			const Cell &cell = *row->cells[columnIndex];
 			const ColumnType columnType = columns[columnIndex].columnType;
 			if (columnType == STRING && (cell.c == 0 || filter.cellValue == nullptr || filter.cellValue->c == 0))
+			{
 				continue;
+			}
 
 			// A filter without a value can only test for emptiness.
 			static const Cell noValue;
 			const Cell &value = filter.cellValue ? *filter.cellValue : noValue;
 			if (filter.cellValue == nullptr && filter.operation != QF_IS_EMPTY && filter.operation != QF_NOT_EMPTY)
+			{
 				pass = false;
+			}
 			else
+			{
 				switch (filter.operation)
 				{
 				case QF_EQUAL:
@@ -801,21 +902,30 @@ void Table::QueryRow(const std::vector<unsigned> &inclusionFilterColumnIndices, 
 					pass = false;
 					break;
 				}
+			}
 		}
 		else
 		{
 			if (filter.operation == QF_IS_EMPTY)
+			{
 				pass = true;
+			}
 			else
+			{
 				pass = false; // No value for this cell
+			}
 		}
 
 		if (pass == false)
+		{
 			break;
+		}
 	}
 
 	if (pass)
+	{
 		result->AddRowColumns(key, row, columnIndicesToReturn);
+	}
 }
 
 namespace table_detail
@@ -828,22 +938,34 @@ int RowSort(const Table::Row &first, const Table::Row &second, const Table::Sort
 	{
 		const unsigned columnIndex = columnIndices[i];
 		if (columnIndex == (unsigned) -1)
+		{
 			continue;
+		}
 
 		const Table::Cell &a = *first.cells[columnIndex];
 		const Table::Cell &b = *second.cells[columnIndex];
 		if (a.isEmpty && b.isEmpty)
+		{
 			continue;
+		}
 		if (a.isEmpty)
+		{
 			return 1;
+		}
 		if (b.isEmpty)
+		{
 			return -1;
+		}
 
 		int order;
 		if (columns[columnIndex].columnType == Table::NUMERIC)
+		{
 			order = a.i > b.i ? 1 : (a.i < b.i ? -1 : 0);
+		}
 		else
+		{
 			order = strcmp(StringOrEmpty(a.c), StringOrEmpty(b.c));
+		}
 		if (order != 0)
 		{
 			const bool increasing = sortQueries[i].operation == Table::QS_INCREASING_ORDER;
@@ -869,13 +991,17 @@ void Table::SortTable(Table::SortQuery *sortQueries, unsigned numSortQueries, Ta
 			anyValid = true;
 		}
 		else
+		{
 			columnIndices.push_back((unsigned) -1); // Means don't check this column
+		}
 	}
 
 	std::vector<Row *> sorted;
 	sorted.reserve(rows.size());
 	for (const auto &entry : rows)
+	{
 		sorted.push_back(entry.second.get());
+	}
 
 	// Stable: rows equal on every sort column stay in ascending row id order.
 	if (anyValid)
@@ -889,7 +1015,9 @@ void Table::SortTable(Table::SortQuery *sortQueries, unsigned numSortQueries, Ta
 void Table::PrintColumnHeaders(char *out, int outLength, char columnDelineator) const
 {
 	if (outLength <= 0)
+	{
 		return;
+	}
 	if (outLength == 1)
 	{
 		*out = 0;
@@ -904,22 +1032,32 @@ void Table::PrintColumnHeaders(char *out, int outLength, char columnDelineator) 
 		{
 			len = (int) strlen(out);
 			if (len < outLength - 1)
+			{
 				sprintf_s(out + len, outLength - len, "%c", columnDelineator);
+			}
 			else
+			{
 				return;
+			}
 		}
 
 		len = (int) strlen(out);
 		if (len < outLength - (int) strlen(columns[i].columnName))
+		{
 			sprintf_s(out + len, outLength - len, "%s", columns[i].columnName);
+		}
 		else
+		{
 			return;
+		}
 	}
 }
 void Table::PrintRow(char *out, int outLength, char columnDelineator, bool printDelineatorForBinary, Table::Row *inputRow) const
 {
 	if (outLength <= 0)
+	{
 		return;
+	}
 	if (outLength == 1)
 	{
 		*out = 0;
@@ -948,9 +1086,13 @@ void Table::PrintRow(char *out, int outLength, char columnDelineator, bool print
 				len = (int) strlen(buff);
 			}
 			else
+			{
 				len = 0;
+			}
 			if (!last)
+			{
 				buff[len++] = columnDelineator;
+			}
 			buff[len] = 0;
 		}
 		else if (columns[i].columnType == STRING)
@@ -962,9 +1104,13 @@ void Table::PrintRow(char *out, int outLength, char columnDelineator, bool print
 				len = (int) strlen(buff);
 			}
 			else
+			{
 				len = 0;
+			}
 			if (!last)
+			{
 				buff[len++] = columnDelineator;
+			}
 			buff[len] = 0;
 		}
 		else if (columns[i].columnType == POINTER)
@@ -975,9 +1121,13 @@ void Table::PrintRow(char *out, int outLength, char columnDelineator, bool print
 				len = (int) strlen(buff);
 			}
 			else
+			{
 				len = 0;
+			}
 			if (!last)
+			{
 				buff[len++] = columnDelineator;
+			}
 			buff[len] = 0;
 		}
 		else
@@ -988,12 +1138,16 @@ void Table::PrintRow(char *out, int outLength, char columnDelineator, bool print
 				buff[1] = 0;
 			}
 			else
+			{
 				buff[0] = 0;
+			}
 		}
 
 		len = (int) strlen(out);
 		if (outLength == len + 1)
+		{
 			break;
+		}
 		strncpy_s(out + len, outLength - len, buff, outLength - len);
 		out[outLength - 1] = 0;
 	}
@@ -1027,7 +1181,9 @@ unsigned Table::GetAvailableRowId(void) const
 		else
 		{
 			if (key != entry.first)
+			{
 				return key;
+			}
 			key++;
 		}
 	}

@@ -64,7 +64,9 @@ int main(void)
 		printf("Enter remote IP: ");
 		Gets(text, BIG_PACKET_SIZE);
 		if (text[0] == 0)
+		{
 			strcpy_s(text, BIG_PACKET_SIZE, "natpunch.slikesoft.com"); // dx in Europe
+		}
 	}
 	else if (ch == 's')
 	{
@@ -125,9 +127,13 @@ int main(void)
 	printf("My IP addresses:\n");
 	RakPeerInterface *rakPeer;
 	if (server)
+	{
 		rakPeer = server;
+	}
 	else
+	{
 		rakPeer = client;
+	}
 	for (unsigned int i = 0; i < rakPeer->GetNumberOfAddresses(); i++)
 	{
 		printf("%u. %s\n", i + 1, rakPeer->GetLocalIP(i));
@@ -159,7 +165,9 @@ int main(void)
 					// #med - replace BIG_PACKET_SIZE macro with static const
 #if BIG_PACKET_SIZE <= 100000
 					for (int i = 0; i < BIG_PACKET_SIZE; i++)
+					{
 						text[i] = 255 - (i & 255);
+					}
 #else
 					text[0] = (unsigned char) 255;
 #endif
@@ -168,13 +176,21 @@ int main(void)
 					nextStatTime = MafiaNet::GetTimeMS() + 1000;
 				}
 				if (packet->data[0] == ID_CONNECTION_LOST)
+				{
 					printf("ID_CONNECTION_LOST from %s\n", MafiaNet::to_string(packet->systemAddress).c_str());
+				}
 				else if (packet->data[0] == ID_DISCONNECTION_NOTIFICATION)
+				{
 					printf("ID_DISCONNECTION_NOTIFICATION from %s\n", MafiaNet::to_string(packet->systemAddress).c_str());
+				}
 				else if (packet->data[0] == ID_NEW_INCOMING_CONNECTION)
+				{
 					printf("ID_NEW_INCOMING_CONNECTION from %s\n", MafiaNet::to_string(packet->systemAddress).c_str());
+				}
 				else if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+				{
 					printf("ID_CONNECTION_REQUEST_ACCEPTED from %s\n", MafiaNet::to_string(packet->systemAddress).c_str());
+				}
 			}
 
 			if (_kbhit())
@@ -188,7 +204,9 @@ int main(void)
 					server->Send(t, 1, MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 1, MafiaNet::UNASSIGNED_SYSTEM_ADDRESS, true);
 				}
 				if (ch == 'q')
+				{
 					quit = true;
+				}
 			}
 		}
 		if (client)
@@ -258,18 +276,26 @@ int main(void)
 					printf("Got high priority message.\n");
 				}
 				else if (packet->data[0] == ID_CONNECTION_LOST)
+				{
 					printf("ID_CONNECTION_LOST from %s\n", MafiaNet::to_string(packet->systemAddress).c_str());
+				}
 				else if (packet->data[0] == ID_DISCONNECTION_NOTIFICATION)
+				{
 					printf("ID_DISCONNECTION_NOTIFICATION from %s\n", MafiaNet::to_string(packet->systemAddress).c_str());
+				}
 				else if (packet->data[0] == ID_NEW_INCOMING_CONNECTION)
+				{
 					printf("ID_NEW_INCOMING_CONNECTION from %s\n", MafiaNet::to_string(packet->systemAddress).c_str());
+				}
 				else if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
 				{
 					start = MafiaNet::GetTimeMS();
 					printf("ID_CONNECTION_REQUEST_ACCEPTED from %s\n", MafiaNet::to_string(packet->systemAddress).c_str());
 				}
 				else if (packet->data[0] == ID_CONNECTION_ATTEMPT_FAILED)
+				{
 					printf("ID_CONNECTION_ATTEMPT_FAILED from %s\n", MafiaNet::to_string(packet->systemAddress).c_str());
+				}
 
 				client->DeallocatePacket(packet);
 				packet = client->Receive();

@@ -199,7 +199,9 @@ bool VerifyDownloadMatchesUpload(int requiredRowCount, int testRowIndex)
 		for (colIndex = 0; colIndex < columns.size(); colIndex++)
 		{
 			if (strcmp(columnName.c_str(), columns[colIndex].columnName) == 0)
+			{
 				break;
+			}
 		}
 		if (colIndex == columns.size())
 		{
@@ -508,12 +510,16 @@ void TestPHPDirectoryServer(int argc, char **argv)
 		printf("Enter website, e.g. jenkinssoftware.com:\n");
 		Gets(website, sizeof(website));
 		if (website[0] == 0)
+		{
 			strcpy_s(website, "jenkinssoftware.com");
+		}
 
 		printf("Enter path to DirectoryServer.php, e.g. raknet/DirectoryServer.php:\n");
 		Gets(pathToPHP, sizeof(pathToPHP));
 		if (pathToPHP[0] == 0)
+		{
 			strcpy_s(pathToPHP, "/raknet/DirectoryServer.php");
+		}
 	}
 
 	if (website[strlen(website) - 1] != '/' && pathToPHP[0] != '/')

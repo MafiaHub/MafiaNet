@@ -76,7 +76,9 @@ uint64_t HandshakeChallenge::Hash(uint16_t timeBucket, const SystemAddress &from
 	crypto_shorthash(out, (const unsigned char *) &in, sizeof(in), secret);
 	uint64_t h = 0;
 	for (int i = 0; i < 8; i++)
+	{
 		h |= (uint64_t) out[i] << (8 * i);
+	}
 	return h;
 }
 
@@ -91,7 +93,9 @@ bool HandshakeChallenge::Verify(uint64_t challenge, TimeUS now, const SystemAddr
 	const uint16_t then = (uint16_t) challenge;
 	const uint16_t elapsed = (uint16_t) (TimeBucket(now) - then);
 	if (elapsed > TimeBucket(4000000))
+	{
 		return false;
+	}
 
 	const uint64_t expected = (Hash(then, from) & kHashMask) | then;
 	uint8_t a[8], b[8];

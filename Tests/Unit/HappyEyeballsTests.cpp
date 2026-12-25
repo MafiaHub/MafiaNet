@@ -28,8 +28,12 @@ size_t Count(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
 	size_t n = 0;
 	for (const SimulatedNetwork::Message &m : net.Inbox(peer))
+	{
 		if (m.id == id)
+		{
 			++n;
+		}
+	}
 	return n;
 }
 
@@ -64,26 +68,36 @@ struct RequestLog
 	{
 		net.SetTap([this, &net](const SystemAddress &from, const SystemAddress &to, const char *data, int length)
 		           {
-			           if (length > 0 && (unsigned char) data[0] == ID_OPEN_CONNECTION_REQUEST_1)
+			           if (length > 0 && (unsigned char) data[0] == ID_OPEN_CONNECTION_REQUEST_1){
 				           entries.push_back({from, to, net.Now()});
-			           if (length > 0 && (unsigned char) data[0] == ID_OPEN_CONNECTION_REQUEST_2)
-				           secondRequests.push_back({from, to, net.Now()}); });
+}
+			           if (length > 0 && (unsigned char) data[0] == ID_OPEN_CONNECTION_REQUEST_2){
+				           secondRequests.push_back({from, to, net.Now()});
+} });
 	}
 
 	size_t CountTo(const SystemAddress &to) const
 	{
 		size_t n = 0;
 		for (const Entry &e : entries)
+		{
 			if (e.to == to)
+			{
 				++n;
+			}
+		}
 		return n;
 	}
 
 	const Entry *FirstTo(const SystemAddress &to) const
 	{
 		for (const Entry &e : entries)
+		{
 			if (e.to == to)
+			{
 				return &e;
+			}
+		}
 		return nullptr;
 	}
 };
@@ -125,7 +139,9 @@ TEST(HappyEyeballs, PrefersIpv6WhenBothWork)
 	EXPECT_EQ(log.CountTo(server4), 1u);
 	ASSERT_FALSE(log.secondRequests.empty());
 	for (const RequestLog::Entry &e : log.secondRequests)
+	{
 		EXPECT_TRUE(e.to == server6) << MafiaNet::to_string(e.to);
+	}
 	EXPECT_EQ(net.Inbox(client).size(), Count(net, client, ID_CONNECTION_REQUEST_ACCEPTED)) << "unexpected extra message";
 }
 
@@ -431,7 +447,9 @@ TEST(HappyEyeballs, ServerRejectionEndsTheRace)
 	EXPECT_EQ(Count(net, client, ID_CONNECTION_BANNED), 1u);
 	EXPECT_TRUE(net.Find(client, ID_CONNECTION_BANNED)->systemAddress == server6);
 	for (const RequestLog::Entry &e : log.entries)
+	{
 		EXPECT_LT(e.at, bannedAt) << "request to " << MafiaNet::to_string(e.to) << " after the rejection";
+	}
 	EXPECT_TRUE(log.secondRequests.empty());
 	EXPECT_EQ(Count(net, client, ID_CONNECTION_ATTEMPT_FAILED), 0u);
 	EXPECT_EQ(Count(net, client, ID_CONNECTION_REQUEST_ACCEPTED), 0u);
@@ -458,7 +476,9 @@ TEST(HappyEyeballs, LiteralAddressNotRaced)
 
 	ASSERT_FALSE(log.entries.empty());
 	for (const RequestLog::Entry &e : log.entries)
+	{
 		EXPECT_TRUE(e.to == server6) << MafiaNet::to_string(e.to);
+	}
 	EXPECT_EQ(Count(net, client, ID_CONNECTION_ATTEMPT_FAILED), 1u);
 }
 

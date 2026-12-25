@@ -42,7 +42,9 @@ struct WaitPair
 	{
 		SocketDescriptor serverSd(0, "127.0.0.1");
 		if (server->Startup(1, &serverSd, 1) != RAKNET_STARTED)
+		{
 			return false;
+		}
 		server->SetMaximumIncomingConnections(1);
 		serverAddress.SetBinaryAddress("127.0.0.1");
 		serverAddress.SetPortHostOrder(server->GetInternalID().GetPort());
@@ -55,7 +57,9 @@ struct WaitPair
 		SocketDescriptor clientSd;
 		if (client->Startup(1, &clientSd, 1) != RAKNET_STARTED ||
 		    client->Connect("127.0.0.1", serverAddress.GetPort(), 0, 0) != CONNECTION_ATTEMPT_STARTED)
+		{
 			return false;
+		}
 
 		// Until the server has handed over ID_NEW_INCOMING_CONNECTION: it counts the connection
 		// before that message is queued, and a test must not find it waiting later.
@@ -65,11 +69,15 @@ struct WaitPair
 		       !(serverSawClient && client->GetConnectionState(serverAddress) == IS_CONNECTED))
 		{
 			for (auto pkt : client.incoming())
+			{
 				(void) pkt;
+			}
 			for (auto pkt : server.incoming())
 			{
 				if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+				{
 					server->AcceptSession(pkt->guid, nullptr, 0);
+				}
 				serverSawClient = serverSawClient || pkt.id() == ID_NEW_INCOMING_CONNECTION;
 			}
 			RakSleep(30);
@@ -80,8 +88,12 @@ struct WaitPair
 	void DrainServer()
 	{
 		for (auto pkt : server.incoming())
+		{
 			if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+			{
 				server->AcceptSession(pkt->guid, nullptr, 0);
+			}
+		}
 	}
 
 	void Send()
@@ -151,7 +163,9 @@ TEST(WaitForPackets, ReturnsAtOnceWhenAPacketIsAlreadyWaiting)
 	pair.Send();
 	TimeMS start = GetTimeMS();
 	while (GetTimeMS() - start < 5000 && pair.server->GetReceiveBufferSize() == 0)
+	{
 		RakSleep(10);
+	}
 	ASSERT_GT(pair.server->GetReceiveBufferSize(), 0u);
 
 	start = GetTimeMS();

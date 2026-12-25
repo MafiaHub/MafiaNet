@@ -150,7 +150,9 @@ int main()
 					{
 						printf("%s: ID_FCM2_VERIFIED_JOIN_ACCEPTED from %s. systemsAccepted=", MafiaNet::to_string(rakPeer[peerIndex]->GetMyGUID()).c_str(), MafiaNet::to_string(packet->guid).c_str());
 						for (unsigned int i = 0; i < systemsAccepted.size(); i++)
+						{
 							printf("%s ", MafiaNet::to_string(systemsAccepted[i]).c_str());
+						}
 						printf("\n");
 					}
 					break;

@@ -42,8 +42,9 @@ TEST(SimulatedSoak, ReconnectDuringFragmentedTransfer)
 		fragments = 0;
 		net.SetTap([&](const SystemAddress &from, const SystemAddress &, const char *, int size)
 		           {
-			if (from == clientAddress && size > 900)
-				++fragments; });
+			if (from == clientAddress && size > 900){
+				++fragments;
+} });
 		ASSERT_NE(client->Send(reinterpret_cast<const char *>(block.data()), block.size(), Priority::High, Reliability::ReliableOrdered, 0, serverAddress, false), 0u);
 		ASSERT_TRUE(net.RunUntil([&]
 		                         { return fragments >= 2; }, 500, 1));
@@ -67,7 +68,9 @@ TEST(SimulatedSoak, ReconnectDuringFragmentedTransfer)
 		net.SetLinkBothWays(client, server, lossy);
 		block[0] = newId;
 		for (size_t i = 1; i < block.size(); ++i)
+		{
 			block[i] = static_cast<unsigned char>(i + epoch);
+		}
 		ASSERT_NE(client->Send(reinterpret_cast<const char *>(block.data()), block.size(), Priority::High, Reliability::ReliableOrdered, 0, serverAddress, false), 0u);
 		ASSERT_TRUE(net.RunUntilReceived(server, newId, 15000));
 		net.Step(2100); // all delayed fragments from the old session have now arrived

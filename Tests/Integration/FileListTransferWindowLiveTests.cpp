@@ -66,7 +66,9 @@ public:
 		file.resize(onFileStruct->byteLengthOfThisFile);
 		// Below one chunk the whole file arrives here instead of through OnFileProgress.
 		if (onFileStruct->fileData != 0 && onFileStruct->byteLengthOfThisFile > 0)
+		{
 			memcpy(file.data(), onFileStruct->fileData, onFileStruct->byteLengthOfThisFile);
+		}
 		return true;
 	}
 
@@ -74,7 +76,9 @@ public:
 	{
 		fps->allocateIrIDataChunkAutomatically = false;
 		if (fps->iriDataChunk == 0)
+		{
 			return;
+		}
 		std::vector<char> &file = files[fps->onFileStruct->fileName];
 		file.resize(fps->onFileStruct->byteLengthOfThisFile);
 		ASSERT_LE((size_t) fps->iriWriteOffset + fps->dataChunkLength, file.size());
@@ -145,11 +149,19 @@ void RunTransfer(unsigned int window)
 	while ((clientAddress == UNASSIGNED_SYSTEM_ADDRESS || serverAddress == UNASSIGNED_SYSTEM_ADDRESS) && GetTimeMS() - entry < (TimeMS) kConnectTimeoutMs)
 	{
 		for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(server); p; server->DeallocatePacket(p), p = SessionTestHelpers::ReceiveAndAcceptRequests(server))
+		{
 			if (p->data[0] == ID_NEW_INCOMING_CONNECTION)
+			{
 				clientAddress = p->systemAddress;
+			}
+		}
 		for (Packet *p = client->Receive(); p; client->DeallocatePacket(p), p = client->Receive())
+		{
 			if (p->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+			{
 				serverAddress = p->systemAddress;
+			}
+		}
 		RakSleep(5);
 	}
 	ASSERT_NE(clientAddress, UNASSIGNED_SYSTEM_ADDRESS);

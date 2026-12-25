@@ -77,9 +77,13 @@ void SlotHandler(MafiaNet::BitStream *userData, Packet *packet, void *context)
 	(void) userData;
 	(void) packet;
 	if (g_observed.slotInvocations == 0)
+	{
 		g_observed.firstSlotContext = context;
+	}
 	else
+	{
 		g_observed.secondSlotContext = context;
+	}
 	g_observed.slotInvocations++;
 }
 
@@ -114,9 +118,13 @@ protected:
 	{
 		const std::size_t theSize = destroyList.size();
 		for (std::size_t i = 0; i < theSize; i++)
+		{
 			destroyList[i]->Shutdown(100);
+		}
 		for (std::size_t i = 0; i < theSize; i++)
+		{
 			RakPeerInterface::DestroyInstance(destroyList[i]);
+		}
 	}
 
 	std::vector<RakPeerInterface *> destroyList;
@@ -190,7 +198,9 @@ TEST_F(RPCContext, HandlersReceiveRegisteredContext)
 		for (p = peer->Receive(); p; peer->DeallocatePacket(p), p = peer->Receive())
 		{
 			if (p->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+			{
 				connected = true;
+			}
 		}
 		for (p = SessionTestHelpers::ReceiveAndAcceptRequests(server); p; server->DeallocatePacket(p), p = SessionTestHelpers::ReceiveAndAcceptRequests(server))
 			;
@@ -214,8 +224,9 @@ TEST_F(RPCContext, HandlersReceiveRegisteredContext)
 		const bool replied = ok && returnData.Read(value) && value == 1;
 		const bool missing = rpc.CallBlocking("Missing", nullptr, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, serverGuid, &returnData);
 		bool receivedUserMessage = false;
-		for (Packet *p = peer->Receive(); p; peer->DeallocatePacket(p), p = peer->Receive())
+		for (Packet *p = peer->Receive(); p; peer->DeallocatePacket(p), p = peer->Receive()){
 			receivedUserMessage |= p->data[0] == ID_USER_PACKET_ENUM;
+}
 		blockingResult.store(replied && !missing && receivedUserMessage ? 1 : 0); });
 
 	for (int i = 0; i < 500 && blockingResult.load() == -1; i++)
@@ -226,7 +237,9 @@ TEST_F(RPCContext, HandlersReceiveRegisteredContext)
 		RakSleep(10);
 	}
 	if (blockingResult.load() == -1)
+	{
 		server->Shutdown(100);
+	}
 	caller.join();
 
 	ASSERT_TRUE(blockingResult.load() == 1 && g_observed.blockingInvocations != 0)

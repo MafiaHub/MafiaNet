@@ -40,6 +40,9 @@ AllowShortLoopsOnASingleLine: false
 AllowShortBlocksOnASingleLine: Empty
 AllowShortCaseLabelsOnASingleLine: false
 
+# Braces are required on every if/else/for/while/do body, even a one-line one.
+InsertBraces: true
+
 KeepEmptyLinesAtTheStartOfBlocks: true
 MaxEmptyLinesToKeep: 2
 FixNamespaceComments: false

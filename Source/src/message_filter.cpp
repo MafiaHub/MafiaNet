@@ -50,11 +50,17 @@ int MafiaNet::MessageFilterStrComp(char *const &key, char *const &data)
 int MafiaNet::FilterSetComp(const int &key, FilterSet *const &data)
 {
 	if (key < data->filterSetID)
+	{
 		return -1;
+	}
 	else if (key == data->filterSetID)
+	{
 		return 0;
+	}
 	else
+	{
 		return 1;
+	}
 }
 STATIC_FACTORY_DEFINITIONS(MessageFilter, MessageFilter);
 
@@ -77,7 +83,9 @@ void MessageFilter::SetAllowMessageID(bool allow, int messageIDStart, int messag
 	FilterSet *filterSet = GetFilterSetByID(filterSetID);
 	int i;
 	for (i = messageIDStart; i <= messageIDEnd; ++i)
+	{
 		filterSet->allowedIDs[i] = allow;
+	}
 }
 void MessageFilter::SetAllowRPC(bool allow, const char *uniqueID, int filterSetID)
 {
@@ -86,12 +94,16 @@ void MessageFilter::SetAllowRPC(bool allow, const char *uniqueID, int filterSetI
 	if (allow)
 	{
 		if (filterSet->allowedRPC.insert(name).second)
+		{
 			filterSet->allowedIDs[ID_RPC] = true;
+		}
 	}
 	else
 	{
 		if (filterSet->allowedRPC.erase(name) != 0 && filterSet->allowedRPC.empty())
+		{
 			filterSet->allowedIDs[ID_RPC] = false;
+		}
 	}
 }
 void MessageFilter::SetActionOnDisallowedMessage(bool kickOnDisallowed, bool banOnDisallowed, MafiaNet::TimeMS banTimeMS, int filterSetID)
@@ -131,9 +143,13 @@ int MessageFilter::GetSystemFilterSet(AddressOrGUID systemAddress)
 
 	const auto system = systemList.find(systemAddress);
 	if (system == systemList.end())
+	{
 		return -1;
+	}
 	else
+	{
 		return system->second.filter->filterSetID;
+	}
 }
 void MessageFilter::SetSystemFilterSet(AddressOrGUID addressOrGUID, int filterSetID)
 {
@@ -146,7 +162,9 @@ void MessageFilter::SetSystemFilterSet(AddressOrGUID addressOrGUID, int filterSe
 	if (system == systemList.end())
 	{
 		if (filterSetID < 0)
+		{
 			return;
+		}
 
 		FilteredSystem filteredSystem;
 		filteredSystem.filter = GetFilterSetByID(filterSetID);
@@ -178,8 +196,12 @@ unsigned MessageFilter::GetSystemCount(int filterSetID) const
 	{
 		unsigned count = 0;
 		for (const auto &system : systemList)
+		{
 			if (system.second.filter->filterSetID == filterSetID)
+			{
 				++count;
+			}
+		}
 		return count;
 	}
 }
@@ -202,9 +224,13 @@ void MessageFilter::DeleteFilterSet(int filterSetID)
 		for (auto system = systemList.begin(); system != systemList.end();)
 		{
 			if (system->second.filter == filterSet)
+			{
 				system = systemList.erase(system);
+			}
 			else
+			{
 				++system;
+			}
 		}
 
 		DeallocateFilterSet(position->release());
@@ -227,7 +253,9 @@ void MessageFilter::Clear(void)
 {
 	systemList.clear();
 	for (std::unique_ptr<FilterSet> &filterSet : filterList)
+	{
 		DeallocateFilterSet(filterSet.release());
+	}
 	filterList.clear();
 }
 void MessageFilter::DeallocateFilterSet(FilterSet *filterSet)
@@ -239,7 +267,9 @@ FilterSet *MessageFilter::GetFilterSetByID(int filterSetID)
 	RakAssert(filterSetID >= 0);
 	const auto position = LowerBoundFilterSet(filterList, filterSetID);
 	if (position != filterList.end() && (*position)->filterSetID == filterSetID)
+	{
 		return position->get();
+	}
 	else
 	{
 		FilterSet *newFilterSet = new FilterSet;
@@ -261,7 +291,9 @@ FilterSet *MessageFilter::GetFilterSetByID(int filterSetID)
 void MessageFilter::OnInvalidMessage(FilterSet *filterSet, AddressOrGUID systemAddress, unsigned char messageID)
 {
 	if (filterSet->invalidMessageCallback)
+	{
 		filterSet->invalidMessageCallback(rakPeerInterface, systemAddress, filterSet->filterSetID, filterSet->disallowedCallbackUserData, messageID);
+	}
 	if (filterSet->banOnDisallowedMessage && rakPeerInterface)
 	{
 		char str1[64];
@@ -271,10 +303,14 @@ void MessageFilter::OnInvalidMessage(FilterSet *filterSet, AddressOrGUID systemA
 	if (filterSet->kickOnDisallowedMessage)
 	{
 		if (rakPeerInterface)
+		{
 			rakPeerInterface->CloseConnection(systemAddress, true, 0);
+		}
 #if _RAKNET_SUPPORT_PacketizedTCP == 1 && _RAKNET_SUPPORT_TCPInterface == 1
 		else
+		{
 			tcpInterface->CloseConnection(systemAddress.systemAddress);
+		}
 #endif
 	}
 }
@@ -296,7 +332,9 @@ void MessageFilter::Update(void)
 			    curTime - item.timeEnteredThisSet >= item.filter->maxMemberTimeMS)
 			{
 				if (item.filter->timeoutCallback)
+				{
 					item.filter->timeoutCallback(rakPeerInterface, key, item.filter->filterSetID, item.filter->timeoutUserData);
+				}
 
 				if (item.filter->banOnFilterTimeExceed && rakPeerInterface)
 				{
@@ -305,10 +343,14 @@ void MessageFilter::Update(void)
 					rakPeerInterface->AddToBanList(str1, item.filter->timeExceedBanTimeMS);
 				}
 				if (rakPeerInterface)
+				{
 					rakPeerInterface->CloseConnection(key, true, 0);
+				}
 #if _RAKNET_SUPPORT_PacketizedTCP == 1 && _RAKNET_SUPPORT_TCPInterface == 1
 				else
+				{
 					tcpInterface->CloseConnection(key.systemAddress);
+				}
 #endif
 
 				systemList.erase(key);
@@ -330,7 +372,9 @@ void MessageFilter::OnNewConnection(const SystemAddress &systemAddress, RakNetGU
 
 	// New system, automatically assign to filter set if appropriate
 	if (autoAddNewConnectionsToFilter >= 0 && systemList.count(aog) == 0)
+	{
 		SetSystemFilterSet(aog, autoAddNewConnectionsToFilter);
+	}
 }
 void MessageFilter::OnClosedConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, PI2_LostConnectionReason lostConnectionReason)
 {
@@ -373,16 +417,22 @@ PluginReceiveResult MessageFilter::OnReceive(Packet *packet)
 			// The identifier follows the timestamp, a MafiaNet::Time (eight bytes, not the four of a
 			// TimeMS: that offset is inside the timestamp, which the sender chooses).
 			if (packet->length < sizeof(MessageID) + sizeof(MafiaNet::Time) + sizeof(MessageID))
+			{
 				return RR_STOP_PROCESSING_AND_DEALLOCATE; // Invalid message
+			}
 			messageId = packet->data[sizeof(MessageID) + sizeof(MafiaNet::Time)];
 		}
 		else
+		{
 			messageId = packet->data[0];
+		}
 		// If this system is filtered, check if this message is allowed.  If not allowed, return RR_STOP_PROCESSING_AND_DEALLOCATE
 		// index = systemList.GetIndexFromKey(packet->addressOrGUID, &objectExists);
 		const auto system = systemList.find(packet);
 		if (system == systemList.end())
+		{
 			break;
+		}
 		FilterSet *filter = system->second.filter;
 		if (filter->allowedIDs[messageId] == false)
 		{

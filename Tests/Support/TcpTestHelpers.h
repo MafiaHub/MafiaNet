@@ -32,7 +32,9 @@ public:
 	{
 		sockaddr_storage local{};
 		if (!LocalAddress(&local))
+		{
 			return 0;
+		}
 		return local.ss_family == AF_INET ? ntohs(((const sockaddr_in *) &local)->sin_port) : ntohs(((const sockaddr_in6 *) &local)->sin6_port);
 	}
 	int ListenFamily() const
@@ -94,7 +96,9 @@ inline bool ReceiveBytes(MafiaNet::TCPInterface *tcp, const MafiaNet::SystemAddr
 		{
 			received->append((const char *) p->data, p->length);
 			if (sender != nullptr)
+			{
 				*sender = p->systemAddress;
+			}
 		}
 		tcp->DeallocatePacket(p);
 	}

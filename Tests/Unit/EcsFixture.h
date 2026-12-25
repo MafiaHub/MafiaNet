@@ -67,7 +67,9 @@ protected:
 		node.world = std::make_unique<flecs::world>();
 		RegisterClient(*node.world);
 		if (setUp)
+		{
 			setUp(*node.world);
+		}
 		node.world->set(ecs::Client{node.peer, config});
 		EXPECT_FALSE(node.world->has<ecs::ProtocolError>());
 		EXPECT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(node.peer, serverPeer));
@@ -80,13 +82,17 @@ protected:
 		net.Step(frameMs);
 		server.progress();
 		for (auto &client : clients)
+		{
 			client.world->progress();
+		}
 	}
 
 	void Frames(int count)
 	{
 		for (int i = 0; i < count; ++i)
+		{
 			Frame();
+		}
 	}
 
 	bool RunUntil(const std::function<bool()> &condition, uint32_t maxMs = 5000)
@@ -94,7 +100,9 @@ protected:
 		for (uint32_t elapsed = 0; elapsed < maxMs; elapsed += frameMs)
 		{
 			if (condition())
+			{
 				return true;
+			}
 			Frame();
 		}
 		return condition();
@@ -109,8 +117,12 @@ protected:
 	bool AllAuthorized()
 	{
 		for (auto &client : clients)
+		{
 			if (!Authorized(*client.world))
+			{
 				return false;
+			}
+		}
 		return true;
 	}
 
@@ -132,8 +144,9 @@ protected:
 		flecs::entity found;
 		server.each([&](flecs::entity entity, const ecs::ConnectedClient &connected)
 		            {
-			if (connected.guid == guid)
-				found = entity; });
+			if (connected.guid == guid){
+				found = entity;
+} });
 		return found;
 	}
 

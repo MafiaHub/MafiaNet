@@ -201,7 +201,9 @@ TEST_F(EcsInterest, SpawnBudgetSpreadsSpawnsNearestFirst)
 {
 	std::vector<flecs::entity> crowd;
 	for (int i = 0; i < 10; ++i)
+	{
 		crowd.push_back(At(100.0f + static_cast<float>(i) * 5.0f, 100));
+	}
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return Authorized(client); }));
@@ -213,9 +215,10 @@ TEST_F(EcsInterest, SpawnBudgetSpreadsSpawnsNearestFirst)
 	EXPECT_FALSE(Spawned(client, crowd[9]));
 	ASSERT_TRUE(RunUntil([&]
 	                     {
-		for (auto &entity : crowd)
-			if (!Spawned(client, entity))
+		for (auto &entity : crowd){
+			if (!Spawned(client, entity)){
 				return false;
+}}
 		return true; }));
 	EXPECT_GT(ServerStats(0).deferredSpawns, 0u);
 }
@@ -234,10 +237,12 @@ TEST_F(EcsInterest, DistanceBandsSlowFarUpdates)
 	int nearUpdates = 0, farUpdates = 0;
 	client.observer<Tag>().event(flecs::OnSet).each([&](flecs::entity e, Tag &)
 	                                                {
-		if (e == Mirror(client, nearby))
+		if (e == Mirror(client, nearby)){
 			++nearUpdates;
-		if (e == Mirror(client, distant))
-			++farUpdates; });
+}
+		if (e == Mirror(client, distant)){
+			++farUpdates;
+} });
 	for (int i = 1; i <= 80; ++i)
 	{
 		nearby.set(Tag{i});
@@ -302,14 +307,20 @@ public:
 		auto work = [&]
 		{
 			for (unsigned i = next.fetch_add(1); i < count; i = next.fetch_add(1))
+			{
 				fn(context, i);
+			}
 		};
 		std::vector<std::thread> threads;
 		for (int t = 0; t < 3; ++t)
+		{
 			threads.emplace_back(work);
+		}
 		work();
 		for (auto &t : threads)
+		{
 			t.join();
+		}
 	}
 };
 
@@ -339,25 +350,34 @@ TEST_F(EcsParallel, MutationPassesOnTheExecutorConverge)
 	StartServer(config);
 	std::vector<flecs::entity> entities;
 	for (int i = 0; i < 60; ++i)
+	{
 		entities.push_back(At(100 + static_cast<float>(i % 10) * 10, 100 + static_cast<float>(i / 10) * 10, i));
+	}
 	for (int c = 0; c < 6; ++c)
+	{
 		AddClient();
+	}
 	ASSERT_TRUE(RunUntil([&]
 	                     { return AllAuthorized(); }));
 	for (size_t c = 0; c < clients.size(); ++c)
+	{
 		Observe(c, 130 + static_cast<float>(c), 120);
+	}
 	for (int frame = 1; frame <= 60; ++frame)
 	{
 		for (size_t i = 0; i < entities.size(); ++i)
+		{
 			entities[i].set(Tag{frame * 100 + static_cast<int>(i)});
+		}
 		Frame();
 	}
 	ASSERT_TRUE(RunUntil([&]
 	                     {
-		for (auto &client : clients)
-			for (size_t i = 0; i < entities.size(); ++i)
-				if (!Spawned(*client.world, entities[i]) || Mirror(*client.world, entities[i]).get<Tag>().value != 6000 + static_cast<int>(i))
+		for (auto &client : clients){
+			for (size_t i = 0; i < entities.size(); ++i){
+				if (!Spawned(*client.world, entities[i]) || Mirror(*client.world, entities[i]).get<Tag>().value != 6000 + static_cast<int>(i)){
 					return false;
+}}}
 		return true; }));
 }
 
@@ -373,15 +393,21 @@ TEST_F(EcsParallel, ClientPassesOnTheExecutorFollowChurnAndViews)
 	StartServer(config);
 	std::vector<flecs::entity> entities;
 	for (int i = 0; i < 60; ++i)
+	{
 		entities.push_back(At(100 + static_cast<float>(i % 10) * 20, 100 + static_cast<float>(i / 10) * 20, i));
+	}
 	for (int c = 0; c < 6; ++c)
+	{
 		AddClient();
+	}
 	ASSERT_TRUE(RunUntil([&]
 	                     { return AllAuthorized(); }));
 	for (int frame = 1; frame <= 90; ++frame)
 	{
 		for (size_t c = 0; c < clients.size(); ++c)
+		{
 			Observe(c, 100 + static_cast<float>((frame * 3 + static_cast<int>(c) * 40) % 200), 150);
+		}
 		if (frame % 10 == 0)
 		{
 			// Replace a few entities: despawns everywhere, spawns where visible.
@@ -394,24 +420,31 @@ TEST_F(EcsParallel, ClientPassesOnTheExecutorFollowChurnAndViews)
 			}
 		}
 		for (size_t i = 0; i < entities.size(); ++i)
+		{
 			entities[i].set(Tag{frame * 100 + static_cast<int>(i)});
+		}
 		Frame();
 	}
 	for (size_t c = 0; c < clients.size(); ++c)
+	{
 		Observe(c, 200, 150);
+	}
 	ASSERT_TRUE(RunUntil([&]
 	                     {
-		for (auto &client : clients)
+		for (auto &client : clients){
 			for (size_t i = 0; i < entities.size(); ++i)
 			{
 				const auto position = entities[i].get<ecs::Spatial>().position;
 				const float dx = position.x - 200, dy = position.y - 150;
 				const bool inView = dx * dx + dy * dy <= 120.0f * 120.0f;
-				if (inView != Spawned(*client.world, entities[i]))
+				if (inView != Spawned(*client.world, entities[i])){
 					return false;
-				if (inView && Mirror(*client.world, entities[i]).get<Tag>().value != 9000 + static_cast<int>(i))
+}
+				if (inView && Mirror(*client.world, entities[i]).get<Tag>().value != 9000 + static_cast<int>(i)){
 					return false;
+}
 			}
+}
 		return true; }));
 }
 
@@ -424,23 +457,30 @@ TEST_F(EcsParallel, ManyChangedValuesAreRecordedOnTheExecutor)
 	StartServer(config);
 	std::vector<flecs::entity> entities;
 	for (int i = 0; i < 800; ++i)
+	{
 		entities.push_back(server.entity().add<ecs::Replicated>().set(Tag{i}));
+	}
 	for (int c = 0; c < 7; ++c)
+	{
 		AddClient();
+	}
 	ASSERT_TRUE(RunUntil([&]
 	                     { return AllAuthorized(); }));
 	for (int frame = 1; frame <= 20; ++frame)
 	{
 		for (size_t i = 0; i < entities.size(); ++i)
+		{
 			entities[i].set(Tag{frame * 1000 + static_cast<int>(i)});
+		}
 		Frame();
 	}
 	ASSERT_TRUE(RunUntil([&]
 	                     {
-		for (auto &client : clients)
-			for (size_t i = 0; i < entities.size(); ++i)
-				if (!Spawned(*client.world, entities[i]) || Mirror(*client.world, entities[i]).get<Tag>().value != 20000 + static_cast<int>(i))
+		for (auto &client : clients){
+			for (size_t i = 0; i < entities.size(); ++i){
+				if (!Spawned(*client.world, entities[i]) || Mirror(*client.world, entities[i]).get<Tag>().value != 20000 + static_cast<int>(i)){
 					return false;
+}}}
 		return true; }));
 }
 

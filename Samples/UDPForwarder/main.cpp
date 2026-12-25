@@ -89,17 +89,29 @@ int main()
 			while (p)
 			{
 				if (p->data[0] == ID_DISCONNECTION_NOTIFICATION)
+				{
 					printf("%s disconnected\n", MafiaNet::to_string(p->systemAddress).c_str());
+				}
 				else if (p->data[0] == ID_CONNECTION_LOST)
+				{
 					printf("Lost connection to %s (failure)\n", MafiaNet::to_string(p->systemAddress).c_str());
+				}
 				else if (p->data[0] == ID_NO_FREE_INCOMING_CONNECTIONS)
+				{
 					printf("%s has no free incoming connections.\n", MafiaNet::to_string(p->systemAddress).c_str());
+				}
 				else if (p->data[0] == ID_NEW_INCOMING_CONNECTION)
+				{
 					printf("%s connected to us (success)\n", MafiaNet::to_string(p->systemAddress).c_str());
+				}
 				else if (p->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+				{
 					printf("Connection request accepted from %s (success)\n", MafiaNet::to_string(p->systemAddress).c_str());
+				}
 				else if (p->data[0] == ID_CONNECTION_ATTEMPT_FAILED)
+				{
 					printf("Failed to connect to %s (failure)\n", MafiaNet::to_string(p->systemAddress).c_str());
+				}
 
 				rakPeer[i]->DeallocatePacket(p);
 				p = Sample::ReceiveAndAcceptRequests(rakPeer[i]);
@@ -110,7 +122,9 @@ int main()
 		{
 			int ch = _getch();
 			if (ch == 'q' || ch == 'Q')
+			{
 				break;
+			}
 		}
 
 		RakSleep(30);

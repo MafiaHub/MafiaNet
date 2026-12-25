@@ -55,7 +55,9 @@ protected:
 	{
 		StartServer();
 		for (int i = 0; i < 100; ++i)
+		{
 			crowd.push_back(server.entity().add<ecs::Replicated>().set(Noise{}));
+		}
 		flecs::world &client = AddClient();
 		EXPECT_TRUE(RunUntil([&]
 		                     { return AllAuthorized() && Spawned(client, crowd.front()) && Spawned(client, crowd.back()); }));
@@ -73,14 +75,20 @@ protected:
 				Noise noise;
 				noise.frame = frame;
 				for (uint32_t &p : noise.padding)
+				{
 					p = (x = x * 1664525u + 1013904223u);
+				}
 				e.set(noise);
 			}
 			Frame();
 			if (f == frames - measured)
+			{
 				expiredBefore = Expired();
+			}
 			if (f >= frames - measured)
+			{
 				worst = std::max(worst, frame - Mirror(client, crowd.front()).get<Noise>().frame);
+			}
 		}
 		return worst;
 	}

@@ -65,7 +65,9 @@ public:
 	{
 		fd_ = socket(family, SOCK_DGRAM, 0);
 		if (fd_ < 0)
+		{
 			return;
+		}
 		const int one = 1;
 		sockaddr_storage ss;
 		memset(&ss, 0, sizeof(ss));
@@ -121,7 +123,9 @@ public:
 		{
 			pollfd p = {fd_, POLLIN, 0};
 			if (poll(&p, 1, 30) <= 0)
+			{
 				continue;
+			}
 			unsigned char data[2048];
 			alignas(cmsghdr) unsigned char control[256];
 			iovec iov = {data, sizeof(data)};
@@ -133,7 +137,9 @@ public:
 			msg.msg_controllen = sizeof(control);
 			const ssize_t n = recvmsg(fd_, &msg, 0);
 			if (n <= 0 || data[0] != firstByte)
+			{
 				continue;
+			}
 			for (cmsghdr *c = CMSG_FIRSTHDR(&msg); c != nullptr; c = CMSG_NXTHDR(&msg, c))
 			{
 				if (family_ == AF_INET && c->cmsg_level == IPPROTO_IP)
@@ -147,7 +153,9 @@ public:
 					}
 #if defined(IP_RECVTTL) && !defined(__linux__)
 					if (c->cmsg_type == IP_RECVTTL)
+					{
 						return *CMSG_DATA(c);
+					}
 #endif
 				}
 				if (family_ == AF_INET6 && c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_HOPLIMIT)
@@ -168,7 +176,9 @@ public:
 	{
 		const int s = socket(senderFamily, SOCK_DGRAM, 0);
 		if (s < 0)
+		{
 			return -1;
+		}
 		sockaddr_storage to;
 		memset(&to, 0, sizeof(to));
 		socklen_t len;
@@ -192,7 +202,9 @@ public:
 		const ssize_t sent = sendto(s, &probe, 1, 0, reinterpret_cast<sockaddr *>(&to), len);
 		close(s);
 		if (sent != 1)
+		{
 			return -1;
+		}
 		return NextTtl(probe, 5000);
 	}
 
@@ -200,7 +212,9 @@ private:
 	void Close()
 	{
 		if (fd_ >= 0)
+		{
 			close(fd_);
+		}
 		fd_ = -1;
 	}
 
@@ -224,7 +238,9 @@ protected:
 		for (RakPeerInterface *peer : {client, server})
 		{
 			if (peer == nullptr)
+			{
 				continue;
+			}
 			peer->Shutdown(100);
 			RakPeerInterface::DestroyInstance(peer);
 		}
@@ -237,12 +253,16 @@ protected:
 	{
 		const StartupResult result = peer->Startup(4, &sd, 1);
 		if (result == SOCKET_FAMILY_NOT_SUPPORTED && sd.requireDualStack && std::getenv("MAFIANET_REQUIRE_IPV6") == nullptr)
+		{
 			GTEST_SKIP() << "no dual-stack socket on this host (IPv6 unavailable)";
+		}
 		ASSERT_EQ(result, RAKNET_STARTED);
 		if (!IsDualStackPeer(peer))
 		{
 			if (std::getenv("MAFIANET_REQUIRE_IPV6") != nullptr)
+			{
 				FAIL() << "socket is not dual-stack but MAFIANET_REQUIRE_IPV6 is set";
+			}
 			GTEST_SKIP() << "no dual-stack socket on this host (IPv6 unavailable)";
 		}
 		peer->SetMaximumIncomingConnections(maxIncoming);
@@ -261,7 +281,9 @@ TEST_F(DualStackDefaultLive, DefaultSocketServesIpv4ClientAtBoundAddress)
 
 	StartExpectingDualStack(server, SocketDescriptor(0, nullptr), 1);
 	if (IsSkipped() || HasFatalFailure())
+	{
 		return;
+	}
 
 	const SystemAddress bound = server->GetMyBoundAddress();
 	ASSERT_EQ(bound.GetIPVersion(), 4) << MafiaNet::to_string(bound);
@@ -286,7 +308,9 @@ TEST_F(DualStackDefaultLive, DefaultSocketServesIpv4ClientAtBoundAddress)
 		for (Packet *p = client->Receive(); p != nullptr; p = client->Receive())
 		{
 			if (p->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+			{
 				accepted = true;
+			}
 			client->DeallocatePacket(p);
 		}
 		for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(server); p != nullptr; p = SessionTestHelpers::ReceiveAndAcceptRequests(server))
@@ -313,7 +337,9 @@ TEST_F(DualStackDefaultLive, RequireDualStackOnWildcardIsDualStack)
 	sd.requireDualStack = true;
 	StartExpectingDualStack(server, sd, 0);
 	if (IsSkipped() || HasFatalFailure())
+	{
 		return;
+	}
 	EXPECT_TRUE(IsDualStackPeer(server));
 	EXPECT_EQ(MafiaNet::to_string(server->GetMyBoundAddress(), false), "127.0.0.1");
 }
@@ -328,7 +354,9 @@ TEST_F(DualStackDefaultLive, SendTtlToIpv4TargetSetsAndRestoresTtl)
 	server = RakPeerInterface::GetInstance();
 	StartExpectingDualStack(server, SocketDescriptor(0, nullptr), 0);
 	if (IsSkipped() || HasFatalFailure())
+	{
 		return;
+	}
 
 	TtlReceiver receiver(AF_INET);
 	ASSERT_TRUE(receiver.Ok());
@@ -350,7 +378,9 @@ TEST_F(DualStackDefaultLive, SendTtlToIpv6TargetSetsAndRestoresHopLimit)
 	server = RakPeerInterface::GetInstance();
 	StartExpectingDualStack(server, SocketDescriptor(0, nullptr), 0);
 	if (IsSkipped() || HasFatalFailure())
+	{
 		return;
+	}
 
 	TtlReceiver receiver6(AF_INET6);
 	ASSERT_TRUE(receiver6.Ok());
@@ -378,7 +408,9 @@ TEST_F(DualStackDefaultLive, SendTtlToHostNamePrefersIpv4)
 	server = RakPeerInterface::GetInstance();
 	StartExpectingDualStack(server, SocketDescriptor(0, nullptr), 0);
 	if (IsSkipped() || HasFatalFailure())
+	{
 		return;
+	}
 
 	TtlReceiver receiver(AF_INET);
 	ASSERT_TRUE(receiver.Ok());

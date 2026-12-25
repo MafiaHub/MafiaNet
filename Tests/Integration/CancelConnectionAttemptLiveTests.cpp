@@ -100,7 +100,9 @@ TEST(CancelConnectionAttemptLive, CancelledAttemptNeverConnectsWhileTheServerAcc
 			server->AcceptSession(seen.guid, nullptr, 0);
 			start = GetTimeMS();
 			while (client->GetConnectionState(target) != IS_CONNECTED && GetTimeMS() - start < 5000)
+			{
 				RakSleep(5);
+			}
 			client->CancelConnectionAttempt(target);
 			break;
 		}
@@ -111,10 +113,14 @@ TEST(CancelConnectionAttemptLive, CancelledAttemptNeverConnectsWhileTheServerAcc
 		{
 			PumpServer(server, seen);
 			while (PacketPtr packet = client.receive())
+			{
 				clientConnected = clientConnected || packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED;
+			}
 			const bool serverDone = seen.abandoned == 1 || (seen.incoming == 1 && seen.closed == 1);
 			if (serverDone && server->NumberOfConnections() == 0 && client->NumberOfConnections() == 0)
+			{
 				break;
+			}
 			RakSleep(10);
 		}
 		EXPECT_FALSE(clientConnected) << "the cancelled attempt reported a connection";

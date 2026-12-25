@@ -45,7 +45,9 @@ TEST(RemoteSystemLookup, CollidingAddressesDoNotLeakIndexEntries)
 	{
 		SystemAddress probe("10.0.0.3", candidate);
 		if (Bucket(probe, kServerSlots) == residentBucket)
+		{
 			port = candidate;
+		}
 	}
 	ASSERT_NE(0, port);
 	RakPeer *visitor = net.AddPeer(1, 0, port);
@@ -67,11 +69,15 @@ TEST(RemoteSystemLookup, CollidingAddressesDoNotLeakIndexEntries)
 
 	// Warm up every pool the visit touches, then measure.
 	for (int i = 0; i < 10; ++i)
+	{
 		visit();
+	}
 	const unsigned int before = server->GetLiveRemoteSystemIndexEntriesForTesting();
 	const int kVisits = 200;
 	for (int i = 0; i < kVisits; ++i)
+	{
 		visit();
+	}
 	const unsigned int after = server->GetLiveRemoteSystemIndexEntriesForTesting();
 
 	// The leak lost one index entry per visit.

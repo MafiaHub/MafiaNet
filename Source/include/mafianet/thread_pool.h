@@ -240,11 +240,17 @@ void* WorkerThread( void* arguments )
 
 	void *perThreadData;
 	if (threadPool->perThreadDataFactory)
+	{
 		perThreadData = threadPool->perThreadDataFactory();
+	}
 	else if (threadPool->threadDataInterface)
+	{
 		perThreadData = threadPool->threadDataInterface->PerThreadFactory(threadPool->tdiContext);
+	}
 	else
+	{
 		perThreadData = 0;
+	}
 
 	// Increase numThreadsRunning
 	threadPool->numThreadsRunningMutex.Lock();
@@ -305,9 +311,13 @@ void* WorkerThread( void* arguments )
 	}
 
 	if (threadPool->perThreadDataDestructor)
+	{
 		threadPool->perThreadDataDestructor(perThreadData);
+	}
 	else if (threadPool->threadDataInterface)
+	{
 		threadPool->threadDataInterface->PerThreadDestructor(perThreadData, threadPool->tdiContext);
+	}
 
 	// Decrease numThreadsRunning. Last touch of the pool: StopThreads() returns once the count reaches
 	// 0, and the owner may then destroy the pool while this thread is still exiting.
@@ -385,7 +395,9 @@ bool ThreadPool<InputType, OutputType>::StartThreads(int numThreads, int stackSi
 		RakSleep(50);
 		numThreadsRunningMutex.Lock();
 		if (numThreadsRunning == numThreads)
+		{
 			done = true;
+		}
 		numThreadsRunningMutex.Unlock();
 	}
 
@@ -419,7 +431,9 @@ void ThreadPool<InputType, OutputType>::StopThreads(void)
 		RakSleep(50);
 		numThreadsRunningMutex.Lock();
 		if (numThreadsRunning == 0)
+		{
 			done = true;
+		}
 		numThreadsRunningMutex.Unlock();
 	}
 
@@ -437,7 +451,9 @@ void ThreadPool<InputType, OutputType>::AddInput(OutputType (*workerThreadCallba
 	// before that used an uninitialized pthread condition (a hang on glibc). Input queued earlier is
 	// picked up when the workers start.
 	if (WasStarted())
+	{
 		quitAndIncomingDataEvents.SetEvent();
+	}
 }
 template <class InputType, class OutputType>
 void ThreadPool<InputType, OutputType>::AddOutput(OutputType outputData)
@@ -582,10 +598,14 @@ bool ThreadPool<InputType, OutputType>::IsWorking(void)
 	// It's possible with the thread timing that working could have been false, then it picks up the data in the other thread, then it checks
 	// here and sees there is no data.  So it thinks the thread is not working when it was.
 	if (HasOutputFast() && HasOutput())
+	{
 		return true;
+	}
 
 	if (HasInputFast() && HasInput())
+	{
 		return true;
+	}
 
 	// Need to check is working again, in case the thread was between the first and second checks
 	workingThreadCountMutex.Lock();
@@ -614,7 +634,9 @@ template <class InputType, class OutputType>
 bool ThreadPool<InputType, OutputType>::Pause(void)
 {
 	if (WasStarted() == false)
+	{
 		return false;
+	}
 
 	workingThreadCountMutex.Lock();
 	while (numThreadsWorking > 0)

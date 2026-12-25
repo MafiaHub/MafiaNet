@@ -32,7 +32,9 @@ public:
 	void Deref(void)
 	{
 		if (--refCount == 0)
+		{
 			delete this;
+		}
 	}
 	int refCount;
 };

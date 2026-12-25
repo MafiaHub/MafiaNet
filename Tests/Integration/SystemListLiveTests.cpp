@@ -36,36 +36,60 @@ TEST(SystemListLive, AddressGuidPairsStayTogetherDuringSlotReuse)
 			for (auto packet : server.incoming())
 			{
 				if (packet.id() == ID_SESSION_CONFIG_REQUEST)
+				{
 					server->AcceptSession(packet->guid, nullptr, 0);
+				}
 				if (packet.id() == serverEvent && packet->guid == clientGuid)
+				{
 					serverObserved = true;
+				}
 			}
 			Peer &client = visitor ? *visitor : resident;
 			for (auto packet : client.incoming())
+			{
 				if (packet.id() == clientEvent && packet->guid == server->GetMyGUID())
+				{
 					clientObserved = true;
+				}
+			}
 			if (visitor)
+			{
 				for (auto packet : resident.incoming())
+				{
 					(void) packet;
+				}
+			}
 
 			server->GetSystemList(addresses, guids);
 			if (addresses.size() != guids.size() || addresses.size() > 2)
+			{
 				return false;
+			}
 			bool sawResident = false;
 			bool sawVisitor = false;
 			for (size_t i = 0; i < addresses.size(); ++i)
 			{
 				if (!sawResident && addresses[i] == residentAddress && guids[i] == residentGuid)
+				{
 					sawResident = true;
+				}
 				else if (!sawVisitor && addresses[i] == visitorAddress && guids[i] == visitorGuid && visitorGuid != UNASSIGNED_RAKNET_GUID)
+				{
 					sawVisitor = true;
+				}
 				else
+				{
 					return false;
+				}
 			}
 			if (!sawResident && visitorGuid != UNASSIGNED_RAKNET_GUID)
+			{
 				return false;
+			}
 			if (sawResident && addresses.size() == count && serverObserved && clientObserved)
+			{
 				return true;
+			}
 			std::this_thread::yield();
 		} while (GetTimeMS() - start < 5000);
 		return false;

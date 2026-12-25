@@ -79,12 +79,14 @@ protected:
 		avatar = server.entity().add<ecs::Replicated>().set(Position{});
 		server.system<const Drive, const ecs::InputStatus>("Log").kind<ecs::SimulatePhase>().each([this](const Drive &drive, const ecs::InputStatus &status)
 		                                                                                          {
-			if (status.fresh)
-				serverUsed[status.tick] = drive.speed; });
+			if (status.fresh){
+				serverUsed[status.tick] = drive.speed;
+} });
 		server.system("Bump").kind<ecs::SimulatePhase>().run([this](flecs::iter &)
 		                                                     {
-			if (bump)
+			if (bump){
 				avatar.set(Position{avatar.get<Position>().x + 1000});
+}
 			bump = false; });
 		server.system<const Position>("At").kind(flecs::OnStore).each([this](flecs::entity e, const Position &p)
 		                                                              { serverAt[e.world().get<ecs::ReplicationTick>().value + 1] = p.x; });
@@ -98,13 +100,15 @@ protected:
 			                                                                  { it.entity(row).set(Drive{firstSpeed}); });
 			world.system<Drive>("Pad").with<ecs::Controlled>().kind(flecs::OnUpdate).each([this](flecs::iter &it, size_t, Drive &drive)
 			                                                                              {
-				if (pad)
-					drive.speed = static_cast<float>(it.world().get<ecs::Timeline>().simulationTick % 1000); });
+				if (pad){
+					drive.speed = static_cast<float>(it.world().get<ecs::Timeline>().simulationTick % 1000);
+} });
 			world.system<const Drive, const Position>("Log").with<ecs::Controlled>().kind<ecs::SimulatePhase>().each([this](flecs::iter &it, size_t, const Drive &drive, const Position &)
 			                                                                                                         {
 				const ecs::Timeline timeline = it.world().get<ecs::Timeline>();
-				if (!timeline.rollingBack)
-					clientUsed[timeline.simulationTick] = drive.speed; });
+				if (!timeline.rollingBack){
+					clientUsed[timeline.simulationTick] = drive.speed;
+} });
 			world.system<const Position>("At").with<ecs::Controlled>().kind(flecs::OnStore).each([this](flecs::iter &it, size_t, const Position &p)
 			                                                                                     { clientAt[it.world().get<ecs::Timeline>().simulationTick] = p.x; }); });
 		if (linkDelayMs)
@@ -150,7 +154,9 @@ TEST_F(EcsInputDelay, TheSimulationReadsTheInputMadeThatManyTicksEarlier)
 	ASSERT_GT(clientUsed.size(), 80u);
 	int wrong = 0;
 	for (const auto &[tick, speed] : clientUsed)
+	{
 		wrong += speed != static_cast<float>((tick - 3) % 1000);
+	}
 	EXPECT_EQ(0, wrong) << "of " << clientUsed.size();
 }
 
@@ -161,7 +167,9 @@ TEST_F(EcsInputDelay, TheServerSimulatesTheSameInputForTheSameTick)
 	ASSERT_GT(serverUsed.size(), 80u) << "the inputs did not arrive in time";
 	int wrong = 0;
 	for (const auto &[tick, speed] : serverUsed)
+	{
 		wrong += speed != static_cast<float>((tick - 3) % 1000);
+	}
 	EXPECT_EQ(0, wrong) << "of " << serverUsed.size();
 }
 
@@ -175,11 +183,13 @@ TEST_F(EcsInputDelay, ThePredictionStaysRight)
 	EXPECT_EQ(before, client.get<ecs::Timeline>().rollbacks);
 	int compared = 0;
 	for (const auto &[tick, x] : serverAt)
+	{
 		if (auto mine = clientAt.find(tick); mine != clientAt.end())
 		{
 			EXPECT_EQ(x, mine->second) << "at tick " << tick;
 			++compared;
 		}
+	}
 	EXPECT_GT(compared, 50);
 }
 
@@ -222,11 +232,15 @@ TEST_F(EcsInputDelay, ADelayLongerThanTheLeadKeepsTheClientAheadOfTheServer)
 	ASSERT_GT(serverUsed.size(), 150u);
 	int wrong = 0;
 	for (const auto &[tick, speed] : serverUsed)
+	{
 		wrong += speed != static_cast<float>((tick - 20) % 1000);
+	}
 	EXPECT_EQ(0, wrong);
 	wrong = 0;
 	for (const auto &[tick, speed] : clientUsed)
+	{
 		wrong += speed != static_cast<float>((tick - 20) % 1000);
+	}
 	EXPECT_EQ(0, wrong);
 }
 
@@ -246,7 +260,9 @@ TEST_F(EcsInputDelay, AnInputSetOnceIsDelayedThenKept)
 	EXPECT_EQ(7, mirror.get<Drive>().speed) << "the game reads another tick's input between frames";
 	ASSERT_GT(clientUsed.size(), 15u);
 	for (const auto &[tick, speed] : clientUsed)
+	{
 		EXPECT_EQ(static_cast<int32_t>(tick - changedAt) < 3 ? 5.0f : 7.0f, speed) << "at tick " << tick << ", changed at " << changedAt;
+	}
 }
 
 TEST_F(EcsInputDelay, ARollbackReplaysEveryTickWithItsOwnInput)
@@ -264,11 +280,13 @@ TEST_F(EcsInputDelay, ARollbackReplaysEveryTickWithItsOwnInput)
 	EXPECT_EQ(settled, client.get<ecs::Timeline>().rollbacks) << "the replay left a prediction the server keeps correcting";
 	int compared = 0;
 	for (const auto &[tick, x] : serverAt)
+	{
 		if (auto mine = clientAt.find(tick); mine != clientAt.end())
 		{
 			EXPECT_EQ(x, mine->second) << "at tick " << tick;
 			++compared;
 		}
+	}
 	EXPECT_GT(compared, 30);
 	// And the game still reads the input it made this frame.
 	EXPECT_EQ(static_cast<float>((client.get<ecs::Timeline>().simulationTick - 1) % 1000), Mirror(client, avatar).get<Drive>().speed);
@@ -286,9 +304,13 @@ TEST_F(EcsInputDelay, TurningItOffGoesBackToInputsForTheTickTheyAreMadeIn)
 	Frames(50);
 	int wrong = 0;
 	for (const auto &[tick, speed] : clientUsed)
+	{
 		wrong += speed != static_cast<float>(tick % 1000);
+	}
 	for (const auto &[tick, speed] : serverUsed)
+	{
 		wrong += speed != static_cast<float>(tick % 1000);
+	}
 	EXPECT_EQ(0, wrong);
 	EXPECT_GT(serverUsed.size(), 40u);
 }
@@ -339,11 +361,13 @@ TEST_F(EcsInputDelay, TheFirstInputStandsForTheTicksBeforeItsOwn)
 	Frames(30);
 	int compared = 0;
 	for (const auto &[tick, x] : serverAt)
+	{
 		if (auto mine = clientAt.find(tick); mine != clientAt.end())
 		{
 			EXPECT_EQ(x, mine->second) << "at tick " << tick;
 			++compared;
 		}
+	}
 	EXPECT_GT(compared, 15);
 }
 
@@ -400,10 +424,12 @@ TEST_F(EcsInputDelay, TheTicksBeforeTheFirstDelayedInputUseTheOldestOne)
 	const uint32_t first = firstUsed.begin()->first;
 	int checked = 0;
 	for (uint32_t tick = first; tick != first + 3; ++tick)
+	{
 		if (auto used = firstUsed.find(tick); used != firstUsed.end())
 		{
 			EXPECT_EQ(static_cast<float>(first % 1000), used->second) << "at tick " << tick << ", control from " << first;
 			++checked;
 		}
+	}
 	EXPECT_GE(checked, 2);
 }

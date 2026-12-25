@@ -139,7 +139,9 @@ TEST(DirectoryDeltaTransferStreaming, LargeFilesAreWrittenChunkByChunk)
 	const std::string sourceDir = source.string() + "/";
 	serverDelta.SetApplicationDirectory(sourceDir.c_str());
 	for (const auto &entry : expected)
+	{
 		serverDelta.AddFile((source / entry.first).string().c_str(), entry.first.c_str());
+	}
 	const std::string outputDir = output.string() + "/";
 	clientDelta.SetApplicationDirectory(outputDir.c_str());
 
@@ -157,11 +159,19 @@ TEST(DirectoryDeltaTransferStreaming, LargeFilesAreWrittenChunkByChunk)
 	while ((serverAddress == UNASSIGNED_SYSTEM_ADDRESS || !serverSawClient) && GetTimeMS() - entry < (TimeMS) kConnectTimeoutMs)
 	{
 		for (Packet *p = SessionTestHelpers::ReceiveAndAcceptRequests(server); p; server->DeallocatePacket(p), p = SessionTestHelpers::ReceiveAndAcceptRequests(server))
+		{
 			if (p->data[0] == ID_NEW_INCOMING_CONNECTION)
+			{
 				serverSawClient = true;
+			}
+		}
 		for (Packet *p = client->Receive(); p; client->DeallocatePacket(p), p = client->Receive())
+		{
 			if (p->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+			{
 				serverAddress = p->systemAddress;
+			}
+		}
 		RakSleep(5);
 	}
 	ASSERT_NE(serverAddress, UNASSIGNED_SYSTEM_ADDRESS);
@@ -207,7 +217,9 @@ TEST(DirectoryDeltaTransferStreaming, LargeFilesAreWrittenChunkByChunk)
 	}
 	serverDelta.ClearUploads();
 	for (const auto &file : expected)
+	{
 		serverDelta.AddFile((source / file.first).string().c_str(), file.first.c_str());
+	}
 	Observer changed;
 	download(changed);
 	EXPECT_TRUE(changed.complete);

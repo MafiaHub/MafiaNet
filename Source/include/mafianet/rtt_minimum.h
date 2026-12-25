@@ -55,7 +55,9 @@ public:
 	void Expire(TimeType now)
 	{
 		if (now - epoch < interval)
+		{
 			return;
+		}
 		const TimeType elapsed = (now - epoch) / interval;
 		previous = elapsed == 1 ? current : std::nullopt;
 		current.reset();

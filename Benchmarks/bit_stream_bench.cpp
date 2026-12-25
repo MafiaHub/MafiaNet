@@ -76,7 +76,9 @@ static void BitStream_ReadEntityState(benchmark::State &state)
 	{
 		BitStream bs(written.GetData(), written.GetNumberOfBytesUsed(), false);
 		if (!ReadEntityState(bs, state))
+		{
 			break; // SkipWithError does not stop the loop
+		}
 	}
 	state.SetBytesProcessed(state.iterations() * written.GetNumberOfBytesUsed());
 }

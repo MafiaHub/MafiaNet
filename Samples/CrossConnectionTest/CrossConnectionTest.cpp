@@ -67,24 +67,40 @@ int main()
 		for (packet = Sample::ReceiveAndAcceptRequests(rakPeer1); packet; rakPeer1->DeallocatePacket(packet), packet = Sample::ReceiveAndAcceptRequests(rakPeer1))
 		{
 			if (packet->data[0] == ID_NEW_INCOMING_CONNECTION)
+			{
 				gotNewIncomingConnection[0]++;
+			}
 			else if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+			{
 				gotConnectionRequestAccepted[0]++;
+			}
 			else if (packet->data[0] == ID_CONNECTION_ATTEMPT_FAILED)
+			{
 				printf("Error on rakPeer1, got ID_CONNECTION_ATTEMPT_FAILED\n");
+			}
 			else if (packet->data[0] == ID_ALREADY_CONNECTED)
+			{
 				printf("Got ID_ALREADY_CONNECTED on rakPeer1, (not necessarily a failure)\n");
+			}
 		}
 		for (packet = Sample::ReceiveAndAcceptRequests(rakPeer2); packet; rakPeer2->DeallocatePacket(packet), packet = Sample::ReceiveAndAcceptRequests(rakPeer2))
 		{
 			if (packet->data[0] == ID_NEW_INCOMING_CONNECTION)
+			{
 				gotNewIncomingConnection[1]++;
+			}
 			else if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+			{
 				gotConnectionRequestAccepted[1]++;
+			}
 			else if (packet->data[0] == ID_CONNECTION_ATTEMPT_FAILED)
+			{
 				printf("Error on rakPeer2, got ID_CONNECTION_ATTEMPT_FAILED\n");
+			}
 			else if (packet->data[0] == ID_ALREADY_CONNECTED)
+			{
 				printf("Got ID_ALREADY_CONNECTED on rakPeer2, (not necessarily a failure)\n");
+			}
 		}
 		rakPeer1->GetConnectionList(0, &numSystems[0]);
 		rakPeer2->GetConnectionList(0, &numSystems[1]);
@@ -134,7 +150,9 @@ int main()
 			printf("Test failed, does not have exactly one instance of ID_CONNECTION_REQUEST_ACCEPTED and one instance of ID_NEW_INCOMING_CONNECTION\n");
 		}
 		else
+		{
 			printf("Test passed\n");
+		}
 
 
 		rakPeer1->Shutdown(0);

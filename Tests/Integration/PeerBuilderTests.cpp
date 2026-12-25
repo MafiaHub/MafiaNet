@@ -78,14 +78,20 @@ TEST(PeerBuilder, ServerClientConnectAndPortClash)
 			for (auto pkt : server.incoming())
 			{
 				if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+				{
 					server->AcceptSession(pkt->guid, nullptr, 0);
+				}
 				if (pkt.id() == ID_NEW_INCOMING_CONNECTION)
+				{
 					serverGotIncoming = true;
+				}
 			}
 			for (auto pkt : client.incoming())
 			{
 				if (pkt.id() == ID_CONNECTION_REQUEST_ACCEPTED)
+				{
 					clientAccepted = true;
+				}
 				else
 				{
 					ASSERT_FALSE(pkt.id() == ID_CONNECTION_ATTEMPT_FAILED ||
@@ -179,10 +185,16 @@ TEST(PeerBuilder, EncryptionModeReachesThePeerAndMustMatch)
 	while (GetTimeMS() - start < 10000 && !(plainAccepted && strictRefused))
 	{
 		for (auto pkt : server.incoming())
+		{
 			if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+			{
 				server->AcceptSession(pkt->guid, nullptr, 0);
+			}
+		}
 		for (auto pkt : plain.incoming())
+		{
 			plainAccepted = plainAccepted || pkt.id() == ID_CONNECTION_REQUEST_ACCEPTED;
+		}
 		for (auto pkt : strict.incoming())
 		{
 			ASSERT_NE(ID_CONNECTION_REQUEST_ACCEPTED, pkt.id()) << "a Required client connected to a Plaintext server";
@@ -234,8 +246,12 @@ TEST(PeerBuilder, IdentityKeyAndPinReachThePeers)
 	while (GetTimeMS() - start < 10000 && !(goodAccepted && wrongRefused))
 	{
 		for (auto pkt : server.incoming())
+		{
 			if (pkt.id() == ID_SESSION_CONFIG_REQUEST)
+			{
 				server->AcceptSession(pkt->guid, nullptr, 0);
+			}
+		}
 		for (auto pkt : good.incoming())
 		{
 			ASSERT_NE(ID_PUBLIC_KEY_MISMATCH, pkt.id()) << "the right pin was refused";

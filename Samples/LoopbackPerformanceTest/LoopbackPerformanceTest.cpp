@@ -77,7 +77,9 @@ int main(void)
 		quitTime = 90;
 	}
 	else
+	{
 		quitTime = atoi((char *) byteBlock);
+	}
 
 	printf("Enter statistics verbosity level, 0=lowest, 2=highest\n");
 	Gets((char *) byteBlock, sizeof(byteBlock));
@@ -87,7 +89,9 @@ int main(void)
 		verbosityLevel = 1;
 	}
 	else
+	{
 		verbosityLevel = atoi((char *) byteBlock);
+	}
 
 	printf("How frequently to show statistics, in seconds?\n");
 	Gets((char *) byteBlock, sizeof(byteBlock));
@@ -97,7 +101,9 @@ int main(void)
 		showStatsInterval = 5 * 1000;
 	}
 	else
+	{
 		showStatsInterval = atoi((char *) byteBlock) * 1000;
+	}
 
 	if (systemType == 0)
 	{
@@ -169,7 +175,9 @@ int main(void)
 #endif
 		}
 		else
+		{
 			packetsPerSecond = atoi((char *) byteBlock);
+		}
 		printf("How many bytes per packet?\n");
 		Gets((char *) byteBlock, sizeof(byteBlock));
 		if (byteBlock[0] == 0)
@@ -251,7 +259,9 @@ int main(void)
 					connectionCompleted = true;
 					// Timer starts when a connection has completed
 					if (systemType == 1 || systemType == 2)
+					{
 						quitTime = quitTime * 1000 + time;
+					}
 					break;
 				case ID_DISCONNECTION_NOTIFICATION:
 					// Connection lost normally
@@ -264,9 +274,13 @@ int main(void)
 					incomingConnectionCompleted = true;
 					// Timer starts when a new connection has come in
 					if (systemType == 0)
+					{
 						quitTime = quitTime * 1000 + time;
+					}
 					if (systemType == 1 && connectionCompleted == false)
+					{
 						printf("Warning, relay connection to destination has not completed yet.\n");
+					}
 					break;
 
 				case ID_CONNECTION_LOST:
@@ -290,14 +304,18 @@ int main(void)
 							}
 						}
 						else
+						{
 							printf("Got packet with ID %u\n", p->data[0]);
+						}
 					}
 
 					break;
 				}
 			}
 			else
+			{
 				break;
+			}
 
 			localSystem->DeallocatePacket(p);
 		}

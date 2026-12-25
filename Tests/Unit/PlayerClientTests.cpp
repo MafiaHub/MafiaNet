@@ -128,12 +128,15 @@ TEST(PlayerClient, RejectionDeliversTheServersCodeAndDetail)
 	auto &server = net.AddServer({4});
 	server.on<ConnectionRequested>([](const ConnectionRequest &request)
 	                               {
-		if (request.payload() == "banned")
+		if (request.payload() == "banned"){
 			EXPECT_TRUE(request.reject(7, "Banned until Friday"));
-		else if (request.payload() == "unknown")
+}
+		else if (request.payload() == "unknown"){
 			EXPECT_TRUE(request.reject("Unknown ticket"));
-		else
-			EXPECT_TRUE(request.reject()); });
+}
+		else{
+			EXPECT_TRUE(request.reject());
+} });
 	server.on<ClientConnected>([](ClientConnection)
 	                           { ADD_FAILURE() << "A refused session connected"; });
 	auto &banned = net.AddClient(Host(server), "banned");
@@ -372,9 +375,13 @@ TEST(PlayerClient, RawServerReasonsArriveAsDetailWithoutACode)
 	{
 		const std::string payload(reinterpret_cast<const char *>(request.data + 1), request.length - 1);
 		if (payload == "refuse")
+		{
 			peer.RejectSession(request.guid, "Raw refusal");
+		}
 		else
+		{
 			peer.AcceptSession(request.guid, "raw", 3);
+		}
 	};
 	auto *host = net.AddPeer(2, 2);
 	auto &refused = net.AddClient(host, "refuse");

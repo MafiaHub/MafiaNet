@@ -94,16 +94,24 @@ void main(void)
 	{
 		printf("Attach the mini-dump to the email? (y/n)\n");
 		if (_getch() == 'y')
+		{
 			controls.actionToTake |= MafiaNet::AOC_EMAIL_WITH_ATTACHMENT;
+		}
 		else
+		{
 			controls.actionToTake |= MafiaNet::AOC_EMAIL_NO_ATTACHMENT;
+		}
 	}
 	printf("Write mini-dump to disk? (y/n)\n");
 	if (_getch() == 'y')
+	{
 		controls.actionToTake |= MafiaNet::AOC_WRITE_TO_DISK;
+	}
 	printf("Handle crashes in silent mode (no prompts)? (y/n)\n");
 	if (_getch() == 'y')
+	{
 		controls.actionToTake |= MafiaNet::AOC_SILENT_MODE;
+	}
 
 	if ((controls.actionToTake & MafiaNet::AOC_EMAIL_WITH_ATTACHMENT) || (controls.actionToTake & MafiaNet::AOC_EMAIL_NO_ATTACHMENT))
 	{
@@ -112,11 +120,15 @@ void main(void)
 			printf("Enter SMTP Server: ");
 			Gets(controls.SMTPServer, sizeof(controls.SMTPServer));
 			if (controls.SMTPServer[0] == 0)
+			{
 				return;
+			}
 			printf("Enter SMTP account name: ");
 			Gets(controls.SMTPAccountName, sizeof(controls.SMTPAccountName));
 			if (controls.SMTPAccountName[0] == 0)
+			{
 				return;
+			}
 			printf("Enter sender email address: ");
 			Gets(controls.emailSender, sizeof(controls.emailSender));
 		}
@@ -124,7 +136,9 @@ void main(void)
 		printf("Enter email recipient email address: ");
 		Gets(controls.emailRecipient, sizeof(controls.emailRecipient));
 		if (controls.emailRecipient[0] == 0)
+		{
 			return;
+		}
 
 		printf("Enter subject prefix, if any: ");
 		Gets(controls.emailSubjectPrefix, sizeof(controls.emailSubjectPrefix));

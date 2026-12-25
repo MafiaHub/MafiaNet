@@ -259,10 +259,14 @@ int main(void)
 
 	randomData1[0] = (unsigned char) ID_USER_PACKET_ENUM;
 	for (unsigned char i = 0; i < RANDOM_DATA_SIZE_1 - 1; i++)
+	{
 		randomData1[i + 1] = i;
+	}
 	randomData2[0] = (unsigned char) ID_USER_PACKET_ENUM;
 	for (unsigned char i = 0; i < RANDOM_DATA_SIZE_2 - 1; i++)
+	{
 		randomData2[i + 1] = i;
+	}
 
 	if (mode == 0 || mode == 2)
 	{
@@ -273,11 +277,15 @@ int main(void)
 	{
 		printf("Starting clients...\n");
 		for (unsigned int i = 0; i < NUM_CLIENTS; i++)
+		{
 			clients[i].Startup();
+		}
 		printf("Started clients\n");
 		printf("Connecting clients...\n");
 		for (unsigned int i = 0; i < NUM_CLIENTS; i++)
+		{
 			clients[i].Connect();
+		}
 		printf("Done.\n");
 	}
 
@@ -286,11 +294,15 @@ int main(void)
 	while (time < endTime)
 	{
 		if (mode == 0 || mode == 2)
+		{
 			server.Update(time);
+		}
 		if (mode == 1 || mode == 2)
 		{
 			for (unsigned int i = 0; i < NUM_CLIENTS; i++)
+			{
 				clients[i].Update(time);
+			}
 		}
 
 		if (_kbhit())
@@ -330,7 +342,9 @@ int main(void)
 				}
 			}
 			if (ch == 'q' || ch == 0)
+			{
 				break;
+			}
 		}
 
 		time = MafiaNet::GetTimeMS();
@@ -338,10 +352,16 @@ int main(void)
 	}
 
 	if (mode == 0 || mode == 2)
+	{
 		server.peer->Shutdown(0);
+	}
 	if (mode == 1 || mode == 2)
+	{
 		for (unsigned int i = 0; i < NUM_CLIENTS; i++)
+		{
 			clients[i].peer->Shutdown(0);
+		}
+	}
 
 	printf("Test completed");
 	return 0;

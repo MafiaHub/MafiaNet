@@ -46,7 +46,9 @@ void *operator new(std::size_t size)
 {
 	void *p = std::malloc(size ? size : 1);
 	if (!p)
+	{
 		throw std::bad_alloc();
+	}
 	if (counting.load(std::memory_order_relaxed))
 	{
 		blocks.fetch_add(1, std::memory_order_relaxed);

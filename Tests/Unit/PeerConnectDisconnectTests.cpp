@@ -28,7 +28,9 @@ protected:
 	void SetUp() override
 	{
 		for (int i = 0; i < kPeerNum; ++i)
+		{
 			peers[i] = net.AddPeer(kMaxConnections, kMaxConnections);
+		}
 	}
 
 	ConnectionState StateOf(int i, int j)
@@ -59,7 +61,9 @@ protected:
 			std::vector<RakNetGUID> guidList;
 			peers[i]->GetSystemList(systemList, guidList);
 			for (unsigned j = 0; j < systemList.size(); ++j)
+			{
 				peers[i]->CloseConnection(systemList[j], true, 0, Priority::Low);
+			}
 		}
 	}
 
@@ -67,12 +71,16 @@ protected:
 	bool ConnectionRequestsComplete()
 	{
 		for (int i = 0; i < kPeerNum; ++i)
+		{
 			for (int j = i + 1; j < kPeerNum; ++j)
 			{
 				const ConnectionState state = StateOf(i, j);
 				if (state == IS_CONNECTING || state == IS_PENDING)
+				{
 					return false;
+				}
 			}
+		}
 		return true;
 	}
 
@@ -85,8 +93,12 @@ using namespace peer_connect_disconnect_tests_detail;
 TEST_F(PeerConnectDisconnectSim, MeshReconnectsAfterRepeatedDisconnects)
 {
 	for (int i = 0; i < kPeerNum; ++i)
+	{
 		for (int j = i + 1; j < kPeerNum; ++j)
+		{
 			ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(peers[i], peers[j])) << i << " -> " << j;
+		}
+	}
 
 	for (int cycle = 0; cycle < kCycles; ++cycle)
 	{
@@ -94,12 +106,16 @@ TEST_F(PeerConnectDisconnectSim, MeshReconnectsAfterRepeatedDisconnects)
 		net.Step(100);
 
 		for (int i = 0; i < kPeerNum; ++i)
+		{
 			for (int j = i + 1; j < kPeerNum; ++j)
+			{
 				if (!BusyOrConnected(i, j))
 				{
 					ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(peers[i], peers[j]))
 					    << "cycle " << cycle << ": " << i << " -> " << j << " in state " << StateOf(i, j);
 				}
+			}
+		}
 
 		ASSERT_TRUE(net.RunUntil([&]
 		                         { return ConnectionRequestsComplete(); }, 10000))
@@ -114,7 +130,9 @@ TEST_F(PeerConnectDisconnectSim, MeshReconnectsAfterRepeatedDisconnects)
 	while (net.Now() - convergeStart < (TimeUS) 30000 * 1000)
 	{
 		for (int i = 0; i < kPeerNum; ++i)
+		{
 			for (int j = i + 1; j < kPeerNum; ++j)
+			{
 				if (!BusyOrConnected(i, j))
 				{
 					// STARTED is success; the other two are benign races with
@@ -124,20 +142,26 @@ TEST_F(PeerConnectDisconnectSim, MeshReconnectsAfterRepeatedDisconnects)
 					            result == CONNECTION_ATTEMPT_ALREADY_IN_PROGRESS)
 					    << i << " -> " << j << " failed with result " << (int) result;
 				}
+			}
+		}
 
 		ASSERT_TRUE(net.RunUntil([&]
 		                         { return ConnectionRequestsComplete(); }, 10000));
 
 		allConnected = true;
 		for (int i = 0; i < kPeerNum && allConnected; ++i)
+		{
 			if (ConnectionCount(i) != kPeerNum - 1)
 			{
 				allConnected = false;
 				failedPeer = i;
 				failedPeerConns = ConnectionCount(i);
 			}
+		}
 		if (allConnected)
+		{
 			break;
+		}
 		net.Step(100);
 	}
 
@@ -148,11 +172,13 @@ TEST_F(PeerConnectDisconnectSim, MeshReconnectsAfterRepeatedDisconnects)
 	const int kPairs = kPeerNum * (kPeerNum - 1) / 2;
 	int incoming = 0, accepted = 0;
 	for (int i = 0; i < kPeerNum; ++i)
+	{
 		for (const auto &message : net.Inbox(peers[i]))
 		{
 			incoming += message.id == ID_NEW_INCOMING_CONNECTION;
 			accepted += message.id == ID_CONNECTION_REQUEST_ACCEPTED;
 		}
+	}
 	EXPECT_EQ(incoming, accepted);
 	EXPECT_GE(accepted, kPairs * kCycles);
 }

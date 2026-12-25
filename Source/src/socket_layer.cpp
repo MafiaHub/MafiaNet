@@ -103,7 +103,9 @@ static bool IsLinkLocalIPv6(const SystemAddress &systemAddress)
 static bool IsLoopbackAddress(const SystemAddress &systemAddress)
 {
 	if (systemAddress.address.addr4.sin_family == AF_INET)
+	{
 		return reinterpret_cast<const unsigned char *>(&systemAddress.address.addr4.sin_addr)[0] == 127;
+	}
 	static const unsigned char ipv6Loopback[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
 	return memcmp(&systemAddress.address.addr6.sin6_addr, ipv6Loopback, sizeof(ipv6Loopback)) == 0;
 }
@@ -111,18 +113,26 @@ static bool IsLoopbackAddress(const SystemAddress &systemAddress)
 int SocketLayer::OrderInternalIds(SystemAddress *addresses, int count)
 {
 	if (addresses == nullptr || count <= 0)
+	{
 		return 0;
+	}
 
 	std::vector<SystemAddress> ipv4, ipv6;
 	for (int i = 0; i < count; ++i)
 	{
 		const SystemAddress &candidate = addresses[i];
 		if (candidate == UNASSIGNED_SYSTEM_ADDRESS || IsLoopbackAddress(candidate))
+		{
 			continue;
+		}
 		if (candidate.address.addr4.sin_family == AF_INET)
+		{
 			ipv4.push_back(candidate);
+		}
 		else if (candidate.address.addr4.sin_family == AF_INET6 && !candidate.IsIPv4Mapped() && !IsLinkLocalIPv6(candidate))
+		{
 			ipv6.push_back(candidate);
+		}
 		// else: link-local IPv6 (useless without a scope id), IPv4-mapped, or not an IP address.
 		// Loopback was dropped above: the hostname lookup path can return it, and it is never worth advertising.
 	}
@@ -133,12 +143,16 @@ int SocketLayer::OrderInternalIds(SystemAddress *addresses, int count)
 		for (const SystemAddress &address : *group)
 		{
 			if (kept == MAXIMUM_NUMBER_OF_INTERNAL_IDS)
+			{
 				break;
+			}
 			addresses[kept++] = address;
 		}
 	}
 	for (int i = kept; i < count; ++i)
+	{
 		addresses[i] = UNASSIGNED_SYSTEM_ADDRESS;
+	}
 	return kept;
 }
 
@@ -311,17 +325,25 @@ static void GetMyIP_Win32(std::vector<SystemAddress> &found)
 	struct addrinfo *servinfo = nullptr;
 	PrepareAddrInfoHints(&hints);
 	if (getaddrinfo(ac, nullptr, &hints, &servinfo) != 0 || servinfo == nullptr)
+	{
 		return;
+	}
 
 	for (struct addrinfo *aip = servinfo; aip != nullptr; aip = aip->ai_next)
 	{
 		SystemAddress systemAddress;
 		if (aip->ai_family == AF_INET)
+		{
 			memcpy(&systemAddress.address.addr4, aip->ai_addr, sizeof(sockaddr_in));
+		}
 		else if (aip->ai_family == AF_INET6)
+		{
 			memcpy(&systemAddress.address.addr6, aip->ai_addr, sizeof(sockaddr_in6));
+		}
 		else
+		{
 			continue;
+		}
 		found.push_back(systemAddress);
 	}
 
@@ -336,9 +358,13 @@ void SocketLayer::GetMyIP(SystemAddress addresses[MAXIMUM_NUMBER_OF_INTERNAL_IDS
 
 	int index = 0;
 	for (; index < count; ++index)
+	{
 		addresses[index] = found[(size_t) index];
+	}
 	for (; index < MAXIMUM_NUMBER_OF_INTERNAL_IDS; ++index)
+	{
 		addresses[index] = UNASSIGNED_SYSTEM_ADDRESS;
+	}
 }
 
 /*
@@ -421,7 +447,9 @@ void SocketLayer::GetSystemAddress(__UDPSOCKET__ s, SystemAddress *systemAddress
 
 		uint32_t zero = 0;
 		if (memcmp(&systemAddressOut->address.addr4.sin_addr.s_addr, &zero, sizeof(zero)) == 0)
+		{
 			systemAddressOut->SetToLoopback(4);
+		}
 		//	systemAddressOut->address.addr4.sin_port=ntohs(systemAddressOut->address.addr4.sin_port);
 	}
 	else
@@ -432,7 +460,9 @@ void SocketLayer::GetSystemAddress(__UDPSOCKET__ s, SystemAddress *systemAddress
 		char zero[16];
 		memset(zero, 0, sizeof(zero));
 		if (memcmp(&systemAddressOut->address.addr6.sin6_addr, &zero, sizeof(zero)) == 0)
+		{
 			systemAddressOut->SetToLoopback(6);
+		}
 
 		//	systemAddressOut->address.addr6.sin6_port=ntohs(systemAddressOut->address.addr6.sin6_port);
 	}
@@ -466,15 +496,23 @@ bool SocketLayer::GetFirstBindableIP(char firstBindable[128], int ipProto)
 	for (l = 0; l < MAXIMUM_NUMBER_OF_INTERNAL_IDS; l++)
 	{
 		if (ipList[l] == UNASSIGNED_SYSTEM_ADDRESS)
+		{
 			break;
+		}
 		if (ipList[l].GetIPVersion() == 4 && ipProto == AF_INET)
+		{
 			break;
+		}
 		if (ipList[l].GetIPVersion() == 6 && ipProto == AF_INET6)
+		{
 			break;
+		}
 	}
 
 	if (l == MAXIMUM_NUMBER_OF_INTERNAL_IDS || ipList[l] == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return false;
+	}
 	// 	RAKNET_DEBUG_PRINTF("%i %i %i %i\n",
 	// 		((char*)(&ipList[l].address.addr4.sin_addr.s_addr))[0],
 	// 		((char*)(&ipList[l].address.addr4.sin_addr.s_addr))[1],

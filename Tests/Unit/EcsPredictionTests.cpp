@@ -251,8 +251,12 @@ TEST_F(EcsTime, AnInputThatDoesNotDecodeIsNotBuffered)
 
 	size_t held = 0;
 	for (auto &entry : state->server->clients)
+	{
 		for (auto &buffer : entry.second.inputs)
+		{
 			held += buffer.second.ticks.size();
+		}
+	}
 	EXPECT_EQ(0u, held);
 	EXPECT_EQ(rejected + 1, ServerStats(0).rejected);
 	EXPECT_FALSE(avatar.has<Move>());
@@ -265,7 +269,9 @@ void EcsTime::SendOnceInputs(flecs::entity avatar, const std::vector<int32_t> &v
 	auto state = ecs::detail::FindState(server);
 	uint64_t index = 0;
 	while (index < state->inputs.size() && state->inputs[index].value.id != server.id<Once>())
+	{
 		++index;
+	}
 	ASSERT_LT(index, state->inputs.size());
 	BitStream message;
 	ecs::detail::BeginRecord(message, ecs::detail::Kind::Input);
@@ -279,12 +285,16 @@ void EcsTime::SendOnceInputs(flecs::entity avatar, const std::vector<int32_t> &v
 		const Once once{values[i]};
 		ecs::detail::WriteValue(state->inputs[index].value, &once, payload, ecs::WriteContext{server.c_ptr(), state->server->tick});
 		if (i == padded)
+		{
 			payload.Write(static_cast<uint8_t>(0x5A));
+		}
 		message.Write(false);
 		ecs::detail::WriteFramed(message, payload);
 		message.Write(i != 0); // made with the same view as the newer one
 		if (i == 0)
+		{
 			ecs::detail::WriteVarBits(message, 0);
+		}
 	}
 	clients[0].peer->Send(&message, Priority::High, Reliability::Reliable, 0, serverPeer->GetMyGUID(), false);
 }
@@ -293,8 +303,12 @@ size_t EcsTime::BufferedInputs()
 {
 	size_t held = 0;
 	for (auto &entry : ecs::detail::FindState(server)->server->clients)
+	{
 		for (auto &buffer : entry.second.inputs)
+		{
 			held += buffer.second.ticks.size();
+		}
+	}
 	return held;
 }
 
@@ -414,8 +428,9 @@ protected:
 		AddSimulation(server);
 		server.system("Bump").kind<ecs::SimulatePhase>().run([this](flecs::iter &)
 		                                                     {
-			if (!bump)
+			if (!bump){
 				return;
+}
 			Position p = avatar.get<Position>();
 			p.x += 100;
 			avatar.set(p);

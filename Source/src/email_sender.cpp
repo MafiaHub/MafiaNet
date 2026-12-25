@@ -47,18 +47,26 @@ const char *EmailSender::Send(const char *hostAddress, unsigned short hostPort, 
 	if (attachedFiles)
 	{
 		for (const auto &file : attachedFiles->fileList)
+		{
 			if (!file.data && file.dataLengthBytes != 0)
+			{
 				return "Missing email attachment data";
+			}
+		}
 	}
 	MafiaNet::Packet *packet;
 	char query[1024];
 	TCPInterface tcpInterface;
 	SystemAddress emailServer;
 	if (tcpInterface.Start(0, 0) == false)
+	{
 		return "Unknown error starting TCP";
+	}
 	emailServer = tcpInterface.Connect(hostAddress, hostPort, true);
 	if (emailServer == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return "Failed to connect to host";
+	}
 	MafiaNet::TimeMS timeoutTime = MafiaNet::GetTimeMS() + 3000;
 	packet = 0;
 	while (MafiaNet::GetTimeMS() < timeoutTime)
@@ -77,31 +85,47 @@ const char *EmailSender::Send(const char *hostAddress, unsigned short hostPort, 
 	}
 
 	if (packet == 0)
+	{
 		return "Timeout while waiting for initial data from server.";
+	}
 
 	tcpInterface.Send("EHLO\r\n", 6, emailServer, false);
 	const char *response;
 	response = GetResponse(&tcpInterface, emailServer, doPrintf);
 	if (response != 0)
+	{
 		return response;
+	}
 
 	if (sender)
+	{
 		sprintf_s(query, "MAIL From: <%s>\r\n", sender);
+	}
 	else
+	{
 		sprintf_s(query, "MAIL From: <>\r\n");
+	}
 	tcpInterface.Send(query, (unsigned int) strlen(query), emailServer, false);
 	response = GetResponse(&tcpInterface, emailServer, doPrintf);
 	if (response != 0)
+	{
 		return response;
+	}
 
 	if (recipient)
+	{
 		sprintf_s(query, "RCPT TO: <%s>\r\n", recipient);
+	}
 	else
+	{
 		sprintf_s(query, "RCPT TO: <>\r\n");
+	}
 	tcpInterface.Send(query, (unsigned int) strlen(query), emailServer, false);
 	response = GetResponse(&tcpInterface, emailServer, doPrintf);
 	if (response != 0)
+	{
 		return response;
+	}
 
 	tcpInterface.Send("DATA\r\n", (unsigned int) strlen("DATA\r\n"), emailServer, false);
 
@@ -109,7 +133,9 @@ const char *EmailSender::Send(const char *hostAddress, unsigned short hostPort, 
 
 	response = GetResponse(&tcpInterface, emailServer, doPrintf);
 	if (response != 0)
+	{
 		return response;
+	}
 
 	if (subject)
 	{
@@ -135,7 +161,9 @@ const char *EmailSender::Send(const char *hostAddress, unsigned short hostPort, 
 		rakNetRandom.SeedMT((unsigned int) MafiaNet::GetTimeMS());
 		// Random multipart message boundary
 		for (i = 0; i < boundarySize; i++)
+		{
 			boundary[i] = Base64Map()[rakNetRandom.RandomMT() % 64];
+		}
 		boundary[boundarySize] = 0;
 	}
 
@@ -160,7 +188,9 @@ const char *EmailSender::Send(const char *hostAddress, unsigned short hostPort, 
 	bodyLength = (int) strlen(body);
 	newBody = (char *) std::malloc(bodyLength * 3);
 	if (bodyLength >= 0)
+	{
 		newBody[0] = body[0];
+	}
 	for (i = 1, j = 1; i < bodyLength; i++)
 	{
 		// Transform \n . \r \n into \n . . \r \n
@@ -220,7 +250,9 @@ const char *EmailSender::Send(const char *hostAddress, unsigned short hostPort, 
 			i += 2;
 		}
 		else
+		{
 			newBody[j++] = body[i];
+		}
 	}
 
 	newBody[j++] = '\r';
@@ -262,7 +294,9 @@ const char *EmailSender::Send(const char *hostAddress, unsigned short hostPort, 
 	tcpInterface.Send(query, (unsigned int) strlen(query), emailServer, false);
 	response = GetResponse(&tcpInterface, emailServer, doPrintf);
 	if (response != 0)
+	{
 		return response;
+	}
 
 	tcpInterface.Send("QUIT\r\n", (unsigned int) strlen("QUIT\r\n"), emailServer, false);
 
@@ -289,7 +323,9 @@ const char *EmailSender::GetResponse(TCPInterface *tcpInterface, const SystemAdd
 	for (;;)
 	{
 		if (tcpInterface->HasLostConnection() == emailServer)
+		{
 			return "Connection to server lost.";
+		}
 		packet = tcpInterface->Receive();
 		if (packet)
 		{
@@ -298,18 +334,30 @@ const char *EmailSender::GetResponse(TCPInterface *tcpInterface, const SystemAdd
 				RAKNET_DEBUG_PRINTF("%s", packet->data);
 			}
 			if (strstr((const char *) packet->data, "235"))
+			{
 				return 0; // Authentication accepted
+			}
 			if (strstr((const char *) packet->data, "354"))
+			{
 				return 0; // Go ahead
+			}
 			if (strstr((const char *) packet->data, "250"))
+			{
 				return 0; // OK
+			}
 			if (strstr((const char *) packet->data, "550"))
+			{
 				return "Failed on error code 550";
+			}
 			if (strstr((const char *) packet->data, "553"))
+			{
 				return "Failed on error code 553";
+			}
 		}
 		if (MafiaNet::GetTimeMS() > timeout)
+		{
 			return "Timed out";
+		}
 		RakSleep(100);
 	}
 }

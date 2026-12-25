@@ -34,23 +34,35 @@ protected:
 	void SetUp() override
 	{
 		for (int i = 0; i < NUM_PEERS; i++)
+		{
 			peers[i] = nullptr;
+		}
 	}
 
 	void TearDown() override
 	{
 		// Check if peers were ever created (test may have been skipped)
 		if (peers[0] == nullptr)
+		{
 			return;
+		}
 
 		// Shutdown all peers before destroying to let threads clean up
 		for (int i = 0; i < NUM_PEERS; i++)
+		{
 			if (peers[i])
+			{
 				peers[i]->Shutdown(100);
+			}
+		}
 
 		for (int i = 0; i < NUM_PEERS; i++)
+		{
 			if (peers[i])
+			{
 				RakPeerInterface::DestroyInstance(peers[i]);
+			}
+		}
 	}
 
 	RakPeerInterface *peers[NUM_PEERS];
@@ -192,9 +204,13 @@ TEST_F(ComprehensiveConvert, DoesALittleBitOfEverything)
 			reliability = (MafiaNet::Reliability)(randomMT() % ((int) MafiaNet::Reliability::ReliableSequenced + 1));
 			orderingChannel = randomMT() % 32;
 			if ((randomMT() % NUM_PEERS) == 0)
+			{
 				target = UNASSIGNED_SYSTEM_ADDRESS;
+			}
 			else
+			{
 				target = peers[peerIndex]->GetSystemAddressFromIndex(randomMT() % NUM_PEERS);
+			}
 
 			broadcast = (randomMT() % 2) > 0;
 #ifdef _VERIFY_RECIPIENTS
@@ -228,9 +244,13 @@ TEST_F(ComprehensiveConvert, DoesALittleBitOfEverything)
 			orderingChannel = randomMT() % 32;
 			peerIndex = randomMT() % NUM_PEERS;
 			if ((randomMT() % NUM_PEERS) == 0)
+			{
 				target = UNASSIGNED_SYSTEM_ADDRESS;
+			}
 			else
+			{
 				target = peers[peerIndex]->GetSystemAddressFromIndex(randomMT() % NUM_PEERS);
+			}
 			broadcast = (randomMT() % 2) > 0;
 #ifdef _VERIFY_RECIPIENTS
 			broadcast = false; // Temporarily in so I can check recipients
@@ -294,7 +314,9 @@ TEST_F(ComprehensiveConvert, DoesALittleBitOfEverything)
 		}
 
 		for (i = 0; i < NUM_PEERS; i++)
+		{
 			peers[i]->DeallocatePacket(SessionTestHelpers::ReceiveAndAcceptRequests(peers[i]));
+		}
 
 		RakSleep(0);
 	}

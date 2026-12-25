@@ -68,7 +68,9 @@ TEST(TcpOutgoingBuffer, PartialSendsDeliverEveryByteInOrder)
 				model.pop_front();
 			}
 			if (sent != 0)
+			{
 				TcpOutgoingConsume(buffer, offset, sent);
+			}
 		}
 		// Invariants: the offset stays inside the buffer, and the sent prefix never outgrows the
 		// unsent part (an empty buffer has offset 0).
@@ -92,7 +94,9 @@ TEST(TcpOutgoingBuffer, DrainingABacklogMovesLinearlyManyBytes)
 	const std::size_t chunk = 4096;
 	std::vector<unsigned char> buffer(total);
 	for (std::size_t i = 0; i < total; ++i)
+	{
 		buffer[i] = static_cast<unsigned char>(i * 31);
+	}
 	std::size_t offset = 0;
 	std::size_t moved = 0;
 	std::size_t sent = 0;

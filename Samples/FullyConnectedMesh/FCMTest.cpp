@@ -37,7 +37,9 @@ void PrintConnections(void);
 int main(void)
 {
 	for (unsigned short i = 0; i < NUM_PEERS; i++)
+	{
 		rakPeer[i] = MafiaNet::RakPeerInterface::GetInstance();
+	}
 
 	printf("This project tests and demonstrates the fully connected mesh plugin.\n");
 	printf("No data is actually sent so it's mostly a sample of how to use a plugin.\n");
@@ -154,7 +156,9 @@ int main(void)
 	PrintConnections();
 
 	for (unsigned short i = 0; i < NUM_PEERS; i++)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(rakPeer[i]);
+	}
 
 	return 1;
 }
@@ -170,7 +174,9 @@ void PrintConnections()
 	while (ch != 'c' && ch != 'C')
 	{
 		if (_kbhit())
+		{
 			ch = _getch();
+		}
 
 		if (ch == ' ')
 		{
@@ -205,7 +211,9 @@ void PrintConnections()
 					{
 						systemAddress = rakPeer[i]->GetSystemAddressFromIndex(j);
 						if (systemAddress != MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
+						{
 							printf("%i ", systemAddress.GetPort());
+						}
 					}
 
 					printf("\n");
@@ -218,7 +226,9 @@ void PrintConnections()
 					{
 						systemAddress = rakPeer[i]->GetSystemAddressFromIndex(j);
 						if (systemAddress != MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
+						{
 							connCount++;
+						}
 					}
 					/*
 					for (meshCount=0, j=0; j < (int)fullyConnectedMeshPlugin[i].GetMeshPeerListSize(); j++)
@@ -245,7 +255,9 @@ void PrintConnections()
 			if (packet)
 			{
 				if (packet->data[0] == ID_CONNECTION_ATTEMPT_FAILED)
+				{
 					printf("%i: ID_CONNECTION_ATTEMPT_FAILED to %i\n", 60000 + i, packet->systemAddress.GetPort());
+				}
 				//			if (packet->data[0]==ID_NEW_INCOMING_CONNECTION)
 				//				printf("%i: ID_NEW_INCOMING_CONNECTION from %i\n", 60000+i, packet->systemAddress.GetPort());
 				//			if (packet->data[0]==ID_CONNECTION_REQUEST_ACCEPTED)

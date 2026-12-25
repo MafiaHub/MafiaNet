@@ -43,7 +43,9 @@ public:
 		{
 			++chunks;
 			if (static_cast<uint64_t>(fps->iriWriteOffset) + fps->dataChunkLength > fps->onFileStruct->byteLengthOfThisFile)
+			{
 				++chunksOutsideFile;
+			}
 			lastChunk.assign(fps->iriDataChunk, fps->iriDataChunk + fps->dataChunkLength);
 		}
 	}
@@ -71,7 +73,9 @@ protected:
 	void TearDown() override
 	{
 		if (receiver)
+		{
 			receiver->DetachPlugin(&transfer);
+		}
 	}
 
 	void Deliver(const BitStream &bs)
@@ -86,9 +90,10 @@ protected:
 		ASSERT_TRUE(net.RunUntil([&]
 		                         {
 			                         int seen = 0;
-			                         for (const SimulatedNetwork::Message &m : net.Inbox(receiver))
-				                         if (m.id == ID_USER_PACKET_ENUM)
+			                         for (const SimulatedNetwork::Message &m : net.Inbox(receiver)){
+				                         if (m.id == ID_USER_PACKET_ENUM){
 					                         ++seen;
+}}
 			                         return seen >= wanted; },
 		                         5000));
 	}

@@ -41,10 +41,14 @@ void UseTable(Table &t)
 {
 	std::vector<Table::SortQuery> sorts;
 	for (unsigned i = 0; i < t.GetColumnCount() && i < 4; i++)
+	{
 		sorts.push_back({i, (i & 1) ? Table::QS_DECREASING_ORDER : Table::QS_INCREASING_ORDER});
+	}
 	std::vector<Table::Row *> sorted(t.GetRowCount());
 	if (!sorts.empty())
+	{
 		t.SortTable(sorts.data(), (unsigned) sorts.size(), sorted.data());
+	}
 
 	BitStream out;
 	TableSerializer::SerializeTable(&t, &out);
@@ -58,7 +62,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	(void) compressorReady;
 
 	if (size == 0)
+	{
 		return 0;
+	}
 	BitStream in(const_cast<unsigned char *>(data + 1), (unsigned int) (size - 1), false);
 
 	switch (data[0] % 3)
@@ -67,7 +73,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	{
 		Table t;
 		if (TableSerializer::DeserializeTable(&in, &t))
+		{
 			UseTable(t);
+		}
 		break;
 	}
 	case 1:
@@ -92,7 +100,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		BuildQueryTarget(t);
 		t.RemoveRow(1);
 		if (TableSerializer::DeserializeRow(&in, &t))
+		{
 			UseTable(t);
+		}
 		break;
 	}
 	}

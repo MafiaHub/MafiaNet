@@ -66,7 +66,9 @@ public:
 	void Pending(PeerGuid peer, uint64_t generation, const SystemAddress &address)
 	{
 		if (peer == UNASSIGNED_PEER_GUID)
+		{
 			return;
+		}
 		std::lock_guard<std::mutex> lock(mutex);
 		auto &entry = connections.try_emplace(peer).first->second;
 		Release(entry);
@@ -82,7 +84,9 @@ public:
 		std::lock_guard<std::mutex> lock(mutex);
 		auto it = connections.find(request->guid);
 		if (it != connections.end() && it->second.generation == request->generation && it->second.phase == Phase::Pending && !it->second.waiting)
+		{
 			it->second.waiting = waiting.insert(waiting.end(), request);
+		}
 	}
 
 	std::vector<PendingSessionPtr> PendingRequests() const
@@ -98,14 +102,20 @@ public:
 		std::lock_guard<std::mutex> lock(mutex);
 		auto it = connections.find(ToPeerGuid(target.rakNetGuid));
 		if (target.rakNetGuid == UNASSIGNED_RAKNET_GUID && target.systemAddress != UNASSIGNED_SYSTEM_ADDRESS)
+		{
 			it = std::find_if(connections.begin(), connections.end(), [&](const auto &pair)
 			                  { return pair.second.address == target.systemAddress && pair.second.phase == Phase::Pending; });
+		}
 		if (it == connections.end() || (generation && it->second.generation != generation) || it->second.phase != Phase::Pending)
+		{
 			return SessionAcceptResult::Expired;
+		}
 		auto &entry = it->second;
 		const bool accepting = decision == detail::SessionDecision::Accept;
 		if (accepting && (claimed >= limits.connected || (slot == ConnectionSlot::Public && publicClaimed >= limits.connected - limits.reserved)))
+		{
 			return SessionAcceptResult::Full;
+		}
 		// Commit the decision only once the queue owns the command. The consumer takes this
 		// same roster lock to publish a connected peer or release its claim.
 		enqueue(entry.generation);
@@ -114,7 +124,9 @@ public:
 			entry.slot = slot;
 			++claimed;
 			if (slot == ConnectionSlot::Public)
+			{
 				++publicClaimed;
+			}
 		}
 		if (decision != detail::SessionDecision::Status)
 		{
@@ -127,7 +139,9 @@ public:
 	void Connected(PeerGuid peer, uint64_t generation = 0, int ping = -1)
 	{
 		if (peer == UNASSIGNED_PEER_GUID)
+		{
 			return;
+		}
 		std::lock_guard<std::mutex> lock(mutex);
 		auto &entry = connections.try_emplace(peer).first->second;
 		entry.generation = generation;
@@ -140,15 +154,23 @@ public:
 		std::lock_guard<std::mutex> lock(mutex);
 		const auto entry = connections.find(peer);
 		if (entry == connections.end() || entry->second.phase != Phase::Connected || (generation && entry->second.generation != generation))
+		{
 			return std::nullopt;
+		}
 		if (entry->second.id != PlayerId{})
+		{
 			return entry->second.id;
+		}
 		if (peersById.size() >= maxId)
+		{
 			return std::nullopt;
+		}
 
 		PlayerId id = next;
 		while (peersById.count(id))
+		{
 			id = Successor(id);
+		}
 
 		peersById.emplace(id, peer);
 		entry->second.id = id;
@@ -161,7 +183,9 @@ public:
 		std::lock_guard<std::mutex> lock(mutex);
 		const auto entry = connections.find(peer);
 		if (entry == connections.end() || entry->second.id == PlayerId{})
+		{
 			return std::nullopt;
+		}
 		return entry->second.id;
 	}
 
@@ -170,7 +194,9 @@ public:
 		std::lock_guard<std::mutex> lock(mutex);
 		const auto entry = peersById.find(id);
 		if (entry == peersById.end())
+		{
 			return std::nullopt;
+		}
 		return entry->second;
 	}
 
@@ -187,7 +213,9 @@ public:
 	{
 		std::lock_guard<std::mutex> lock(mutex);
 		for (const auto &[id, guid] : peersById)
+		{
 			append(id, guid, connections.at(guid).generation);
+		}
 	}
 
 	struct ConnectionInfo
@@ -201,7 +229,9 @@ public:
 		std::lock_guard<std::mutex> lock(mutex);
 		auto it = connections.find(guid);
 		if (it == connections.end() || it->second.generation != generation || it->second.phase != Phase::Connected)
+		{
 			return std::nullopt;
+		}
 		return ConnectionInfo{it->second.id, it->second.ping};
 	}
 
@@ -210,7 +240,9 @@ public:
 		std::lock_guard<std::mutex> lock(mutex);
 		auto it = connections.find(guid);
 		if (it != connections.end() && it->second.generation == generation)
+		{
 			it->second.ping = ping;
+		}
 	}
 
 	PlayerId Disconnected(PeerGuid peer, uint64_t generation = 0)
@@ -218,7 +250,9 @@ public:
 		std::lock_guard<std::mutex> lock(mutex);
 		const auto entry = connections.find(peer);
 		if (entry == connections.end() || (generation && entry->second.generation != generation))
+		{
 			return {};
+		}
 		const PlayerId id = entry->second.id;
 		Release(entry->second);
 		connections.erase(entry);
@@ -279,7 +313,9 @@ private:
 		{
 			--claimed;
 			if (*entry.slot == ConnectionSlot::Public)
+			{
 				--publicClaimed;
+			}
 		}
 	}
 	std::list<PendingSessionPtr> waiting;

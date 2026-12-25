@@ -44,14 +44,20 @@ TEST(DatagramStatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 	payload[0] = (char) ID_USER_PACKET_ENUM;
 	constexpr uint64_t sentToStays = 2000;
 	for (uint64_t i = 0; i < sentToStays; ++i)
+	{
 		server->Send(payload.data(), (int) payload.size(), Priority::Medium, Reliability::Reliable, 0, toStays, false);
+	}
 	DatagramStatistics statistics;
 	const TimeMS sending = GetTimeMS();
 	while (GetTimeMS() - sending < 20000 && !(server->GetDatagramStatistics(toStays, &statistics) && statistics.sent >= sentToStays))
 	{
 		for (Peer *peer : {&server, &stays})
+		{
 			for (auto packet : peer->incoming())
+			{
 				(void) packet;
+			}
+		}
 		RakSleep(5);
 	}
 	ASSERT_GE(statistics.sent, sentToStays);
@@ -70,7 +76,9 @@ TEST(DatagramStatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 			connecting = seen = false;
 		}
 		else if ((state == IS_NOT_CONNECTED || state == IS_DISCONNECTED) && !connecting)
+		{
 			connecting = churns->Connect("127.0.0.1", port, nullptr, 0) == CONNECTION_ATTEMPT_STARTED;
+		}
 		for (int i = 0; i < 200; ++i)
 		{
 			ASSERT_TRUE(server->GetDatagramStatistics(toStays, &statistics));
@@ -84,16 +92,24 @@ TEST(DatagramStatisticsThreadLive, ReadsWhileAnotherConnectionComesAndGoes)
 				seen = true;
 			}
 			else
+			{
 				++refused;
+			}
 		}
 		for (Peer *peer : {&server, &stays, &churns})
+		{
 			for (auto packet : peer->incoming())
 			{
 				if (packet->data[0] == ID_SESSION_CONFIG_REQUEST)
+				{
 					(*peer)->AcceptSession(packet->guid, nullptr, 0);
+				}
 				else if (packet->data[0] == ID_CONNECTION_ATTEMPT_FAILED)
+				{
 					connecting = false;
+				}
 			}
+		}
 		RakSleep(5);
 	}
 	EXPECT_EQ(rounds, 5u);
@@ -125,29 +141,38 @@ TEST(DatagramStatisticsThreadLive, ReadsWhileThePeerShutsDown)
 		std::atomic<uint64_t> calls{0};
 		std::vector<std::thread> pollers;
 		for (unsigned i = 0; i < threads; ++i)
+		{
 			pollers.emplace_back([&]
 			                     {
 				DatagramStatistics statistics;
 				while (!stop.load())
 				{
 					calls.fetch_add(1);
-					if (server->GetDatagramStatistics(toClient, &statistics))
+					if (server->GetDatagramStatistics(toClient, &statistics)){
 						reads.fetch_add(1);
+}
 				} });
+		}
 		// Each round reads before the shutdown and asks again after it, waited for rather than slept on, so no round
 		// passes without having overlapped it.
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (reads.load() == 0 && std::chrono::steady_clock::now() < deadline)
+		{
 			std::this_thread::yield();
+		}
 		const uint64_t readBefore = reads.load();
 		server->Shutdown(0);
 		const uint64_t callsAtShutdown = calls.load();
 		while (calls.load() < callsAtShutdown + threads && std::chrono::steady_clock::now() < deadline)
+		{
 			std::this_thread::yield();
+		}
 		const uint64_t callsAfter = calls.load() - callsAtShutdown;
 		stop.store(true);
 		for (auto &poller : pollers)
+		{
 			poller.join();
+		}
 		EXPECT_FALSE(server->GetDatagramStatistics(toClient, &probe));
 		EXPECT_GT(readBefore, 0u);
 		EXPECT_GE(callsAfter, threads);

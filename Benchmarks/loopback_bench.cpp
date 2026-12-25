@@ -44,11 +44,15 @@ void RakPeer_LoopbackRate(benchmark::State &state)
 	while (!(accepted && incoming) && Clock::now() < deadline)
 	{
 		for (auto packet : client.incoming())
+		{
 			accepted |= packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED;
+		}
 		for (auto packet : server.incoming())
 		{
 			if (packet.id() == ID_SESSION_CONFIG_REQUEST)
+			{
 				server->AcceptSession(packet->guid, nullptr, 0);
+			}
 			incoming |= packet.id() == ID_NEW_INCOMING_CONNECTION;
 		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -75,18 +79,26 @@ void RakPeer_LoopbackRate(benchmark::State &state)
 			if (bursts < burstsPerSecond && elapsed >= std::chrono::microseconds(1000000) * bursts / burstsPerSecond)
 			{
 				for (int i = 0; i < burst; ++i)
+				{
 					if (!client->Send(message.data(), message.size(), Priority::High, Reliability::ReliableOrdered, 0, address, false))
 					{
 						state.SkipWithError("send rejected");
 						return;
 					}
+				}
 				++bursts;
 			}
 			for (auto packet : server.incoming())
+			{
 				if (packet->data[0] == ID_USER_PACKET_ENUM && packet->length == message.size())
+				{
 					++received;
+				}
+			}
 			if (received < burstsPerSecond * burst)
+			{
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
 		}
 		// Include the last pacing interval at rates the receiver can sustain.
 		std::this_thread::sleep_until(start + std::chrono::seconds(1));

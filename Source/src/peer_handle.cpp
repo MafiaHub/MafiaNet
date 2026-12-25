@@ -29,7 +29,9 @@ static_assert(!std::is_copy_assignable<Peer>::value, "Peer must NOT be copy-assi
 PacketPtr::~PacketPtr()
 {
 	if (p_)
+	{
 		owner_->DeallocatePacket(p_);
+	}
 }
 
 PacketPtr::PacketPtr(PacketPtr &&o) noexcept
@@ -43,7 +45,9 @@ PacketPtr &PacketPtr::operator=(PacketPtr &&o) noexcept
 	if (this != &o)
 	{
 		if (p_)
+		{
 			owner_->DeallocatePacket(p_);
+		}
 		owner_ = o.owner_;
 		p_ = o.p_;
 		o.p_ = nullptr;
@@ -56,7 +60,9 @@ unsigned char PacketPtr::id() const
 	// Mirrors GetPacketIdentifier from the samples: an ID_TIMESTAMP prefix is
 	// followed by the MessageID + Time, then the real identifier byte.
 	if (p_ == nullptr || p_->length == 0)
+	{
 		return 255;
+	}
 
 	if (static_cast<unsigned char>(p_->data[0]) == ID_TIMESTAMP)
 	{
@@ -64,7 +70,9 @@ unsigned char PacketPtr::id() const
 		// would be an out-of-bounds read in release builds.
 		RakAssert(p_->length > sizeof(MessageID) + sizeof(Time));
 		if (p_->length <= sizeof(MessageID) + sizeof(Time))
+		{
 			return 255;
+		}
 		return static_cast<unsigned char>(p_->data[sizeof(MessageID) + sizeof(Time)]);
 	}
 	return static_cast<unsigned char>(p_->data[0]);
@@ -75,7 +83,9 @@ unsigned char PacketPtr::id() const
 Peer::~Peer()
 {
 	if (raw_)
+	{
 		RakPeerInterface::DestroyInstance(raw_);
+	}
 }
 
 Peer::Peer(Peer &&o) noexcept
@@ -89,7 +99,9 @@ Peer &Peer::operator=(Peer &&o) noexcept
 	if (this != &o)
 	{
 		if (raw_)
+		{
 			RakPeerInterface::DestroyInstance(raw_);
+		}
 		raw_ = o.raw_;
 		o.raw_ = nullptr;
 	}

@@ -70,7 +70,9 @@ TEST(ObjectPool, DestroyingThePoolFreesAll)
 		}
 		EXPECT_EQ(distinct.size(), 8u);
 		for (Tracked *object : objects)
+		{
 			pool.Release(object);
+		}
 		EXPECT_EQ(Tracked::live, before + 8);
 	}
 	EXPECT_EQ(Tracked::live, before);

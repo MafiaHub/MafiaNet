@@ -97,7 +97,9 @@ FileList::~FileList()
 void FileList::AddFile(const char *filepath, const char *filename, FileListNodeContext context)
 {
 	if (filepath == 0 || filename == 0)
+	{
 		return;
+	}
 
 	char *data;
 	//std::fstream file;
@@ -105,7 +107,9 @@ void FileList::AddFile(const char *filepath, const char *filename, FileListNodeC
 
 	FILE *fp;
 	if (fopen_s(&fp, filepath, "rb") != 0)
+	{
 		return;
+	}
 	fseek(fp, 0, SEEK_END);
 	int length = ftell(fp);
 	fseek(fp, 0, SEEK_SET);
@@ -125,13 +129,17 @@ void FileList::AddFile(const char *filepath, const char *filename, FileListNodeC
 	// A short read means the file shrank or failed under us; skip it like an unopenable one.
 	const bool readOk = fread(data, 1, length, fp) == (size_t) length;
 	if (readOk)
+	{
 		AddFile(filename, filepath, data, length, length, context);
+	}
 	fclose(fp);
 }
 void FileList::AddFile(const char *filename, const char *fullPathToFile, const char *data, const unsigned dataLength, const unsigned fileLength, FileListNodeContext context, bool isAReference, bool takeDataPointer)
 {
 	if (filename == 0)
+	{
 		return;
+	}
 	if (strlen(filename) > MAX_FILENAME_LENGTH)
 	{
 		// Should be enough for anyone
@@ -149,8 +157,10 @@ void FileList::AddFile(const char *filename, const char *fullPathToFile, const c
 			if (fileList[i].fileLengthBytes == fileLength && fileList[i].dataLengthBytes == dataLength &&
 			    (dataLength == 0 || fileList[i].data == 0 ||
 			     memcmp(fileList[i].data, data, dataLength) == 0))
+			{
 				// Exact same file already here
 				return;
+			}
 
 			// File of the same name, but different contents, so overwrite
 			std::free(fileList[i].data);
@@ -175,15 +185,21 @@ void FileList::AddFile(const char *filename, const char *fullPathToFile, const c
 		}
 	}
 	else
+	{
 		n.data = 0;
+	}
 	n.dataLengthBytes = dataLength;
 	n.fileLengthBytes = fileLength;
 	n.isAReference = isAReference;
 	n.context = context;
 	if (n.context.dataPtr == 0)
+	{
 		n.context.dataPtr = n.data;
+	}
 	if (n.context.dataLength == 0)
+	{
 		n.context.dataLength = dataLength;
+	}
 	n.filename = filename;
 	n.fullPathToFile = fullPathToFile ? fullPathToFile : "";
 
@@ -193,7 +209,9 @@ void FileList::AddFile(const char *filename, const char *fullPathToFile, const c
 static void EnsureDirectorySeparator(std::string &path)
 {
 	if (!path.empty() && !IsSlash(path.back()))
+	{
 		path += static_cast<char>(std::filesystem::path::preferred_separator);
+	}
 }
 
 void FileList::AddFilesFromDirectory(const char *applicationDirectory, const char *subDirectory, bool writeHash, bool writeData, bool recursive, FileListNodeContext context)
@@ -208,7 +226,9 @@ void FileList::AddFilesFromDirectory(const char *applicationDirectory, const cha
 		EnsureDirectorySeparator(start);
 	}
 	for (size_t i = 0; i < fileListProgressCallbacks.size(); ++i)
+	{
 		fileListProgressCallbacks[i]->OnAddFilesFromDirectoryStarted(this, start.data());
+	}
 
 	std::deque<std::string> dirList;
 	dirList.push_back(std::move(start));
@@ -219,11 +239,15 @@ void FileList::AddFilesFromDirectory(const char *applicationDirectory, const cha
 		std::error_code ec;
 		fs::directory_iterator entry(directory.empty() ? "." : directory, ec);
 		if (ec)
+		{
 			return;
+		}
 
 		std::string pattern = directory + "*";
 		for (size_t i = 0; i < fileListProgressCallbacks.size(); ++i)
+		{
 			fileListProgressCallbacks[i]->OnDirectory(this, pattern.data(), static_cast<unsigned int>(dirList.size()));
+		}
 
 		for (; entry != fs::directory_iterator(); entry.increment(ec))
 		{
@@ -231,46 +255,64 @@ void FileList::AddFilesFromDirectory(const char *applicationDirectory, const cha
 			// std::filesystem does not expose the hidden and system attributes.
 			const DWORD attributes = GetFileAttributesW(entry->path().c_str());
 			if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+			{
 				continue;
+			}
 #endif
 			const fs::file_status status = entry->status(ec);
 			if (ec)
+			{
 				continue;
+			}
 			std::string name = entry->path().filename().string();
 			const std::string fullPath = directory + name;
 			if (fs::is_directory(status))
 			{
 				if (recursive)
+				{
 					dirList.push_back(fullPath + "/");
+				}
 				continue;
 			}
 			if (!fs::is_regular_file(status) || fullPath.size() - rootLength > MAX_FILENAME_LENGTH)
+			{
 				continue;
+			}
 
 			const auto size = entry->file_size(ec);
 			// FileList lengths are unsigned int and SuperFastHash accepts an int.
 			if (ec || size > std::numeric_limits<unsigned int>::max() || (writeHash && size > std::numeric_limits<int>::max()))
+			{
 				continue;
+			}
 			const auto fileSize = static_cast<unsigned int>(size);
 			const char *relativeName = fullPath.c_str() + rootLength;
 			for (size_t i = 0; i < fileListProgressCallbacks.size(); ++i)
+			{
 				fileListProgressCallbacks[i]->OnFile(this, directory.data(), name.data(), fileSize);
+			}
 
 			if (writeData)
 			{
 				std::ifstream input(entry->path(), std::ios::binary);
 				if (!input)
+				{
 					continue;
+				}
 				const unsigned int prefix = writeHash ? HASH_LENGTH : 0;
 				std::vector<char> data(prefix + fileSize);
 				if (fileSize && !input.read(data.data() + prefix, fileSize))
+				{
 					continue;
+				}
 
 				if (writeHash)
 				{
 					unsigned int hash = SuperFastHash(data.data() + prefix, static_cast<int>(fileSize));
 					if (BitStream::DoEndianSwap())
+					{
 						BitStream::ReverseBytesInPlace((unsigned char *) &hash, sizeof(hash));
+					}
 					memcpy(data.data(), &hash, HASH_LENGTH);
 				}
 				AddFile(relativeName, fullPath.c_str(), data.data(), prefix + fileSize, fileSize, context);
@@ -279,7 +321,9 @@ void FileList::AddFilesFromDirectory(const char *applicationDirectory, const cha
 			{
 				unsigned int hash = SuperFastHashFile(fullPath.c_str());
 				if (BitStream::DoEndianSwap())
+				{
 					BitStream::ReverseBytesInPlace((unsigned char *) &hash, sizeof(hash));
+				}
 				AddFile(relativeName, fullPath.c_str(), (const char *) &hash, HASH_LENGTH, fileSize, context);
 			}
 			else
@@ -319,7 +363,9 @@ void FileList::Serialize(MafiaNet::BitStream *outBitStream)
 
 		outBitStream->Write((bool) (fileList[i].fileLengthBytes == fileList[i].dataLengthBytes));
 		if (fileList[i].fileLengthBytes != fileList[i].dataLengthBytes)
+		{
 			outBitStream->WriteCompressed(fileList[i].fileLengthBytes);
+		}
 	}
 }
 bool FileList::Deserialize(MafiaNet::BitStream *inBitStream)
@@ -330,7 +376,9 @@ bool FileList::Deserialize(MafiaNet::BitStream *inBitStream)
 	char filename[512];
 	uint32_t fileListSize;
 	if (inBitStream->ReadCompressed(fileListSize) == false || fileListSize > 10000)
+	{
 		return false; // Sanity check
+	}
 	Clear();
 	unsigned i;
 	for (i = 0; i < fileListSize; i++)
@@ -354,9 +402,13 @@ bool FileList::Deserialize(MafiaNet::BitStream *inBitStream)
 		if (ok)
 		{
 			if (fileLenMatchesDataLen)
+			{
 				n.fileLengthBytes = (unsigned) n.dataLengthBytes;
+			}
 			else
+			{
 				ok = inBitStream->ReadCompressed(n.fileLengthBytes);
+			}
 		}
 		if (ok == false)
 		{
@@ -379,17 +431,25 @@ void FileList::GetDeltaToCurrent(FileList *input, FileList *output, const char *
 	unsigned dirSubsetLen, localPathLen, remoteSubdirLen;
 	bool match;
 	if (dirSubset)
+	{
 		dirSubsetLen = (unsigned int) strlen(dirSubset);
+	}
 	else
+	{
 		dirSubsetLen = 0;
+	}
 	if (remoteSubdir && remoteSubdir[0])
 	{
 		remoteSubdirLen = (unsigned int) strlen(remoteSubdir);
 		if (IsSlash(remoteSubdir[remoteSubdirLen - 1]))
+		{
 			remoteSubdirLen--;
+		}
 	}
 	else
+	{
 		remoteSubdirLen = 0;
+	}
 
 	for (thisIndex = 0; thisIndex < fileList.size(); thisIndex++)
 	{
@@ -409,7 +469,9 @@ void FileList::GetDeltaToCurrent(FileList *input, FileList *output, const char *
 		    (localPathLen < dirSubsetLen ||
 		     _strnicmp(fileList[thisIndex].filename.c_str(), dirSubset, dirSubsetLen) != 0 ||
 		     (localPathLen > dirSubsetLen && IsSlash(fileList[thisIndex].filename[dirSubsetLen]) == false)))
+		{
 			continue;
+		}
 
 		match = false;
 		for (inputIndex = 0; inputIndex < input->fileList.size(); inputIndex++)
@@ -472,14 +534,20 @@ void FileList::ListMissingOrChangedFiles(const char *applicationDirectory, FileL
 			{
 				unsigned int hash = SuperFastHashFilePtr(fp);
 				if (MafiaNet::BitStream::DoEndianSwap())
+				{
 					MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) &hash, sizeof(hash));
+				}
 
 				if (fileLength != fileList[i].fileLengthBytes || memcmp(&hash, fileList[i].data, HASH_LENGTH) != 0)
 				{
 					if (neverWriteHash == false)
+					{
 						missingOrChangedFiles->AddFile(fileList[i].filename.c_str(), fileList[i].fullPathToFile.c_str(), (const char *) &hash, HASH_LENGTH, fileLength, FileListNodeContext(0, 0, 0, 0), false);
+					}
 					else
+					{
 						missingOrChangedFiles->AddFile(fileList[i].filename.c_str(), fileList[i].fullPathToFile.c_str(), 0, 0, fileLength, FileListNodeContext(0, 0, 0, 0), false);
+					}
 				}
 			}
 			fclose(fp);
@@ -517,7 +585,9 @@ void FileList::PopulateDataFromDisk(const char *applicationDirectory, bool write
 						readOk = fileList[i].fileLengthBytes == 0 || fread(fileList[i].data + HASH_LENGTH, fileList[i].fileLengthBytes, 1, fp) == 1;
 						unsigned int hash = SuperFastHash(fileList[i].data + HASH_LENGTH, fileList[i].fileLengthBytes);
 						if (MafiaNet::BitStream::DoEndianSwap())
+						{
 							MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) &hash, sizeof(hash));
+						}
 						memcpy(fileList[i].data, &hash, HASH_LENGTH);
 					}
 					else
@@ -525,14 +595,20 @@ void FileList::PopulateDataFromDisk(const char *applicationDirectory, bool write
 						// Hash only
 						fileList[i].dataLengthBytes = HASH_LENGTH;
 						if (fileList[i].fileLengthBytes < HASH_LENGTH)
+						{
 							fileList[i].data = (char *) std::malloc(HASH_LENGTH);
+						}
 						else
+						{
 							fileList[i].data = (char *) std::malloc(fileList[i].fileLengthBytes);
+						}
 						RakAssert(fileList[i].data);
 						readOk = fileList[i].fileLengthBytes == 0 || fread(fileList[i].data, fileList[i].fileLengthBytes, 1, fp) == 1;
 						unsigned int hash = SuperFastHash(fileList[i].data, fileList[i].fileLengthBytes);
 						if (MafiaNet::BitStream::DoEndianSwap())
+						{
 							MafiaNet::BitStream::ReverseBytesInPlace((unsigned char *) &hash, sizeof(hash));
+						}
 						memcpy(fileList[i].data, &hash, HASH_LENGTH);
 					}
 				}
@@ -572,7 +648,9 @@ void FileList::PopulateDataFromDisk(const char *applicationDirectory, bool write
 				fileList.erase(fileList.begin() + i);
 			}
 			else
+			{
 				i++;
+			}
 		}
 	}
 }
@@ -654,16 +732,22 @@ void FileList::DeleteFiles(const char *applicationDirectory)
 void FileList::AddCallback(FileListProgress *cb)
 {
 	if (cb == 0)
+	{
 		return;
+	}
 
 	if (std::find(fileListProgressCallbacks.begin(), fileListProgressCallbacks.end(), cb) == fileListProgressCallbacks.end())
+	{
 		fileListProgressCallbacks.push_back(cb);
+	}
 }
 void FileList::RemoveCallback(FileListProgress *cb)
 {
 	const auto it = std::find(fileListProgressCallbacks.begin(), fileListProgressCallbacks.end(), cb);
 	if (it != fileListProgressCallbacks.end())
+	{
 		fileListProgressCallbacks.erase(it);
+	}
 }
 void FileList::ClearCallbacks(void)
 {

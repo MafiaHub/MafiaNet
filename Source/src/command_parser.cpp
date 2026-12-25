@@ -79,7 +79,9 @@ bool RakNetCommandParser::OnCommand(const char *command, unsigned numParameters,
 	(void) numParameters;
 
 	if (peer == 0)
+	{
 		return false;
+	}
 
 	if (strcmp(command, "Startup") == 0)
 	{
@@ -131,7 +133,9 @@ bool RakNetCommandParser::OnCommand(const char *command, unsigned numParameters,
 			}
 		}
 		else
+		{
 			transport->Send(systemAddress, "GetConnectionList() returned false.\r\n");
+		}
 	}
 	else if (strcmp(command, "CloseConnection") == 0)
 	{
@@ -253,9 +257,13 @@ bool RakNetCommandParser::OnCommand(const char *command, unsigned numParameters,
 		int passwordLength;
 		peer->GetIncomingPassword(password, &passwordLength);
 		if (passwordLength)
+		{
 			ReturnResult((char *) password, command, transport, systemAddress);
+		}
 		else
+		{
 			ReturnResult(0, command, transport, systemAddress);
+		}
 	}
 
 	return true;

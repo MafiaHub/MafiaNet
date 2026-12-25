@@ -46,7 +46,9 @@ TEST_F(Snapshot, AddedOnceEveryInitialSpawnIsApplied)
 	config.spawnsPerPass = 3; // the snapshot takes several passes
 	StartServer(config);
 	for (int i = 0; i < 20; ++i)
+	{
 		server.entity().add<ecs::Replicated>().set(Health{static_cast<float>(i)});
+	}
 	Frame();
 	flecs::world &client = AddClient();
 	int added = 0;
@@ -71,7 +73,9 @@ TEST_F(Snapshot, LaterSpawnsDoNotHoldItBack)
 	config.spawnsPerPass = 1;
 	StartServer(config);
 	for (int i = 0; i < 5; ++i)
+	{
 		server.entity().add<ecs::Replicated>().set(Health{static_cast<float>(i)});
+	}
 	Frame();
 	flecs::world &client = AddClient();
 	// A new entity every frame keeps the spawn queue from ever emptying.
@@ -89,14 +93,20 @@ TEST_F(Snapshot, AnInitialEntityHiddenBeforeItsSpawnIsNotWaitedFor)
 	StartServer(config);
 	std::vector<flecs::entity> initial;
 	for (int i = 0; i < 5; ++i)
+	{
 		initial.push_back(server.entity().add<ecs::Replicated>().set(Health{static_cast<float>(i)}));
+	}
 	Frame();
 	flecs::world &client = AddClient();
 	ASSERT_TRUE(RunUntil([&]
 	                     { return ClientEntity(0).is_valid() && RemoteCount(client) >= 1; }));
 	for (flecs::entity entity : initial)
+	{
 		if (!Spawned(client, entity))
+		{
 			entity.add<ecs::HiddenFrom>(ClientEntity(0));
+		}
+	}
 	EXPECT_TRUE(RunUntil([&]
 	                     { return client.has<ecs::SnapshotApplied>(); }));
 }

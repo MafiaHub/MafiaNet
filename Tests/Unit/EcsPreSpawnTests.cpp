@@ -80,7 +80,9 @@ struct Protocol
 uint32_t SimulatedTick(flecs::world world)
 {
 	if (const auto *timeline = world.try_get<ecs::Timeline>(); timeline && world.has<ecs::Client>())
+	{
 		return timeline->simulationTick;
+	}
 	return world.get<ecs::ReplicationTick>().value + 1;
 }
 
@@ -88,7 +90,9 @@ uint32_t SimulatedTick(flecs::world world)
 uint64_t ShooterId(flecs::entity shooter)
 {
 	if (const auto *id = shooter.try_get<ecs::NetworkId>())
+	{
 		return id->value;
+	}
 	return shooter.get<ecs::Remote>().networkId;
 }
 
@@ -112,20 +116,25 @@ void AddSimulation(flecs::world &world, float speed = 1, bool link = false, floa
 	world.system<const Fire, const Position>("FireShots").kind<ecs::SimulatePhase>().each([speed, link](flecs::entity shooter, const Fire &fire, const Position &p)
 	                                                                                      {
 		flecs::world w = shooter.world();
-		if (fire.at == 0 || fire.at != SimulatedTick(w))
+		if (fire.at == 0 || fire.at != SimulatedTick(w)){
 			return;
+}
 		flecs::entity shot = w.entity().add<ecs::Replicated>().set(ecs::PreSpawned{ShooterId(shooter)}).set(Position{p.x}).set(Shot{speed});
-		if (link && !shooter.has<LastShot>())
-			shooter.set(LastShot{shot.id()}); });
+		if (link && !shooter.has<LastShot>()){
+			shooter.set(LastShot{shot.id()});
+} });
 	world.system<Position, const Shot>("MoveShots").kind<ecs::SimulatePhase>().each([](flecs::entity e, Position &p, const Shot &shot)
 	                                                                                {
 		p.x += shot.speed;
 		e.modified<Position>(); });
 	if (wall > 0)
+	{
 		world.system<const Position>("HitWall").with<Shot>().kind<ecs::SimulatePhase>().each([wall](flecs::entity e, const Position &p)
 		                                                                                     {
-			if (p.x >= wall && !Shielded(e.world()))
-				e.add<ecs::PredictedDespawn>(); });
+			if (p.x >= wall && !Shielded(e.world())){
+				e.add<ecs::PredictedDespawn>();
+} });
+	}
 }
 }
 
@@ -153,11 +162,14 @@ protected:
 	{
 		StartServer();
 		if (serverFires)
+		{
 			AddSimulation(server, serverSpeed, linkShots, serverWall);
+		}
 		server.system("Bump").kind<ecs::SimulatePhase>().run([this](flecs::iter &)
 		                                                     {
-			if (!bump)
+			if (!bump){
 				return;
+}
 			avatar.set(Fuel{avatar.get<Fuel>().value + bumpBy});
 			bump = false; });
 		avatar = server.entity().add<ecs::Replicated>().set(Position{}).set(Fuel{});
@@ -165,8 +177,9 @@ protected:
 		AddClient(config, [this](flecs::world &world)
 		          {
 			AddSimulation(world, 1, linkShots, clientWall);
-			if (clientSetUp)
+			if (clientSetUp){
 				clientSetUp(world);
+}
 			world.observer().with<ecs::Controlled>().event(flecs::OnAdd).each([](flecs::iter &it, size_t row)
 			                                                                  { it.entity(row).set(Fire{}); });
 			world.system<Fire>("Trigger").with<ecs::Controlled>().kind(flecs::OnUpdate).each([this](Fire &fire)
@@ -332,8 +345,9 @@ TEST_F(EcsPreSpawn, ObserversSeeAReferenceMovedToTheAdoptedShot)
 		world.observer<const LastShot>().event(flecs::OnSet).each([](flecs::entity e, const LastShot &last)
 		                                                          {
 			e.remove<Aims>(flecs::Wildcard);
-			if (last.shot && e.world().is_alive(last.shot))
-				e.add<Aims>(flecs::entity(e.world(), last.shot)); });
+			if (last.shot && e.world().is_alive(last.shot)){
+				e.add<Aims>(flecs::entity(e.world(), last.shot));
+} });
 	};
 	StartGame();
 	FireSoon();
@@ -353,11 +367,13 @@ TEST_F(EcsPreSpawn, PredictionsSpawnedWhileTheClientStopsGoToo)
 		auto once = std::make_shared<bool>(false);
 		world.observer<const Shot>().event(flecs::OnRemove).each([once](flecs::entity e, const Shot &)
 		                                                         {
-			if (*once)
+			if (*once){
 				return;
+}
 			*once = true;
-			for (uint64_t i = 0; i < 64; ++i)
-				e.world().entity().set(ecs::PreSpawned{2000 + i}); });
+			for (uint64_t i = 0; i < 64; ++i){
+				e.world().entity().set(ecs::PreSpawned{2000 + i});
+} });
 	};
 	StartGame(false);
 	FireSoon();
@@ -380,11 +396,13 @@ TEST_F(EcsPreSpawn, ExpiryRunsObserversThatSpawnPredictions)
 		auto once = std::make_shared<bool>(false);
 		world.observer<const Shot>().event(flecs::OnRemove).each([once](flecs::entity e, const Shot &)
 		                                                         {
-			if (*once)
+			if (*once){
 				return;
+}
 			*once = true;
-			for (uint64_t i = 0; i < 64; ++i)
-				e.world().entity().set(ecs::PreSpawned{4000 + i}); });
+			for (uint64_t i = 0; i < 64; ++i){
+				e.world().entity().set(ecs::PreSpawned{4000 + i});
+} });
 	};
 	StartGame(false);
 	FireSoon();
@@ -408,15 +426,18 @@ TEST_F(EcsPreSpawn, ARollbackRunsObserversThatSpawnPredictions)
 		auto last = std::make_shared<float>(0.0f);
 		world.observer<const Position>().event(flecs::OnSet).each([spawned, last](flecs::entity e, const Position &p)
 		                                                          {
-			if (!e.has<Shot>())
+			if (!e.has<Shot>()){
 				return;
+}
 			const bool restored = p.x < *last - 0.5f;
 			*last = p.x;
-			if (*spawned || !restored)
+			if (*spawned || !restored){
 				return;
+}
 			*spawned = true;
-			for (uint64_t i = 0; i < 64; ++i)
-				e.world().entity().set(ecs::PreSpawned{5000 + i}); });
+			for (uint64_t i = 0; i < 64; ++i){
+				e.world().entity().set(ecs::PreSpawned{5000 + i});
+} });
 	};
 	StartGame(false);
 	fireAt = Client().get<ecs::Timeline>().simulationTick + 3;
@@ -445,16 +466,19 @@ TEST_F(EcsPreSpawn, AdoptionSurvivesObserversOfThePlaceholdersDeletion)
 		world.component<Aims>();
 		world.observer<const LastShot>().event(flecs::OnSet).each([](flecs::entity e, const LastShot &last)
 		                                                          {
-			if (last.shot && e.world().is_alive(last.shot))
-				e.add<Aims>(flecs::entity(e.world(), last.shot)); });
+			if (last.shot && e.world().is_alive(last.shot)){
+				e.add<Aims>(flecs::entity(e.world(), last.shot));
+} });
 		auto once = std::make_shared<bool>(false);
 		world.observer().with<Aims>(flecs::Wildcard).event(flecs::OnRemove).each([once](flecs::iter &it, size_t)
 		                                                                         {
-			if (*once)
+			if (*once){
 				return;
+}
 			*once = true;
-			for (uint64_t i = 0; i < 64; ++i)
-				it.world().entity().set(ecs::PreSpawned{3000 + i}); });
+			for (uint64_t i = 0; i < 64; ++i){
+				it.world().entity().set(ecs::PreSpawned{3000 + i});
+} });
 	};
 	StartGame();
 	FireSoon();
@@ -476,10 +500,12 @@ TEST_F(EcsPreSpawn, AdoptionSurvivesObserversThatSpawnPredictions)
 	{
 		world.observer<const ecs::Remote>().event(flecs::OnSet).each([](flecs::entity e, const ecs::Remote &)
 		                                                             {
-			if (!e.has<Shot>())
+			if (!e.has<Shot>()){
 				return;
-			for (uint64_t i = 0; i < 64; ++i)
-				e.world().entity().set(ecs::PreSpawned{1000 + i}); });
+}
+			for (uint64_t i = 0; i < 64; ++i){
+				e.world().entity().set(ecs::PreSpawned{1000 + i});
+} });
 	};
 	StartGame();
 	FireSoon();
@@ -520,7 +546,9 @@ public:
 	PluginReceiveResult OnReceive(Packet *packet) override
 	{
 		if (!holding || packet->length < 2 || packet->data[0] != ID_ECS_REPLICATION || packet->data[1] != 4 /* Kind::Mutation */)
+		{
 			return RR_CONTINUE_PROCESSING;
+		}
 		held.emplace_back(packet->data, packet->data + packet->length);
 		sample = *packet;
 		return RR_STOP_PROCESSING_AND_DEALLOCATE;
@@ -663,8 +691,9 @@ TEST_F(EcsPreSpawn, AValueFromTheServerPastADespawnUndoesItAtOnce)
 	{
 		world.system<const Position>("Trap").with<Shot>().kind<ecs::SimulatePhase>().each([](flecs::entity e, const Position &p)
 		                                                                                  {
-			if (p.x == 5.0f)
-				e.add<ecs::PredictedDespawn>(); });
+			if (p.x == 5.0f){
+				e.add<ecs::PredictedDespawn>();
+} });
 	};
 	ecs::ClientConfig config;
 	config.predictionTimeoutTicks = 200;
@@ -694,8 +723,9 @@ TEST_F(EcsPreSpawn, ADespawnTheServerNeverConfirmsIsUndone)
 	{
 		world.system<const Fire>("Vanish").kind<ecs::SimulatePhase>().each([](flecs::entity e, const Fire &fire)
 		                                                                   {
-			if (fire.at != 0 && fire.at == SimulatedTick(e.world()))
-				e.add<ecs::PredictedDespawn>(); });
+			if (fire.at != 0 && fire.at == SimulatedTick(e.world())){
+				e.add<ecs::PredictedDespawn>();
+} });
 	};
 	StartGame(false);
 	flecs::entity mirror = Mirror(Client(), avatar);
@@ -759,8 +789,12 @@ TEST_F(EcsPreSpawn, AShotBornAfterTheRestoredTickAndHitInTheReplayStaysHidden)
 	// (the replay also spawns, and despawns, a second prediction of the shot, deleted after it)
 	int inReplay = 0, outside = 0;
 	for (const auto &[entity, replaying] : hitsInReplay)
+	{
 		if (entity == shot.id())
+		{
 			++(replaying ? inReplay : outside);
+		}
+	}
 	EXPECT_EQ(1, inReplay);
 	EXPECT_EQ(0, outside) << "despawned outside the replay";
 	EXPECT_TRUE(shot.has<ecs::PredictedDespawn>());
@@ -829,8 +863,9 @@ TEST_F(EcsPreSpawn, AServerStoppedByAnObserverOfADespawnedEntityDoesNotSend)
 	bool armed = false;
 	server.observer<const Shot>().event(flecs::OnRemove).each([&](flecs::entity e, const Shot &)
 	                                                          {
-		if (armed)
-			e.world().set(ecs::Server{nullptr, {}}); });
+		if (armed){
+			e.world().set(ecs::Server{nullptr, {}});
+} });
 	flecs::entity shot = server.entity().set(Shot{}).add<ecs::PredictedDespawn>();
 	armed = true;
 	server.progress();
@@ -844,8 +879,9 @@ TEST_F(EcsPreSpawn, AClientStoppedByAnObserverOfADespawnedEntityDoesNotSend)
 	bool armed = false;
 	Client().observer<const Shot>().event(flecs::OnRemove).each([&](flecs::entity e, const Shot &)
 	                                                            {
-		if (armed)
-			e.world().set(ecs::Client{nullptr, {}}); });
+		if (armed){
+			e.world().set(ecs::Client{nullptr, {}});
+} });
 	// Two local entities: the client's state is gone when the second is taken.
 	flecs::entity first = Client().entity().set(Shot{}).add<ecs::PredictedDespawn>();
 	flecs::entity second = Client().entity().set(Shot{}).add<ecs::PredictedDespawn>();

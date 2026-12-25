@@ -107,16 +107,22 @@ SystemAddress SelectAmongConnectedSystems(MafiaNet::RakPeerInterface *rakPeer, c
 		return addresses[idx - 1];
 	}
 	else
+	{
 		return addresses[0];
+	}
 };
 SystemAddress ConnectBlocking(MafiaNet::RakPeerInterface *rakPeer, const char *hostName, const char *defaultAddress, const char *defaultPort)
 {
 	SystemAddress returnvalue = MafiaNet::UNASSIGNED_SYSTEM_ADDRESS;
 	char ipAddr[64];
 	if (defaultAddress == 0 || defaultAddress[0] == 0)
+	{
 		printf("Enter IP of system %s is running on: ", hostName);
+	}
 	else
+	{
 		printf("Enter IP of system %s, or press enter for default: ", hostName);
+	}
 	Gets(ipAddr, sizeof(ipAddr));
 	if (ipAddr[0] == 0)
 	{
@@ -132,9 +138,13 @@ SystemAddress ConnectBlocking(MafiaNet::RakPeerInterface *rakPeer, const char *h
 	}
 	char port[64];
 	if (defaultAddress == 0 || defaultAddress[0] == 0)
+	{
 		printf("Enter port of system %s is running on: ", hostName);
+	}
 	else
+	{
 		printf("Enter port of system %s, or press enter for default: ", hostName);
+	}
 	Gets(port, sizeof(port));
 	if (port[0] == 0)
 	{
@@ -168,9 +178,13 @@ SystemAddress ConnectBlocking(MafiaNet::RakPeerInterface *rakPeer, const char *h
 	} while (packet == nullptr);
 
 	if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+	{
 		returnvalue = packet->systemAddress;
+	}
 	else if (packet->data[0] == ID_NO_FREE_INCOMING_CONNECTIONS)
+	{
 		printf("ID_NO_FREE_INCOMING_CONNECTIONS");
+	}
 
 	rakPeer->DeallocatePacket(packet);
 
@@ -187,7 +201,9 @@ struct UPNPFramework : public SampleFramework
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (sampleResult == FAILED)
+		{
 			return;
+		}
 
 		struct UPNPDev *devlist = 0;
 		devlist = upnpDiscover(2000, 0, 0, 0, 0, 2, 0);
@@ -246,8 +262,10 @@ struct UPNPFramework : public SampleFramework
 				                            eport, iport, lanaddr, 0, "UDP", 0, "0");
 
 				if (r != UPNPCOMMAND_SUCCESS)
+				{
 					printf("AddPortMapping(%s, %s, %s) failed with code %d (%s)\n",
 					       eport, iport, lanaddr, r, strupnperror(r));
+				}
 
 				char intPort[6];
 				char intClient[16];
@@ -275,13 +293,19 @@ struct UPNPFramework : public SampleFramework
 					sampleResult = FAILED;
 				}
 				else
+				{
 					sampleResult = SUCCEEDED;
+				}
 			}
 			else
+			{
 				sampleResult = FAILED;
+			}
 		}
 		else
+		{
 			sampleResult = FAILED;
+		}
 	}
 
 	virtual void ProcessPacket(Packet *packet)
@@ -295,7 +319,9 @@ struct UPNPFramework : public SampleFramework
 		(void) rakPeer;
 
 		if (sampleResult == FAILED)
+		{
 			return;
+		}
 	}
 	virtual void Shutdown(MafiaNet::RakPeerInterface *rakPeer)
 	{
@@ -319,7 +345,9 @@ struct NatTypeDetectionFramework : public SampleFramework
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (sampleResult == FAILED)
+		{
 			return;
+		}
 
 		SystemAddress serverAddress = SelectAmongConnectedSystems(rakPeer, "NatTypeDetectionServer");
 		if (serverAddress == MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
@@ -350,7 +378,9 @@ struct NatTypeDetectionFramework : public SampleFramework
 				if (CanConnect(r, (MafiaNet::NATTypeDetectionResult) i))
 				{
 					if (i != 0)
+					{
 						printf(", ");
+					}
 					printf("%s", NATTypeDetectionResultToString((MafiaNet::NATTypeDetectionResult) i));
 				}
 			}
@@ -371,7 +401,9 @@ struct NatTypeDetectionFramework : public SampleFramework
 		(void) rakPeer;
 
 		if (sampleResult == FAILED)
+		{
 			return;
+		}
 
 		if (sampleResult == PENDING && MafiaNet::GetTimeMS() > timeout)
 		{
@@ -410,7 +442,9 @@ struct NatPunchthoughClientFramework : public SampleFramework, public NatPunchth
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (sampleResult == FAILED)
+		{
 			return;
+		}
 
 		serverAddress = SelectAmongConnectedSystems(rakPeer, "NatPunchthroughServer");
 		if (serverAddress == MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
@@ -495,9 +529,13 @@ struct NatPunchthoughClientFramework : public SampleFramework, public NatPunchth
 		{
 			unsigned char weAreTheSender = packet->data[1];
 			if (weAreTheSender)
+			{
 				printf("NAT punch success to remote system %s.\n", MafiaNet::to_string(packet->systemAddress).c_str());
+			}
 			else
+			{
 				printf("NAT punch success from remote system %s.\n", MafiaNet::to_string(packet->systemAddress).c_str());
+			}
 
 			char guid[128];
 			printf("Enter RakNetGuid of the remote system, which should have already connected.\nOr press enter to quit.\n");
@@ -522,7 +560,9 @@ struct NatPunchthoughClientFramework : public SampleFramework, public NatPunchth
 		(void) rakPeer;
 
 		if (sampleResult == FAILED)
+		{
 			return;
+		}
 
 		if (sampleResult == PENDING && MafiaNet::GetTimeMS() > timeout && isListening == false)
 		{
@@ -560,7 +600,9 @@ struct Router2Framework : public SampleFramework
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (sampleResult == FAILED)
+		{
 			return;
+		}
 
 		printf("Given your application's bandwidth, how much traffic can be forwarded through a single peer?\nIf you use more than half the available bandwidth, then this plugin won't work for you.\n");
 		;
@@ -616,7 +658,9 @@ struct Router2Framework : public SampleFramework
 		(void) rakPeer;
 
 		if (sampleResult == FAILED)
+		{
 			return;
+		}
 
 		if (sampleResult == PENDING && MafiaNet::GetTimeMS() > timeout)
 		{
@@ -651,7 +695,9 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 	virtual void Init(MafiaNet::RakPeerInterface *rakPeer)
 	{
 		if (sampleResult == FAILED)
+		{
 			return;
+		}
 
 		SystemAddress serverAddress = SelectAmongConnectedSystems(rakPeer, "UDPProxyCoordinator");
 		if (serverAddress == MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
@@ -701,7 +747,9 @@ struct UDPProxyClientFramework : public SampleFramework, public UDPProxyClientRe
 		(void) rakPeer;
 
 		if (sampleResult == FAILED)
+		{
 			return;
+		}
 
 		if (sampleResult == PENDING && MafiaNet::GetTimeMS() > timeout && isListening == false)
 		{
@@ -914,7 +962,9 @@ int main(void)
 	bool hasServer = responseLetter == 'y' || responseLetter == 'Y' || responseLetter == ' ';
 	printf("\n");
 	if (hasServer == false)
+	{
 		printf("Note: Only UPNP and Router2 are supported without a server.\n\n");
+	}
 
 	FeatureList currentStage = _UPNPFramework;
 

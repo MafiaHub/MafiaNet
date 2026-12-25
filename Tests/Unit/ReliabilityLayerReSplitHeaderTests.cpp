@@ -79,7 +79,9 @@ protected:
 		BitStream b;
 		b.Write(flags);
 		if (flags & HAS_OLD_SPLIT_ID)
+		{
 			b.Write(oldSplitId);
+		}
 		b.Write((uint32_t) ranges.size());
 		for (const Range &r : ranges)
 		{
@@ -94,7 +96,9 @@ protected:
 		std::vector<unsigned char> v(bytes);
 		v[0] = 200; // clear of internal message ids
 		for (size_t i = 1; i < v.size(); ++i)
+		{
 			v[i] = (unsigned char) (seed + i);
+		}
 		return v;
 	}
 
@@ -131,7 +135,9 @@ protected:
 		const uint16_t bits = (uint16_t) (data.size() * 8);
 		b.WriteAlignedVar16((const char *) &bits);
 		if (reliability == Reliability::Reliable)
+		{
 			b.Write(uint24_t(messageNumber));
+		}
 		b.AlignWriteToByteBoundary();
 		b.WriteAlignedBytes(data.data(), (unsigned int) data.size());
 
@@ -366,7 +372,9 @@ TEST_F(ReSplitHeaderFixture, NestingDeeperThanTheLadderAllowsIsRejected)
 	std::vector<unsigned char> message = Payload(1);
 	message = Concat(Header(OLD_COPY_INCOMPLETE, {}), message);
 	for (int level = 0; level < 3; level++)
+	{
 		message = Concat(Header(OLD_COPY_INCOMPLETE | INNER_IS_COPY, {}), message);
+	}
 	DeliverCopy(0, message);
 	EXPECT_TRUE(Drain().empty());
 	ExpectLayerStillWorks(1);

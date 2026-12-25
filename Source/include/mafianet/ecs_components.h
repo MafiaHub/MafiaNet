@@ -403,8 +403,12 @@ struct ViewerFilter
 		auto in = [guid](const std::vector<PeerGuid> &list)
 		{
 			for (PeerGuid entry : list)
+			{
 				if (entry == guid)
+				{
 					return true;
+				}
+			}
 			return false;
 		};
 		return (!only || in(*only)) && !in(except);
@@ -482,8 +486,12 @@ struct ComponentTraffic
 	const ComponentBytes *Find(flecs::entity_t component) const
 	{
 		for (const ComponentBytes &entry : components)
+		{
 			if (entry.component == component)
+			{
 				return &entry;
+			}
+		}
 		return nullptr;
 	}
 };

@@ -66,7 +66,9 @@ struct IdentityKey
 	{
 		uint8_t seed[32];
 		for (int i = 0; i < 32; ++i)
+		{
 			seed[i] = (uint8_t) (first + i);
+		}
 		IdentityKey key;
 		EXPECT_EQ(0, sodium_init() < 0);
 		crypto_sign_ed25519_seed_keypair(key.publicKey, key.secretKey, seed);
@@ -91,7 +93,9 @@ CryptInfo MakeInfo(uint8_t keyFirst, uint64_t nonce)
 	CryptInfo info;
 	info.mode = EncryptionMode::Required;
 	for (int i = 0; i < 32; ++i)
+	{
 		info.publicKey[i] = (uint8_t) (keyFirst + i);
+	}
 	info.nonce = nonce;
 	return info;
 }
@@ -102,7 +106,9 @@ size_t CountOf(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
 {
 	size_t n = 0;
 	for (const auto &message : net.Inbox(peer))
+	{
 		n += message.id == id;
+	}
 	return n;
 }
 
@@ -164,10 +170,14 @@ struct Reply2
 		SystemAddress address;
 		uint16_t mtu;
 		if (!bs.Read(nonceEcho) || !bs.Read(guid) || !bs.Read(address) || !bs.Read(mtu))
+		{
 			return false;
+		}
 		serverInfoOffset = BITS_TO_BYTES(bs.GetReadOffset());
 		if (!serverInfo.Deserialize(&bs))
+		{
 			return false;
+		}
 		identityOffset = BITS_TO_BYTES(bs.GetReadOffset());
 		return identity.Deserialize(&bs) && BITS_TO_BYTES(bs.GetReadOffset()) == bytes.size();
 	}
@@ -201,13 +211,16 @@ struct HeldHandshake
 		const SystemAddress clientAddress = net.AddressOf(client);
 		net.SetTap([this, serverAddress, clientAddress](const SystemAddress &from, const SystemAddress &to, const char *data, int length)
 		           {
-			           if (length <= 0)
+			           if (length <= 0){
 				           return;
+}
 			           std::vector<unsigned char> d(data, data + length);
-			           if (from == serverAddress && to == clientAddress)
+			           if (from == serverAddress && to == clientAddress){
 				           fromServer.push_back(d);
-			           if (from == clientAddress && d[0] == ID_OPEN_CONNECTION_REQUEST_2)
-				           request2 = d; });
+}
+			           if (from == clientAddress && d[0] == ID_OPEN_CONNECTION_REQUEST_2){
+				           request2 = d;
+} });
 		SimulatedNetwork::LinkRule dark;
 		dark.dark = true;
 		net.SetLink(server, client, dark);
@@ -216,8 +229,12 @@ struct HeldHandshake
 	const std::vector<unsigned char> *LastFromServer(MessageID id) const
 	{
 		for (auto it = fromServer.rbegin(); it != fromServer.rend(); ++it)
+		{
 			if ((*it)[0] == id)
+			{
 				return &*it;
+			}
+		}
 		return nullptr;
 	}
 
@@ -225,15 +242,21 @@ struct HeldHandshake
 	bool RunToReply2(PublicKey *pin)
 	{
 		if (ConnectTo(net, client, server, pin) != CONNECTION_ATTEMPT_STARTED)
+		{
 			return false;
+		}
 		if (!net.RunUntil([&]
 		                  { return LastFromServer(ID_OPEN_CONNECTION_REPLY_1) != nullptr; }, 2000, 1))
+		{
 			return false;
+		}
 		const std::vector<unsigned char> reply1 = *LastFromServer(ID_OPEN_CONNECTION_REPLY_1);
 		net.InjectDatagram(net.AddressOf(server), client, reply1.data(), (int) reply1.size());
 		if (!net.RunUntil([&]
 		                  { return LastFromServer(ID_OPEN_CONNECTION_REPLY_2) != nullptr; }, 2000, 1))
+		{
 			return false;
+		}
 		reply2.bytes = *LastFromServer(ID_OPEN_CONNECTION_REPLY_2);
 		return reply2.Parse() && !request2.empty();
 	}
@@ -315,14 +338,22 @@ TEST(ServerIdentityCrypto, TranscriptLayout)
 	expected.push_back((uint8_t) RAKNET_PROTOCOL_VERSION);
 	expected.push_back(0); // client mode
 	for (int i = 0; i < 32; ++i)
+	{
 		expected.push_back((uint8_t) (0x40 + i));
+	}
 	for (uint8_t b : {(uint8_t) 8, (uint8_t) 7, (uint8_t) 6, (uint8_t) 5, (uint8_t) 4, (uint8_t) 3, (uint8_t) 2, (uint8_t) 1})
+	{
 		expected.push_back(b);
+	}
 	expected.push_back(1); // server mode Plaintext
 	for (int i = 0; i < 32; ++i)
+	{
 		expected.push_back((uint8_t) (0x60 + i));
+	}
 	for (uint8_t b : {(uint8_t) 0x18, (uint8_t) 0x17, (uint8_t) 0x16, (uint8_t) 0x15, (uint8_t) 0x14, (uint8_t) 0x13, (uint8_t) 0x12, (uint8_t) 0x11})
+	{
 		expected.push_back(b);
+	}
 	EXPECT_EQ(expected, Bytes(transcript, sizeof(transcript)));
 }
 
@@ -374,11 +405,17 @@ TEST(ServerIdentityCrypto, VerifyRejectsAnyChange)
 			CryptInfo s = server;
 			CryptInfo &target = which == 0 ? c : s;
 			if (field == 0)
+			{
 				target.mode = EncryptionMode::Plaintext;
+			}
 			else if (field == 1)
+			{
 				target.publicKey[5] ^= 0x01;
+			}
 			else
+			{
 				target.nonce ^= 1;
+			}
 			EXPECT_FALSE(VerifyServerIdentity(block, c, s)) << (which == 0 ? "client" : "server") << " field " << field;
 		}
 	}

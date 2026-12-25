@@ -63,9 +63,13 @@ void NatPunchthroughClient::FindRouterPortStride(const SystemAddress &facilitato
 {
 	ConnectionState cs = rakPeerInterface->GetConnectionState(facilitator);
 	if (cs != IS_CONNECTED)
+	{
 		return;
+	}
 	if (hasPortStride != UNKNOWN_PORT_STRIDE)
+	{
 		return;
+	}
 
 	hasPortStride = CALCULATING_PORT_STRIDE;
 	portStrideCalTimeout = MafiaNet::GetTime() + 5000;
@@ -83,7 +87,9 @@ bool NatPunchthroughClient::OpenNAT(RakNetGUID destination, const SystemAddress 
 {
 	ConnectionState cs = rakPeerInterface->GetConnectionState(facilitator);
 	if (cs != IS_CONNECTED)
+	{
 		return false;
+	}
 	if (hasPortStride == UNKNOWN_PORT_STRIDE)
 	{
 		FindRouterPortStride(facilitator);
@@ -238,9 +244,13 @@ void NatPunchthroughClient::Update(void)
 		{
 			SystemAddress sa = sp.targetAddress;
 			if (sp.targetGuid < rakPeerInterface->GetGuidFromSystemAddress(UNASSIGNED_SYSTEM_ADDRESS))
+			{
 				sa.SetPortHostOrder((unsigned short) (1024 + sp.attemptCount));
+			}
 			else
+			{
 				sa.SetPortHostOrder((unsigned short) (sa.GetPort() + sp.attemptCount));
+			}
 			SendOutOfBand(sa, ID_NAT_ESTABLISH_UNIDIRECTIONAL);
 
 			IncrementExternalAttemptCount(time, delta);
@@ -256,9 +266,13 @@ void NatPunchthroughClient::Update(void)
 		{
 			SystemAddress sa = sp.targetAddress;
 			if (sp.targetGuid > rakPeerInterface->GetGuidFromSystemAddress(UNASSIGNED_SYSTEM_ADDRESS))
+			{
 				sa.SetPortHostOrder((unsigned short) (1024 + sp.attemptCount));
+			}
 			else
+			{
 				sa.SetPortHostOrder((unsigned short) (sa.GetPort() + sp.attemptCount));
+			}
 			SendOutOfBand(sa, ID_NAT_ESTABLISH_UNIDIRECTIONAL);
 
 			IncrementExternalAttemptCount(time, delta);
@@ -320,9 +334,13 @@ void NatPunchthroughClient::Update(void)
 			else
 			{
 				if ((sp.retryCount % pc.UDP_SENDS_PER_PORT_EXTERNAL) == 0)
+				{
 					sp.nextActionTime = time + pc.EXTERNAL_IP_WAIT_BETWEEN_PORTS - delta;
+				}
 				else
+				{
 					sp.nextActionTime = time + pc.TIME_BETWEEN_PUNCH_ATTEMPTS_EXTERNAL - delta;
+				}
 			}
 		}
 	}
@@ -348,9 +366,13 @@ void NatPunchthroughClient::PushFailure(void)
 	p->systemAddress.systemIndex = (SystemIndex) -1;
 	p->guid = sp.targetGuid;
 	if (sp.weAreSender)
+	{
 		p->data[1] = 1;
+	}
 	else
+	{
 		p->data[1] = 0;
+	}
 	p->wasGeneratedLocally = true;
 	rakPeerInterface->PushBackPacket(p, true);
 }
@@ -432,7 +454,9 @@ void NatPunchthroughClient::OnPunchthroughFailure(void)
 
 	// If we are the sender, try again, immediately if possible, else added to the queue on the faciltiator
 	if (sp.weAreSender)
+	{
 		SendPunchthrough(sp.targetGuid, sp.facilitator);
+	}
 }
 PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 {
@@ -446,7 +470,9 @@ PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 	case ID_NAT_PUNCHTHROUGH_FAILED:
 	case ID_NAT_PUNCHTHROUGH_SUCCEEDED:
 		if (packet->wasGeneratedLocally == false)
+		{
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
 		break;
 	case ID_NAT_RESPOND_BOUND_ADDRESSES:
 	{
@@ -457,7 +483,9 @@ PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 		if (boundAddressCount < 2)
 		{
 			if (natPunchthroughDebugInterface)
+			{
 				natPunchthroughDebugInterface->OnClientMessage(MafiaNet::FormatText("INCAPABLE_PORT_STRIDE. My external ID is %s", MafiaNet::to_string(rakPeerInterface->GetExternalID(packet->systemAddress)).c_str()).c_str());
+			}
 
 			hasPortStride = INCAPABLE_PORT_STRIDE;
 			SendQueuedOpenNAT();
@@ -492,7 +520,9 @@ PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 			hasPortStride = HAS_PORT_STRIDE;
 
 			if (natPunchthroughDebugInterface)
+			{
 				natPunchthroughDebugInterface->OnClientMessage(MafiaNet::FormatText("HAS_PORT_STRIDE %i. First external port %i. Second external port %i.", portStride, externalPort, externalPort2).c_str());
+			}
 
 			SendQueuedOpenNAT();
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
@@ -507,7 +537,9 @@ PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 			bs.Read(sessionId);
 			//			RakAssert(sessionId<100);
 			if (sessionId != sp.sessionId)
+			{
 				break;
+			}
 
 			char ipAddressString[64];
 			packet->systemAddress.ToString(true, ipAddressString, static_cast<size_t>(64));
@@ -597,9 +629,13 @@ PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 					char guidString[128];
 					sp.targetGuid.ToString(guidString, 128);
 					if (removedFromFailureQueue)
+					{
 						natPunchthroughDebugInterface->OnClientMessage(MafiaNet::FormatText("Punchthrough to guid %s, system address %s succeeded on 2nd attempt.", guidString, ipAddressString).c_str());
+					}
 					else
+					{
 						natPunchthroughDebugInterface->OnClientMessage(MafiaNet::FormatText("Punchthrough to guid %s, system address %s succeeded on 1st attempt.", guidString, ipAddressString).c_str());
+					}
 				}
 			}
 
@@ -628,11 +664,17 @@ PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 	{
 		const char *reason;
 		if (packet->data[0] == ID_NAT_TARGET_NOT_CONNECTED)
+		{
 			reason = (char *) "ID_NAT_TARGET_NOT_CONNECTED";
+		}
 		else if (packet->data[0] == ID_NAT_CONNECTION_TO_TARGET_LOST)
+		{
 			reason = (char *) "ID_NAT_CONNECTION_TO_TARGET_LOST";
+		}
 		else
+		{
 			reason = (char *) "ID_NAT_TARGET_UNRESPONSIVE";
+		}
 
 
 		MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
@@ -648,7 +690,9 @@ PluginReceiveResult NatPunchthroughClient::OnReceive(Packet *packet)
 			uint16_t sessionId;
 			incomingBs.Read(sessionId);
 			if (sessionId != sp.sessionId)
+			{
 				break;
+			}
 		}
 
 		unsigned int i;
@@ -755,7 +799,9 @@ void NatPunchthroughClient::OnConnectAtTime(Packet *packet)
 	//	int k;
 	//	k=0;
 	for (j = 0; j < MAXIMUM_NUMBER_OF_INTERNAL_IDS; j++)
+	{
 		bs.Read(sp.internalIds[j]);
+	}
 
 	// Prevents local testing
 	/*
@@ -789,9 +835,13 @@ void NatPunchthroughClient::OnConnectAtTime(Packet *packet)
 void NatPunchthroughClient::SendTTL(const SystemAddress &sa)
 {
 	if (sa == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return;
+	}
 	if (sa.GetPort() == 0)
+	{
 		return;
+	}
 
 	char ipAddressString[64];
 	sa.ToString(false, ipAddressString, static_cast<size_t>(64));
@@ -836,16 +886,22 @@ const char *TestModeToString(NatPunchthroughClient::SendPing::TestMode tm)
 void NatPunchthroughClient::SendOutOfBand(SystemAddress sa, MessageID oobId)
 {
 	if (sa == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		return;
+	}
 	if (sa.GetPort() == 0)
+	{
 		return;
+	}
 
 	MafiaNet::BitStream oob;
 	oob.Write(oobId);
 	oob.Write(sp.sessionId);
 	//	RakAssert(sp.sessionId<100);
 	if (oobId == ID_NAT_ESTABLISH_BIDIRECTIONAL)
+	{
 		oob.Write(sa.GetPort());
+	}
 	char ipAddressString[64];
 	sa.ToString(false, ipAddressString, static_cast<size_t>(64));
 	rakPeerInterface->SendOutOfBand((const char *) ipAddressString, sa.GetPort(), (const char *) oob.GetData(), oob.GetNumberOfBytesUsed());
@@ -862,9 +918,13 @@ void NatPunchthroughClient::SendOutOfBand(SystemAddress sa, MessageID oobId)
 		MafiaNet::Time serverTime = MafiaNet::GetTime() + clockDifferential;
 
 		if (oobId == ID_NAT_ESTABLISH_UNIDIRECTIONAL)
+		{
 			natPunchthroughDebugInterface->OnClientMessage(MafiaNet::FormatText(RAK_TIME_FORMAT_STRING ": %s: OOB ID_NAT_ESTABLISH_UNIDIRECTIONAL to guid %s, system address %s.\n", serverTime, TestModeToString(sp.testMode), guidString, ipAddressString).c_str());
+		}
 		else
+		{
 			natPunchthroughDebugInterface->OnClientMessage(MafiaNet::FormatText(RAK_TIME_FORMAT_STRING ": %s: OOB ID_NAT_ESTABLISH_BIDIRECTIONAL to guid %s, system address %s.\n", serverTime, TestModeToString(sp.testMode), guidString, ipAddressString).c_str());
+		}
 	}
 }
 void NatPunchthroughClient::OnNewConnection(const SystemAddress &systemAddress, RakNetGUID rakNetGUID, bool isIncoming)
@@ -948,7 +1008,9 @@ void NatPunchthroughClient::GetUPNPPortMappings(char *externalPort, char *intern
 	rakPeerInterface->GetSockets(sockets);
 	Itoa(sockets[0]->GetBoundAddress().GetPort(), internalPort, 10);
 	if (mostRecentExternalPort == 0)
+	{
 		mostRecentExternalPort = rakPeerInterface->GetExternalID(natPunchthroughServerAddress).GetPort();
+	}
 	Itoa(mostRecentExternalPort, externalPort, 10);
 }
 void NatPunchthroughClient::OnFailureNotification(Packet *packet)
@@ -998,9 +1060,13 @@ void NatPunchthroughClient::OnGetMostRecentPort(Packet *packet)
 
 	unsigned short portWithStride;
 	if (hasPortStride == HAS_PORT_STRIDE)
+	{
 		portWithStride = mostRecentExternalPort + portStride;
+	}
 	else
+	{
 		portWithStride = mostRecentExternalPort;
+	}
 	outgoingBs.Write(portWithStride);
 
 	rakPeerInterface->Send(&outgoingBs, MafiaNet::Priority::High, MafiaNet::Reliability::ReliableOrdered, 0, packet->systemAddress, false);
@@ -1086,7 +1152,9 @@ PunchthroughConfiguration *NatPunchthroughClient::GetPunchthroughConfiguration(v
 void NatPunchthroughClient::OnReadyForNextPunchthrough(void)
 {
 	if (rakPeerInterface == 0)
+	{
 		return;
+	}
 
 	sp.nextActionTime = 0;
 
@@ -1103,9 +1171,13 @@ void NatPunchthroughClient::PushSuccess(void)
 	p->systemAddress.systemIndex = (SystemIndex) -1;
 	p->guid = sp.targetGuid;
 	if (sp.weAreSender)
+	{
 		p->data[1] = 1;
+	}
 	else
+	{
 		p->data[1] = 0;
+	}
 	p->wasGeneratedLocally = true;
 	rakPeerInterface->PushBackPacket(p, true);
 }

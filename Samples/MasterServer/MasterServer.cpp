@@ -87,7 +87,9 @@ void MasterServer::Update(RakPeerInterface *peer)
 			}
 		}
 		else
+		{
 			serverIndex++;
+		}
 	}
 }
 
@@ -126,7 +128,9 @@ bool MasterServer::OnReceive(RakPeerInterface *peer, Packet *packet)
 					gameServerList.serverList.erase(gameServerList.serverList.begin() + serverIndex);
 				}
 				else
+				{
 					serverIndex++;
+				}
 			}
 		}
 	}
@@ -208,18 +212,24 @@ void MasterServer::HandleQuery(Packet *packet)
 		// Generate a list of the indices of the servers that have one or more of the specified keys.
 		StringCompressor::Instance()->DecodeString(ruleIdentifier, 256, &compressedString);
 		if (ruleIdentifier[0] == 0)
+		{
 			// If we fail to read the first string, queryAll remains true.
 			break;
+		}
 
 		queryAll = false;
 
 		if (IsReservedRuleIdentifier(ruleIdentifier))
+		{
 			continue;
+		}
 
 		for (index = 0; index < gameServerList.serverList.size(); index++)
 		{
 			if (gameServerList.serverList[index]->connectionIdentifier == UNASSIGNED_SYSTEM_ADDRESS)
+			{
 				continue;
+			}
 
 			if (gameServerList.serverList[index]->FindKey(ruleIdentifier))
 			{
@@ -239,9 +249,13 @@ void MasterServer::HandleQuery(Packet *packet)
 
 	// Write the packet id
 	if (queryAll)
+	{
 		outputBitStream.Write((unsigned char) ID_MASTER_SERVER_SET_SERVER);
+	}
 	else
+	{
 		outputBitStream.Write((unsigned char) ID_MASTER_SERVER_UPDATE_SERVER);
+	}
 	if (queryAll)
 	{
 		// Write the number of servers
@@ -273,14 +287,20 @@ void MasterServer::HandleQuery(Packet *packet)
 				// Generate a list of the indices of the servers that have one or more of the specified keys.
 				StringCompressor::Instance()->DecodeString(ruleIdentifier, 256, &compressedString);
 				if (ruleIdentifier[0] == 0)
+				{
 					break;
+				}
 				if (IsReservedRuleIdentifier(ruleIdentifier))
+				{
 					continue;
+				}
 
 				serversWithKeysList[index]->FindKey(ruleIdentifier);
 				key = serversWithKeysList[index]->keyIndex;
 				if (key >= 0)
+				{
 					SerializeRule(serversWithKeysList[index]->serverRules[key], &outputBitStream);
+				}
 			}
 		}
 	}
@@ -309,7 +329,9 @@ void MasterServer::HandleUpdateServer(Packet *packet)
 	}
 #ifdef _SHOW_MASTER_SERVER_PRINTF
 	else
+	{
 		printf("Server updated. %zu servers on the list\n", gameServerList.serverList.size());
+	}
 #endif
 }
 
@@ -329,10 +351,14 @@ void MasterServer::HandleRelayedConnectionNotification(Packet *packet)
 	incomingBitStream.Read(clientGamePort);
 	incomingBitStream.Read(serverGamePort);
 	if (!StringCompressor::Instance()->DecodeString(str, 22, &incomingBitStream))
+	{
 		return;
+	}
 
 	if (str[0] == 0)
+	{
 		return;
+	}
 
 	BitStream outgoingBitStream;
 	outgoingBitStream.Write((unsigned char) ID_RELAYED_CONNECTION_NOTIFICATION);

@@ -42,7 +42,9 @@ void PrintConnections(void);
 int main(void)
 {
 	for (unsigned short i = 0; i < NUM_PEERS; i++)
+	{
 		rakPeer[i] = MafiaNet::RakPeerInterface::GetInstance();
+	}
 
 	printf("Packet Logger Test.\n");
 	printf("Displays all packets being sent or received.\n");
@@ -88,13 +90,19 @@ int main(void)
 	while (MafiaNet::GetTimeMS() - start < 5000)
 	{
 		for (auto *peer : rakPeer)
+		{
 			while (auto *packet = Sample::ReceiveAndAcceptRequests(peer))
+			{
 				peer->DeallocatePacket(packet);
+			}
+		}
 		RakSleep(10);
 	}
 
 	for (unsigned short i = 0; i < NUM_PEERS; i++)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(rakPeer[i]);
+	}
 
 	printf("Press enter to continue.\n");
 	char temp[256];

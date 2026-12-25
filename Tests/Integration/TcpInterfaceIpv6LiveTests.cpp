@@ -39,9 +39,13 @@ protected:
 	void TearDown() override
 	{
 		if (client)
+		{
 			client->Stop();
+		}
 		if (server)
+		{
 			server->Stop();
+		}
 		client.reset();
 		server.reset();
 #ifdef _WIN32
@@ -66,7 +70,9 @@ TEST_F(TcpInterfaceIpv6Live, EchoOverLoopback)
 
 	char sent[64];
 	for (int i = 0; i < 64; ++i)
+	{
 		sent[i] = (char) (i * 3 + 1);
+	}
 	client->Send(sent, sizeof(sent), serverSide, false);
 
 	// TCP may deliver the 64 bytes in several packets.
@@ -85,7 +91,9 @@ TEST_F(TcpInterfaceIpv6Live, EchoOverLoopback)
 	{
 		gotIncoming = server->HasNewIncomingConnection() != UNASSIGNED_SYSTEM_ADDRESS;
 		if (!gotIncoming)
+		{
 			RakSleep(30);
+		}
 	}
 	EXPECT_TRUE(gotIncoming) << "the server never reported the incoming connection";
 }

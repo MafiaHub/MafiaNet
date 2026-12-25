@@ -36,7 +36,9 @@ public:
 	PluginReceiveResult OnReceiveNetworkThread(Packet *packet) override
 	{
 		if (packet->data[0] != ID_LIVE_NT)
+		{
 			return RR_CONTINUE_PROCESSING;
+		}
 		++calls;
 		if (block.exchange(false))
 		{
@@ -46,9 +48,13 @@ public:
 		// Lingering inside the call makes it likely one is in flight when Shutdown() starts,
 		// which is the case the guarantee is about.
 		if (dwellMs > 0)
+		{
 			RakSleep(dwellMs);
+		}
 		if (shutdownStarted.load())
+		{
 			++callsAfterShutdownStarted;
+		}
 		return RR_STOP_PROCESSING_AND_DEALLOCATE;
 	}
 
@@ -73,7 +79,9 @@ struct LivePair
 	{
 		SocketDescriptor serverSd(0, "127.0.0.1");
 		if (server->Startup(1, &serverSd, 1) != RAKNET_STARTED)
+		{
 			return false;
+		}
 		server->SetMaximumIncomingConnections(1);
 		const unsigned short port = server->GetInternalID().GetPort();
 		serverAddress.SetBinaryAddress("127.0.0.1");
@@ -83,7 +91,9 @@ struct LivePair
 		SocketDescriptor clientSd;
 		if (client->Startup(1, &clientSd, 1) != RAKNET_STARTED ||
 		    client->Connect("127.0.0.1", port, 0, 0) != CONNECTION_ATTEMPT_STARTED)
+		{
 			return false;
+		}
 
 		const TimeMS start = GetTimeMS();
 		while (GetTimeMS() - start < 10000 &&
@@ -91,7 +101,9 @@ struct LivePair
 		{
 			SessionTestHelpers::DrainAndAcceptRequests(server.get());
 			for (auto pkt : client.incoming())
+			{
 				(void) pkt;
+			}
 			RakSleep(30);
 		}
 		return client->GetConnectionState(serverAddress) == IS_CONNECTED;
@@ -140,7 +152,9 @@ TEST_F(NetworkThreadReceiveLive, DetachWaitsForAHookThatIsMidCall)
 
 	const int callsAtDetach = probe.calls.load();
 	for (int i = 0; i < 20; ++i)
+	{
 		pair.Send();
+	}
 	RakSleep(300);
 	EXPECT_EQ(callsAtDetach, probe.calls.load());
 }
@@ -166,7 +180,9 @@ TEST_F(NetworkThreadReceiveLive, HookNeverRunsOnceShutdownHasStarted)
 		} });
 	const TimeMS start = GetTimeMS();
 	while (GetTimeMS() - start < 5000 && probe.calls.load() < 20)
+	{
 		RakSleep(5);
+	}
 	ASSERT_GE(probe.calls.load(), 20);
 
 	pair.server->Shutdown(0);
@@ -192,7 +208,9 @@ TEST_F(NetworkThreadReceiveLive, HookRunsAgainAfterARestart)
 	pair.Send();
 	const TimeMS start = GetTimeMS();
 	while (GetTimeMS() - start < 5000 && probe.calls.load() == before)
+	{
 		RakSleep(10);
+	}
 	EXPECT_GT(probe.calls.load(), before);
 	pair.server->DetachPlugin(&probe);
 }

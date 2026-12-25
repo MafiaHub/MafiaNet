@@ -122,10 +122,16 @@ public:
 		const RemoteSystemStruct *slots = peer->*&SlotInspector::remoteSystemList;
 		const unsigned int slotCount = peer->*&SlotInspector::maximumNumberOfPeers;
 		if (slots == nullptr)
+		{
 			return Snapshot();
+		}
 		for (unsigned int i = 0; i < slotCount; ++i)
+		{
 			if (slots[i].isActive && slots[i].guid == remote)
+			{
 				return Of(slots[i]);
+			}
+		}
 		return Snapshot();
 	}
 
@@ -135,10 +141,16 @@ public:
 		const RemoteSystemStruct *slots = peer->*&SlotInspector::remoteSystemList;
 		const unsigned int slotCount = peer->*&SlotInspector::maximumNumberOfPeers;
 		if (slots == nullptr)
+		{
 			return Snapshot();
+		}
 		for (unsigned int i = 0; i < slotCount; ++i)
+		{
 			if (slots[i].isActive)
+			{
 				return Of(slots[i]);
+			}
+		}
 		return Snapshot();
 	}
 };
@@ -149,7 +161,9 @@ std::string IdList(const std::vector<Message> &inbox)
 	for (const Message &message : inbox)
 	{
 		if (!out.empty())
+		{
 			out += ",";
+		}
 		out += std::to_string((int) message.id);
 	}
 	return "[" + out + "]";
@@ -175,7 +189,9 @@ protected:
 		for (RakPeer *peer : manual)
 		{
 			if (peer->IsActive())
+			{
 				peer->Shutdown(0);
+			}
 			RakPeerInterface::DestroyInstance(peer);
 		}
 		manual.clear();
@@ -230,8 +246,12 @@ protected:
 	const Message *Find(const RakPeer *peer, MessageID id)
 	{
 		for (const Message &message : Inbox(peer))
+		{
 			if (message.id == id)
+			{
 				return &message;
+			}
+		}
 		return nullptr;
 	}
 
@@ -241,7 +261,9 @@ protected:
 	{
 		size_t n = 0;
 		for (const Message &message : Inbox(peer))
+		{
 			n += message.id == id ? 1 : 0;
+		}
 		return n;
 	}
 
@@ -256,7 +278,9 @@ protected:
 			for (RakPeer *peer : manual)
 			{
 				if (!peer->IsActive())
+				{
 					continue;
+				}
 				peer->RunManualUpdate();
 				for (Packet *packet = peer->Receive(); packet; packet = peer->Receive())
 				{
@@ -278,7 +302,9 @@ protected:
 		for (uint32_t elapsed = 0; elapsed < maxMs; ++elapsed)
 		{
 			if (pred())
+			{
 				return true;
+			}
 			Pump(1);
 		}
 		return pred();
@@ -300,7 +326,9 @@ protected:
 	bool WaitForRequest(const RakPeer *server, RakNetGUID &guid)
 	{
 		if (!WaitFor(server, ID_SESSION_CONFIG_REQUEST))
+		{
 			return false;
+		}
 		guid = Find(server, ID_SESSION_CONFIG_REQUEST)->guid;
 		return true;
 	}
@@ -389,7 +417,9 @@ TEST_F(SessionConfigSim, ConnectionWaitsForTheCompleteClientPayload)
 	std::string bigPayload;
 	bigPayload.reserve(48000);
 	while (bigPayload.size() < 48000)
+	{
 		bigPayload.push_back((char) ('a' + (int) (bigPayload.size() % 26)));
+	}
 
 	RakPeer *server = AddServer(8, 8);
 	RakPeer *client = AddClient();
@@ -406,11 +436,17 @@ TEST_F(SessionConfigSim, ConnectionWaitsForTheCompleteClientPayload)
 		const SlotInspector::Snapshot snap = SlotInspector::FirstActiveSlot(server);
 		const bool packetSurfaced = Has(server, ID_NEW_INCOMING_CONNECTION);
 		if (snap.sawSlot && !snap.reported && snap.payloadLength == 0)
+		{
 			++gatedCycles;
+		}
 		if ((snap.reported || packetSurfaced) && snap.payloadLength != bigPayload.size())
+		{
 			++violations;
+		}
 		if (snap.reported && packetSurfaced && snap.payloadLength == bigPayload.size())
+		{
 			reportedWithPayload = true;
+		}
 	}
 
 	EXPECT_EQ(0u, violations)
@@ -688,13 +724,17 @@ TEST_P(SessionConfigSimPipeline, FullConnectionLifecycleBehavesIdentically)
 	const char *serverCfg = client->GetRemoteSessionConfig(serverGuid2, &length);
 	EXPECT_EQ(expectedServerLen, length) << "server payload wrong after reconnect";
 	if (withConfig)
+	{
 		ExpectPayload(serverCfg, length, kServerPayload, expectedServerLen);
+	}
 
 	length = 12345;
 	const char *clientCfg = server->GetRemoteSessionConfig(clientGuid2, &length);
 	EXPECT_EQ(expectedClientLen, length) << "client payload wrong after reconnect";
 	if (withConfig)
+	{
 		ExpectPayload(clientCfg, length, kClientPayload, expectedClientLen);
+	}
 
 	// ---- stage 5: traffic still flows on the reconnected session ------------------------------------
 	BitStream again;
@@ -1050,8 +1090,12 @@ TEST_F(SessionConfigSim, SessionStatusReachesTheClientAndKeepsTheHandshakeAlive)
 
 	std::vector<std::string> statuses;
 	for (const Message &message : Inbox(client))
+	{
 		if (message.id == ID_SESSION_CONFIG_STATUS)
+		{
 			statuses.emplace_back((const char *) message.data.data() + 1, message.data.size() - 1);
+		}
+	}
 	ASSERT_GE(sentStatuses.size(), 3u);
 	EXPECT_EQ(sentStatuses, statuses) << "every status, in order, with its payload";
 	EXPECT_EQ(IS_CONNECTING, server->GetConnectionState(guid));
@@ -1283,7 +1327,9 @@ std::vector<uint32_t> NumbersIn(const std::vector<Message> &inbox, MessageID id)
 	for (const Message &message : inbox)
 	{
 		if (message.id != id || message.data.size() < 1 + sizeof(uint32_t))
+		{
 			continue;
+		}
 		BitStream bs(const_cast<unsigned char *>(message.data.data()), (unsigned int) message.data.size(), false);
 		bs.IgnoreBytes(1);
 		uint32_t n = 0;
@@ -1296,8 +1342,12 @@ std::vector<uint32_t> NumbersIn(const std::vector<Message> &inbox, MessageID id)
 size_t FirstIndexOf(const std::vector<Message> &inbox, MessageID id)
 {
 	for (size_t i = 0; i < inbox.size(); ++i)
+	{
 		if (inbox[i].id == id)
+		{
 			return i;
+		}
+	}
 	return inbox.size();
 }
 
@@ -1305,7 +1355,9 @@ std::vector<uint32_t> Range(uint32_t first, uint32_t end)
 {
 	std::vector<uint32_t> out;
 	for (uint32_t n = first; n < end; ++n)
+	{
 		out.push_back(n);
+	}
 	return out;
 }
 
@@ -1313,7 +1365,9 @@ size_t CountUserMessages(const std::vector<Message> &inbox)
 {
 	size_t n = 0;
 	for (const Message &message : inbox)
+	{
 		n += message.id >= ID_USER_PACKET_ENUM ? 1 : 0;
+	}
 	return n;
 }
 } // namespace session_config_simulated_tests_detail
@@ -1332,9 +1386,13 @@ protected:
 	{
 		SimulatedNetwork::LinkRule rule;
 		if (fate == ReplyFate::Lost)
+		{
 			rule.dark = true;
+		}
 		else
+		{
 			rule.delayMs = 400;
+		}
 		net.SetLink(from, to, rule);
 	}
 
@@ -1397,7 +1455,9 @@ protected:
 		ASSERT_EQ(1u, Count(connecting, ID_CONNECTION_REQUEST_ACCEPTED));
 		const size_t accepted = FirstIndexOf(inbox, ID_CONNECTION_REQUEST_ACCEPTED);
 		for (const MessageID id : kStreamIds)
+		{
 			EXPECT_GT(FirstIndexOf(inbox, id), accepted) << "message " << (int) id << " was delivered before its connection was reported";
+		}
 
 		std::vector<uint32_t> reliable = NumbersIn(inbox, kReliableStreamId);
 		std::sort(reliable.begin(), reliable.end());
@@ -1496,7 +1556,9 @@ protected:
 		BitStream bs;
 		bs.Write((MessageID) ID_SESSION_CONFIG);
 		if (payloadBytes > 0)
+		{
 			bs.WriteAlignedBytes(payload.data(), payloadBytes);
+		}
 		SendGateBypass::Inject(from, bs, net.AddressOf(to), reliability);
 	}
 
@@ -1509,7 +1571,9 @@ protected:
 		forged.Write(net.AddressOf(from));
 		forged.Write((SystemIndex) 0);
 		for (unsigned int i = 0; i < MAXIMUM_NUMBER_OF_INTERNAL_IDS; i++)
+		{
 			forged.Write(UNASSIGNED_SYSTEM_ADDRESS);
+		}
 		forged.Write((Time) 0);
 		forged.Write((Time) 0);
 		SendGateBypass::Inject(from, forged, net.AddressOf(to));
@@ -1581,7 +1645,9 @@ TEST_F(SessionHeldMessagesSim, MessageLimitIsInclusive)
 	// Both limits are build-time overridable: test the count boundary only when the byte budget lets it be
 	// reached first, or the test would hit (or pass on) the byte limit instead.
 	if constexpr ((uint64_t) MAXIMUM_HELD_SESSION_MESSAGES * kNumberedMessageBytes > MAXIMUM_HELD_SESSION_BYTES)
+	{
 		GTEST_SKIP() << "MAXIMUM_HELD_SESSION_BYTES is below the message-count boundary in this build";
+	}
 	RakPeer *server = nullptr;
 	RakPeer *client = nullptr;
 	RakNetGUID clientGuid;
@@ -1604,7 +1670,9 @@ TEST_F(SessionHeldMessagesSim, MessageLimitIsInclusive)
 TEST_F(SessionHeldMessagesSim, ExceedingTheMessageLimitFailsTheAttempt)
 {
 	if constexpr ((uint64_t) (MAXIMUM_HELD_SESSION_MESSAGES + 1u) * kNumberedMessageBytes > MAXIMUM_HELD_SESSION_BYTES)
+	{
 		GTEST_SKIP() << "MAXIMUM_HELD_SESSION_BYTES would overflow before the message count in this build";
+	}
 	RakPeer *server = nullptr;
 	RakPeer *client = nullptr;
 	RakNetGUID clientGuid;
@@ -1626,7 +1694,9 @@ TEST_F(SessionHeldMessagesSim, ByteLimitIsInclusive)
 {
 	// The byte boundary uses 4 messages (5 to overflow): the count budget must allow that.
 	if constexpr (MAXIMUM_HELD_SESSION_MESSAGES < 5u)
+	{
 		GTEST_SKIP() << "MAXIMUM_HELD_SESSION_MESSAGES is below the byte-boundary scenario in this build";
+	}
 	RakPeer *server = nullptr;
 	RakPeer *client = nullptr;
 	RakNetGUID clientGuid;
@@ -1655,7 +1725,9 @@ TEST_F(SessionHeldMessagesSim, ByteLimitIsInclusive)
 TEST_F(SessionHeldMessagesSim, ExceedingTheByteLimitFailsTheAttempt)
 {
 	if constexpr (MAXIMUM_HELD_SESSION_MESSAGES < 5u)
+	{
 		GTEST_SKIP() << "MAXIMUM_HELD_SESSION_MESSAGES would overflow before the bytes in this build";
+	}
 	RakPeer *server = nullptr;
 	RakPeer *client = nullptr;
 	RakNetGUID clientGuid;
@@ -1723,7 +1795,9 @@ public:
 	PluginReceiveResult OnReceiveNetworkThread(Packet *packet) override
 	{
 		if (packet->data[0] >= ID_USER_PACKET_ENUM)
+		{
 			networkThread.push_back({(unsigned int) packet->data[0], SlotInspector::SlotFor(peer, packet->guid).reported});
+		}
 		return RR_CONTINUE_PROCESSING;
 	}
 
@@ -1766,7 +1840,9 @@ TEST_F(SessionHeldMessagesSim, PluginsSeeHeldMessagesWhenTheyAreReleased)
 	// Every user message of the burst: four streams of kBurst, all on a clean link.
 	ASSERT_EQ(4u * kBurst, probe.networkThread.size());
 	for (const HeldMessageProbe::Seen &seen : probe.networkThread)
+	{
 		EXPECT_TRUE(seen.reported) << "a network-thread plugin saw message " << (int) seen.id << " before the connection was reported";
+	}
 	ASSERT_FALSE(probe.userThread.empty());
 	EXPECT_EQ((MessageID) ID_CONNECTION_REQUEST_ACCEPTED, probe.userThread.front()) << "a user-thread plugin saw data before the connection packet";
 	client->DetachPlugin(&probe);
@@ -2047,7 +2123,9 @@ TEST_F(SessionTerminalFailureSim, OversizedSessionConfigThenRemoteDisconnectRepo
 TEST_F(SessionTerminalFailureSim, HeldByteLimitOverflowThenRemoteDisconnectReportsOnce)
 {
 	if constexpr (MAXIMUM_HELD_SESSION_MESSAGES < 5u)
+	{
 		GTEST_SKIP() << "MAXIMUM_HELD_SESSION_MESSAGES would overflow before the bytes in this build";
+	}
 	RakPeer *server = nullptr;
 	RakPeer *client = nullptr;
 	RakNetGUID clientGuid;

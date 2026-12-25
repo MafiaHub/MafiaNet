@@ -57,7 +57,9 @@ int main()
 	bool doSend = false;
 
 	for (int i = 0; i < 32; i++)
+	{
 		packetNumber[i] = 0;
+	}
 
 	printf("This project tests RakNet's reliable ordered sending system.\n");
 	printf("Difficulty: Beginner\n\n");
@@ -65,7 +67,9 @@ int main()
 	printf("Act as (s)ender or (r)eceiver?\n");
 	Gets(str, sizeof(str));
 	if (str[0] == 0)
+	{
 		return 1;
+	}
 
 	if (str[0] == 's' || str[0] == 'S')
 	{
@@ -76,20 +80,28 @@ int main()
 		printf("Enter number of ms to pass between sends: ");
 		Gets(str, sizeof(str));
 		if (str[0] == 0)
+		{
 			sendInterval = 33;
+		}
 		else
+		{
 			sendInterval = atoi(str);
+		}
 
 		printf("Enter remote IP: ");
 		Gets(ip, sizeof(ip));
 		if (ip[0] == 0)
+		{
 			strcpy_s(ip, "127.0.0.1");
+		}
 		// strcpy_s(ip, "natpunch.slikesoft.com");
 
 		printf("Enter remote port: ");
 		Gets(str, sizeof(str));
 		if (str[0] == 0)
+		{
 			strcpy_s(str, "60000");
+		}
 		const int intRemotePort = atoi(str);
 		if ((intRemotePort < 0) || (intRemotePort > std::numeric_limits<unsigned short>::max()))
 		{
@@ -101,7 +113,9 @@ int main()
 		printf("Enter local port: ");
 		Gets(str, sizeof(str));
 		if (str[0] == 0)
+		{
 			strcpy_s(str, "0");
+		}
 		const int intLocalPort = atoi(str);
 		if ((intLocalPort < 0) || (intLocalPort > std::numeric_limits<unsigned short>::max()))
 		{
@@ -126,7 +140,9 @@ int main()
 		printf("Enter local port: ");
 		Gets(str, sizeof(str));
 		if (str[0] == 0)
+		{
 			strcpy_s(str, "60000");
+		}
 		const int intLocalPort = atoi(str);
 		if ((intLocalPort < 0) || (intLocalPort > std::numeric_limits<unsigned short>::max()))
 		{
@@ -146,7 +162,9 @@ int main()
 	printf("How long to run this test for, in seconds?\n");
 	Gets(str, sizeof(str));
 	if (str[0] == 0)
+	{
 		strcpy_s(str, "12000");
+	}
 
 	currentTime = MafiaNet::GetTimeMS();
 	quitTime = atoi(str) * 1000 + currentTime;
@@ -163,15 +181,21 @@ int main()
 		{
 			int ch = _getch();
 			if (ch == 'q')
+			{
 				break;
+			}
 			else if (ch == ' ')
 			{
 				RakNetStatistics *rss;
 				char message[2048];
 				if (sender)
+				{
 					rss = sender->GetStatistics(sender->GetSystemAddressFromIndex(0));
+				}
 				else
+				{
 					rss = receiver->GetStatistics(receiver->GetSystemAddressFromIndex(0));
+				}
 				StatisticsToString(rss, message, 2048, 2);
 				printf("%s", message);
 			}
@@ -298,16 +322,26 @@ int main()
 					bitStream.Read(reliability);
 					char *type = "UNDEFINED";
 					if (reliability == MafiaNet::Reliability::UnreliableSequenced)
+					{
 						type = "MafiaNet::Reliability::UnreliableSequenced";
+					}
 					else if (reliability == MafiaNet::Reliability::ReliableOrdered)
+					{
 						type = "MafiaNet::Reliability::ReliableOrdered";
+					}
 
 					if (receivedPacketNumber > packetNumber[streamNumber])
+					{
 						printf("Skipped %i got %i %s (channel %i).\n", packetNumber[streamNumber], receivedPacketNumber, type, streamNumber);
+					}
 					else if (receivedPacketNumber < packetNumber[streamNumber])
+					{
 						printf("Out of order packet! Expecting %i got %i %s (channel %i).\n", packetNumber[streamNumber], receivedPacketNumber, type, streamNumber);
+					}
 					else
+					{
 						printf("Got %i.%s.CH:%i.Len:%i.\n", packetNumber[streamNumber], type, streamNumber, packet->length);
+					}
 
 					//					printf("Sent=%" PRINTF_64_BIT_MODIFIER "u Received=%" PRINTF_64_BIT_MODIFIER "u Diff=%i.\n", receivedTime, currentTime, (int)(currentTime - receivedTime));
 
@@ -332,9 +366,13 @@ int main()
 	}
 
 	if (sender)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(sender);
+	}
 	if (receiver)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(receiver);
+	}
 
 	return 1;
 }

@@ -327,14 +327,18 @@ TEST(RakVoiceNetworkThreadRelay, EveryFrameOfABurstIsRelayedInOrder)
 	for (const auto &m : rig.net.Inbox(rig.listener))
 	{
 		if (m.id != ID_RAKVOICE_RELAY_DATA)
+		{
 			continue;
+		}
 		unsigned short seq = 0;
 		std::memcpy(&seq, m.data.data() + RAKVOICE_RELAY_OFFSET_SEQUENCE, sizeof(seq));
 		sequences.push_back(seq);
 	}
 	ASSERT_EQ(kFrames, sequences.size());
 	for (unsigned short i = 0; i < kFrames; ++i)
+	{
 		EXPECT_EQ(i + 1, sequences[i]);
+	}
 }
 
 TEST(RakVoiceNetworkThreadRelay, SetRelayHostAfterARelayCallTakesEffectAtOnce)

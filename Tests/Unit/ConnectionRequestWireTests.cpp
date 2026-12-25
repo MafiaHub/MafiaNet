@@ -46,8 +46,9 @@ protected:
 		const SystemAddress fromAddress = net.AddressOf(from), toAddress = net.AddressOf(to);
 		net.SetTap([this, fromAddress, toAddress](const SystemAddress &source, const SystemAddress &target, const char *data, int length)
 		           {
-			           if (source == fromAddress && target == toAddress)
-				           sent.emplace_back(data, data + length); });
+			           if (source == fromAddress && target == toAddress){
+				           sent.emplace_back(data, data + length);
+} });
 	}
 	bool SentTheTimestamp() const
 	{
@@ -55,15 +56,23 @@ protected:
 		bs.Write(kTimestamp);
 		const unsigned char *wanted = bs.GetData();
 		for (const std::vector<unsigned char> &datagram : sent)
+		{
 			if (std::search(datagram.begin(), datagram.end(), wanted, wanted + sizeof(kTimestamp)) != datagram.end())
+			{
 				return true;
+			}
+		}
 		return false;
 	}
 	bool SentAnAnswer() const
 	{
 		for (const std::vector<unsigned char> &datagram : sent)
+		{
 			if (datagram.size() >= static_cast<size_t>(kAnswerBytes))
+			{
 				return true;
+			}
+		}
 		return false;
 	}
 
@@ -123,7 +132,9 @@ TEST_F(ConnectionRequestWire, AnAcceptedReplyCutShortIsNotAnswered)
 	bs.Write(net.AddressOf(client));
 	bs.Write(static_cast<SystemIndex>(0));
 	for (int i = 0; i < 20; i++)
+	{
 		bs.Write(static_cast<unsigned char>(0));
+	}
 	server->Send(&bs, Priority::High, Reliability::Reliable, 0, net.AddressOf(client), false);
 	net.Step(300);
 

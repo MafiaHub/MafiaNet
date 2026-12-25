@@ -56,7 +56,9 @@ protected:
 	void TearDown() override
 	{
 		for (TCPInterface *tcp : {client6.get(), client.get(), static_cast<TCPInterface *>(server.get())})
+		{
 			tcp->Stop();
+		}
 		client6.reset();
 		client.reset();
 		server.reset();
@@ -74,9 +76,13 @@ protected:
 		{
 			const SystemAddress a = server->HasNewIncomingConnection();
 			if (a != UNASSIGNED_SYSTEM_ADDRESS)
+			{
 				incoming.push_back(a);
+			}
 			else
+			{
 				RakSleep(30);
+			}
 		}
 		return incoming;
 	}
@@ -117,7 +123,9 @@ TEST_F(TcpInterfaceFamilyLive, NonBlockingConnectByHostNameUsesIpv4)
 		completed = client->HasCompletedConnectionAttempt();
 		failed = client->HasFailedConnectionAttempt();
 		if (completed == UNASSIGNED_SYSTEM_ADDRESS && failed == UNASSIGNED_SYSTEM_ADDRESS)
+		{
 			RakSleep(30);
+		}
 	}
 	ASSERT_EQ(failed, UNASSIGNED_SYSTEM_ADDRESS) << "Connect(\"localhost\", AF_INET) failed";
 	ASSERT_NE(completed, UNASSIGNED_SYSTEM_ADDRESS) << "the connection attempt never completed";
@@ -134,7 +142,9 @@ static bool LocalhostResolvesToIpv6LoopbackFirst()
 	hints.ai_family = AF_UNSPEC;
 	hints.ai_socktype = SOCK_STREAM;
 	if (getaddrinfo("localhost", "1", &hints, &res) != 0 || res == nullptr)
+	{
 		return false;
+	}
 	static const unsigned char loopback[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
 	const bool first = res->ai_family == AF_INET6 && memcmp(((const sockaddr_in6 *) res->ai_addr)->sin6_addr.s6_addr, loopback, sizeof(loopback)) == 0;
 	freeaddrinfo(res);
@@ -148,7 +158,9 @@ TEST_F(TcpInterfaceFamilyLive, BlockingUnspecConnectByHostNameTriesEveryAddress)
 {
 	MAFIANET_SKIP_WITHOUT_IPV6(HasIpv6Loopback() ? 1 : 0);
 	if (!LocalhostResolvesToIpv6LoopbackFirst())
+	{
 		GTEST_SKIP() << "the resolver does not list ::1 first for \"localhost\": the fallback would not be exercised";
+	}
 	ASSERT_TRUE(server->Start(0, 4, 4, -99999, AF_INET, "127.0.0.1"));
 	const unsigned short port = server->ListenPort();
 	ASSERT_NE(port, 0);
@@ -166,7 +178,9 @@ TEST_F(TcpInterfaceFamilyLive, NonBlockingUnspecConnectByHostNameTriesEveryAddre
 {
 	MAFIANET_SKIP_WITHOUT_IPV6(HasIpv6Loopback() ? 1 : 0);
 	if (!LocalhostResolvesToIpv6LoopbackFirst())
+	{
 		GTEST_SKIP() << "the resolver does not list ::1 first for \"localhost\": the fallback would not be exercised";
+	}
 	ASSERT_TRUE(server->Start(0, 4, 4, -99999, AF_INET, "127.0.0.1"));
 	const unsigned short port = server->ListenPort();
 	ASSERT_NE(port, 0);
@@ -180,7 +194,9 @@ TEST_F(TcpInterfaceFamilyLive, NonBlockingUnspecConnectByHostNameTriesEveryAddre
 		completed = client->HasCompletedConnectionAttempt();
 		failed = client->HasFailedConnectionAttempt();
 		if (completed == UNASSIGNED_SYSTEM_ADDRESS && failed == UNASSIGNED_SYSTEM_ADDRESS)
+		{
 			RakSleep(30);
+		}
 	}
 	ASSERT_EQ(failed, UNASSIGNED_SYSTEM_ADDRESS) << "Connect(\"localhost\", AF_UNSPEC) did not fall back to 127.0.0.1";
 	ASSERT_NE(completed, UNASSIGNED_SYSTEM_ADDRESS) << "the connection attempt never completed";
@@ -245,7 +261,9 @@ TEST_F(TcpInterfaceFamilyLive, ConnectCloseLoopWhileSending)
 	auto drain = [](TCPInterface *tcp)
 	{
 		for (Packet *p = tcp->Receive(); p != nullptr; p = tcp->Receive())
+		{
 			tcp->DeallocatePacket(p);
+		}
 		while (tcp->HasLostConnection() != UNASSIGNED_SYSTEM_ADDRESS)
 		{
 		}
@@ -265,12 +283,16 @@ TEST_F(TcpInterfaceFamilyLive, ConnectCloseLoopWhileSending)
 		{
 			accepted = server->HasNewIncomingConnection();
 			if (accepted == UNASSIGNED_SYSTEM_ADDRESS)
+			{
 				RakSleep(1);
+			}
 		}
 		ASSERT_NE(accepted, UNASSIGNED_SYSTEM_ADDRESS) << "round " << round << ": the server never accepted";
 		// The server closes half of the connections itself, racing its own update thread.
 		if (round % 2 == 1)
+		{
 			server->CloseConnection(accepted);
+		}
 		drain(server.get());
 		drain(client.get());
 		client->CloseConnection(serverSide);
@@ -292,13 +314,17 @@ TEST_F(TcpInterfaceFamilyLive, ConnectCloseLoopWhileSending)
 			std::string &stream = serverStreams[MafiaNet::to_string(p->systemAddress)];
 			stream.append((const char *) p->data, p->length);
 			if (stream.find(marker) != std::string::npos)
+			{
 				serverGotMarker = true;
+			}
 			server->DeallocatePacket(p);
 		}
 		for (Packet *p = client->Receive(); p != nullptr; p = client->Receive())
 		{
 			if (p->systemAddress == serverSide && p->length > 0)
+			{
 				clientGotBroadcast = true;
+			}
 			client->DeallocatePacket(p);
 		}
 		RakSleep(30);
@@ -354,7 +380,9 @@ TEST_F(TcpInterfaceDualStackLive, UnspecListenerAcceptsIpv4AndIpv6Clients)
 	{
 		// ::1 works but the host refuses dual-stack sockets.
 		if (std::getenv("MAFIANET_REQUIRE_IPV6") != nullptr)
+		{
 			FAIL() << "AF_UNSPEC listener is not dual-stack but MAFIANET_REQUIRE_IPV6 is set";
+		}
 		GTEST_SKIP() << "no dual-stack sockets on this host";
 	}
 	ASSERT_TRUE(client->Start(0, 0));

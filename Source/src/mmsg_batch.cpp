@@ -55,7 +55,9 @@ void RNS2SendBatchResults::Report(const RNS2_SendParameters *sends, unsigned cou
 	// std::less orders pointers into different arrays, which < need not.
 	const std::less<const RNS2_SendParameters *> before;
 	if (results == nullptr || before(sends, results->sends) || !before(sends, results->sends + results->count))
+	{
 		return;
+	}
 	const unsigned first = (unsigned) (sends - results->sends);
 	const uint64_t bits = First(std::min(count, results->count - first)) << first;
 	results->reported |= bits;
@@ -65,10 +67,14 @@ void RNS2SendBatchResults::Report(const RNS2_SendParameters *sends, unsigned cou
 uint64_t RNS2SendBatchResults::Accepted(RNS2SendResult returned) const
 {
 	if (returned <= 0)
+	{
 		return 0;
+	}
 	const unsigned total = std::min((unsigned) returned, count);
 	if (reported == First(count) && std::bitset<64>(accepted).count() == total)
+	{
 		return accepted;
+	}
 	return First(total);
 }
 
@@ -96,10 +102,14 @@ bool &RNS2SendBatch::ThreadBatchLive()
 unsigned CompactRecvSlots(RNS2RecvStruct **slots, unsigned allocated, unsigned consumed)
 {
 	if (consumed > allocated)
+	{
 		consumed = allocated;
+	}
 	const unsigned remaining = allocated - consumed;
 	if (remaining > 0 && consumed > 0)
+	{
 		memmove(slots, slots + consumed, remaining * sizeof(slots[0]));
+	}
 	return remaining;
 }
 
@@ -110,7 +120,9 @@ void DispatchRecvBatch(RNS2EventHandler *handler,
                        MafiaNet::TimeUS now)
 {
 	if (received > allocated)
+	{
 		received = allocated;
+	}
 
 	for (unsigned i = 0; i < received; ++i)
 	{
@@ -133,7 +145,9 @@ void DispatchRecvBatch(RNS2EventHandler *handler,
 
 	// Hand back the unused tail so no preallocated buffer leaks.
 	for (unsigned i = received; i < allocated; ++i)
+	{
 		handler->DeallocRNS2RecvStruct(slots[i]);
+	}
 }
 
 } // namespace MafiaNet

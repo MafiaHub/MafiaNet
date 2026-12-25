@@ -62,14 +62,18 @@ socklen_t SystemAddressToSockaddr(const SystemAddress &to, bool socketIsDualStac
 			return (socklen_t) sizeof(sockaddr_in6);
 		}
 		if (socketFamily == AF_INET6)
+		{
 			return 0; // IPv6-only socket
+		}
 		memcpy(out, &to.address.addr4, sizeof(sockaddr_in));
 		return (socklen_t) sizeof(sockaddr_in);
 	}
 	if (family == AF_INET6)
 	{
 		if (!socketIsDualStack && socketFamily == AF_INET)
+		{
 			return 0; // an IPv4 socket cannot reach an IPv6 address
+		}
 		memcpy(out, &to.address.addr6, sizeof(sockaddr_in6));
 		return (socklen_t) sizeof(sockaddr_in6);
 	}
@@ -81,7 +85,9 @@ int HopLimitOptionsFor(int socketFamily, bool socketIsDualStack, int targetFamil
 	const HopLimitOption ipTtl = {IPPROTO_IP, IP_TTL};
 	const HopLimitOption unicastHops = {IPPROTO_IPV6, IPV6_UNICAST_HOPS};
 	if (socketIsDualStack)
+	{
 		socketFamily = AF_INET6;
+	}
 
 	if (targetFamily == AF_INET)
 	{
@@ -91,7 +97,9 @@ int HopLimitOptionsFor(int socketFamily, bool socketIsDualStack, int targetFamil
 			return 1;
 		}
 		if (!socketIsDualStack)
+		{
 			return 0; // IPv6-only socket
+		}
 		out[0] = ipTtl;
 		out[1] = unicastHops;
 		return 2;
@@ -99,7 +107,9 @@ int HopLimitOptionsFor(int socketFamily, bool socketIsDualStack, int targetFamil
 	if (targetFamily == AF_INET6)
 	{
 		if (socketFamily == AF_INET)
+		{
 			return 0;
+		}
 		out[0] = unicastHops;
 		return 1;
 	}
@@ -109,7 +119,9 @@ int HopLimitOptionsFor(int socketFamily, bool socketIsDualStack, int targetFamil
 int HopLimitToRestore(int saved, bool socketIsDualStack, int ipv4DefaultTtl)
 {
 	if (saved >= 0 || !socketIsDualStack)
+	{
 		return saved;
+	}
 	return ipv4DefaultTtl > 0 ? ipv4DefaultTtl : 64;
 }
 

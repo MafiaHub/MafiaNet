@@ -63,8 +63,9 @@ int main(int argc, char **argv)
 		exitCode = 1; });
 	client->on<ServerDisconnected>([&](const ServerDisconnected &event)
 	                               {
-		if (event.reason != LeaveReason::Closed)
+		if (event.reason != LeaveReason::Closed){
 			std::cerr << "Session ended: " << (event.detail.empty() ? "connection lost" : event.detail) << '\n';
+}
 		exitCode = event.reason == LeaveReason::Closed ? 0 : 1; });
 	client->messages().register_message<Login::WorldLoaded>(Login::worldLoadedId);
 	client->messages().on<Login::Welcome>(Login::welcomeId, [&](const Login::Welcome &welcome, const Sender &)

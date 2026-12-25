@@ -33,7 +33,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	{
 		uint8_t op = 0;
 		if (!in.Read(op))
+		{
 			break;
+		}
 
 		switch (op % 21)
 		{
@@ -153,7 +155,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 			BitStream sub;
 			uint16_t bits = 0;
 			if (in.Read(bits))
+			{
 				in.Read(sub, bits % 4096);
+			}
 			break;
 		}
 		case 19:

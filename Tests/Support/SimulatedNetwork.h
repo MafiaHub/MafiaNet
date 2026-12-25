@@ -128,7 +128,9 @@ public:
 	{
 		hasNewPeerIdentityKey = secretKey != nullptr;
 		if (hasNewPeerIdentityKey)
+		{
 			std::memcpy(newPeerIdentityKey, secretKey, sizeof(newPeerIdentityKey));
+		}
 	}
 	// Destroys \a peer as if its process crashed -- no disconnection
 	// notification reaches anyone -- and starts a fresh peer (new GUID) bound to

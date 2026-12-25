@@ -15,7 +15,9 @@ namespace MafiaNet
 int OrderConnectCandidates(SystemAddress *addresses, int count)
 {
 	if (addresses == nullptr || count <= 0)
+	{
 		return 0;
+	}
 
 	std::vector<SystemAddress> first, other;
 	first.reserve((size_t) count);
@@ -25,9 +27,13 @@ int OrderConnectCandidates(SystemAddress *addresses, int count)
 	{
 		bool duplicate = false;
 		for (int j = 0; j < i && !duplicate; ++j)
+		{
 			duplicate = addresses[j] == addresses[i];
+		}
 		if (duplicate)
+		{
 			continue;
+		}
 		(addresses[i].GetIPVersion() == firstFamily ? first : other).push_back(addresses[i]);
 	}
 
@@ -36,9 +42,13 @@ int OrderConnectCandidates(SystemAddress *addresses, int count)
 	while (a < first.size() || b < other.size())
 	{
 		if (a < first.size())
+		{
 			addresses[out++] = first[a++];
+		}
 		if (b < other.size())
+		{
 			addresses[out++] = other[b++];
+		}
 	}
 	return out;
 }

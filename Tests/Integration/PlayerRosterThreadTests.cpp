@@ -21,11 +21,14 @@ TEST(PlayerRosterThreads, ConcurrentRegistrationsAgreeOnBothDirections)
 	std::array<std::optional<PlayerId>, count> fromWorker{};
 	std::thread worker([&]
 	                   {
-		for (uint32_t i = count; i > 0; --i)
-			fromWorker[i - 1] = server->AcceptPlayer(guids[i - 1]); });
+		for (uint32_t i = count; i > 0; --i){
+			fromWorker[i - 1] = server->AcceptPlayer(guids[i - 1]);
+} });
 	std::array<std::optional<PlayerId>, count> fromCaller{};
 	for (uint32_t i = 0; i < count; ++i)
+	{
 		fromCaller[i] = server->AcceptPlayer(guids[i]);
+	}
 	worker.join();
 
 	for (uint32_t i = 0; i < count; ++i)

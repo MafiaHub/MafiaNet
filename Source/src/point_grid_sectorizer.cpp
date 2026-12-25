@@ -40,9 +40,13 @@ PointGridSectorizer::PointGridSectorizer()
 PointGridSectorizer::~PointGridSectorizer()
 {
 	if (grid)
+	{
 		delete[] grid;
+	}
 	if (records)
+	{
 		delete[] records;
+	}
 }
 bool PointGridSectorizer::Init(const float _cellWidth, const float _cellHeight, const float minX, const float minY, const float maxX, const float maxY)
 {
@@ -65,7 +69,9 @@ bool PointGridSectorizer::Init(const float _cellWidth, const float _cellHeight, 
 	// assert so the failure path stays exercisable in debug builds; the
 	// negated comparisons also reject NaN parameters.
 	if (!(_cellWidth > 0.0f) || !(_cellHeight > 0.0f) || !(minX < maxX) || !(minY < maxY))
+	{
 		return false;
+	}
 
 	const float gridWidth = maxX - minX;
 	const float gridHeight = maxY - minY;
@@ -74,7 +80,9 @@ bool PointGridSectorizer::Init(const float _cellWidth, const float _cellHeight, 
 	// Computed in double so a huge world / tiny cell combination is caught
 	// here instead of wrapping the int cell count (and the allocation size).
 	if (!(cellsWide >= 1.0) || !(cellsHigh >= 1.0) || cellsWide * cellsHigh > 2147483647.0)
+	{
 		return false;
+	}
 
 	cellOriginX = minX;
 	cellOriginY = minY;
@@ -89,7 +97,9 @@ bool PointGridSectorizer::Init(const float _cellWidth, const float _cellHeight, 
 	records = new EntryRecord[POINT_GRID_INITIAL_RECORD_CAPACITY];
 	recordCapacity = POINT_GRID_INITIAL_RECORD_CAPACITY;
 	for (unsigned int i = 0; i < recordCapacity; ++i)
+	{
 		records[i].entry = 0;
+	}
 	grid = new std::vector<void *>[gridCellWidthCount * gridCellHeightCount];
 	return true;
 }
@@ -101,11 +111,15 @@ bool PointGridSectorizer::AddEntry(void *entry, const float x, const float y)
 bool PointGridSectorizer::RemoveEntry(void *entry)
 {
 	if (grid == 0 || entry == 0)
+	{
 		return false;
+	}
 
 	EntryRecord *record = FindRecord(entry);
 	if (record == 0)
+	{
 		return false;
+	}
 	RemoveFromCell(*record);
 	EraseRecord(record);
 	return true;
@@ -114,7 +128,9 @@ bool PointGridSectorizer::MoveEntry(void *entry, const float x, const float y)
 {
 	// A null entry would corrupt the record table (null marks empty slots).
 	if (grid == 0 || entry == 0)
+	{
 		return false;
+	}
 
 	const int cellIndex = WorldToCellIndexClamped(x, y);
 	EntryRecord *record = FindRecord(entry);
@@ -124,7 +140,9 @@ bool PointGridSectorizer::MoveEntry(void *entry, const float x, const float y)
 		return true;
 	}
 	if (record->cellIndex == cellIndex)
+	{
 		return false;
+	}
 
 	RemoveFromCell(*record);
 	record->cellIndex = cellIndex;
@@ -137,7 +155,9 @@ void PointGridSectorizer::GetEntries(std::vector<void *> &intersectionList, cons
 	// high-water-mark capacity instead of regrowing every call.
 	intersectionList.clear();
 	if (grid == 0)
+	{
 		return;
+	}
 
 	const int xStart = WorldToCellXClamped(minX);
 	const int yStart = WorldToCellYClamped(minY);
@@ -167,24 +187,34 @@ unsigned int PointGridSectorizer::Size(void) const
 void PointGridSectorizer::Clear(void)
 {
 	if (grid == 0)
+	{
 		return;
+	}
 	const int count = gridCellWidthCount * gridCellHeightCount;
 	for (int cur = 0; cur < count; cur++)
+	{
 		grid[cur].clear();
+	}
 	for (unsigned int i = 0; i < recordCapacity; ++i)
+	{
 		records[i].entry = 0;
+	}
 	recordCount = 0;
 }
 PointGridSectorizer::EntryRecord *PointGridSectorizer::FindRecord(void *entry) const
 {
 	if (records == 0)
+	{
 		return 0;
+	}
 	const unsigned int mask = recordCapacity - 1;
 	unsigned int i = (unsigned int) PointGridPtrHash(entry) & mask;
 	while (records[i].entry != 0)
 	{
 		if (records[i].entry == entry)
+		{
 			return &records[i];
+		}
 		i = (i + 1) & mask;
 	}
 	return 0;
@@ -193,11 +223,15 @@ void PointGridSectorizer::InsertRecord(void *entry, const int cellIndex, const u
 {
 	// Grow at 75% load so linear probes stay short.
 	if (recordCount + 1 > recordCapacity - (recordCapacity / 4))
+	{
 		GrowRecordTable();
+	}
 	const unsigned int mask = recordCapacity - 1;
 	unsigned int i = (unsigned int) PointGridPtrHash(entry) & mask;
 	while (records[i].entry != 0)
+	{
 		i = (i + 1) & mask;
+	}
 	records[i].entry = entry;
 	records[i].cellIndex = cellIndex;
 	records[i].slotIndex = slotIndex;
@@ -216,7 +250,9 @@ void PointGridSectorizer::EraseRecord(EntryRecord *record)
 	{
 		follower = (follower + 1) & mask;
 		if (records[follower].entry == 0)
+		{
 			break;
+		}
 		const unsigned int home = (unsigned int) PointGridPtrHash(records[follower].entry) & mask;
 		const bool canFillHole = (follower > hole) ? (home <= hole || home > follower) : (home <= hole && home > follower);
 		if (canFillHole)
@@ -236,15 +272,21 @@ void PointGridSectorizer::GrowRecordTable(void)
 	const unsigned int newCapacity = recordCapacity * 2;
 	EntryRecord *newRecords = new EntryRecord[newCapacity];
 	for (unsigned int i = 0; i < newCapacity; ++i)
+	{
 		newRecords[i].entry = 0;
+	}
 	const unsigned int mask = newCapacity - 1;
 	for (unsigned int i = 0; i < recordCapacity; ++i)
 	{
 		if (records[i].entry == 0)
+		{
 			continue;
+		}
 		unsigned int j = (unsigned int) PointGridPtrHash(records[i].entry) & mask;
 		while (newRecords[j].entry != 0)
+		{
 			j = (j + 1) & mask;
+		}
 		newRecords[j] = records[i];
 	}
 	delete[] records;
@@ -275,9 +317,13 @@ int PointGridSectorizer::WorldToCellXClamped(const float input) const
 	// platform). The negated comparison sends NaN to cell 0.
 	const float cell = (input - cellOriginX) * invCellWidth;
 	if (!(cell > 0.0f))
+	{
 		return 0;
+	}
 	if (cell >= (float) gridCellWidthCount)
+	{
 		return gridCellWidthCount - 1;
+	}
 	const int asInt = (int) cell;
 	return asInt < gridCellWidthCount ? asInt : gridCellWidthCount - 1;
 }
@@ -285,9 +331,13 @@ int PointGridSectorizer::WorldToCellYClamped(const float input) const
 {
 	const float cell = (input - cellOriginY) * invCellHeight;
 	if (!(cell > 0.0f))
+	{
 		return 0;
+	}
 	if (cell >= (float) gridCellHeightCount)
+	{
 		return gridCellHeightCount - 1;
+	}
 	const int asInt = (int) cell;
 	return asInt < gridCellHeightCount ? asInt : gridCellHeightCount - 1;
 }

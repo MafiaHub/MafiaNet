@@ -77,7 +77,9 @@ int main(void)
 	puts("Enter the server port to listen on");
 	Gets(portstring, sizeof(portstring));
 	if (portstring[0] == 0)
+	{
 		strcpy_s(portstring, "1234");
+	}
 	const int intServerPort = atoi(portstring);
 	if ((intServerPort < 0) || (intServerPort > std::numeric_limits<unsigned short>::max()))
 	{
@@ -175,7 +177,9 @@ int main(void)
 				printf("Enter port: ");
 				Gets(portstring, sizeof(portstring));
 				if (portstring[0] == 0)
+				{
 					strcpy_s(portstring, "1234");
+				}
 				const int intPort = atoi(portstring);
 				if ((intPort < 0) || (intPort > std::numeric_limits<unsigned short>::max()))
 				{
@@ -319,7 +323,9 @@ int main(void)
 unsigned char GetPacketIdentifier(MafiaNet::Packet *p)
 {
 	if (p == 0)
+	{
 		return 255;
+	}
 
 	if ((unsigned char) p->data[0] == ID_TIMESTAMP)
 	{
@@ -327,5 +333,7 @@ unsigned char GetPacketIdentifier(MafiaNet::Packet *p)
 		return (unsigned char) p->data[sizeof(MafiaNet::MessageID) + sizeof(MafiaNet::Time)];
 	}
 	else
+	{
 		return (unsigned char) p->data[0];
+	}
 }

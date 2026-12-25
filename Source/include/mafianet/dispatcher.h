@@ -168,7 +168,9 @@ public:
 	bool dispatch(const PacketPtr &packet) const
 	{
 		if (!packet)
+		{
 			return false;
+		}
 		return dispatch(*packet);
 	}
 
@@ -176,7 +178,9 @@ public:
 	bool dispatch(const Packet &packet) const
 	{
 		if (packet.length == 0)
+		{
 			return false;
+		}
 
 		// Locate the identifier byte and the body that follows it, skipping an
 		// ID_TIMESTAMP + Time prefix exactly like the classic GetPacketIdentifier.
@@ -185,14 +189,18 @@ public:
 		{
 			const unsigned int prefix = sizeof(MessageID) + sizeof(Time);
 			if (packet.length <= prefix)
+			{
 				return false; // truncated timestamp packet: nothing to dispatch
+			}
 			idOffset = prefix;
 		}
 
 		const MessageID id = static_cast<MessageID>(packet.data[idOffset]);
 		const auto it = handlers_.find(id);
 		if (it == handlers_.end() || !it->second)
+		{
 			return false;
+		}
 
 		it->second(packet, idOffset + sizeof(MessageID));
 		return true;
@@ -234,7 +242,9 @@ private:
 	MessageID nextAutoId()
 	{
 		while (handlers_.find(nextId_) != handlers_.end())
+		{
 			++nextId_;
+		}
 		return nextId_;
 	}
 

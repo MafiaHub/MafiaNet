@@ -16,7 +16,9 @@ TEST(PlayerRoster, WrapSkipsActiveNumbersAndExhaustionPreservesJoins)
 {
 	PlayerRoster players(3);
 	for (uint32_t i = 1; i <= 5; ++i)
+	{
 		players.Connected(PeerGuid{i});
+	}
 	EXPECT_EQ(players.Accept(PeerGuid{1}), PlayerId{1});
 	EXPECT_EQ(players.Accept(PeerGuid{2}), PlayerId{2});
 	EXPECT_EQ(players.Disconnected(PeerGuid{2}), PlayerId{2});

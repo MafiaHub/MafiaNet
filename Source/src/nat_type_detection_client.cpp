@@ -43,7 +43,9 @@ NatTypeDetectionClient::~NatTypeDetectionClient()
 void NatTypeDetectionClient::DetectNATType(SystemAddress _serverAddress)
 {
 	if (IsInProgress())
+	{
 		return;
+	}
 
 	if (c2 == 0)
 	{
@@ -59,7 +61,9 @@ void NatTypeDetectionClient::DetectNATType(SystemAddress _serverAddress)
 	}
 
 	if (c2->IsBerkleySocket())
+	{
 		((RNS2_Berkley *) c2)->CreateRecvPollingThread(0);
+	}
 
 	serverAddress = _serverAddress;
 
@@ -104,7 +108,9 @@ void NatTypeDetectionClient::Update(void)
 		RNS2RecvStruct *recvStruct;
 		recvStruct = 0;
 		if (auto popped = bufferedPackets.TryPop())
+		{
 			recvStruct = popped->release();
+		}
 		while (recvStruct)
 		{
 			if (recvStruct->bytesRead == 1 && recvStruct->data[0] == NAT_TYPE_NONE)
@@ -116,7 +122,9 @@ void NatTypeDetectionClient::Update(void)
 
 			recvStruct = 0;
 			if (auto popped = bufferedPackets.TryPop())
+			{
 				recvStruct = popped->release();
+			}
 		}
 	}
 }
@@ -142,7 +150,9 @@ PluginReceiveResult NatTypeDetectionClient::OnReceive(Packet *packet)
 				return RR_STOP_PROCESSING_AND_DEALLOCATE;
 			}
 			else
+			{
 				break;
+			}
 		case ID_NAT_TYPE_DETECTION_REQUEST:
 			OnTestPortRestricted(packet);
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
@@ -157,7 +167,9 @@ void NatTypeDetectionClient::OnClosedConnection(const SystemAddress &systemAddre
 	(void) rakNetGUID;
 
 	if (IsInProgress() && systemAddress == serverAddress)
+	{
 		Shutdown();
+	}
 }
 void NatTypeDetectionClient::OnRakPeerShutdown(void)
 {
@@ -200,7 +212,9 @@ void NatTypeDetectionClient::Shutdown(void)
 	if (c2 != 0)
 	{
 		if (c2->IsBerkleySocket())
+		{
 			((RNS2_Berkley *) c2)->BlockOnStopRecvPollingThread();
+		}
 
 		delete c2;
 		c2 = 0;

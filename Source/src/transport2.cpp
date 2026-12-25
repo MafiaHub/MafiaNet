@@ -60,7 +60,9 @@ void RakNetTransport2::Stop(void)
 void RakNetTransport2::Send(SystemAddress systemAddress, const char *data, ...)
 {
 	if (data == 0 || data[0] == 0)
+	{
 		return;
+	}
 
 	char text[REMOTE_MAX_TEXT_INPUT];
 	va_list ap;
@@ -81,7 +83,9 @@ void RakNetTransport2::CloseConnection(SystemAddress systemAddress)
 Packet *RakNetTransport2::Receive(void)
 {
 	if (packetQueue.empty())
+	{
 		return 0;
+	}
 	Packet *packet = packetQueue.front();
 	packetQueue.pop_front();
 	return packet;
@@ -118,7 +122,9 @@ PluginReceiveResult RakNetTransport2::OnReceive(Packet *packet)
 	case ID_TRANSPORT_STRING:
 	{
 		if (packet->length == sizeof(MessageID))
+		{
 			return RR_STOP_PROCESSING_AND_DEALLOCATE;
+		}
 
 		Packet *p = new Packet;
 		*p = *packet;

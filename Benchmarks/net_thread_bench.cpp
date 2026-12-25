@@ -45,12 +45,16 @@ std::map<uint64_t, uint64_t> ThreadCpuNs()
 		while (dirent *entry = readdir(dir))
 		{
 			if (entry->d_name[0] == '.')
+			{
 				continue;
+			}
 			// schedstat's first field is the time spent on a CPU, in nanoseconds.
 			std::ifstream schedstat(std::string("/proc/self/task/") + entry->d_name + "/schedstat");
 			uint64_t ns = 0;
 			if (schedstat >> ns)
+			{
 				threads[std::stoull(entry->d_name)] = ns;
+			}
 		}
 		closedir(dir);
 	}
@@ -58,7 +62,9 @@ std::map<uint64_t, uint64_t> ThreadCpuNs()
 	thread_act_array_t list;
 	mach_msg_type_number_t count = 0;
 	if (task_threads(mach_task_self(), &list, &count) != KERN_SUCCESS)
+	{
 		return threads;
+	}
 	for (mach_msg_type_number_t i = 0; i < count; ++i)
 	{
 		thread_identifier_info_data_t id;
@@ -87,7 +93,9 @@ uint64_t CpuNsOf(const std::vector<uint64_t> &ids)
 	{
 		const auto it = now.find(id);
 		if (it != now.end())
+		{
 			total += it->second;
+		}
 	}
 	return total;
 }
@@ -112,7 +120,9 @@ void RakPeer_NetworkThreadCpu(benchmark::State &state)
 	for (const auto &thread : ThreadCpuNs())
 	{
 		if (before.count(thread.first) == 0)
+		{
 			serverThreads.push_back(thread.first);
+		}
 	}
 
 	const unsigned short port = server->GetInternalID().GetPort();
@@ -124,7 +134,9 @@ void RakPeer_NetworkThreadCpu(benchmark::State &state)
 		for (auto packet : server.incoming())
 		{
 			if (packet.id() == ID_SESSION_CONFIG_REQUEST)
+			{
 				server->AcceptSession(packet->guid, nullptr, 0);
+			}
 			incoming += packet.id() == ID_NEW_INCOMING_CONNECTION;
 		}
 	};
@@ -133,7 +145,9 @@ void RakPeer_NetworkThreadCpu(benchmark::State &state)
 		for (auto &client : clients)
 		{
 			for (auto packet : client->incoming())
+			{
 				(void) packet;
+			}
 		}
 	};
 	for (int i = 0; i < connections; ++i)
@@ -165,10 +179,14 @@ void RakPeer_NetworkThreadCpu(benchmark::State &state)
 	{
 		server->Send(message.data(), message.size(), Priority::High, Reliability::ReliableOrdered, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 		for (auto &client : clients)
+		{
 			(*client)->Send(message.data(), message.size(), Priority::High, Reliability::ReliableOrdered, 0, address, false);
+		}
 		drainClients();
 		for (auto packet : server.incoming())
+		{
 			received += packet.id() == ID_USER_PACKET_ENUM;
+		}
 	};
 	// One second into the steady state before measuring.
 	const auto period = std::chrono::microseconds(1000000 / hz);

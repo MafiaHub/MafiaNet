@@ -114,7 +114,9 @@ int main(void)
 	printf("Enter local port (enter for default): ");
 	Gets(port, sizeof(port));
 	if (port[0] == 0)
+	{
 		strcpy_s(port, "60000");
+	}
 	const int intLocalPort = atoi(port);
 	if ((intLocalPort < 0) || (intLocalPort > std::numeric_limits<unsigned short>::max()))
 	{
@@ -130,7 +132,9 @@ int main(void)
 
 	err = Pa_Initialize();
 	if (err != paNoError)
+	{
 		goto error;
+	}
 
 	err = Pa_OpenStream(
 	    &stream,
@@ -150,11 +154,15 @@ int main(void)
 	    0);
 
 	if (err != paNoError)
+	{
 		goto error;
+	}
 
 	err = Pa_StartStream(stream);
 	if (err != paNoError)
+	{
 		goto error;
+	}
 
 	printf("Support NAT punchthrough? (y/n)? ");
 	bool useNatPunchthrough;
@@ -171,7 +179,9 @@ int main(void)
 			printf("Enter IP of facilitator (enter for default): ");
 			Gets(facilitatorIP, sizeof(facilitatorIP));
 			if (facilitatorIP[0] == 0)
+			{
 				strcpy_s(facilitatorIP, "natpunch.slikesoft.com");
+			}
 			facilitator.FromString(facilitatorIP);
 			facilitator.SetPortHostOrder(NAT_PUNCHTHROUGH_FACILITATOR_PORT);
 			rakPeer->Connect(facilitatorIP, NAT_PUNCHTHROUGH_FACILITATOR_PORT, 0, 0);
@@ -186,7 +196,9 @@ int main(void)
 		MafiaNet::Packet *p;
 		quit = false;
 		if (useNatPunchthrough == false)
+		{
 			printf("(Q)uit. (C)onnect. (D)isconnect. C(l)ose voice channels. (M)ute. ' ' for stats.\n");
+		}
 
 		while (!quit)
 		{
@@ -208,9 +220,13 @@ int main(void)
 						{
 							Gets(guidStr, sizeof(guidStr));
 							if (!destination.FromString(guidStr))
+							{
 								printf("Invalid GUID format. Try again.\nEnter GUID of destination: ");
+							}
 							else
+							{
 								break;
+							}
 						}
 						printf("Starting NAT punch. Please wait...\n");
 						natPunchthroughClient.OpenNAT(destination, facilitator);
@@ -221,11 +237,15 @@ int main(void)
 						printf("Enter IP of remote system: ");
 						Gets(ip, sizeof(ip));
 						if (ip[0] == 0)
+						{
 							strcpy_s(ip, "127.0.0.1");
+						}
 						printf("Enter port of remote system: ");
 						Gets(port, sizeof(port));
 						if (port[0] == 0)
+						{
 							strcpy_s(port, "60000");
+						}
 						const int intRemotePort = atoi(port);
 						if ((intRemotePort < 0) || (intRemotePort > std::numeric_limits<unsigned short>::max()))
 						{
@@ -239,9 +259,13 @@ int main(void)
 				{
 					mute = !mute;
 					if (mute)
+					{
 						printf("Now muted.\n");
+					}
 					else
+					{
 						printf("No longer muted.\n");
+					}
 				}
 				else if (ch == 'd')
 				{
@@ -259,7 +283,9 @@ int main(void)
 					printf("%s", message);
 				}
 				else if (ch == 'q')
+				{
 					quit = true;
+				}
 				ch = 0;
 			}
 
@@ -370,7 +396,9 @@ int main(void)
 
 	err = Pa_CloseStream(stream);
 	if (err != paNoError)
+	{
 		goto error;
+	}
 
 	Pa_Terminate();
 

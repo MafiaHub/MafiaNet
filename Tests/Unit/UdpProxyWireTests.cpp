@@ -84,7 +84,9 @@ public:
 	{
 		size_t largest = 0;
 		for (const ForwardingRequest *request : forwardingRequestList)
+		{
 			largest = std::max({largest, request->sourceServerPings.size(), request->targetServerPings.size()});
+		}
 		return largest;
 	}
 };
@@ -139,12 +141,18 @@ protected:
 		for (int i = 0; i < 2; i++)
 		{
 			if (clientPeers[i])
+			{
 				clientPeers[i]->DetachPlugin(&clients[i]);
+			}
 			if (serverPeers[i])
+			{
 				serverPeers[i]->DetachPlugin(&servers[i]);
+			}
 		}
 		if (coordinatorPeer)
+		{
 			coordinatorPeer->DetachPlugin(&coordinator);
+		}
 	}
 
 	Results results[2];
@@ -238,8 +246,12 @@ TEST_F(UdpProxyCoordinatorWire, ForwardingReplyFromAPeerThatIsNotAServerIsIgnore
 	             200);
 
 	for (const Results &result : results)
+	{
 		for (const std::string &event : result.events)
+		{
 			EXPECT_EQ(event.find("6.6.6.6"), std::string::npos) << event;
+		}
+	}
 }
 
 // A forwarding request whose timeout is out of range is refused by the forwarder; it was a

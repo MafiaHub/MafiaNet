@@ -37,7 +37,9 @@ struct FakeKernel
 		{
 			requests.push_back(requested);
 			if (requested > max && refuseAbove)
+			{
 				return false;
+			}
 			reported = (requested > max ? max : requested) * scale;
 			return true;
 		};

@@ -61,7 +61,9 @@ int main()
 		for (unsigned short j = 0; j < NUM_PEERS; j++)
 		{
 			if (i == j)
+			{
 				continue;
+			}
 			SLNET_VERIFY(rakPeer[i]->Connect("127.0.0.1", 60000 + j, 0, 0) == CONNECTION_ATTEMPT_STARTED);
 		}
 	}
@@ -105,9 +107,13 @@ int main()
 
 				case ID_FCM2_NEW_HOST:
 					if (packet->systemAddress == MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)
+					{
 						printf("%i. Got new host (ourselves)\n", i);
+					}
 					else
+					{
 						printf("%i. Got new host %s, %s\n", i, MafiaNet::to_string(packet->systemAddress).c_str(), MafiaNet::to_string(packet->guid).c_str());
+					}
 					break;
 				}
 			}
@@ -124,16 +130,22 @@ int main()
 				for (int i = 0; i < NUM_PEERS; i++)
 				{
 					if (rakPeer[i]->IsActive() == false)
+					{
 						continue;
+					}
 
 					fcm2[i].GetParticipantCount(&participantList);
 					weAreHost = fcm2[i].IsHostSystem();
 					hostGuid = fcm2[i].GetHostSystem();
 
 					if (weAreHost)
+					{
 						printf("%i. %iP myGuid=%s, hostGuid=%s tcc=%i (Y)\n", i, participantList, MafiaNet::to_string(rakPeer[i]->GetGuidFromSystemAddress(MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)).c_str(), MafiaNet::to_string(hostGuid).c_str(), fcm2[i].GetTotalConnectionCount());
+					}
 					else
+					{
 						printf("%i. %iP myGuid=%s, hostGuid=%s tcc=%i (N)\n", i, participantList, MafiaNet::to_string(rakPeer[i]->GetGuidFromSystemAddress(MafiaNet::UNASSIGNED_SYSTEM_ADDRESS)).c_str(), MafiaNet::to_string(hostGuid).c_str(), fcm2[i].GetTotalConnectionCount());
+					}
 				}
 			}
 			if (ch == 'd' || ch == 'D')

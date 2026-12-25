@@ -42,7 +42,9 @@ SocketPtr BindWildcard(unsigned short family, unsigned short port)
 {
 	SocketPtr socket(RakNetSocket2Allocator::AllocRNS2());
 	if (!socket || !socket->IsBerkleySocket())
+	{
 		return nullptr;
+	}
 	RNS2_BerkleyBindParameters bbp = {};
 	bbp.port = port;
 	bbp.hostAddress = nullptr;
@@ -56,7 +58,9 @@ SocketPtr BindWildcard(unsigned short family, unsigned short port)
 	bbp.pollingThreadPriority = 0;
 	bbp.eventHandler = nullptr;
 	if (static_cast<RNS2_Berkley *>(socket.get())->Bind(&bbp) != BR_SUCCESS)
+	{
 		return nullptr;
+	}
 	return socket;
 }
 
@@ -105,7 +109,9 @@ TEST(DualStackPortLive, EphemeralPortIsFreeForIpv4)
 		SocketPtr probe = BindWildcard(AF_UNSPEC, 0);
 		ASSERT_NE(probe, nullptr);
 		if (!probe->IsDualStack())
+		{
 			GTEST_SKIP() << "no dual-stack socket on this host";
+		}
 	}
 
 	const int heldCount = 150; // stays well below the common 256 open-file limit
@@ -126,7 +132,9 @@ TEST(DualStackPortLive, EphemeralPortIsFreeForIpv4)
 		ASSERT_NE(dualStack, nullptr);
 		ASSERT_TRUE(dualStack->IsDualStack());
 		if (heldPorts.count(dualStack->GetBoundAddress().GetPort()) != 0)
+		{
 			++collisions;
+		}
 	}
 	EXPECT_EQ(collisions, 0);
 }
@@ -142,20 +150,26 @@ TEST(DualStackPortLive, LastFreeDescriptorStillBindsDualStack)
 		SocketPtr probe = BindWildcard(AF_UNSPEC, 0);
 		ASSERT_NE(probe, nullptr);
 		if (!probe->IsDualStack())
+		{
 			GTEST_SKIP() << "no dual-stack socket on this host";
+		}
 	}
 
 	rlimit original = {};
 	ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &original), 0);
 	rlimit lowered = original;
 	if (lowered.rlim_cur == RLIM_INFINITY || lowered.rlim_cur > 256)
+	{
 		lowered.rlim_cur = 256;
+	}
 	ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &lowered), 0);
 
 	// Fill every free descriptor, then give exactly one back.
 	std::vector<int> filler;
 	for (int fd = dup(0); fd >= 0; fd = dup(0))
+	{
 		filler.push_back(fd);
+	}
 	ASSERT_FALSE(filler.empty());
 	close(filler.back());
 	filler.pop_back();
@@ -166,7 +180,9 @@ TEST(DualStackPortLive, LastFreeDescriptorStillBindsDualStack)
 	dualStack.reset();
 
 	for (int fd : filler)
+	{
 		close(fd);
+	}
 	setrlimit(RLIMIT_NOFILE, &original);
 
 	ASSERT_TRUE(bound);

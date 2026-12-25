@@ -71,12 +71,16 @@ TEST_F(DatagramGaps, HugeRttAndBurstCannotDeferFeedbackIndefinitely)
 	ObserveReorder();
 	tracker.Receive(100, 80, 30000, 10000000, ready);
 	for (unsigned seq = 20; seq < 100; ++seq)
+	{
 		EXPECT_EQ(ready.IsWithinRange(seq), seq >= 84);
+	}
 	tracker.Update(79999, ready);
 	EXPECT_FALSE(ready.IsWithinRange(20));
 	tracker.Update(80000, ready);
 	for (unsigned seq = 20; seq < 100; ++seq)
+	{
 		EXPECT_TRUE(ready.IsWithinRange(seq));
+	}
 }
 
 TEST_F(DatagramGaps, ReportsAcrossSequenceWrap)

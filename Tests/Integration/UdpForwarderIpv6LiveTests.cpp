@@ -32,7 +32,9 @@ const int NO_SOCKET = -1;
 void CloseSock(int s)
 {
 	if (s == NO_SOCKET)
+	{
 		return;
+	}
 #ifdef _WIN32
 	closesocket(s);
 #else
@@ -57,7 +59,9 @@ int BindLoopbackV6(unsigned short *portOut)
 	*portOut = 0;
 	const int s = (int) socket(AF_INET6, SOCK_DGRAM, 0);
 	if (s < 0)
+	{
 		return NO_SOCKET;
+	}
 	sockaddr_in6 a = LoopbackV6(0);
 	socklen_t len = sizeof(a);
 	if (bind(s, (sockaddr *) &a, sizeof(a)) != 0 || getsockname(s, (sockaddr *) &a, &len) != 0)
@@ -132,7 +136,9 @@ TEST_F(UdpForwarderIpv6Live, ForwardsBetweenV6Endpoints)
 		socklen_t fromLen = sizeof(from);
 		got = (int) recvfrom(sockB, buf, sizeof(buf), 0, (sockaddr *) &from, &fromLen);
 		if (got <= 0)
+		{
 			RakSleep(30);
+		}
 	}
 	ASSERT_EQ(got, (int) sizeof(payload)) << "B did not receive the forwarded datagram";
 	EXPECT_EQ(memcmp(buf, payload, sizeof(payload)), 0);

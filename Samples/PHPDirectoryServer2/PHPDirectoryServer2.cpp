@@ -66,7 +66,9 @@ void PHPDirectoryServer2::Init(HTTPConnection *_http, const char *_path)
 void PHPDirectoryServer2::SetField(std::string columnName, std::string value)
 {
 	if (columnName.empty())
+	{
 		return;
+	}
 
 	if (columnName == GAME_NAME_COMMAND ||
 	    columnName == GAME_PORT_COMMAND ||
@@ -122,9 +124,13 @@ void PHPDirectoryServer2::UploadTable(std::string uploadPassword, std::string ga
 	SendOperation();
 
 	if (autoRepost)
+	{
 		nextRepost = MafiaNet::GetTimeMS() + 50000;
+	}
 	else
+	{
 		nextRepost = 0;
+	}
 }
 void PHPDirectoryServer2::DownloadTable(std::string downloadPassword)
 {
@@ -144,9 +150,13 @@ void PHPDirectoryServer2::UploadAndDownloadTable(std::string uploadPassword, std
 	SendOperation();
 
 	if (autoRepost)
+	{
 		nextRepost = MafiaNet::GetTimeMS() + 50000;
+	}
 	else
+	{
 		nextRepost = 0;
+	}
 }
 
 HTTPReadResult PHPDirectoryServer2::ProcessHTTPRead(std::string httpRead)
@@ -158,7 +168,9 @@ HTTPReadResult PHPDirectoryServer2::ProcessHTTPRead(std::string httpRead)
 
 
 	if (*c == '\n')
+	{
 		c++;
+	}
 	char buff[256];
 	int buffIndex;
 	bool isCommand = true;
@@ -192,7 +204,9 @@ HTTPReadResult PHPDirectoryServer2::ProcessHTTPRead(std::string httpRead)
 				columns.push_back(std::string(buff));
 				isCommand = false;
 				if (buff[0] != 0)
+				{
 					resultCode = HTTP_RESULT_GOT_TABLE;
+				}
 			}
 			else
 			{
@@ -215,7 +229,9 @@ HTTPReadResult PHPDirectoryServer2::ProcessHTTPRead(std::string httpRead)
 		else
 		{
 			if (buffIndex < 256 - 1)
+			{
 				buff[buffIndex++] = *c;
+			}
 		}
 		c++;
 	}
@@ -278,7 +294,9 @@ void PHPDirectoryServer2::SendOperation(void)
 		for (unsigned char c : field.second)
 		{
 			if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+			{
 				outgoingMessageBody += static_cast<char>(c);
+			}
 			else
 			{
 				outgoingMessageBody += '%';
@@ -296,11 +314,15 @@ void PHPDirectoryServer2::SendOperation(void)
 void PHPDirectoryServer2::Update(void)
 {
 	if (http->IsBusy())
+	{
 		return;
+	}
 
 
 	if (nextRepost == 0 || fields.size() == 0)
+	{
 		return;
+	}
 
 	MafiaNet::TimeMS time = GetTimeMS();
 

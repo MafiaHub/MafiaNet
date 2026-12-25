@@ -48,7 +48,9 @@ public:
 		// Back to "never started" (unless a test called Stop()), so ~TCPInterface's Stop() has no
 		// thread or socket to tear down.
 		if (isStarted.load() > 0)
+		{
 			--isStarted;
+		}
 	}
 
 	// Bytes as the TCP thread would hand them over from one recv().
@@ -56,7 +58,9 @@ public:
 	{
 		Packet *packet = AllocatePacket(static_cast<unsigned>(bytes.size()));
 		if (!bytes.empty())
+		{
 			std::memcpy(packet->data, bytes.data(), bytes.size());
+		}
 		packet->systemAddress = peer;
 		packet->deleteData = true; // came from the network
 		PushBackPacket(packet, false);
@@ -108,7 +112,9 @@ Bytes Payload(size_t size, unsigned char seed)
 {
 	Bytes payload(size);
 	for (size_t i = 0; i < size; ++i)
+	{
 		payload[i] = static_cast<unsigned char>(seed + i * 7);
+	}
 	return payload;
 }
 
@@ -145,7 +151,9 @@ Expected ReferenceParse(const Bytes &stream, uint32_t limit)
 			break;
 		}
 		if (stream.size() - offset - 4 < length)
+		{
 			break;
+		}
 		expected.messages.emplace_back(stream.begin() + static_cast<std::ptrdiff_t>(offset + 4),
 		                               stream.begin() + static_cast<std::ptrdiff_t>(offset + 4 + length));
 		offset += 4 + length;
@@ -204,7 +212,9 @@ TEST(PacketizedTcpFraming, ReassemblesMessagesSplitAcrossReads)
 		{
 			tcp.Deliver(Bytes{byte});
 			for (Bytes &message : tcp.DrainMessages())
+			{
 				received.push_back(std::move(message));
+			}
 		}
 		EXPECT_EQ(received, messages);
 		EXPECT_TRUE(tcp.IsTracked());
@@ -296,7 +306,9 @@ TEST(PacketizedTcpFraming, LargeMessageReportsDownloadProgress)
 		const size_t end = std::min(framed.size(), offset + 10000);
 		tcp.Deliver(Bytes(framed.begin() + static_cast<std::ptrdiff_t>(offset), framed.begin() + static_cast<std::ptrdiff_t>(end)));
 		for (Bytes &message : tcp.DrainMessages())
+		{
 			received.push_back(std::move(message));
+		}
 	}
 
 	// The buffer crosses 64 KiB, 128 KiB and 192 KiB before the message is whole.
@@ -368,7 +380,9 @@ TEST(PacketizedTcpFraming, RandomAndTruncatedPrefixesMatchTheReferenceParser)
 			{
 				const uint32_t count = rng.Below(16);
 				for (uint32_t i = 0; i < count; ++i)
+				{
 					stream.push_back(static_cast<unsigned char>(rng.Next()));
+				}
 				break;
 			}
 			}

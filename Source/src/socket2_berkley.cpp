@@ -52,7 +52,9 @@ void DomainNameToIP_Berkley_IPV4And6(const char *domainName, char ip[65], int ad
 	const int status = getaddrinfo(domainName, nullptr, &hints, &res);
 	WSAStartupSingleton::Deref();
 	if (status != 0 || res == nullptr)
+	{
 		return;
+	}
 
 	if (res->ai_family == AF_INET)
 	{
@@ -62,7 +64,9 @@ void DomainNameToIP_Berkley_IPV4And6(const char *domainName, char ip[65], int ad
 	else if (res->ai_family == AF_INET6)
 	{
 		if (getnameinfo(res->ai_addr, sizeof(struct sockaddr_in6), ip, 65, nullptr, 0, NI_NUMERICHOST) != 0)
+		{
 			ip[0] = '\0';
+		}
 	}
 	freeaddrinfo(res);
 }
@@ -73,7 +77,9 @@ void DomainNameToIP_Berkley_IPV4And6(const char *domainName, char ip[65], int ad
 static int Resolve_Berkley(const char *host, unsigned short port, int addressFamily, MafiaNet::SystemAddress *out, int maxOut)
 {
 	if (host == nullptr || host[0] == '\0' || out == nullptr || maxOut <= 0)
+	{
 		return 0;
+	}
 
 	struct addrinfo hints, *res = nullptr;
 	memset(&hints, 0, sizeof hints);
@@ -84,21 +90,29 @@ static int Resolve_Berkley(const char *host, unsigned short port, int addressFam
 	const int status = getaddrinfo(host, nullptr, &hints, &res);
 	WSAStartupSingleton::Deref();
 	if (status != 0 || res == nullptr)
+	{
 		return 0;
+	}
 
 	int count = 0;
 	for (const struct addrinfo *ai = res; ai != nullptr && count < maxOut; ai = ai->ai_next)
 	{
 		if (ai->ai_addr == nullptr || (ai->ai_family != AF_INET && ai->ai_family != AF_INET6))
+		{
 			continue;
+		}
 		sockaddr_storage ss;
 		memset(&ss, 0, sizeof(ss));
 		memcpy(&ss, ai->ai_addr, ai->ai_family == AF_INET ? sizeof(sockaddr_in) : sizeof(sockaddr_in6));
 		if (!MafiaNet::SockaddrToSystemAddress(ss, &out[count]))
+		{
 			continue;
+		}
 		// An IPv4-mapped answer (::ffff:a.b.c.d) comes back as plain IPv4, which an IPv6-only socket cannot send to.
 		if (addressFamily != AF_UNSPEC && out[count].GetIPVersion() != (addressFamily == AF_INET6 ? 6 : 4))
+		{
 			continue;
+		}
 		out[count].SetPortHostOrder(port);
 		++count;
 	}
@@ -112,10 +126,14 @@ static int SocketBufferLimit(int optname)
 {
 	FILE *f = fopen(optname == SO_SNDBUF ? "/proc/sys/net/core/wmem_max" : "/proc/sys/net/core/rmem_max", "r");
 	if (f == nullptr)
+	{
 		return 0;
+	}
 	int limit = 0;
 	if (fscanf(f, "%d", &limit) != 1)
+	{
 		limit = 0;
+	}
 	fclose(f);
 	return limit;
 }
@@ -175,7 +193,9 @@ void RNS2_Berkley::SetNonBlockingSocket(unsigned long nonblocking)
 	SLNET_VERIFY(ioctlsocket__(rns2Socket, FIONBIO, &nonblocking) == 0);
 #else
 	if (nonblocking)
+	{
 		fcntl(rns2Socket, F_SETFL, O_NONBLOCK);
+	}
 #endif
 }
 void RNS2_Berkley::SetBroadcastSocket(int broadcast)
@@ -231,7 +251,9 @@ void RNS2_Berkley::GetSystemAddressIPV4And6(RNS2Socket rns2Socket, SystemAddress
 
 		uint32_t zero = 0;
 		if (memcmp(&systemAddressOut->address.addr4.sin_addr.s_addr, &zero, sizeof(zero)) == 0)
+		{
 			systemAddressOut->SetToLoopback(4);
+		}
 		//	systemAddressOut->address.addr4.sin_port=ntohs(systemAddressOut->address.addr4.sin_port);
 	}
 	else
@@ -242,7 +264,9 @@ void RNS2_Berkley::GetSystemAddressIPV4And6(RNS2Socket rns2Socket, SystemAddress
 		char zero[16];
 		memset(zero, 0, sizeof(zero));
 		if (memcmp(&systemAddressOut->address.addr6.sin6_addr, &zero, sizeof(zero)) == 0)
+		{
 			systemAddressOut->SetToLoopback(6);
+		}
 
 		//	systemAddressOut->address.addr6.sin6_port=ntohs(systemAddressOut->address.addr6.sin6_port);
 	}
@@ -260,14 +284,20 @@ void PrepareAddrInfoHints2(addrinfo *hints)
 static bool IsWildcardBindHost(const char *host)
 {
 	if (host == nullptr || host[0] == 0 || _stricmp(host, "UNASSIGNED_SYSTEM_ADDRESS") == 0)
+	{
 		return true;
+	}
 	unsigned char address[16];
 	if (inet_pton(AF_INET6, host, address) != 1)
+	{
 		return false;
+	}
 	for (unsigned char b : address)
 	{
 		if (b != 0)
+		{
 			return false;
+		}
 	}
 	return true;
 }
@@ -276,7 +306,9 @@ RNS2BindResult RNS2_Berkley::BindSharedIPV4And6(RNS2_BerkleyBindParameters *bind
 {
 	dualStack = false;
 	if (bindParameters->addressFamily != AF_UNSPEC)
+	{
 		return BindAddressFamily(bindParameters, bindParameters->addressFamily, false, nullptr);
+	}
 
 	// AF_UNSPEC: one AF_INET6 socket with IPV6_V6ONLY=0 serves both families.
 	// Only when the host cannot provide that (no IPv6 stack, an IPv4-only bind
@@ -295,7 +327,9 @@ RNS2BindResult RNS2_Berkley::BindSharedIPV4And6(RNS2_BerkleyBindParameters *bind
 		bool ipv4Unavailable = false;
 		const RNS2BindResult ipv4Result = BindAddressFamily(bindParameters, AF_INET, false, &ipv4Unavailable);
 		if (!ipv4Unavailable)
+		{
 			return ipv4Result;
+		}
 		return BindAddressFamily(bindParameters, AF_INET6, false, nullptr);
 	}
 
@@ -304,7 +338,9 @@ RNS2BindResult RNS2_Berkley::BindSharedIPV4And6(RNS2_BerkleyBindParameters *bind
 	if (bindParameters->requireDualStack)
 	{
 		if (dualStackUnavailable)
+		{
 			return BR_FAMILY_NOT_SUPPORTED;
+		}
 		if (result == BR_SUCCESS && !dualStack)
 		{
 			// Bound, but to one IPv6 address (hostAddress was set): it cannot
@@ -317,7 +353,9 @@ RNS2BindResult RNS2_Berkley::BindSharedIPV4And6(RNS2_BerkleyBindParameters *bind
 		return result;
 	}
 	if (!dualStackUnavailable)
+	{
 		return result;
+	}
 	return BindAddressFamily(bindParameters, AF_INET, false, nullptr);
 }
 
@@ -330,7 +368,9 @@ static RNS2Socket ReserveIpv4Port(unsigned short port, unsigned short *boundPort
 	*bindFailed = false;
 	RNS2Socket reservation = socket__(AF_INET, SOCK_DGRAM, 0);
 	if (reservation == (RNS2Socket) INVALID_SOCKET)
+	{
 		return reservation;
+	}
 	sockaddr_in address;
 	memset(&address, 0, sizeof(address));
 	address.sin_family = AF_INET;
@@ -370,8 +410,10 @@ RNS2BindResult RNS2_Berkley::BindDualStackWildcard(RNS2_BerkleyBindParameters *b
 		if (reservation == (RNS2Socket) INVALID_SOCKET)
 		{
 			if (bindFailed && requestedPort != 0)
+			{
 				return BR_FAILED_TO_BIND_SOCKET; // taken for IPv4: Linux refuses this bind too
-			break;                               // no IPv4 here to collide with
+			}
+			break; // no IPv4 here to collide with
 		}
 
 		RNS2_BerkleyBindParameters onPort = *bindParameters;
@@ -382,7 +424,9 @@ RNS2BindResult RNS2_Berkley::BindDualStackWildcard(RNS2_BerkleyBindParameters *b
 		RNS2BindResult result = BindAddressFamily(&onPort, AF_INET6, true, dualStackUnavailable, false);
 		closesocket__(reservation);
 		if (result == BR_SUCCESS)
+		{
 			return result;
+		}
 		// Linux (one port space for both families): the reservation itself
 		// refused the bind. The port was free for IPv4, and a dual-stack bind
 		// there now claims it for both. A failure on an OS-assigned port is
@@ -392,7 +436,9 @@ RNS2BindResult RNS2_Berkley::BindDualStackWildcard(RNS2_BerkleyBindParameters *b
 		*dualStackUnavailable = false;
 		result = BindAddressFamily(&onPort, AF_INET6, true, dualStackUnavailable, requestedPort != 0);
 		if (result != BR_FAILED_TO_BIND_SOCKET || *dualStackUnavailable || requestedPort != 0)
+		{
 			return result;
+		}
 		// Held by an IPv6 socket: try another port.
 	}
 	return BindAddressFamily(bindParameters, AF_INET6, true, dualStackUnavailable);
@@ -414,7 +460,9 @@ RNS2BindResult RNS2_Berkley::BindAddressFamily(RNS2_BerkleyBindParameters *bindP
 	// On Ubuntu, "" returns "No address associated with hostname" while 0 works.
 	const char *node = bindParameters->hostAddress;
 	if (node && (_stricmp(node, "UNASSIGNED_SYSTEM_ADDRESS") == 0 || node[0] == 0))
+	{
 		node = nullptr;
+	}
 
 	WSAStartupSingleton::AddRef();
 	const int gaiResult = getaddrinfo(node, portStr, &hints, &servinfo);
@@ -424,7 +472,9 @@ RNS2BindResult RNS2_Berkley::BindAddressFamily(RNS2_BerkleyBindParameters *bindP
 		// No IPv6 address for this host (an IPv4 literal, an A-only name, or no
 		// IPv6 at all): dual-stack is not possible, IPv4 may still be.
 		if (dualStackUnavailable)
+		{
 			*dualStackUnavailable = true;
+		}
 		return RNS2_IsFamilyNotSupportedResolveError(gaiResult) ? BR_FAMILY_NOT_SUPPORTED : BR_FAILED_TO_BIND_SOCKET;
 	}
 
@@ -444,7 +494,9 @@ RNS2BindResult RNS2_Berkley::BindAddressFamily(RNS2_BerkleyBindParameters *bindP
 		if (rns2Socket == (RNS2Socket) INVALID_SOCKET)
 		{
 			if (!RNS2_IsFamilyNotSupportedSocketError(RNS2_GetLastSocketError()))
+			{
 				onlyFamilyErrors = false;
+			}
 			continue;
 		}
 		onlyFamilyErrors = false;
@@ -479,9 +531,13 @@ RNS2BindResult RNS2_Berkley::BindAddressFamily(RNS2_BerkleyBindParameters *bindP
 		if (bind__(rns2Socket, aip->ai_addr, (int) aip->ai_addrlen) >= 0)
 		{
 			if (aip->ai_family == AF_INET)
+			{
 				memcpy(&boundAddress.address.addr4, aip->ai_addr, sizeof(sockaddr_in));
+			}
 			else
+			{
 				memcpy(&boundAddress.address.addr6, aip->ai_addr, sizeof(sockaddr_in6));
+			}
 
 			// Dual-stack only on the wildcard address: a socket bound to one
 			// IPv6 address cannot exchange IPv4 traffic whatever V6ONLY says.
@@ -518,12 +574,16 @@ RNS2BindResult RNS2_Berkley::BindAddressFamily(RNS2_BerkleyBindParameters *bindP
 #if defined(_DEBUG)
 		const DWORD bindError = static_cast<DWORD>(WSAGetLastError());
 		if (reportBindFailure)
+		{
 			RAKNET_DEBUG_PRINTF("bind__() failed for an %s socket on port %u: error %lu\n", aip->ai_family == AF_INET6 ? "IPv6" : "IPv4", (unsigned) bindParameters->port, bindError);
+		}
 #endif
 #else
 		const int bindError = errno;
 		if (reportBindFailure)
+		{
 			RAKNET_DEBUG_PRINTF("bind__() failed for an %s socket on port %u: %s (errno %d)\n", aip->ai_family == AF_INET6 ? "IPv6" : "IPv4", (unsigned) bindParameters->port, strerror(bindError), bindError);
+		}
 #endif
 		closesocket__(rns2Socket);
 		rns2Socket = (RNS2Socket) INVALID_SOCKET;
@@ -532,7 +592,9 @@ RNS2BindResult RNS2_Berkley::BindAddressFamily(RNS2_BerkleyBindParameters *bindP
 	freeaddrinfo(servinfo);
 	// No IPv6 socket could be opened at all: the host has no usable IPv6 stack.
 	if (!anySocket && dualStackUnavailable)
+	{
 		*dualStackUnavailable = true;
+	}
 	return onlyFamilyErrors ? BR_FAMILY_NOT_SUPPORTED : BR_FAILED_TO_BIND_SOCKET;
 }
 
@@ -581,14 +643,18 @@ void RNS2_Berkley::RecvFromBlockingIPV4And6(RNS2RecvStruct *recvFromStruct)
 #endif
 
 	if (recvFromStruct->bytesRead <= 0)
+	{
 		return;
+	}
 	recvFromStruct->timeRead = MafiaNet::GetTimeUS();
 
 	// Same decoding as the batched recvmmsg path, including turning the
 	// ::ffff:a.b.c.d a dual-stack socket reports for IPv4 peers into AF_INET.
 	// A source that cannot be decoded is dropped, not attributed to anyone.
 	if (!SockaddrToSystemAddress(their_addr, &recvFromStruct->systemAddress))
+	{
 		recvFromStruct->bytesRead = -1;
+	}
 }
 
 #if defined(__linux__)
@@ -614,7 +680,9 @@ void RNS2_Berkley::RecvFromBatchedLoop(void)
 	// Already known missing on this system (another socket hit it first):
 	// hand straight back to RecvFromLoopInt's scalar loop.
 	if (MmsgUnavailable())
+	{
 		return;
+	}
 
 	unsigned allocated = 0;
 	unsigned consecutiveErrors = 0;
@@ -628,7 +696,9 @@ void RNS2_Berkley::RecvFromBatchedLoop(void)
 		{
 			RNS2RecvStruct *s = binding.eventHandler->AllocRNS2RecvStruct();
 			if (s == nullptr)
+			{
 				break;
+			}
 			s->socket = this;
 			slots[allocated] = s;
 		}
@@ -683,7 +753,9 @@ void RNS2_Berkley::RecvFromBatchedLoop(void)
 			// 100%; the loop condition is still checked first, so shutdown stays
 			// prompt.
 			if (consecutiveErrors < MMSG_ERROR_BACKOFF_MAX_MS)
+			{
 				++consecutiveErrors;
+			}
 			RakSleep(consecutiveErrors);
 			continue;
 		}
@@ -691,7 +763,9 @@ void RNS2_Berkley::RecvFromBatchedLoop(void)
 
 		const unsigned received = (unsigned) n;
 		for (unsigned i = 0; i < received; ++i)
+		{
 			lens[i] = (int) msgs[i].msg_len;
+		}
 
 		// Hand the handler exactly the slots that received a datagram -- it takes
 		// ownership of those and of those alone. DispatchRecvBatch is the same
@@ -708,7 +782,9 @@ void RNS2_Berkley::RecvFromBatchedLoop(void)
 
 	// Release whatever the last pass was still holding.
 	for (unsigned i = 0; i < allocated; ++i)
+	{
 		binding.eventHandler->DeallocRNS2RecvStruct(slots[i]);
+	}
 }
 #endif // __linux__
 

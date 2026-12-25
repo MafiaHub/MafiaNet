@@ -69,7 +69,9 @@ unsigned int RakNetRandomSync::RandomMT(void)
 		usedValues.push_back(rnr.RandomMT());
 		++callCount;
 		while (usedValues.size() > 64)
+		{
 			usedValues.pop_front();
+		}
 		return usedValues[usedValues.size() - 1];
 	}
 }
@@ -97,7 +99,9 @@ bool RakNetRandomSync::DeserializeConstruction(MafiaNet::BitStream *construction
 	constructionBitstream->Read(_seed);
 	bool success = constructionBitstream->Read(_skipValues);
 	if (success)
+	{
 		SeedMT(_seed, _skipValues);
+	}
 	return success;
 }
 void RakNetRandomSync::Serialize(MafiaNet::BitStream *outputBitstream)
@@ -119,15 +123,21 @@ void RakNetRandomSync::Deserialize(MafiaNet::BitStream *outputBitstream)
 		// Remote system read more values than us
 		uint32_t diff = _callCount - callCount;
 		if (diff <= usedValueBufferCount)
+		{
 			usedValueBufferCount -= diff;
+		}
 		if (diff > 0)
+		{
 			Skip(diff);
+		}
 	}
 }
 void RakNetRandomSync::Skip(uint32_t count)
 {
 	for (uint32_t i = 0; i < count; i++)
+	{
 		rnr.RandomMT();
+	}
 	callCount += count;
 }
 

@@ -42,12 +42,18 @@ TEST(PlayerServerLive, ListenDeliversJoinAndLeaveOnThePollThread)
 			while (auto packet = client.receive())
 			{
 				if (packet->data[0] == ID_CONNECTION_REQUEST_ACCEPTED)
+				{
 					clientAccepted = true;
+				}
 				if (packet->data[0] == ID_DISCONNECTION_NOTIFICATION)
+				{
 					clientDisconnected = true;
+				}
 			}
 			if (predicate())
+			{
 				return true;
+			}
 			RakSleep(5);
 		}
 		return false;
@@ -84,9 +90,11 @@ TEST(PlayerServerLive, TwoRawAcceptsCompeteForOneSlotAndTheLoserStaysQueued)
 	{
 		server->poll();
 		for (auto &client : clients)
+		{
 			while (client.receive())
 			{
 			}
+		}
 		RakSleep(5);
 	}
 	ASSERT_EQ(arrived.size(), 2u);

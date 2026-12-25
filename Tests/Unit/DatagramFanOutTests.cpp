@@ -22,7 +22,9 @@ void QueueBacklog(RakPeer *sender, const SystemAddress &to)
 	std::vector<char> filler(1000, 'f');
 	filler[0] = static_cast<char>(fillerId);
 	for (unsigned i = 0; i < 300; ++i)
+	{
 		ASSERT_NE(sender->Send(filler.data(), static_cast<int>(filler.size()), Priority::High, Reliability::ReliableOrdered, 0, to, false), 0u);
+	}
 }
 
 size_t Count(SimulatedNetwork &net, const RakPeer *peer, MessageID id)
@@ -61,10 +63,14 @@ public:
 	void OnInternalPacket(InternalPacket *p, unsigned, SystemAddress, TimeMS, int send) override
 	{
 		if (!send || p->data == nullptr || p->data[0] != probeId)
+		{
 			return;
+		}
 		++copies;
 		if (p->allocationScheme == InternalPacket::REF_COUNTED && p->refCountedData != nullptr)
+		{
 			blocks.insert(p->refCountedData->sharedDataBlock);
+		}
 	}
 	unsigned copies = 0;
 	std::set<const unsigned char *> blocks;
@@ -263,7 +269,9 @@ TEST(DatagramFanOut, DeliversOneCopyToEachTarget)
 		                                          { return Count(net, c, probeId) > 0; }); }, 1000));
 	net.Step(200);
 	for (auto *client : clients)
+	{
 		EXPECT_EQ(Count(net, client, probeId), 1u);
+	}
 }
 
 TEST(DatagramFanOut, TargetsShareOnePayload)
@@ -444,7 +452,9 @@ TEST(DatagramFanOut, FindsTargetsByGuidAlone)
 	                         { return std::all_of(clients.begin(), clients.end(), [&](const RakPeer *c)
 		                                          { return Count(net, c, probeId) == 1; }); }, 2000));
 	for (unsigned i = 0; i < clientCount; ++i)
+	{
 		EXPECT_EQ(server->SendDatagram(probe, sizeof(probe), DatagramSendOptions{}, targets[i]).status, DatagramSendStatus::Queued);
+	}
 }
 
 // A connection whose window admits nothing (the path went dark with a window's worth unacknowledged)
@@ -485,7 +495,9 @@ TEST(DatagramLifetime, ExpiredMessagesLeaveTheQueueOfAConnectionThatCannotSend)
 	for (int tick = 0; tick < 300; ++tick)
 	{
 		for (int i = 0; i < 20; ++i)
+		{
 			ASSERT_NE(sender->Send(voice.data(), static_cast<int>(voice.size()), Priority::Immediate, Reliability::Unreliable, 0, to, false), 0u);
+		}
 		net.Step(10);
 	}
 	net.Step(500);

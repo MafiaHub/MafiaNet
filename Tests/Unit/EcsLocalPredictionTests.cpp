@@ -82,8 +82,9 @@ void AddSimulation(flecs::world &world)
 	world.system<const Steps, const Fuel>("Charge").kind<ecs::SimulatePhase>().each([](flecs::entity e, const Steps &steps, const Fuel &fuel)
 	                                                                                {
 		const int32_t at = e.world().get<ChargeAt>().step;
-		if (at && steps.count == at && fuel.value < 50)
-			e.set(Charging{steps.count}); });
+		if (at && steps.count == at && fuel.value < 50){
+			e.set(Charging{steps.count});
+} });
 	world.system<Dice>("Roll").kind<ecs::SimulatePhase>().each([](Dice &dice)
 	                                                           { ++dice.rolls; });
 }
@@ -107,8 +108,9 @@ protected:
 		AddSimulation(server);
 		server.system("Bump").kind<ecs::SimulatePhase>().run([this](flecs::iter &)
 		                                                     {
-			if (!bump)
+			if (!bump){
 				return;
+}
 			avatar.set(Fuel{avatar.get<Fuel>().value + 100});
 			bump = false; });
 		avatar = server.entity().add<ecs::Replicated>().set(Position{}).set(Fuel{}).set(Steps{});
@@ -163,8 +165,12 @@ TEST_F(EcsLocalPrediction, ARollbackRestoresTheLocalStateOfThePrediction)
 	ASSERT_TRUE(kept.count(mirror.id()));
 	int checked = 0;
 	for (const auto &samples : kept.at(mirror.id()).rules)
+	{
 		for (std::size_t i = 1; i < samples.size(); ++i, ++checked)
+		{
 			ASSERT_EQ(samples[i - 1].tick + 1, samples[i].tick);
+		}
+	}
 	EXPECT_GT(checked, 10);
 }
 

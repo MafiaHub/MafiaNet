@@ -99,11 +99,15 @@ TEST_F(DispatcherLive, RoutesTypedTimestampedAndSystemMessages)
 	while (GetTimeMS() - start < 10000 && !(connected && sawIncomingConnection))
 	{
 		for (auto pkt : server.incoming())
+		{
 			serverD.dispatch(pkt);
+		}
 		for (auto pkt : client.incoming())
 		{
 			if (pkt.id() == ID_CONNECTION_REQUEST_ACCEPTED)
+			{
 				connected = true;
+			}
 		}
 		RakSleep(30);
 	}
@@ -138,9 +142,13 @@ TEST_F(DispatcherLive, RoutesTypedTimestampedAndSystemMessages)
 	while (GetTimeMS() - start < 5000 && chatReceived < 2)
 	{
 		for (auto pkt : server.incoming())
+		{
 			serverD.dispatch(pkt);
+		}
 		for (auto pkt : client.incoming())
+		{
 			(void) pkt;
+		}
 		RakSleep(30);
 	}
 	ASSERT_GE(chatReceived, 2) << "Server did not dispatch both ChatMessages (dispatched " << chatReceived << " of 2)";

@@ -94,16 +94,22 @@ public:
 			BitSize_t numberOfBitsMod8 = writeOffset & 7;
 
 			if (numberOfBitsMod8 == 0)
+			{
 				bArray[writeOffset >> 3] = 0x80;
+			}
 			else
+			{
 				bArray[writeOffset >> 3] |= 0x80 >> (numberOfBitsMod8); // Set the bit to 1
+			}
 
 			return true;
 		}
 		else
 		{
 			if ((writeOffset & 7) == 0)
+			{
 				bArray[writeOffset >> 3] = 0;
+			}
 
 			return false;
 		}
@@ -115,11 +121,15 @@ public:
 	{
 		bool wasWritten;
 		if (bitStream->Read(wasWritten) == false)
+		{
 			return false;
+		}
 		if (wasWritten)
 		{
 			if (bitStream->Read(varData) == false)
+			{
 				return false;
+			}
 		}
 		return wasWritten;
 	}

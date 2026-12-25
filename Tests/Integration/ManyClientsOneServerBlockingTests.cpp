@@ -30,10 +30,14 @@ protected:
 
 		// Shutdown all peers before destroying to let threads clean up
 		for (std::size_t i = 0; i < theSize; i++)
+		{
 			destroyList[i]->Shutdown(100);
+		}
 
 		for (std::size_t i = 0; i < theSize; i++)
+		{
 			RakPeerInterface::DestroyInstance(destroyList[i]);
+		}
 	}
 
 	void WaitForConnectionRequestsToComplete(RakPeerInterface **clientList, int clientNum, RakPeerInterface *server)
@@ -221,11 +225,17 @@ TEST_F(ManyClientsOneServerBlocking, ClientsSurviveRepeatedDisconnectReconnectCy
 		else
 		{
 			if (CommonFunctions::ConnectionStateMatchesOptions(clientList[i], currentSystem, false, false, false, true) == false)
+			{
 				printf("Not calling Connect() for client %i because it is disconnecting.\n", i);
+			}
 			else if (CommonFunctions::ConnectionStateMatchesOptions(clientList[i], currentSystem, false, true, true) == false)
+			{
 				printf("Not calling Connect() for client %i  because it is connecting.\n", i);
+			}
 			else if (CommonFunctions::ConnectionStateMatchesOptions(clientList[i], currentSystem, true) == false)
+			{
 				printf("Not calling Connect() for client %i because it is connected).\n", i);
+			}
 		}
 	}
 

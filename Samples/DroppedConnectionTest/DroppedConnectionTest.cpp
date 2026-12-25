@@ -108,9 +108,13 @@ int main(void)
 				clients[index]->GetConnectionList(0, &numberOfSystems);
 				clients[index]->CloseConnection(serverID, false, 0);
 				if (numberOfSystems == 0)
+				{
 					printf("Client %u silently closing inactive connection.\n", index);
+				}
 				else
+				{
 					printf("Client %u silently closing active connection.\n", index);
+				}
 			}
 			else if (ch == 'c' || ch == 'C')
 			{
@@ -119,9 +123,13 @@ int main(void)
 				clients[index]->GetConnectionList(0, &numberOfSystems);
 				clients[index]->Connect("127.0.0.1", serverPort, 0, 0);
 				if (numberOfSystems == 0)
+				{
 					printf("Client %u connecting to same existing connection.\n", index);
+				}
 				else
+				{
 					printf("Client %u connecting to closed connection.\n", index);
+				}
 			}
 			else if (ch == 'r' || ch == 'R' || ch == 'n' || ch == 'N')
 			{
@@ -133,9 +141,13 @@ int main(void)
 						if (clients[index]->IsActive())
 						{
 							if (ch == 'r' || ch == 'R')
+							{
 								clients[index]->CloseConnection(serverID, false, 0);
+							}
 							else
+							{
 								clients[index]->CloseConnection(serverID, true, 0);
+							}
 						}
 					}
 					else
@@ -153,7 +165,9 @@ int main(void)
 				{
 					clients[index]->GetConnectionList(0, &numberOfSystems);
 					if (numberOfSystems > 1)
+					{
 						printf("Bug: Client %u has %i connections\n", index, numberOfSystems);
+					}
 					if (numberOfSystems == 1)
 					{
 						connectionCount++;
@@ -226,12 +240,18 @@ int main(void)
 				}
 			}
 			else
+			{
 				break;
+			}
 
 			if (sender == NUMBER_OF_CLIENTS)
+			{
 				server->DeallocatePacket(p);
+			}
 			else
+			{
 				clients[sender]->DeallocatePacket(p);
+			}
 		}
 
 		// 11/29/05 - No longer necessary since I added the keepalive
@@ -255,6 +275,8 @@ int main(void)
 
 	MafiaNet::RakPeerInterface::DestroyInstance(server);
 	for (unsigned short index = 0; index < NUMBER_OF_CLIENTS; index++)
+	{
 		MafiaNet::RakPeerInterface::DestroyInstance(clients[index]);
+	}
 	return 1;
 }

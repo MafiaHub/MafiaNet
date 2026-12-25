@@ -21,7 +21,11 @@
 void RakSleep(unsigned int ms)
 {
 	if (ms == 0)
+	{
 		std::this_thread::yield();
+	}
 	else
+	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+	}
 }

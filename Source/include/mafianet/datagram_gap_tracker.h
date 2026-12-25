@@ -35,7 +35,9 @@ public:
 			}
 		}
 		if (!skipped)
+		{
 			return;
+		}
 		const bool defer = reordered && now - lastReorder < reorderMemoryUs;
 		const TimeUS delay = defer ? std::clamp<TimeUS>(rtt / 4, 1000, maxDelayUs) : 0;
 		for (unsigned offset = skipped; offset; --offset)
@@ -43,9 +45,13 @@ public:
 			const uint24_t missing = sequence - offset;
 			const bool track = gaps.size() < maxTracked;
 			if (track)
+			{
 				gaps.push_back({missing, now, delay});
+			}
 			if (!track || delay == 0)
+			{
 				ready.Insert(missing);
+			}
 		}
 	}
 
@@ -61,9 +67,13 @@ public:
 				gap.delay = 0;
 			}
 			if (age >= observationUs)
+			{
 				SwapRemove(gaps, i);
+			}
 			else
+			{
 				++i;
+			}
 		}
 	}
 

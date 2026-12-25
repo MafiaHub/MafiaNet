@@ -39,22 +39,34 @@ using namespace MafiaNet;
 int UDPProxyCoordinator::ServerWithPingComp(const unsigned short &key, const UDPProxyCoordinator::ServerWithPing &data)
 {
 	if (key < data.ping)
+	{
 		return -1;
+	}
 	if (key > data.ping)
+	{
 		return 1;
+	}
 	return 0;
 }
 
 int UDPProxyCoordinator::ForwardingRequestComp(const SenderAndTargetAddress &key, ForwardingRequest *const &data)
 {
 	if (key.senderClientAddress < data->sata.senderClientAddress)
+	{
 		return -1;
+	}
 	if (key.senderClientAddress > data->sata.senderClientAddress)
+	{
 		return 1;
+	}
 	if (key.targetClientAddress < data->sata.targetClientAddress)
+	{
 		return -1;
+	}
 	if (key.targetClientAddress > data->sata.targetClientAddress)
+	{
 		return 1;
+	}
 	return 0;
 }
 
@@ -109,7 +121,9 @@ void UDPProxyCoordinator::Update(void)
 			forwardingRequestList.erase(forwardingRequestList.begin() + idx);
 		}
 		else
+		{
 			idx++;
+		}
 	}
 }
 PluginReceiveResult UDPProxyCoordinator::OnReceive(Packet *packet)
@@ -151,7 +165,9 @@ void UDPProxyCoordinator::OnClosedConnection(const SystemAddress &systemAddress,
 			forwardingRequestList.erase(forwardingRequestList.begin() + idx);
 		}
 		else
+		{
 			idx++;
+		}
 	}
 
 	const auto server = std::find(serverList.begin(), serverList.end(), systemAddress);
@@ -180,7 +196,9 @@ void UDPProxyCoordinator::OnForwardingRequestFromClientToCoordinator(Packet *pac
 	SystemAddress sourceAddress;
 	incomingBs.Read(sourceAddress);
 	if (sourceAddress == UNASSIGNED_SYSTEM_ADDRESS)
+	{
 		sourceAddress = packet->systemAddress;
+	}
 	SystemAddress targetAddress;
 	RakNetGUID targetGuid;
 	bool usesAddress = false;
@@ -201,7 +219,9 @@ void UDPProxyCoordinator::OnForwardingRequestFromClientToCoordinator(Packet *pac
 	bool hasServerSelectionBitstream = false;
 	incomingBs.Read(hasServerSelectionBitstream);
 	if (hasServerSelectionBitstream)
+	{
 		incomingBs.Read(&(fw->serverSelectionBitstream));
+	}
 
 	MafiaNet::BitStream outgoingBs;
 	SenderAndTargetAddress sata;
@@ -273,7 +293,9 @@ void UDPProxyCoordinator::OnForwardingRequestFromClientToCoordinator(Packet *pac
 		unsigned short serverListSize = (unsigned short) serverList.size();
 		outgoingBs.Write(serverListSize);
 		for (unsigned short idx = 0; idx < serverListSize; idx++)
+		{
 			outgoingBs.Write(serverList[idx]);
+		}
 		rakPeerInterface->Send(&outgoingBs, MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 0, sourceAddress, false);
 		rakPeerInterface->Send(&outgoingBs, MafiaNet::Priority::Medium, MafiaNet::Reliability::ReliableOrdered, 0, targetAddress, false);
 		fw->timeRequestedPings = MafiaNet::GetTimeMS();
@@ -345,13 +367,17 @@ void UDPProxyCoordinator::OnForwardingReplyFromServerToCoordinator(Packet *packe
 	// Only a proxy server that logged in answers a forwarding request: the reply names the address
 	// both clients will relay through.
 	if (std::find(serverList.begin(), serverList.end(), packet->systemAddress) == serverList.end())
+	{
 		return;
+	}
 
 	MafiaNet::BitStream incomingBs(packet->data, packet->length, false);
 	incomingBs.IgnoreBytes(2);
 	SenderAndTargetAddress sata;
 	if (!incomingBs.Read(sata.senderClientAddress) || !incomingBs.Read(sata.targetClientAddress))
+	{
 		return;
+	}
 	bool objectExists;
 	unsigned int index = FindForwardingRequest(forwardingRequestList, sata, ForwardingRequestComp, &objectExists);
 	if (objectExists == false)
@@ -365,7 +391,9 @@ void UDPProxyCoordinator::OnForwardingReplyFromServerToCoordinator(Packet *packe
 
 	std::string serverPublicIp;
 	if (!incomingBs.Read(serverPublicIp))
+	{
 		return;
+	}
 
 	if (serverPublicIp.empty())
 	{
@@ -376,7 +404,9 @@ void UDPProxyCoordinator::OnForwardingReplyFromServerToCoordinator(Packet *packe
 
 	unsigned char result;
 	if (!incomingBs.Read(result) || result >= UDPFORWARDER_RESULT_COUNT)
+	{
 		return;
+	}
 	if (result != UDPFORWARDER_SUCCESS && result != UDPFORWARDER_FORWARDING_ALREADY_EXISTS)
 	{
 		TryNextServer(sata, fw);
@@ -385,7 +415,9 @@ void UDPProxyCoordinator::OnForwardingReplyFromServerToCoordinator(Packet *packe
 
 	unsigned short forwardingPort;
 	if (!incomingBs.Read(forwardingPort))
+	{
 		return;
+	}
 
 	MafiaNet::BitStream outgoingBs;
 	if (result == UDPFORWARDER_SUCCESS)
@@ -443,23 +475,31 @@ void UDPProxyCoordinator::OnPingServersReplyFromClientToCoordinator(Packet *pack
 	bool objectExists;
 	unsigned int index = FindForwardingRequest(forwardingRequestList, sata, ForwardingRequestComp, &objectExists);
 	if (objectExists == false)
+	{
 		return;
+	}
 	unsigned short idx;
 	ServerWithPing swp;
 	ForwardingRequest *fw = forwardingRequestList[index];
 	if (fw->timeRequestedPings == 0)
+	{
 		return;
+	}
 
 	// The list is what a client sent: it ends where the message does, whatever size it announces, and
 	// a request keeps no more entries than its two clients can report for the servers logged in.
 	if (!incomingBs.Read(serversToPingSize))
+	{
 		return;
+	}
 	const size_t mostEntries = 2 * serverList.size();
 	const bool fromSender = packet->systemAddress == sata.senderClientAddress;
 	for (idx = 0; idx < serversToPingSize; idx++)
 	{
 		if (!incomingBs.Read(swp.serverAddress) || !incomingBs.Read(swp.ping) || fw->sourceServerPings.size() >= mostEntries)
+		{
 			break;
+		}
 		// (Sic: the target's pings go to sourceServerPings too, at a position found in
 		// targetServerPings. Kept as it was; clamped so the position stays in range.)
 		const std::vector<ServerWithPing> &ordered = fromSender ? fw->sourceServerPings : fw->targetServerPings;
@@ -467,10 +507,14 @@ void UDPProxyCoordinator::OnPingServersReplyFromClientToCoordinator(Packet *pack
 		for (index2 = 0; index2 < ordered.size(); index2++)
 		{
 			if (ordered[index2].ping >= swp.ping)
+			{
 				break;
+			}
 		}
 		if (index2 > fw->sourceServerPings.size())
+		{
 			index2 = static_cast<unsigned int>(fw->sourceServerPings.size());
+		}
 		fw->sourceServerPings.insert(fw->sourceServerPings.begin() + index2, swp);
 	}
 
@@ -503,7 +547,9 @@ void UDPProxyCoordinator::TryNextServer(SenderAndTargetAddress sata, ForwardingR
 		bool objectExists;
 		const unsigned int index = FindForwardingRequest(forwardingRequestList, sata, ForwardingRequestComp, &objectExists);
 		if (objectExists)
+		{
 			forwardingRequestList.erase(forwardingRequestList.begin() + index);
+		}
 		delete fw;
 		return;
 	}
@@ -534,7 +580,9 @@ void UDPProxyCoordinator::ForwardingRequest::OrderRemainingServersToTry(void)
 	std::vector<UDPProxyCoordinator::ServerWithPing> swpList;
 
 	if (sourceServerPings.empty() && targetServerPings.empty())
+	{
 		return;
+	}
 
 	size_t idx;
 	UDPProxyCoordinator::ServerWithPing swp;
@@ -545,13 +593,21 @@ void UDPProxyCoordinator::ForwardingRequest::OrderRemainingServersToTry(void)
 		// The ping lists come from clients and need not have one entry per server: a missing
 		// entry counts as unresponsive (it was read out of range before).
 		if (idx < sourceServerPings.size())
+		{
 			swp.ping += (unsigned short) (sourceServerPings[idx].ping);
+		}
 		else
+		{
 			swp.ping += (unsigned short) (DEFAULT_CLIENT_UNRESPONSIVE_PING_TIME);
+		}
 		if (idx < targetServerPings.size())
+		{
 			swp.ping += (unsigned short) (targetServerPings[idx].ping);
+		}
 		else
+		{
 			swp.ping += (unsigned short) (DEFAULT_CLIENT_UNRESPONSIVE_PING_TIME);
+		}
 		swpList.push_back(swp);
 	}
 	// Lowest total ping first (ServerWithPingComp order); equal pings keep server-list order.
