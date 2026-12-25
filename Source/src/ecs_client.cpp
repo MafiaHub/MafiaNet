@@ -83,6 +83,7 @@ void SetStatus(flecs::world &world, ClientSide &client, ClientStatus::State next
 	auto &status = world.ensure<ClientStatus>();
 	status.state = next;
 	status.server = client.server;
+	world.modified<ClientStatus>();
 }
 
 // Deletes what this client spawned in its prediction (adopted ones are remote entities, deleted
@@ -165,7 +166,7 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.leadCorrection = 0;
 	client.jitterTicks = 0;
 	client.simulationStarted = false;
-	world.ensure<Timeline>() = Timeline{};
+	world.set(Timeline{});
 }
 
 // -------------------------------------------------------------------------------------------
@@ -182,6 +183,7 @@ void SampleTick(flecs::world &world, ClientSide &client, uint32_t tick)
 	if (TickNewer(tick, replicationTick.value))
 	{
 		replicationTick.value = tick;
+		world.modified<ReplicationTick>();
 	}
 	if (client.timelineSamples && !TickNewer(tick, client.lastSampleTick))
 	{
@@ -300,7 +302,7 @@ double EstimatedServerTick(const ClientSide &client)
 	return client.tickMs > 0 ? client.anchorTick + (NowMs() - client.anchorMs) / client.tickMs : static_cast<double>(client.lastSampleTick);
 }
 
-void UpdateTimeline(flecs::world &world, State &state)
+static void UpdateTimelineValues(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
 	auto &timeline = world.ensure<Timeline>();
@@ -388,6 +390,12 @@ void UpdateTimeline(flecs::world &world, State &state)
 		--timeline.simulationTick; // slow down: this frame repeats the last tick
 		++timeline.adjustedTicks;
 	}
+}
+
+void UpdateTimeline(flecs::world &world, State &state)
+{
+	UpdateTimelineValues(world, state);
+	world.modified<Timeline>();
 }
 
 // -------------------------------------------------------------------------------------------
@@ -1663,6 +1671,7 @@ void KeepPacket(flecs::world &world, const Packet &packet)
 	kept.data.assign(packet.data, packet.data + packet.length);
 	kept.disconnectCause = packet.disconnectCause;
 	world.ensure<ReceivedPackets>().packets.push_back(std::move(kept));
+	world.modified<ReceivedPackets>();
 }
 
 // -------------------------------------------------------------------------------------------
@@ -2446,6 +2455,7 @@ void Rollback(flecs::world &world, State &state)
 		after.simulationTick = current;
 		after.rollingBack = false;
 		++after.rollbacks;
+		world.modified<Timeline>(); // once the replay is over: its ticks are not changes of the frame
 		for (const LiveInput &live : liveInputs) // the replay left the last replayed tick's
 		{
 			auto controlled = client.remote.find(live.serverEntity); // again: applying runs game observers
@@ -3175,8 +3185,8 @@ using namespace ecs_client_detail;
 
 void ClientStart(flecs::world &world, const std::shared_ptr<State> &state)
 {
-	world.ensure<ReplicationTick>().value = 0;
-	world.ensure<Timeline>() = Timeline{};
+	world.set(ReplicationTick{0});
+	world.set(Timeline{});
 	state->client->ownerWriterMask = 0;
 	for (uint32_t i = 0; i < state->rules.size(); ++i)
 	{
@@ -3710,6 +3720,7 @@ void ClientSend(flecs::world &world, State &state)
 	}
 	client.outgoing.clear();
 	world.ensure<Timeline>().simulationTick = tick + 1;
+	world.modified<Timeline>();
 	world.set(client.stats);
 	SnapshotFrame(world, state);
 }

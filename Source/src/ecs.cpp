@@ -1087,9 +1087,10 @@ void Receive(flecs::world &world)
 	{
 		detail::ClientRestoreFrame(world, *state); // before anything reads what was shown
 	}
-	if (auto *packets = world.try_get_mut<ReceivedPackets>())
+	if (auto *packets = world.try_get_mut<ReceivedPackets>(); packets && !packets->packets.empty())
 	{
 		packets->packets.clear();
+		world.modified<ReceivedPackets>();
 	}
 	RakPeerInterface &peer = *state->peer;
 	if (state->tap)

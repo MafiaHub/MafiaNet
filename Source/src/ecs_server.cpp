@@ -1056,6 +1056,7 @@ void KeepPacket(flecs::world &world, const Packet &packet, flecs::entity_t clien
 	kept.data.assign(packet.data, packet.data + packet.length);
 	kept.disconnectCause = packet.disconnectCause;
 	world.ensure<ReceivedPackets>().packets.push_back(std::move(kept));
+	world.modified<ReceivedPackets>();
 }
 
 // -------------------------------------------------------------------------------------------
@@ -3068,7 +3069,7 @@ void ServerStart(flecs::world &world, const std::shared_ptr<State> &state)
 			server.amongMask |= bit;
 		}
 	}
-	world.ensure<ReplicationTick>().value = 0;
+	world.set(ReplicationTick{0});
 	InstallObservers(world, state);
 	// Entities tagged before the start are tracked from now (collected first: tracking sets
 	// their NetworkId).
@@ -3400,7 +3401,7 @@ void ServerSend(flecs::world &world, State &state)
 {
 	auto &server = *state.server;
 	++server.tick;
-	world.ensure<ReplicationTick>().value = server.tick;
+	world.set(ReplicationTick{server.tick});
 	const TimeMS passStart = GetTimeMS();
 	server.passMs = server.lastPassMs ? passStart - server.lastPassMs : 0;
 	server.lastPassMs = passStart;
