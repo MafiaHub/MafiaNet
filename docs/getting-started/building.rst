@@ -68,6 +68,9 @@ Configure build options with CMake:
    * - ``MAFIANET_USE_COMPILER_CACHE``
      - ON
      - Use ``sccache`` or ``ccache`` as the compiler launcher when one is on ``PATH``. An explicit ``CMAKE_<LANG>_COMPILER_LAUNCHER`` takes precedence.
+   * - ``MAFIANET_PRECOMPILE_HEADERS``
+     - ON without a compiler launcher, else OFF
+     - Precompile the headers the test binaries share. Compiler caches do not cache compiles that use them reliably, so it is off when a launcher is set.
    * - ``MAFIANET_WARNINGS_AS_ERRORS``
      - OFF
      - Treat warnings in MafiaNet's own code (``-Wall -Wextra``, ``/W4``) as errors. Fetched dependencies are never affected.

@@ -67,6 +67,7 @@ Available generators (run `cmake --help` for full list):
 | `MAFIANET_MINIMAL` | OFF | Compile out every optional plugin (core transport, RPC and ECS replication); built by the `linux-minimal` CI job |
 | `MAFIANET_SANITIZER` | (empty) | `address+undefined` or `thread`; applied to every target. Prefer the `asan` / `tsan` presets |
 | `MAFIANET_USE_COMPILER_CACHE` | ON | Use sccache/ccache as compiler launcher when found on `PATH` |
+| `MAFIANET_PRECOMPILE_HEADERS` | ON without a compiler launcher | Precompiled headers for `UnitTests` / `IntegrationTests`; off under sccache/ccache (CI), so CI still catches a test file that does not include what it uses. A file defining a macro before its first include gets `SKIP_PRECOMPILE_HEADERS` (`Tests/CMakeLists.txt`) |
 | `MAFIANET_WARNINGS_AS_ERRORS` | OFF | `-Werror` / `/WX` on MafiaNet's own targets (on in every CI job except the oldest-toolchain Docker one) |
 | `MAFIANET_USE_UNOFFICIAL_SODIUM` | OFF | Find libsodium through vcpkg's `unofficial-sodium` config package instead of `cmake/Findsodium.cmake`; a `sodium` target defined by a parent project before `add_subdirectory` is used as is. Exercised by `ci/sodium-provider` |
 | `MAFIANET_BUILD_FUZZERS` | OFF | libFuzzer harnesses in `Tests/Fuzz` (Clang); use the `fuzz` preset |

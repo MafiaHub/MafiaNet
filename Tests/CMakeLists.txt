@@ -81,6 +81,12 @@ if(TARGET MafiaNetExtras)
 endif()
 set_target_properties(UnitTests PROPERTIES FOLDER "Tests")
 mafianet_enable_warnings(UnitTests)
+# Each test file still includes what it uses: CI builds under sccache, without them.
+if(MAFIANET_PRECOMPILE_HEADERS)
+    target_precompile_headers(UnitTests PRIVATE
+        <gtest/gtest.h> <algorithm> <map> <memory> <string> <vector>
+        <mafianet/bit_stream.h> <mafianet/ecs.h> <mafianet/message_identifiers.h> <mafianet/peer_interface.h>)
+endif()
 
 gtest_discover_tests(UnitTests
     PROPERTIES LABELS unit
@@ -102,6 +108,15 @@ target_link_libraries(IntegrationTests PRIVATE TestSupport GTest::gtest_main)
 target_compile_definitions(IntegrationTests PRIVATE $<$<CONFIG:Debug>:_DEBUG>)
 set_target_properties(IntegrationTests PROPERTIES FOLDER "Tests")
 mafianet_enable_warnings(IntegrationTests)
+if(MAFIANET_PRECOMPILE_HEADERS)
+    target_precompile_headers(IntegrationTests PRIVATE
+        <gtest/gtest.h> <atomic> <string> <thread> <vector>
+        <mafianet/bit_stream.h> <mafianet/get_time.h> <mafianet/message_identifiers.h> <mafianet/peer_handle.h>
+        <mafianet/peer_interface.h> <mafianet/sleep.h>)
+    # A file that defines a macro before its first include (a system header switch) cannot have
+    # headers included ahead of it.
+    set_source_files_properties(Integration/DualStackDefaultLiveTests.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+endif()
 
 # Every integration test binds OS-assigned ports (TestHelpers::StartOnLoopback)
 # and its own temp directories, so the suite runs in parallel under ctest -j.
