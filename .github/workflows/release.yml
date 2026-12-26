@@ -45,8 +45,7 @@ jobs:
     if: github.event_name == 'push' || github.event.inputs.tag != ''
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.RELEASE_TAG }}
           persist-credentials: false
@@ -61,239 +60,132 @@ jobs:
             exit 1
           fi
 
-  # Linux build runs in an ubuntu:22.04 container so the binaries link against
-  # an older glibc and stay usable on a wider range of distributions than the
-  # Ubuntu 24.04 host image would allow.
-  linux:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    container: ubuntu:22.04
-    steps:
-      - name: Install build dependencies
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq build-essential cmake git ca-certificates libsodium-dev pkg-config
-
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ env.RELEASE_TAG }}
-          persist-credentials: false
-
-      - name: Configure
-        run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DMAFIANET_BUILD_SHARED=ON \
-            -DMAFIANET_BUILD_STATIC=ON
-
-      - name: Build
-        run: cmake --build build --parallel 4
-
-      - name: Package
-        # The container's default step shell is sh; ${GITHUB_SHA::8} needs bash.
-        shell: bash
-        run: |
-          if [ -n "${RELEASE_TAG}" ]; then VERSION="${RELEASE_TAG#v}"; else VERSION="${GITHUB_SHA::8}"; fi
-          NAME="MafiaNet-${VERSION}-linux-x86_64"
-          cmake --install build --prefix "stage/${NAME}"
-          cp LICENSE.md README.md "stage/${NAME}/"
-          tar -C stage -czf "${NAME}.tar.gz" "${NAME}"
-          echo "PACKAGE_NAME=${NAME}" >> "$GITHUB_ENV"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.PACKAGE_NAME }}
-          path: ${{ env.PACKAGE_NAME }}.tar.gz
-          if-no-files-found: error
-
-  # Static libraries instrumented with ThreadSanitizer, for consumers' own TSan
-  # builds (TSan needs every library in the process instrumented). Built with the
-  # GCC of ubuntu-24.04 (GitHub's ubuntu-latest), whose TSan runtime the
-  # consumer links; RelWithDebInfo-style flags as in the tsan preset, so reports
-  # name inlined frames and ci/tsan.supp matches them. ci/tsan.supp ships in the
-  # archive as share/MafiaNet/tsan.supp.
-  linux-tsan:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    container: ubuntu:24.04
-    steps:
-      - name: Install build dependencies
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq build-essential cmake git ca-certificates libsodium-dev pkg-config
-
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ env.RELEASE_TAG }}
-          persist-credentials: false
-
-      - name: Configure
-        run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            "-DCMAKE_C_FLAGS_RELEASE=-O2 -g -DNDEBUG" "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -g -DNDEBUG" \
-            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
-            -DMAFIANET_SANITIZER=thread \
-            -DMAFIANET_BUILD_SHARED=OFF \
-            -DMAFIANET_BUILD_STATIC=ON
-
-      - name: Build
-        run: cmake --build build --parallel 4
-
-      - name: Package
-        shell: bash
-        run: |
-          if [ -n "${RELEASE_TAG}" ]; then VERSION="${RELEASE_TAG#v}"; else VERSION="${GITHUB_SHA::8}"; fi
-          NAME="MafiaNet-${VERSION}-linux-x86_64-tsan"
-          cmake --install build --prefix "stage/${NAME}"
-          install -D -m 644 ci/tsan.supp "stage/${NAME}/share/MafiaNet/tsan.supp"
-          cp LICENSE.md README.md "stage/${NAME}/"
-          tar -C stage -czf "${NAME}.tar.gz" "${NAME}"
-          echo "PACKAGE_NAME=${NAME}" >> "$GITHUB_ENV"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.PACKAGE_NAME }}
-          path: ${{ env.PACKAGE_NAME }}.tar.gz
-          if-no-files-found: error
-
-  # Windows x86 and x64. libsodium comes from vcpkg with the static-md triplets:
-  # libsodium is linked statically into MafiaNet.dll (no libsodium DLLs to ship)
-  # while keeping the default /MD runtime that the MafiaNet targets use.
-  windows:
-    runs-on: blacksmith-4vcpu-windows-2025
+  # One archive per platform, each a full install tree of a Release build:
+  # - linux: in an ubuntu:22.04 container, so the binaries link against an older
+  #   glibc than the Ubuntu 24.04 host and run on more distributions;
+  # - linux-tsan: static libraries instrumented with ThreadSanitizer, for
+  #   consumers' own TSan builds (TSan needs every library instrumented), with
+  #   ubuntu:24.04's GCC, whose runtime the consumer links, RelWithDebInfo-style
+  #   flags as in the tsan preset (reports name inlined frames, ci/tsan.supp
+  #   matches them), and ci/tsan.supp as share/MafiaNet/tsan.supp. Advisory: a
+  #   failure does not hold the release back, which is published without it;
+  # - windows: libsodium from vcpkg's static-md triplets, linked statically into
+  #   MafiaNet.dll (no libsodium DLL to ship) with the default /MD runtime;
+  # - macos: Blacksmith provides Apple Silicon; Intel builds on a GitHub runner.
+  package:
+    name: package (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    continue-on-error: ${{ matrix.advisory == true }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x64
-            platform: x64
+          - platform: linux-x86_64
+            os: blacksmith-4vcpu-ubuntu-2404
+            container: ubuntu:22.04
+          - platform: linux-x86_64-tsan
+            os: blacksmith-4vcpu-ubuntu-2404
+            container: ubuntu:24.04
+            cmake: >-
+              "-DCMAKE_C_FLAGS_RELEASE=-O2 -g -DNDEBUG" "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -g -DNDEBUG"
+              -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DMAFIANET_SANITIZER=thread -DMAFIANET_BUILD_SHARED=OFF
+            advisory: true
+          - platform: windows-x64
+            os: blacksmith-4vcpu-windows-2025
+            cmake: -A x64 -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -Dsodium_USE_STATIC_LIBS=ON
             triplet: x64-windows-static-md
-          - arch: x86
-            platform: Win32
+          - platform: windows-x86
+            os: blacksmith-4vcpu-windows-2025
+            cmake: -A Win32 -DVCPKG_TARGET_TRIPLET=x86-windows-static-md -Dsodium_USE_STATIC_LIBS=ON
             triplet: x86-windows-static-md
-    name: windows (${{ matrix.arch }})
+          - platform: macos-x86_64
+            os: macos-15-intel
+            cmake: -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+          - platform: macos-arm64
+            os: blacksmith-6vcpu-macos-latest
+            cmake: -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+    defaults:
+      run:
+        shell: bash
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Install dependencies
+        env:
+          CONTAINER: ${{ matrix.container }}
+          TRIPLET: ${{ matrix.triplet }}
+        run: |
+          if [ -n "$CONTAINER" ]; then
+            apt-get update -qq
+            apt-get install -y -qq build-essential cmake git ca-certificates libsodium-dev pkg-config
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            brew install libsodium
+          else
+            vcpkg install "libsodium:$TRIPLET"
+            echo "VCPKG_CMAKE=-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/scripts/buildsystems/vcpkg.cmake" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.RELEASE_TAG }}
           persist-credentials: false
 
-      - name: Install libsodium (vcpkg)
-        run: vcpkg install libsodium:${{ matrix.triplet }}
-
-      - name: Configure
-        run: |
-          cmake -B build -A ${{ matrix.platform }} `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake" `
-            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} `
-            -Dsodium_USE_STATIC_LIBS=ON `
-            -DMAFIANET_BUILD_SHARED=ON `
-            -DMAFIANET_BUILD_STATIC=ON
-
       - name: Build
-        run: cmake --build build --config Release --parallel 4
+        env:
+          CMAKE_ARGS: ${{ matrix.cmake }}
+        run: |
+          # The argument list is split into words (quotes included) on purpose.
+          eval "cmake -B build -DCMAKE_BUILD_TYPE=Release $CMAKE_ARGS ${VCPKG_CMAKE:-}"
+          cmake --build build --config Release --parallel 4
 
       - name: Package
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          $version = if ($env:RELEASE_TAG) { $env:RELEASE_TAG -replace '^v', '' } else { $env:GITHUB_SHA.Substring(0, 8) }
-          $name = "MafiaNet-$version-windows-${{ matrix.arch }}"
+          if [ -n "$RELEASE_TAG" ]; then version=${RELEASE_TAG#v}; else version=${GITHUB_SHA:0:8}; fi
+          name="MafiaNet-$version-$PLATFORM"
           cmake --install build --config Release --prefix "stage/$name"
-          Copy-Item LICENSE.md, README.md "stage/$name/"
-          Compress-Archive -Path "stage/$name" -DestinationPath "$name.zip"
-          "PACKAGE_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append
+          cp LICENSE.md README.md "stage/$name/"
+          case "$PLATFORM" in *-tsan) install -D -m 644 ci/tsan.supp "stage/$name/share/MafiaNet/tsan.supp" ;; esac
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            file="$name.zip"
+            pwsh -NoProfile -Command "Compress-Archive -Path 'stage/$name' -DestinationPath '$file'"
+          else
+            file="$name.tar.gz"
+            tar -C stage -czf "$file" "$name"
+          fi
+          echo "PACKAGE_FILE=$file" >> "$GITHUB_ENV"
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ env.PACKAGE_NAME }}
-          path: ${{ env.PACKAGE_NAME }}.zip
-          if-no-files-found: error
-
-  # Blacksmith provides Apple Silicon. Build the Intel archive on a native GitHub runner.
-  macos:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: macos-15-intel
-            deployment_target: "10.15"
-          - arch: arm64
-            runner: blacksmith-6vcpu-macos-latest
-            deployment_target: "11.0"
-    name: macos (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ env.RELEASE_TAG }}
-          persist-credentials: false
-
-      - name: Install libsodium
-        run: brew install libsodium
-
-      - name: Configure
-        run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=${{ matrix.deployment_target }} \
-            -DMAFIANET_BUILD_SHARED=ON \
-            -DMAFIANET_BUILD_STATIC=ON
-
-      - name: Build
-        run: cmake --build build --parallel 4
-
-      - name: Package
-        run: |
-          if [ -n "${RELEASE_TAG}" ]; then VERSION="${RELEASE_TAG#v}"; else VERSION="${GITHUB_SHA::8}"; fi
-          NAME="MafiaNet-${VERSION}-macos-${{ matrix.arch }}"
-          cmake --install build --prefix "stage/${NAME}"
-          cp LICENSE.md README.md "stage/${NAME}/"
-          tar -C stage -czf "${NAME}.tar.gz" "${NAME}"
-          echo "PACKAGE_NAME=${NAME}" >> "$GITHUB_ENV"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.PACKAGE_NAME }}
-          path: ${{ env.PACKAGE_NAME }}.tar.gz
+          name: ${{ env.PACKAGE_FILE }}
+          path: ${{ env.PACKAGE_FILE }}
           if-no-files-found: error
 
   # Create the GitHub release for the tag (or update it if it already exists,
-  # e.g. when the release was created manually first) and attach every archive.
-  # linux-tsan is waited for but not required: a failed TSan build must not
-  # hold back the standard archives, which are published without it.
+  # e.g. when it was created by hand first) and attach every archive.
   release:
     if: >-
       !cancelled() &&
       (github.event_name == 'push' || github.event.inputs.tag != '') &&
-      needs.verify-version.result == 'success' && needs.linux.result == 'success' &&
-      needs.windows.result == 'success' && needs.macos.result == 'success'
-    needs: [verify-version, linux, linux-tsan, windows, macos]
+      needs.verify-version.result == 'success' && needs.package.result == 'success'
+    needs: [verify-version, package]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
       contents: write
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
 
-      - name: List packages
-        run: ls -lh dist/
-
-      - name: Create or update GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          files: |
-            dist/*.tar.gz
-            dist/*.zip
-          generate_release_notes: true
-          fail_on_unmatched_files: true
+      - name: Create or update the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -lh dist/
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/* --title "$RELEASE_TAG" --generate-notes --verify-tag
+          fi
