@@ -24,17 +24,25 @@ if(MAFIANET_BUILD_FUZZERS AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "MAFIANET_BUILD_FUZZERS needs Clang (libFuzzer); compiler is ${CMAKE_CXX_COMPILER_ID}")
 endif()
 
+# Compiled once for every replay and harness, not once per binary.
+add_library(FuzzSupport STATIC ${MAFIANET_FUZZ_SUPPORT})
+target_include_directories(FuzzSupport PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../Support")
+# sodium: ServerReplyHarness installs one switchable random source before sodium_init.
+target_link_libraries(FuzzSupport PUBLIC MafiaNet::MafiaNetStatic sodium)
+# Must match the library: several classes the harnesses put on the stack carry _DEBUG-only
+# members (see Tests/CMakeLists.txt).
+target_compile_definitions(FuzzSupport PUBLIC $<$<CONFIG:Debug>:_DEBUG>)
+set_target_properties(FuzzSupport PROPERTIES FOLDER "Tests/Fuzz")
+mafianet_enable_warnings(FuzzSupport)
+
 foreach(harness_source IN LISTS MAFIANET_FUZZ_HARNESSES)
     get_filename_component(harness "${harness_source}" NAME_WE)
     string(REGEX REPLACE "_fuzz$" "" corpus_name "${harness}")
     set(corpus_dir "${CMAKE_CURRENT_SOURCE_DIR}/corpus/${corpus_name}")
 
     if(MAFIANET_BUILD_TESTS)
-        add_executable(${corpus_name}_replay "${harness_source}" replay_main.cpp ${MAFIANET_FUZZ_SUPPORT})
-        target_include_directories(${corpus_name}_replay PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../Support")
-        # sodium: ServerReplyHarness installs one switchable random source before sodium_init.
-        target_link_libraries(${corpus_name}_replay PRIVATE MafiaNet::MafiaNetStatic sodium)
-        target_compile_definitions(${corpus_name}_replay PRIVATE $<$<CONFIG:Debug>:_DEBUG>)
+        add_executable(${corpus_name}_replay "${harness_source}" replay_main.cpp)
+        target_link_libraries(${corpus_name}_replay PRIVATE FuzzSupport)
         set_target_properties(${corpus_name}_replay PROPERTIES FOLDER "Tests/Fuzz")
         mafianet_enable_warnings(${corpus_name}_replay)
         add_test(NAME FuzzCorpus.${corpus_name} COMMAND ${corpus_name}_replay "${corpus_dir}")
@@ -42,12 +50,8 @@ foreach(harness_source IN LISTS MAFIANET_FUZZ_HARNESSES)
     endif()
 
     if(MAFIANET_BUILD_FUZZERS)
-        add_executable(${harness} "${harness_source}" ${MAFIANET_FUZZ_SUPPORT})
-        target_include_directories(${harness} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../Support")
-        target_link_libraries(${harness} PRIVATE MafiaNet::MafiaNetStatic sodium)
-        # Must match the library: several classes the harnesses put on the
-        # stack carry _DEBUG-only members (see Tests/CMakeLists.txt).
-        target_compile_definitions(${harness} PRIVATE $<$<CONFIG:Debug>:_DEBUG>)
+        add_executable(${harness} "${harness_source}")
+        target_link_libraries(${harness} PRIVATE FuzzSupport)
         target_compile_options(${harness} PRIVATE -fsanitize=fuzzer)
         target_link_options(${harness} PRIVATE -fsanitize=fuzzer)
         set_target_properties(${harness} PROPERTIES FOLDER "Tests/Fuzz")
