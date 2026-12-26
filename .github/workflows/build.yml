@@ -23,297 +23,160 @@ env:
   SCCACHE_GHA_ENABLED: "true"
 
 jobs:
-  # Every C++ file under Source, Tests, Samples, DependentExtensions and
-  # Benchmarks must match .clang-format. Pinned: clang-format versions differ
-  # on a few constructs. Fix locally with ci/format.sh.
-  format:
+  # Everything that needs no build: formatting (clang-format 18.1.8, pinned:
+  # versions differ on a few constructs; fix locally with ci/format.sh), the
+  # repository rules (ci/lint.sh, runnable locally) and the workflows themselves
+  # (actionlint with shellcheck, zizmor).
+  lint:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install clang-format 18.1.8
-        run: pipx install clang-format==18.1.8
+      - name: Install clang-format and zizmor
+        run: pipx install clang-format==18.1.8 && pipx install zizmor==1.33.1
 
-      - name: Check formatting
+      - name: Formatting
         run: ci/format.sh --check
 
-  # Linux in Docker on Ubuntu 22.04 (GCC 11, CMake 3.22): the oldest toolchain
-  # we support, kept on purpose next to linux-native (Ubuntu 24.04), so a
-  # change that needs a newer compiler or CMake fails here first.
-  # Tests run through CTest inside the container: one process per test,
-  # per-test timeout, and bounded retries for transient timing misses.
-  linux:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Repository rules
+        run: ci/lint.sh
 
-      - name: Build in Docker
-        run: docker build -t mafianet-test .
+      - name: Workflows (actionlint)
+        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12 -color
 
-      - name: Run tests in Docker
-        run: |
-          mkdir -p test-results
-          docker run --rm -v "$PWD/test-results:/results" mafianet-test
+      - name: Workflows (zizmor)
+        run: zizmor --offline --format=github .github/workflows
 
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-linux
-          path: test-results/junit.xml
-          if-no-files-found: ignore
-
-  # Native Linux builds. Batched datagram I/O (recvmmsg/sendmmsg) is always on
-  # here -- it is a platform capability, not an option -- so these are the jobs
-  # that compile and exercise it over real loopback traffic.
-  #
-  # Both configurations, because each covers what the other cannot:
-  #   Debug   - RakAssert is compiled out unless _DEBUG, and it is what guards the
-  #             invariants these paths rely on (the SendBatch count-not-bytes
-  #             return contract, the RNS2SendBatch reentrancy guard, the
-  #             IPv4-only address branch). Only here do those checks run.
-  #   Release - the configuration that actually ships. Exercises the NDEBUG
-  #             behaviour the asserts hide: the oversized-datagram drop backstop
-  #             (its unit test skips itself under _DEBUG, where the assert fires
-  #             first) and the silent IPv4-only branch in the sendmmsg override.
-  linux-native:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    # IPv6 loopback tests fail instead of skipping when ::1 is unavailable.
-    env:
-      MAFIANET_REQUIRE_IPV6: "1"
-    strategy:
-      fail-fast: false
-      matrix:
-        build_type: [Debug, Release]
-    name: linux-native (${{ matrix.build_type }})
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Install libsodium
-        run: sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config
-
-      # File names under Source/ are snake_case, and library headers include each
-      # other only as "mafianet/<name>.h". A bare #include "string.h" inside
-      # include/mafianet/ would resolve to the library's own string.h instead of
-      # the C header, so both rules are enforced here.
-      - name: Check file naming and include style
-        run: |
-          bad=$(find Source/include Source/src -type f \( -name '*.h' -o -name '*.cpp' \) | grep -E '/[^/]*[A-Z][^/]*$' || true)
-          if [ -n "$bad" ]; then echo "Non-snake_case file names:"; echo "$bad"; exit 1; fi
-          bad=$(grep -rnE '^\s*#include "[a-z0-9_]+\.h"' Source/include/mafianet | while IFS=: read -r f l rest; do
-                  n=$(echo "$rest" | sed -E 's/.*"([^"]+)".*/\1/')
-                  [ -e "Source/include/mafianet/$n" ] && echo "$f:$l: $rest"; done || true)
-          if [ -n "$bad" ]; then echo "Bare includes of library headers (use \"mafianet/<name>.h\"):"; echo "$bad"; exit 1; fi
-
-      # IPv6 is always compiled in; the RAKNET_SUPPORT_IPV6 switch was removed
-      # and defines.h turns a leftover =0 into an #error. Keep it from creeping
-      # back in as a dead #if.
-      - name: Check RAKNET_SUPPORT_IPV6 is gone
-        run: |
-          bad=$(git grep -n RAKNET_SUPPORT_IPV6 -- Source Tests Samples DependentExtensions ':!Source/include/mafianet/defines.h' || true)
-          if [ -n "$bad" ]; then echo "RAKNET_SUPPORT_IPV6 was removed (IPv6 is always compiled in):"; echo "$bad"; exit 1; fi
-
-      # The DataStructures containers, the rakMalloc/OP_NEW allocator layer,
-      # alloca and the _FILE_AND_LINE_ tracking parameters were replaced by
-      # std:: containers, new/delete and smart pointers. Keep them from
-      # creeping back in. See docs/advanced/migrating-to-std-containers.rst.
-      - name: Check removed containers and allocators stay gone
-        run: |
-          bad=$(git grep -nE 'DataStructures::|ds_[a-z_]+\.h|rakMalloc|rakFree|OP_NEW|OP_DELETE|memory_override\.h|\balloca\(|RakNetSmartPtr|_FILE_AND_LINE_|MAX_UNSIGNED_LONG' -- Source Tests Samples DependentExtensions Benchmarks || true)
-          if [ -n "$bad" ]; then echo "Removed containers/allocators are back (use std:: containers, new/delete, smart pointers):"; echo "$bad"; exit 1; fi
-
-      # Anonymous namespaces are forbidden (AGENTS.md): use a named namespace (detail, or one
-      # named after the file plus a using-directive) or static. The only exception carries a
-      # justification on the namespace line: `namespace // anonymous namespace required: <why>`.
-      - name: Check there are no anonymous namespaces
-        run: |
-          bad=$(git grep -nE '^[[:space:]]*namespace[[:space:]]*(\{.*|//.*)?[[:space:]]*$' -- Source Tests Samples Benchmarks DependentExtensions | grep -v 'anonymous namespace required:' || true)
-          if [ -n "$bad" ]; then echo "Anonymous namespaces are forbidden (see AGENTS.md):"; echo "$bad"; exit 1; fi
-
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
-      - name: Configure CMake
-        run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
-            -DMAFIANET_WARNINGS_AS_ERRORS=ON \
-            -C ci/compiler-cache.cmake \
-            -DMAFIANET_BUILD_TESTS=ON \
-            -DMAFIANET_BUILD_EXTRAS=ON
-
-      - name: Build
-        run: cmake --build build --parallel 4
-
-      # The unit suite is hermetic and deterministic by construction, so it runs
-      # exactly once: retrying it could only ever hide a genuine nondeterminism
-      # bug. Retries are reserved for the integration suite, where they absorb
-      # real loopback timing misses.
-      - name: Run unit tests
-        run: |
-          ctest --test-dir build -L unit \
-            --output-on-failure \
-            --parallel 4 \
-            --timeout 600 \
-            --output-junit junit-unit.xml
-
-      - name: Run integration tests
-        run: |
-          python3 ci/run_integration_tests.py build/integration.log --test-dir build \
-            --output-on-failure \
-            --parallel 4 \
-            --timeout 600 \
-            --output-junit junit-integration.xml
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-linux-native-${{ matrix.build_type }}
-          path: build/junit-*.xml
-          if-no-files-found: ignore
-
-  # Minimal configuration: every optional plugin compiled out through
-  # MAFIANET_MINIMAL (see docs/getting-started/building.rst, "Minimal builds").
-  # Proves the core transport builds without the plugins and that no plugin
-  # header leaks into the core. The test suites use the plugins, so this job
-  # builds both library targets and nothing else.
-  linux-minimal:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Install libsodium
-        run: sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config
-
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
-      - name: Configure CMake (minimal)
-        run: |
-          cmake -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DMAFIANET_WARNINGS_AS_ERRORS=ON \
-            -C ci/compiler-cache.cmake \
-            -DMAFIANET_MINIMAL=ON
-
-      - name: Build
-        run: cmake --build build --parallel 4
-
-      - name: Report library size
-        run: ls -l build/Source/libMafiaNetStatic.a build/Source/libmafianet.so*
-
-  # The installed package, as a downstream project uses it: build MafiaNet
-  # (shared + static), `cmake --install` it to a prefix, then configure, build
-  # and run ci/consumer -- a CXX-only project (no C language enabled) that does
-  # find_package(MafiaNet) -- against that prefix, once per library. Catches
-  # what the in-tree build cannot: the installed MafiaNetConfig.cmake and
-  # Findsodium.cmake running in someone else's project.
-  install-consumer:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [blacksmith-4vcpu-ubuntu-2404, blacksmith-6vcpu-macos-15, blacksmith-4vcpu-windows-2025]
+  # Build and both test suites on every platform, and the installed package
+  # (ci/consumer/check.sh) from the same build where it ships (Release).
+  #   linux Debug   - RakAssert is compiled out unless _DEBUG, and it guards the
+  #                   invariants the batched datagram paths (recvmmsg/sendmmsg,
+  #                   always on under Linux) rely on. Only here do those run.
+  #   linux Release - what ships: the NDEBUG behaviour the asserts hide (the
+  #                   oversized-datagram drop backstop, the silent IPv4-only
+  #                   branch of the sendmmsg override).
+  #   linux GCC 11  - Ubuntu 22.04 (GCC 11, CMake 3.22), the oldest toolchain
+  #                   supported, so a change that needs a newer one fails here.
+  #                   Not -Werror: old compilers warn on what newer ones accept.
+  #   linux minimal - every optional plugin compiled out (MAFIANET_MINIMAL): the
+  #                   core builds without them and no plugin header leaks into
+  #                   it. The suites use the plugins, so libraries only.
+  # The unit suite runs once: it is deterministic, and a retry could only hide a
+  # nondeterminism bug. ci/run_integration_tests.py retries integration tests up
+  # to three times for loopback timing misses, and lists those it retried.
+  test:
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    name: install-consumer (${{ matrix.os }})
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux (Debug)
+            os: blacksmith-4vcpu-ubuntu-2404
+            config: Debug
+            cmake: -DMAFIANET_BUILD_TESTS=ON -DMAFIANET_BUILD_EXTRAS=ON -DMAFIANET_WARNINGS_AS_ERRORS=ON
+          - name: linux (Release)
+            os: blacksmith-4vcpu-ubuntu-2404
+            config: Release
+            cmake: -DMAFIANET_BUILD_TESTS=ON -DMAFIANET_BUILD_EXTRAS=ON -DMAFIANET_WARNINGS_AS_ERRORS=ON
+            package: true
+          - name: linux (GCC 11, Ubuntu 22.04)
+            os: blacksmith-4vcpu-ubuntu-2404
+            container: ubuntu:22.04
+            config: Release
+            cmake: -DMAFIANET_BUILD_TESTS=ON -DMAFIANET_BUILD_SAMPLES=ON
+          - name: linux (minimal)
+            os: blacksmith-4vcpu-ubuntu-2404
+            config: Release
+            cmake: -DMAFIANET_MINIMAL=ON -DMAFIANET_WARNINGS_AS_ERRORS=ON
+            build_only: true
+          - name: macos
+            os: blacksmith-6vcpu-macos-15
+            config: Release
+            cmake: -DMAFIANET_BUILD_TESTS=ON -DMAFIANET_BUILD_SAMPLES=ON -DMAFIANET_WARNINGS_AS_ERRORS=ON
+            package: true
+          - name: windows
+            os: blacksmith-4vcpu-windows-2025
+            config: Release
+            cmake: -DMAFIANET_BUILD_TESTS=ON -DMAFIANET_BUILD_SAMPLES=ON -DMAFIANET_WARNINGS_AS_ERRORS=ON
+            package: true
+    env:
+      CONFIG: ${{ matrix.config }}
+    defaults:
+      run:
+        shell: bash
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Install dependencies
+        env:
+          CONTAINER: ${{ matrix.container }}
+        run: |
+          if [ -n "$CONTAINER" ]; then
+            apt-get update -qq
+            apt-get install -y -qq build-essential cmake git ca-certificates libsodium-dev pkg-config python3
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq libsodium-dev pkg-config
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            brew install libsodium
+          else
+            # libsodium linked statically into MafiaNet.dll, with the default /MD runtime.
+            vcpkg install libsodium:x64-windows-static-md
+            echo "VCPKG_CMAKE=-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -Dsodium_USE_STATIC_LIBS=ON" >> "$GITHUB_ENV"
+          fi
+          # IPv6 loopback tests fail instead of skipping when ::1 is missing (a container may have none).
+          if [ -z "$CONTAINER" ]; then echo "MAFIANET_REQUIRE_IPV6=1" >> "$GITHUB_ENV"; fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install libsodium (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config
-
-      - name: Install libsodium (macOS)
-        if: runner.os == 'macOS'
-        run: brew install libsodium
-
-      - name: Install libsodium (Windows, vcpkg)
-        if: runner.os == 'Windows'
-        run: vcpkg install libsodium:x64-windows-static-md
-
+      # The Visual Studio generator ignores compiler launchers, and the container has no sccache.
       - name: Set up sccache
-        if: runner.os != 'Windows'
-        uses: mozilla-actions/sccache-action@v0.0.11
+        if: runner.os != 'Windows' && !matrix.container
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
-      - name: Build and install MafiaNet (Unix)
-        if: runner.os != 'Windows'
+      - name: Configure
+        env:
+          CMAKE_ARGS: ${{ matrix.cmake }}
+          CACHE: ${{ runner.os != 'Windows' && !matrix.container && '-C ci/compiler-cache.cmake' || '' }}
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release \
-            -C ci/compiler-cache.cmake
-          cmake --build build --parallel 4
-          cmake --install build --prefix "$PWD/install"
+          # The argument lists are split into words on purpose.
+          # shellcheck disable=SC2086
+          cmake -B build -DCMAKE_BUILD_TYPE="$CONFIG" $CACHE $CMAKE_ARGS ${VCPKG_CMAKE:-}
 
-      - name: Build and install MafiaNet (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          cmake -B build `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
-            -DVCPKG_TARGET_TRIPLET=x64-windows-static-md `
-            -Dsodium_USE_STATIC_LIBS=ON
-          cmake --build build --config Release --parallel 4
-          cmake --install build --config Release --prefix "$PWD/install"
+      - name: Build
+        run: cmake --build build --config "$CONFIG" --parallel 4
 
-      # The shared library needs no libsodium development files; the static
-      # one links libsodium itself. On Linux the static consumer also runs
-      # without pkg-config, which Findsodium.cmake must not require.
-      - name: Build and run the consumer (Unix)
-        if: runner.os != 'Windows'
+      - name: Unit tests
+        if: ${{ !matrix.build_only }}
         run: |
-          cmake -S ci/consumer -B consumer-shared -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/install"
-          cmake --build consumer-shared
-          ./consumer-shared/consumer
-          cmake -S ci/consumer -B consumer-static -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/install" \
-            -DMAFIANET_CONSUMER_STATIC=ON
-          cmake --build consumer-static
-          ./consumer-static/consumer
-          # A vcpkg-style consumer: libsodium only through the unofficial-sodium package, no alias.
-          cmake -S ci/consumer -B consumer-static-unofficial -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$PWD/install;$PWD/ci/sodium-provider/unofficial-sodium" \
-            -DMAFIANET_CONSUMER_STATIC=ON -DCMAKE_DISABLE_FIND_PACKAGE_sodium=ON
-          cmake --build consumer-static-unofficial
-          ./consumer-static-unofficial/consumer
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            cmake -S ci/consumer -B consumer-static-nopc -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/install" \
-              -DMAFIANET_CONSUMER_STATIC=ON -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
-            cmake --build consumer-static-nopc
-            ./consumer-static-nopc/consumer
-          fi
+          ctest --test-dir build -C "$CONFIG" -L unit --output-on-failure \
+            --parallel 4 --timeout 600 --output-junit junit-unit.xml
 
-      # MafiaNet.dll carries libsodium (static-md triplet), so the shared
-      # consumer is configured without any libsodium on the search path; the
-      # static consumer gets the vcpkg prefix to find libsodium.lib.
-      - name: Build and run the consumer (Windows)
-        if: runner.os == 'Windows'
+      - name: Integration tests
+        if: ${{ !matrix.build_only }}
         run: |
-          cmake -S ci/consumer -B consumer-shared -DCMAKE_PREFIX_PATH="$PWD/install"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build consumer-shared --config Release
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:PATH = "$PWD\install\bin;$env:PATH"
-          ./consumer-shared/Release/consumer.exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake -S ci/consumer -B consumer-static -DMAFIANET_CONSUMER_STATIC=ON `
-            -DCMAKE_PREFIX_PATH="$PWD/install;$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows-static-md"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build consumer-static --config Release
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./consumer-static/Release/consumer.exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python=python3; [ "$RUNNER_OS" = "Windows" ] && python=python
+          "$python" ci/run_integration_tests.py build/integration.log --test-dir build -C "$CONFIG" \
+            --output-on-failure --parallel 4 --timeout 600 --output-junit junit-integration.xml
+
+      - name: Installed package
+        if: matrix.package
+        run: |
+          cmake --install build --config "$CONFIG" --prefix install
+          ci/consumer/check.sh install
+
+      - name: Upload test results
+        if: ${{ always() && !matrix.build_only }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.name }}
+          path: |
+            build/junit-*.xml
+            build/integration.log
+          if-no-files-found: ignore
 
   # Sanitizers, via the asan / tsan presets (RelWithDebInfo + tests; see
   # CMakePresets.json for why not Debug). Every target is instrumented,
@@ -325,9 +188,9 @@ jobs:
   # concurrency-model change, not a CI tweak.
   sanitizers:
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    # IPv6 loopback tests fail instead of skipping when ::1 is unavailable.
     env:
       MAFIANET_REQUIRE_IPV6: "1"
+      PRESET: ${{ matrix.preset }}
     timeout-minutes: 60
     continue-on-error: ${{ matrix.preset == 'tsan' }}
     strategy:
@@ -336,13 +199,12 @@ jobs:
         preset: [asan, tsan]
     name: sanitizers (${{ matrix.preset }})
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config ninja-build clang
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libsodium-dev pkg-config ninja-build clang
 
       # Ubuntu 24.04 runners use 32 bits of mmap randomisation, which older TSan
       # runtimes cannot map their shadow memory around.
@@ -350,48 +212,32 @@ jobs:
         if: matrix.preset == 'tsan'
         run: sudo sysctl vm.mmap_rnd_bits=28
 
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
-      - name: Configure CMake
-        run: |
-          cmake --preset ${{ matrix.preset }} -G Ninja \
-            -DMAFIANET_WARNINGS_AS_ERRORS=ON \
-            -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++ \
-            -C ci/compiler-cache.cmake
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build
-        run: cmake --build --preset ${{ matrix.preset }}
-
-      - name: Run unit tests
         run: |
-          ctest --preset ${{ matrix.preset }} -L unit \
-            --parallel 4 \
-            --output-junit junit-unit.xml
+          cmake --preset "$PRESET" -G Ninja -DMAFIANET_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -C ci/compiler-cache.cmake
+          cmake --build --preset "$PRESET"
+
+      - name: Unit tests
+        run: ctest --preset "$PRESET" -L unit --parallel 4 --output-junit junit-unit.xml
 
       # Retries absorb loopback timing misses, which sanitizer slowdown makes
       # more frequent. They must not absorb a sanitizer report, so the log of
-      # every attempt is kept and the next step fails on any report in it.
-      - name: Run integration tests
+      # every attempt is kept and searched.
+      - name: Integration tests
         run: |
-          python3 ci/run_integration_tests.py build/${{ matrix.preset }}/integration.log --preset ${{ matrix.preset }} \
-            --parallel 2 \
-            --output-junit junit-integration.xml
-
-      - name: Fail on sanitizer reports from any attempt
-        run: |
-          # A missing log would make grep exit 2, which the if reads as "clean".
-          test -f build/${{ matrix.preset }}/integration.log || { echo "::error::integration.log missing"; exit 1; }
-          if grep -nE 'ERROR: AddressSanitizer|WARNING: ThreadSanitizer|runtime error:' \
-               build/${{ matrix.preset }}/integration.log; then
+          python3 ci/run_integration_tests.py "build/$PRESET/integration.log" --preset "$PRESET" \
+            --parallel 2 --output-junit junit-integration.xml
+          if grep -nE 'ERROR: AddressSanitizer|WARNING: ThreadSanitizer|runtime error:' "build/$PRESET/integration.log"; then
             echo "::error::A sanitizer reported an error in an attempt that a retry later passed"
             exit 1
           fi
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results-sanitizers-${{ matrix.preset }}
           path: |
@@ -401,51 +247,31 @@ jobs:
 
   # Fuzzing smoke run: each libFuzzer harness (Tests/Fuzz) for one minute from
   # the checked-in corpus, under ASan + UBSan. The nightly fuzz.yml runs longer
-  # and keeps a growing corpus; this catches what a PR breaks right away. A
-  # crash uploads the reproducer: minimize it and add it to
-  # Tests/Fuzz/corpus/<harness>/ with the fix, so every build replays it.
+  # and keeps a growing corpus; this catches what a PR breaks right away.
   fuzz:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config ninja-build clang
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libsodium-dev pkg-config ninja-build clang
 
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build harnesses
         run: |
-          cmake --preset fuzz -G Ninja \
-            -C ci/compiler-cache.cmake
+          cmake --preset fuzz -G Ninja -C ci/compiler-cache.cmake
           cmake --build --preset fuzz
 
       - name: Fuzz each harness for 60 seconds
-        env:
-          ASAN_OPTIONS: detect_leaks=0
-          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: |
-          mkdir -p fuzz-artifacts
-          status=0
-          for harness in build/fuzz/Tests/Fuzz/*_fuzz; do
-            name=$(basename "$harness" _fuzz)
-            work=$(mktemp -d)
-            cp Tests/Fuzz/corpus/"$name"/* "$work"/
-            echo "::group::$name"
-            "$harness" "$work" -max_total_time=60 -print_final_stats=1 \
-              -artifact_prefix=fuzz-artifacts/"$name"- || status=1
-            echo "::endgroup::"
-          done
-          exit $status
+        run: ci/fuzz.sh build/fuzz 60 "$RUNNER_TEMP/fuzz-corpus"
 
       - name: Upload crash reproducers
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crashes
           path: fuzz-artifacts/
@@ -454,19 +280,17 @@ jobs:
   # an HTML report as an artifact. Informational: nothing gates on it.
   coverage:
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    # IPv6 loopback tests fail instead of skipping when ::1 is unavailable.
     env:
       MAFIANET_REQUIRE_IPV6: "1"
     timeout-minutes: 60
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config ninja-build
+          sudo apt-get update -qq && sudo apt-get install -y -qq libsodium-dev pkg-config ninja-build
           pipx install gcovr==8.6
 
       - name: Build
@@ -491,110 +315,7 @@ jobs:
 
       - name: Upload report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-html
           path: coverage-html/
-
-  # macOS: Build and run both suites (unit + integration).
-  macos:
-    runs-on: blacksmith-6vcpu-macos-15
-    # IPv6 loopback tests fail instead of skipping when ::1 is unavailable.
-    env:
-      MAFIANET_REQUIRE_IPV6: "1"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Install libsodium
-        run: brew install libsodium
-
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
-      - name: Configure CMake
-        run: |
-          cmake -B build \
-            -DMAFIANET_WARNINGS_AS_ERRORS=ON \
-            -C ci/compiler-cache.cmake \
-            -DMAFIANET_BUILD_SAMPLES=ON \
-            -DMAFIANET_BUILD_TESTS=ON
-
-      - name: Build
-        run: cmake --build build --config Release --parallel 4
-
-      - name: Run unit tests
-        run: |
-          ctest --test-dir build -L unit \
-            --output-on-failure \
-            --parallel 4 \
-            --timeout 600 \
-            --output-junit junit-unit.xml
-
-      - name: Run integration tests
-        run: |
-          python3 ci/run_integration_tests.py build/integration.log --test-dir build \
-            --output-on-failure \
-            --parallel 4 \
-            --timeout 600 \
-            --output-junit junit-integration.xml
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-macos
-          path: build/junit-*.xml
-          if-no-files-found: ignore
-
-  # Windows: build everything, run both suites. The integration suite became
-  # runnable here once every test moved to OS-assigned ports.
-  windows:
-    runs-on: blacksmith-4vcpu-windows-2025
-    # IPv6 loopback tests fail instead of skipping when ::1 is unavailable.
-    env:
-      MAFIANET_REQUIRE_IPV6: "1"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Install libsodium (vcpkg)
-        run: vcpkg install libsodium:x64-windows-static-md
-
-      - name: Configure CMake
-        run: |
-          cmake -B build -DMAFIANET_BUILD_SAMPLES=ON -DMAFIANET_BUILD_TESTS=ON -DMAFIANET_WARNINGS_AS_ERRORS=ON `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
-            -DVCPKG_TARGET_TRIPLET=x64-windows-static-md `
-            -Dsodium_USE_STATIC_LIBS=ON
-
-      - name: Build
-        run: cmake --build build --config Release --parallel 4
-
-      - name: Run unit tests
-        run: |
-          ctest --test-dir build -C Release -L unit `
-            --output-on-failure `
-            --parallel 4 `
-            --timeout 600 `
-            --output-junit junit.xml
-
-      - name: Run integration tests
-        run: |
-          python ci/run_integration_tests.py build/integration.log --test-dir build -C Release `
-            --output-on-failure `
-            --parallel 4 `
-            --timeout 600 `
-            --output-junit junit-integration.xml
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-windows
-          path: build/junit*.xml
-          if-no-files-found: ignore

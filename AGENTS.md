@@ -64,11 +64,11 @@ Available generators (run `cmake --help` for full list):
 | `MAFIANET_BUILD_TESTS` | OFF | Build test suite |
 | `MAFIANET_BUILD_EXTRAS` | OFF | Build `MafiaNetExtras` (EmailSender, HTTPConnection*, Telnet/RakNet transports, ConsoleServer, command parsers, PacketConsoleLogger); forced ON by `MAFIANET_BUILD_SAMPLES` |
 | `MAFIANET_DISABLED_FEATURES` | (empty) | Semicolon list of plugins to compile out (`_RAKNET_SUPPORT_<Name>=0`); names validated against `MAFIANET_OPTIONAL_FEATURES` in `Source/CMakeLists.txt` |
-| `MAFIANET_MINIMAL` | OFF | Compile out every optional plugin (core transport, RPC and ECS replication); built by the `linux-minimal` CI job |
+| `MAFIANET_MINIMAL` | OFF | Compile out every optional plugin (core transport, RPC and ECS replication); built by the `linux (minimal)` CI job |
 | `MAFIANET_SANITIZER` | (empty) | `address+undefined` or `thread`; applied to every target. Prefer the `asan` / `tsan` presets |
 | `MAFIANET_USE_COMPILER_CACHE` | ON | Use sccache/ccache as compiler launcher when found on `PATH` |
 | `MAFIANET_PRECOMPILE_HEADERS` | ON without a compiler launcher | Precompiled headers for `UnitTests` / `IntegrationTests`; off under sccache/ccache (CI), so CI still catches a test file that does not include what it uses. A file defining a macro before its first include gets `SKIP_PRECOMPILE_HEADERS` (`Tests/CMakeLists.txt`) |
-| `MAFIANET_WARNINGS_AS_ERRORS` | OFF | `-Werror` / `/WX` on MafiaNet's own targets (on in every CI job except the oldest-toolchain Docker one) |
+| `MAFIANET_WARNINGS_AS_ERRORS` | OFF | `-Werror` / `/WX` on MafiaNet's own targets (on in every CI job except `linux (GCC 11, Ubuntu 22.04)`, the oldest toolchain) |
 | `MAFIANET_USE_UNOFFICIAL_SODIUM` | OFF | Find libsodium through vcpkg's `unofficial-sodium` config package instead of `cmake/Findsodium.cmake`; a `sodium` target defined by a parent project before `add_subdirectory` is used as is. Exercised by `ci/sodium-provider` |
 | `MAFIANET_BUILD_FUZZERS` | OFF | libFuzzer harnesses in `Tests/Fuzz` (Clang); use the `fuzz` preset |
 | `MAFIANET_BUILD_BENCHMARKS` | OFF | google/benchmark microbenchmarks in `Benchmarks/`; use the `bench` preset |
@@ -96,6 +96,13 @@ with clang-format **18.1.8** (`pipx install clang-format==18.1.8`); run `ci/form
 committing. Use `// clang-format off` / `on` only around hand-aligned tables, never to dodge the style.
 Many files under `Source/` have CRLF line ends: an edit made by a script keeps them (Python
 `open(..., newline='')`), or the commit becomes a diff of the whole file.
+
+**Repository rules and workflows:** `ci/lint.sh` checks the rules below that a grep can (file names,
+include style, removed macros and containers, anonymous namespaces); run it before pushing. CI's `lint`
+job runs it with the format check, actionlint and zizmor over `.github/workflows`. Actions are pinned to
+a commit SHA with the version as a comment (`uses: actions/checkout@<sha> # v7.0.1`; Dependabot bumps
+them), checkouts set `persist-credentials: false`, and `${{ }}` values reach `run:` scripts through
+`env:`, never inline. A new Blacksmith runner label goes in `.github/actionlint.yaml`.
 
 **Fuzzing:** `Tests/Fuzz/<name>_fuzz.cpp` harnesses cover code that parses what remote peers send
 (`bit_stream`, `reliability_layer`, `peer_datagram` — a whole server on the simulated network).
@@ -146,7 +153,7 @@ File names under `Source/` are lowercase `snake_case` (`bit_stream.h`, `peer_int
 their historical spelling. Inside `Source/include/mafianet/`, include sibling headers only
 as `"mafianet/<name>.h"`, never as a bare `"<name>.h"`: several library headers share a name
 with a C header (`string.h`, `time.h`, `assert.h`) and a bare quoted include would shadow
-it. CI greps for this. Do not add PascalCase or shim headers.
+it. `ci/lint.sh` checks both (run it locally; CI's `lint` job does). Do not add PascalCase or shim headers.
 
 **HARD RULE: no anonymous namespaces.** Never write `namespace { ... }`, in any file under
 `Source`, `Tests`, `Samples`, `Benchmarks` or `DependentExtensions`. They hide what code belongs
@@ -181,7 +188,7 @@ When changing `Source/src/mmsg_batch.cpp`, `RakNetSocket2*.cpp`, or the send pat
 `reliability_layer.cpp`, a macOS/Windows build proves nothing about the batched paths.
 Verify on Linux, in **both** `Debug` and `Release` (`RakAssert` only fires in Debug;
 Release is what ships and exercises the backstops the asserts hide). The same run, with warnings as
-errors, is the only local check of GCC's warnings, which stop CI's `linux-native` jobs:
+errors, is the only local check of GCC's warnings, which stop CI's `linux (Debug)` / `linux (Release)` jobs:
 
 ```bash
 docker run --rm -v "$PWD":/src:ro ubuntu:24.04 bash -o pipefail -c '
@@ -375,7 +382,7 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   `SimulatedNetwork` exists at a time: a test that compares two runs is a plain `TEST` with one fixture object
   after the other (`LossyRun`).
 - `ci/format.sh` formats tracked files only (`git ls-files`): `git add` a new file before running it, or CI's
-  format job fails on a file the local check never saw. GCC 13 at `-O2` rejects `v.insert(v.end(), other.begin(),
+  `lint` job fails on a file the local check never saw. GCC 13 at `-O2` rejects `v.insert(v.end(), other.begin(),
   other.end())` inside a loop that indexes `v` (`-Wstringop-overflow`, Linux Release only): push the elements back
   one by one there.
 - A library function that deletes entities or sets components runs game observers, which may stop the role
@@ -392,7 +399,7 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   (`SimulateSystems`).
 - After `git stash` / `pop` around a build, touch the headers that changed: an object built in between is not
   rebuilt and crashes with a stale struct layout.
-- GCC rejects two things in tests that Clang and MSVC accept (CI's `linux-native` jobs build the tests with
+- GCC rejects two things in tests that Clang and MSVC accept (CI's `linux (Debug)` / `linux (Release)` jobs build the tests with
   GCC and `-Werror`): a reference bound through a temporary world, `const auto &t = it.world().get<T>()`
   (`-Wdangling-reference`: copy the value), and a gtest macro as the unbraced body of an `if`
   (`-Wdangling-else`: brace it). No GCC on this machine: grep new test files for both before pushing.

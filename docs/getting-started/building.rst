@@ -171,7 +171,7 @@ was built with. Plugins that depend on one another are resolved by the header:
 disabling ``FileListTransfer`` while keeping ``DirectoryDeltaTransfer`` keeps
 ``FileListTransfer`` enabled, for instance.
 
-A minimal build is exercised in CI (the ``linux-minimal`` job), which
+A minimal build is exercised in CI (the ``linux (minimal)`` job), which
 configures with ``-DMAFIANET_MINIMAL=ON`` and builds both library targets.
 The test suites need the plugins, so they are not built in that configuration.
 
