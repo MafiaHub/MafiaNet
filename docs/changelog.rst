@@ -3,6 +3,48 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Version 1.3.0
+-------------
+
+Wire-compatible with 1.2.x: the protocol (13) and ECS wire (6) versions are unchanged. The public headers change only
+in formatting. What changes is how replication behaves for game code that observes its singletons (below), and how
+MafiaNet builds.
+
+**ECS replication**
+
+* The singletons replication writes are now Flecs changes: a game's ``OnSet`` observers of ``ReplicationTick``,
+  ``Timeline``, ``ClientStatus`` and ``ReceivedPackets`` run, which they never did. ``Timeline`` is reported once a
+  frame, with the frame's final values, and once more after a rollback.
+* A rollback replays the ``SimulatePhase`` systems in the pipeline's order. It sorted them on the low 32 bits of their
+  id, so a system on a recycled id could replay in a different order than ``world.progress()`` ran it.
+* Entities a game observer of ``NetworkId`` replicated while the server was naming others got no network id.
+* An entity on which the game set a copy of a connection's ``ConnectedClient`` was taken for that client.
+* Replication uses Flecs where it rebuilt it by hand: one observer per component for all its events, with
+  ``Replicated`` as a filter term, scoped and deleted with the role (16 observers instead of about 31 for one
+  replicated component); cached queries for the per-frame scans; components instead of the maps that mirrored them.
+* Faster: a full visibility scan visits each entity once (36 to 43% less server time in a 1,000-client stress test
+  over hierarchies); despawns due in the same frame are removed in one pass (1,000 at once: 17.7 ms to 0.1 ms); the
+  interpolation delay is computed when a sample arrives, not every pass (17 to 30% less client time with 500 entities).
+
+**Other fixes**
+
+* ``StatisticsHistory``: ``GetRecentStandardDeviation`` returned the variance, and ``ResizeSampleSet`` dropped the last
+  samples when the time did not divide evenly into buckets. **Results change** for code that uses them.
+* ``InterestGrid``: ``SetOrdered(true)`` after ``SetOrdered(false)`` left cached views unsorted.
+* ``PacketizedTCP``: ``ID_DOWNLOAD_PROGRESS`` packets carried the bit size of the last read, not of the packet.
+
+**Build**
+
+* The library targets require C++17 of their users (``target_compile_features``), installed packages included: a
+  consumer compiling in an older mode is raised to C++17 instead of failing in MafiaNet's headers.
+* Dependencies are fetched as release archives checked against a SHA-256 instead of git clones of tags. The first
+  configure is about twice as fast, and needs ``github.com`` and ``downloads.xiph.org`` (Opus) instead of git.
+* Linux and macOS compile the library once for the static and the shared library; the static library is now
+  position-independent.
+* ``MAFIANET_PRECOMPILE_HEADERS`` (new, on unless a compiler launcher is set) precompiles the test binaries' common
+  headers: about 80% less compile time for the unit tests.
+* The Dockerfile is removed; the oldest supported toolchain (Ubuntu 22.04, GCC 11, CMake 3.22) is a CI job.
+
 Version 1.2.1
 -------------
 

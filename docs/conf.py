@@ -9,8 +9,8 @@ import os
 project = 'MafiaNet'
 copyright = '2024, MafiaHub'
 author = 'MafiaHub'
-version = '1.2.1'
-release = '1.2.1'
+version = '1.3.0'
+release = '1.3.0'
 
 # -- General configuration ---------------------------------------------------
 

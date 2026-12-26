@@ -15,11 +15,11 @@
 
 // MafiaNet version. This is the current, authoritative version of the library.
 // Keep in sync with the project() VERSION in the root CMakeLists.txt.
-#define MAFIANET_VERSION "1.2.1"
-#define MAFIANET_VERSION_NUMBER_INT 10201
+#define MAFIANET_VERSION "1.3.0"
+#define MAFIANET_VERSION_NUMBER_INT 10300
 #define MAFIANET_VERSION_MAJOR 1
-#define MAFIANET_VERSION_MINOR 2
-#define MAFIANET_VERSION_PATCH 1
+#define MAFIANET_VERSION_MINOR 3
+#define MAFIANET_VERSION_PATCH 0
 
 // Defines kept here for backwards compatibility with RAKNET 4.081/4.082.
 // Usage of these defines is deprecated. Please switch to using MAFIANET version defines.
