@@ -22,6 +22,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
     message(FATAL_ERROR "In-source builds are not allowed. Create a build directory and run cmake from there.")
 endif()
 
+# Dependencies are fetched as release archives checked against a SHA-256 (FetchContent URL /
+# URL_HASH). They extract with the time of extraction (CMP0135, CMake 3.24+), so a new archive
+# rebuilds everything built from it.
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+
 # C++17 standard
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

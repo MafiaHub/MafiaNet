@@ -418,7 +418,7 @@ Samples/                # 80+ examples demonstrating features
 cmake/                  # CMake modules including FetchDependencies.cmake
 ```
 
-Dependencies (Flecs, jansson, miniupnpc, Opus, RNNoise) are automatically fetched via CMake FetchContent at configure time (Flecs can come from the parent project instead).
+Dependencies (Flecs, jansson, miniupnpc, Opus, RNNoise, and GoogleTest / google-benchmark for the tests and benchmarks) are automatically fetched via CMake FetchContent at configure time (Flecs can come from the parent project instead), as release archives with a `URL_HASH SHA256`, never git clones. Bumping one means a new `URL` and its `URL_HASH` (`shasum -a 256` of the downloaded archive); prefer an archive the project publishes (Opus needs its release archive: it reads its version from `package_version`).
 
 ### Basic Usage Pattern
 

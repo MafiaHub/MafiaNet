@@ -16,9 +16,9 @@ message(STATUS "Fetching MafiaNet voice dependencies (Opus, RNNoise)...")
 # -----------------------------------------------------------------------------
 FetchContent_Declare(
     Opus
-    GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.6.1
-    GIT_SHALLOW    TRUE
+    # The release archive: it carries the package_version file Opus reads its version from.
+    URL      https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
+    URL_HASH SHA256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
 )
 
 # Opus configuration
@@ -34,9 +34,8 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 # RNNoise doesn't have a proper CMake build, so we fetch and build manually
 FetchContent_Declare(
     rnnoise
-    GIT_REPOSITORY https://github.com/xiph/rnnoise.git
-    GIT_TAG        v0.2
-    GIT_SHALLOW    TRUE
+    URL      https://github.com/xiph/rnnoise/archive/refs/tags/v0.2.tar.gz
+    URL_HASH SHA256=e4a17eb1493b7551f9f7781d2acc67b8847d6ed7c4b64db0fd62c017021ae1ec
 )
 
 # RNNoise model data (neural network weights)
