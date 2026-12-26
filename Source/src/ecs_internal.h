@@ -550,7 +550,16 @@ struct Lane
 	uint32_t offset = 0;
 	double min = 0, precision = 1;
 	uint64_t max = 0; // largest quantized value (Fixed lanes)
-	flecs::entity_t type = 0; // BlobReflect's type
+	flecs::entity_t type = 0; // a Blob lane's type
+	// Read from the reflection when the lanes are built (the protocol is frozen from then on), so
+	// encoding and decoding look nothing up. Type info pointers are stable; the opaque callbacks are
+	// copied, not pointed to (component storage moves).
+	const ecs_type_info_t *info = nullptr; // a Blob lane's type
+	flecs::entity_t element = 0; // BlobVector's element type
+	const ecs_type_info_t *elementInfo = nullptr;
+	ecs_meta_serialize_t serialize = nullptr; // BlobVector's opaque callbacks
+	void *(*ensureElement)(void *dst, size_t elem) = nullptr;
+	void (*resize)(void *dst, size_t count) = nullptr;
 };
 
 struct Lanes
@@ -634,6 +643,11 @@ private:
 	std::vector<std::max_align_t> storage;
 	void *pointer = nullptr;
 };
+
+// The reflection of \a type (null when it has none or is not alive).
+const EcsType *TypeOf(flecs::world_t *world, flecs::entity_t type);
+// The primitive kind a primitive, enum or bitmask is stored as; 0 for anything else.
+ecs_primitive_kind_t ScalarKind(flecs::world_t *world, flecs::entity_t type);
 
 // Copies a value of \a type (one Flecs can copy) over another.
 inline void CopyValue(const ValueType &type, void *destination, const void *source)
@@ -1054,14 +1068,14 @@ struct ServerSide
 	// becomes the entity when it is (replicon's entity mapping). Freed when such an entity dies.
 	std::unordered_map<flecs::entity_t, NetworkId> reservedNetIds;
 	std::unordered_map<PeerGuid, ClientRecord> clients;
-	std::unordered_map<flecs::entity_t, PeerGuid> clientByEntity;
 	uint32_t tick = 0;
 	// When the last pass ran, and how long after the one before it (0: not known yet).
 	TimeMS lastPassMs = 0, passMs = 0;
 	// The entity an owner update is being applied to (its writes keep the origin time; any other
 	// write to an owner-written component drops it).
 	flecs::entity_t applyingOwnerEntity = 0;
-	std::vector<flecs::entity_t> observers;
+	flecs::entity_t observerScope = 0; // the parent of replication's observers
+	flecs::entity_t delegatedQuery = 0; // Delegated entities (cached)
 	std::unique_ptr<InterestGrid> grid;
 	std::unordered_set<flecs::entity_t> interestDirty;
 	std::unordered_set<flecs::entity_t> observerDirty;
@@ -1256,7 +1270,6 @@ struct ClientSide
 	PeerGuid server{};
 	SystemAddress serverAddress;
 	std::unordered_map<uint64_t, RemoteEntity> remote; // by the index of their network id
-	std::unordered_map<flecs::entity_t, uint64_t> serverOf; // local -> the index of its server id (remote's key)
 	uint32_t lastUpdateTick = 0;
 	bool receivedUpdate = false;
 	std::deque<BufferedMutation> buffered;
@@ -1270,11 +1283,14 @@ struct ClientSide
 	flecs::id_t applyingComponent = 0;
 
 	// Owner writes.
-	std::unordered_set<uint64_t> controlled;
 	uint32_t ownerClock = 0;
 	uint32_t ownerSeq = 0;
 	std::map<uint32_t, PendingOwnerUpdate> ownerPending;
-	std::vector<flecs::entity_t> observers;
+	flecs::entity_t observerScope = 0; // the parent of replication's observers
+	flecs::entity_t predictedQuery = 0; // Predicted remote entities (cached)
+	flecs::entity_t simulateQuery = 0; // the systems a rollback replays (cached, in pipeline order)
+	flecs::entity_t controlledQuery = 0; // Controlled remote entities (cached)
+	flecs::entity_t despawnTickQuery = 0; // PredictedDespawnTick (cached; the entities are disabled)
 
 	// Timeline: the measured tick duration, and an anchor (a server tick as received at a local
 	// time, in ms) advanced at that rate and corrected by every received tick.
@@ -1377,7 +1393,6 @@ struct ClientSide
 	// entities replication knows that this client's prediction despawned, by that tick, until the
 	// server despawns them or says otherwise.
 	std::vector<std::pair<flecs::entity_t, uint32_t>> despawnRequests;
-	std::unordered_map<flecs::entity_t, uint32_t> predictedDespawns;
 	// Of those, the ones not predicted that the server sent a value of for the despawn's tick or
 	// later (it still had them): undone after the packets are handled.
 	std::vector<flecs::entity_t> despawnsContradicted;
@@ -1451,6 +1466,9 @@ struct State
 	std::unique_ptr<SharedPeerTap> tap; // sharedPeer: attached to peer while the role runs
 	bool presenting = false; // the PresentPredicted system is enabled
 	bool delaying = false; // the DelayInputs system is enabled (ClientConfig::inputDelayTicks)
+	// The module's own systems, found once when the state is made.
+	flecs::entity_t presentSystem = 0;
+	flecs::entity_t delaySystem = 0;
 	State() = default;
 	State(const State &) = delete;
 	State &operator=(const State &) = delete;
@@ -1504,6 +1522,20 @@ void RecordPresent(ClientSide &client, RemoteEntity &remote, uint32_t ruleIndex,
 // tick) when there is none.
 bool ReadOrigin(BitStream &in, uint32_t tick, double &origin, bool &dated);
 } // namespace ecs_client_detail
+
+// Client, with PredictedDespawn on an entity the server knows: the tick the client despawned it
+// for, kept until the server despawns it too (or the prediction is undone).
+struct PredictedDespawnTick
+{
+	uint32_t tick = 0;
+};
+
+// Client: an entity made for a server entity a value named before its spawn arrived (the spawn
+// turns it into the remote entity, with Remote). \a networkId is the whole id (with generation).
+struct Placeholder
+{
+	uint64_t networkId = 0;
+};
 
 // Singleton holding the replication runtime of a world.
 struct Runtime
@@ -1559,6 +1591,33 @@ void ForEachWith(flecs::world_t *world, flecs::id_t id, Fn &&fn)
 	}
 }
 
+// A cached query that lives in a role's observer scope (deleted with it at stop), kept as its
+// entity: \a builder is a configured flecs::query_builder.
+template <class Builder>
+flecs::entity_t MakeQuery(Builder &&builder)
+{
+	return builder.cache_kind(flecs::QueryCacheAuto).build().entity().id();
+}
+
+// Iterates the query of query entity \a query (MakeQuery): \a fn(iter, row).
+template <class Fn>
+void ForEachMatch(flecs::world_t *world, flecs::entity_t query, Fn &&fn)
+{
+	const EcsPoly *poly = query ? ecs_get_pair(world, query, EcsPoly, EcsQuery) : nullptr;
+	if (!poly)
+	{
+		return;
+	}
+	ecs_iter_t it = ecs_query_iter(world, static_cast<ecs_query_t *>(poly->poly));
+	while (ecs_query_next(&it))
+	{
+		for (int32_t i = 0; i < it.count; ++i)
+		{
+			fn(it, i);
+		}
+	}
+}
+
 // The entities with \a id, collected (safe to change them afterwards).
 std::vector<flecs::entity_t> CollectWith(flecs::world_t *world, flecs::id_t id);
 
@@ -1574,6 +1633,9 @@ void ServerSend(flecs::world &world, State &state);
 // PredictedDespawn on a world that is not a client: the entities with it are deleted (end of frame).
 void DeleteDespawned(flecs::world &world);
 flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid);
+// The record of the connection whose ConnectedClient entity is \a entity, or null: read from the
+// entity's ConnectedClient, the guid the records are kept by.
+ClientRecord *ConnectionOf(flecs::world_t *world, ServerSide &side, flecs::entity_t entity);
 // The GUID's record is a closed connection waiting for its closure (shared peer).
 bool ServerClientClosed(const State &state, PeerGuid guid);
 NetworkId AllocateNetId(ServerSide &side);

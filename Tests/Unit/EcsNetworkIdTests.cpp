@@ -231,6 +231,13 @@ TEST_F(NetworkIds, AValueNamingAnEntityNamesItsGenerationToo)
 	const flecs::entity_t placeholder = Mirror(client, early).get<Target>().entity;
 	ASSERT_NE(0u, placeholder);
 	EXPECT_EQ(ecs::detail::WireEntity(server.c_ptr(), later.id()), ecs::GetNetworkId(client, placeholder).value);
+	// Once it is replicated, the placeholder is its remote entity, and no placeholder any more.
+	later.add<ecs::Replicated>();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, later); }));
+	EXPECT_EQ(placeholder, Mirror(client, later).id());
+	EXPECT_FALSE(Mirror(client, later).has<ecs::detail::Placeholder>());
+	EXPECT_EQ(later.get<ecs::NetworkId>().value, ecs::GetNetworkId(client, placeholder).value);
 }
 
 TEST_F(NetworkIds, AnIdReservedForAnEntityNotYetReplicatedHasItsGeneration)
@@ -384,4 +391,32 @@ TEST_F(NetworkIds, AnIdWithAGenerationPastTheLastIsRefused)
 	EXPECT_FALSE(ecs::detail::ReadNetworkId(zero, read));
 	StartServer();
 	EXPECT_EQ(0u, ecs::FindByNetworkId(server, ecs::NetworkId{uint64_t(1) << 60}));
+}
+
+// A game observer of NetworkId that replicates more entities while the server names the new ones:
+// those get their NetworkId too (the list being named grows under the loop).
+TEST_F(NetworkIds, EntitiesReplicatedByANetworkIdObserverAreNamedToo)
+{
+	StartServer();
+	int spawned = 0;
+	server.observer<const ecs::NetworkId>().event(flecs::OnSet).each([&](flecs::entity, const ecs::NetworkId &)
+	                                                                 {
+		if (spawned == 0)
+		{
+			for (; spawned < 64; ++spawned)
+			{
+				server.entity().add<ecs::Replicated>().set(Health{2});
+			}
+		} });
+	Spawn();
+	Frames(3);
+	ASSERT_EQ(64, spawned);
+	int unnamed = 0;
+	server.query_builder().with<ecs::Replicated>().build().each([&](flecs::entity entity)
+	                                                            {
+		if (!entity.has<ecs::NetworkId>())
+		{
+			++unnamed;
+		} });
+	EXPECT_EQ(0, unnamed);
 }

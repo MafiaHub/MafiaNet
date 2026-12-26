@@ -252,34 +252,6 @@ namespace ecs_lanes_detail
 
 constexpr int MaxDepth = 32;
 
-const EcsType *MetaOf(flecs::world_t *world, flecs::entity_t type)
-{
-	return type && ecs_is_alive(world, type) ? ecs_get(world, type, EcsType) : nullptr;
-}
-
-ecs_primitive_kind_t PrimitiveOf(flecs::world_t *world, flecs::entity_t type)
-{
-	const EcsType *meta = MetaOf(world, type);
-	if (!meta)
-	{
-		return static_cast<ecs_primitive_kind_t>(0);
-	}
-	switch (meta->kind)
-	{
-	case EcsPrimitiveType:
-		return ecs_get(world, type, EcsPrimitive)->kind;
-	case EcsEnumType:
-	{
-		const EcsEnum *e = ecs_get(world, type, EcsEnum);
-		return e && e->underlying_type ? PrimitiveOf(world, e->underlying_type) : EcsI32;
-	}
-	case EcsBitmaskType:
-		return EcsU32;
-	default:
-		return static_cast<ecs_primitive_kind_t>(0);
-	}
-}
-
 const Quantize *QuantizeOf(flecs::world_t *world, flecs::entity_t entity)
 {
 	return entity && ecs_is_alive(world, entity) ? flecs::entity(world, entity).try_get<Quantize>() : nullptr;
@@ -289,13 +261,13 @@ const Quantize *QuantizeOf(flecs::world_t *world, flecs::entity_t entity)
 // std::vector registered with ecs::ReflectVector), else 0.
 flecs::entity_t VectorElementOf(flecs::world_t *world, flecs::entity_t type)
 {
-	const EcsType *meta = MetaOf(world, type);
+	const EcsType *meta = TypeOf(world, type);
 	if (!meta || meta->kind != EcsOpaqueType)
 	{
 		return 0;
 	}
 	const EcsOpaque *opaque = ecs_get(world, type, EcsOpaque);
-	const EcsType *as = opaque ? MetaOf(world, opaque->as_type) : nullptr;
+	const EcsType *as = opaque ? TypeOf(world, opaque->as_type) : nullptr;
 	if (!as || as->kind != EcsVectorType || !opaque->serialize || !opaque->ensure_element || !opaque->resize)
 	{
 		return 0;
@@ -335,7 +307,7 @@ struct Builder
 	// A scalar (or anything else) at \a offset. \a quantize and the range come from the member.
 	bool Scalar(flecs::entity_t type, uint32_t offset, const Quantize *quantize, const ecs_member_value_range_t *range, int depth)
 	{
-		const EcsType *meta = MetaOf(world, type);
+		const EcsType *meta = TypeOf(world, type);
 		if (!meta)
 		{
 			return Fail("no reflection data (describe it with .member<>() or set an ecs::Codec)");
@@ -379,9 +351,19 @@ struct Builder
 			}
 			Lane lane;
 			lane.kind = LaneKind::Blob;
-			lane.source = VectorElementOf(world, type) ? LaneSource::BlobVector : LaneSource::BlobReflect;
 			lane.offset = offset;
 			lane.type = type;
+			lane.info = ecs_get_type_info(world, type);
+			lane.element = VectorElementOf(world, type);
+			lane.source = lane.element ? LaneSource::BlobVector : LaneSource::BlobReflect;
+			if (lane.element)
+			{
+				const EcsOpaque *opaque = ecs_get(world, type, EcsOpaque);
+				lane.elementInfo = ecs_get_type_info(world, lane.element);
+				lane.serialize = opaque->serialize;
+				lane.ensureElement = opaque->ensure_element;
+				lane.resize = opaque->resize;
+			}
 			Push(lane);
 			return true;
 		}
@@ -392,7 +374,7 @@ struct Builder
 		default:
 			return Fail("unsupported reflection kind");
 		}
-		const ecs_primitive_kind_t kind = PrimitiveOf(world, type);
+		const ecs_primitive_kind_t kind = ScalarKind(world, type);
 		Lane lane;
 		lane.offset = offset;
 		lane.primitive = kind;
@@ -455,6 +437,7 @@ struct Builder
 			lane.kind = LaneKind::Blob;
 			lane.source = LaneSource::BlobReflect;
 			lane.type = type;
+			lane.info = ecs_get_type_info(world, type);
 			break;
 		}
 		case EcsEntity:
@@ -562,7 +545,7 @@ struct Builder
 			}
 			for (int32_t i = 0; i < 4; ++i)
 			{
-				if (members[i].count > 1 || PrimitiveOf(world, members[i].type) != EcsF32)
+				if (members[i].count > 1 || ScalarKind(world, members[i].type) != EcsF32)
 				{
 					return Fail("ecs::SmallestThree needs a struct of four float members");
 				}
@@ -816,7 +799,7 @@ void DequantizeQuat(unsigned char *p, const Lane &part, const uint64_t in[4])
 }
 
 // One framed element: its bit length, then its bits, which must decode as one \a element.
-bool ReadFramedElement(flecs::world_t *world, flecs::entity_t element, BitStream &in, Encoded &out, ReadContext &context)
+bool ReadFramedElement(flecs::world_t *world, const Lane &lane, BitStream &in, Encoded &out, ReadContext &context)
 {
 	uint64_t bits;
 	if (!ReadVarBits(in, bits) || bits > MaxRecordBits || bits > in.GetNumberOfUnreadBits() || !ReadEncoded(in, static_cast<BitSize_t>(bits), out))
@@ -824,8 +807,8 @@ bool ReadFramedElement(flecs::world_t *world, flecs::entity_t element, BitStream
 		return false;
 	}
 	EncodedReader check(out);
-	TypedScratch scratch(ecs_get_type_info(world, element));
-	return scratch.Get() && DecodeReflected(world, element, scratch.Get(), check, context) && check.GetNumberOfUnreadBits() == 0;
+	TypedScratch scratch(lane.elementInfo);
+	return scratch.Get() && DecodeReflected(world, lane.element, scratch.Get(), check, context) && check.GetNumberOfUnreadBits() == 0;
 }
 
 // A framed vector: the element count, then each element as its bit length and its reflected
@@ -867,7 +850,7 @@ void WriteFramedVector(BitStream &out, const std::vector<Encoded> &elements)
 }
 
 // The elements of a framed vector, each decoded into a scratch element to validate it.
-bool ReadFramedVector(flecs::world_t *world, flecs::entity_t element, BitStream &in, std::vector<Encoded> &out, ReadContext &context)
+bool ReadFramedVector(flecs::world_t *world, const Lane &lane, BitStream &in, std::vector<Encoded> &out, ReadContext &context)
 {
 	uint64_t count;
 	if (!ReadVarUInt(in, count) || count > MaxCollectionLength)
@@ -878,7 +861,7 @@ bool ReadFramedVector(flecs::world_t *world, flecs::entity_t element, BitStream 
 	for (uint64_t i = 0; i < count; ++i)
 	{
 		Encoded bits;
-		if (!ReadFramedElement(world, element, in, bits, context))
+		if (!ReadFramedElement(world, lane, in, bits, context))
 		{
 			return false;
 		}
@@ -940,7 +923,7 @@ bool ReadBlob(const ValueType &type, const Lane &lane, BitStream &in, Encoded &o
 	if (lane.source == LaneSource::BlobVector)
 	{
 		std::vector<Encoded> elements;
-		if (!ReadFramedVector(type.world, VectorElementOf(type.world, lane.type), in, elements, context))
+		if (!ReadFramedVector(type.world, lane, in, elements, context))
 		{
 			return false;
 		}
@@ -948,7 +931,7 @@ bool ReadBlob(const ValueType &type, const Lane &lane, BitStream &in, Encoded &o
 		return true;
 	}
 	const BitSize_t start = in.GetReadOffset();
-	TypedScratch scratch(ecs_get_type_info(type.world, lane.type));
+	TypedScratch scratch(lane.info);
 	if (!scratch.Get() || !DecodeReflected(type.world, lane.type, scratch.Get(), in, context))
 	{
 		return false;
@@ -1124,8 +1107,7 @@ void QuantizeValue(const ValueType &type, const void *value, Lanes &out, const W
 			ser.member_ = &VectorElementMember;
 			ser.world = type.world;
 			ser.ctx = &writer;
-			const EcsOpaque *opaque = ecs_get(type.world, lane.type, EcsOpaque);
-			if (opaque->serialize(&ser, p) != 0 || !writer.ok)
+			if (lane.serialize(&ser, p) != 0 || !writer.ok)
 			{
 				elements.clear();
 			}
@@ -1238,15 +1220,13 @@ bool DequantizeValue(const ValueType &type, const Lanes &lanes, void *value, Rea
 			{
 				return false;
 			}
-			const flecs::entity_t element = VectorElementOf(type.world, lane.type);
-			const EcsOpaque *opaque = ecs_get(type.world, lane.type, EcsOpaque);
 			const std::vector<Encoded> elements = SplitFramedVector(lanes.blobs[v]);
-			opaque->resize(p, elements.size());
+			lane.resize(p, elements.size());
 			for (std::size_t e = 0; e < elements.size(); ++e)
 			{
-				void *slot = opaque->ensure_element(p, e);
+				void *slot = lane.ensureElement(p, e);
 				EncodedReader in(elements[e]);
-				if (!slot || !DecodeReflected(type.world, element, slot, in, context))
+				if (!slot || !DecodeReflected(type.world, lane.element, slot, in, context))
 				{
 					return false;
 				}
@@ -1752,7 +1732,6 @@ namespace ecs_lanes_detail
 // VectorDelta's edit against \a base (null: parsed only, the result is meaningless).
 bool ReadVectorDelta(const ValueType &type, const Lane &lane, BitStream &in, const Encoded *base, Lanes &out, uint64_t &v, ReadContext &context)
 {
-	const flecs::entity_t element = VectorElementOf(type.world, lane.type);
 	uint64_t count;
 	if (!ReadVarBits(in, count) || count > MaxCollectionLength)
 	{
@@ -1788,7 +1767,7 @@ bool ReadVectorDelta(const ValueType &type, const Lane &lane, BitStream &in, con
 		}
 		else
 		{
-			if (!ReadFramedElement(type.world, element, in, bits, context))
+			if (!ReadFramedElement(type.world, lane, in, bits, context))
 			{
 				return false;
 			}

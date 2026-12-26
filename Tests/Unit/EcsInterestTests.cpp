@@ -113,6 +113,39 @@ TEST_F(EcsInterest, MovingAnEntityStreamsItOutAndBackIn)
 	EXPECT_EQ(2, Mirror(client, entity).get<Tag>().value);
 }
 
+TEST_F(EcsInterest, AClientEntityTheGameDeletesLeavesTheGrid)
+{
+	flecs::entity nearby = At(100, 100);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 110, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, nearby); }));
+	const PeerGuid guid = ToPeerGuid(clients[0].peer->GetMyGUID());
+	std::vector<NetworkID> visible;
+	ecs::GetInterestGrid(server)->GetVisible(guid, visible);
+	ASSERT_FALSE(visible.empty());
+	ClientEntity(0).destruct();
+	Frames(2);
+	ecs::GetInterestGrid(server)->GetVisible(guid, visible);
+	EXPECT_TRUE(visible.empty());
+}
+
+TEST_F(EcsInterest, AnEntityWithACopyOfAConnectionIsNotItsClient)
+{
+	flecs::entity nearby = At(100, 100);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Authorized(client); }));
+	Observe(0, 110, 100);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, nearby); }));
+	flecs::entity copy = server.entity().set(ClientEntity(0).get<ecs::ConnectedClient>());
+	EXPECT_TRUE(ecs::IsVisibleTo(server, nearby, ClientEntity(0)));
+	EXPECT_FALSE(ecs::IsVisibleTo(server, nearby, copy));
+}
+
 TEST_F(EcsInterest, WithoutAnObserverOnlyNonSpatialEntitiesArrive)
 {
 	flecs::entity spatial = At(100, 100);

@@ -358,6 +358,8 @@ std::shared_ptr<State> StateOf(flecs::world &world)
 	if (!runtime.state)
 	{
 		runtime.state = std::make_shared<State>();
+		runtime.state->presentSystem = world.lookup("mafianet::ecs::PresentPredicted");
+		runtime.state->delaySystem = world.lookup("mafianet::ecs::DelayInputs");
 		world.atfini(&ReleasePresentedValues);
 	}
 	return runtime.state;
@@ -419,8 +421,8 @@ bool QueueServerMessage(flecs::world &world, flecs::entity_t type, const void *m
 	auto &server = *state->server;
 	if (target.mode == ToClients::Mode::Direct)
 	{
-		auto client = server.clientByEntity.find(target.client);
-		if (client == server.clientByEntity.end() || !server.clients[client->second].authorized)
+		const ClientRecord *client = ConnectionOf(world.c_ptr(), server, target.client);
+		if (!client || !client->authorized)
 		{
 			return false;
 		}
@@ -447,8 +449,7 @@ bool QueueServerMessage(flecs::world &world, flecs::entity_t type, const void *m
 		}
 		auto outgoing = std::make_unique<OutgoingMessage>();
 		outgoing->channel = messageType.options.channel;
-		body.ResetReadPointer();
-		outgoing->bits.Write(body);
+		AppendStream(outgoing->bits, body);
 		client.outgoing.push_back(std::move(outgoing));
 	}
 	return true;
@@ -566,8 +567,8 @@ void SyncPresentSystem(flecs::world &world, State &state)
 	{
 		ClientWithdrawPredicted(world, state);
 	}
-	flecs::entity system = world.lookup("mafianet::ecs::PresentPredicted");
-	if (!system)
+	flecs::entity system(world, state.presentSystem);
+	if (!state.presentSystem)
 	{
 		return;
 	}
@@ -590,8 +591,8 @@ void SyncDelaySystem(flecs::world &world, State &state)
 	{
 		return;
 	}
-	flecs::entity system = world.lookup("mafianet::ecs::DelayInputs");
-	if (!system)
+	flecs::entity system(world, state.delaySystem);
+	if (!state.delaySystem)
 	{
 		return;
 	}
@@ -777,13 +778,12 @@ flecs::entity_t ReadContext::MapEntity(uint64_t networkId)
 		{
 			return 0;
 		}
-		client->serverOf.erase(known->second.local);
 		ecs_delete(world, known->second.local);
 	}
 	auto &remote = client->remote[index];
 	remote.local = ecs_new(world);
 	remote.generation = generation;
-	client->serverOf[remote.local] = index;
+	flecs::entity(world, remote.local).set(detail::Placeholder{NetworkId::Of(static_cast<uint32_t>(index), generation).value});
 	return remote.local;
 }
 
@@ -831,13 +831,19 @@ uint64_t WireEntity(flecs::world_t *world, flecs::entity_t entity)
 
 NetworkId ServerIdOf(const ClientSide &client, flecs::entity_t local)
 {
-	auto index = client.serverOf.find(local);
-	if (index == client.serverOf.end())
+	flecs::world_t *w = client.world;
+	if (!local || !ecs_is_alive(w, local))
 	{
 		return {};
 	}
-	auto remote = client.remote.find(index->second);
-	return NetworkId::Of(static_cast<uint32_t>(index->second), remote == client.remote.end() ? 0 : remote->second.generation);
+	const flecs::entity entity(w, local);
+	if (const auto *placeholder = entity.try_get<Placeholder>())
+	{
+		return NetworkId{placeholder->networkId};
+	}
+	// A despawned entity kept to be presented (Despawning) names nothing any more.
+	const auto *remote = entity.try_get<Remote>();
+	return remote && !entity.has<Despawning>() ? NetworkId{remote->networkId} : NetworkId{};
 }
 
 void WriteRuleSet(BitStream &out, uint64_t mask, uint32_t ruleCount)
@@ -950,6 +956,8 @@ Replication::Replication(flecs::world &world)
 	world.component<Timeline>("Timeline").add(flecs::Singleton);
 	world.component<ReceivedPackets>("ReceivedPackets").add(flecs::Singleton);
 	world.component<detail::Runtime>("Runtime").add(flecs::Singleton);
+	world.component<detail::PredictedDespawnTick>("PredictedDespawnTick");
+	world.component<detail::Placeholder>("Placeholder");
 	world.component<ReplicationStats>("ReplicationStats");
 	world.component<ComponentTraffic>("ComponentTraffic");
 	world.component<TokenStats>("TokenStats");
@@ -1087,9 +1095,10 @@ void Receive(flecs::world &world)
 	{
 		detail::ClientRestoreFrame(world, *state); // before anything reads what was shown
 	}
-	if (auto *packets = world.try_get_mut<ReceivedPackets>())
+	if (auto *packets = world.try_get_mut<ReceivedPackets>(); packets && !packets->packets.empty())
 	{
 		packets->packets.clear();
+		world.modified<ReceivedPackets>();
 	}
 	RakPeerInterface &peer = *state->peer;
 	if (state->tap)
@@ -1261,13 +1270,7 @@ static ClientRecord *ClientOf(flecs::world &world, flecs::entity_t client)
 	{
 		return nullptr;
 	}
-	auto guid = state->server->clientByEntity.find(client);
-	if (guid == state->server->clientByEntity.end())
-	{
-		return nullptr;
-	}
-	auto found = state->server->clients.find(guid->second);
-	return found == state->server->clients.end() ? nullptr : &found->second;
+	return ConnectionOf(world.c_ptr(), *state->server, client);
 }
 
 static bool LiveOn(const ClientRecord &client, flecs::entity_t entity)

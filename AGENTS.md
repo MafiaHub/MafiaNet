@@ -299,7 +299,10 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
 - Flecs is a public dependency (`cmake/FetchFlecs.cmake`): `MafiaNetStatic` links `flecs::flecs_static`, the shared
   `MafiaNet` links the shared `flecs::flecs`. Never link a second static Flecs into the shared library: a process must
   have one Flecs runtime.
-- Change detection is Flecs `OnSet`: writes must go through `set<T>()` or be followed by `modified<T>()`.
+- Change detection is Flecs `OnSet`: writes must go through `set<T>()` or be followed by `modified<T>()`. A
+  singleton the library changes during a frame is reported once, with the frame's final values, not at each step
+  of the frame or each replayed tick (`Timeline` from `ClientSend`, once more after a rollback); tests count the
+  events exactly (`EXPECT_EQ`, not `EXPECT_GE`).
 - Flecs rules that bite: never pass a tag as a typed `each`/observer argument (iterate by id or use `.with<T>()`);
   never change a component while iterating its tables (collect first); do not create entities inside a module
   constructor (they land in the module scope); running a pipeline from inside a system crashes, run systems with
@@ -319,13 +322,28 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
   - Observers (and queries) skip disabled entities unless built with `.query_flags(EcsQueryMatchDisabled)`, and
     that includes replication's own: a disabled entity that is deleted is not seen going. Enable it first
     (`DeleteDespawned`). A tag that must hide its entity carries `(With, Disabled)` (`PredictedDespawn`); `With`
-    only adds, so undoing removes both.
+    only adds, so undoing removes both. `yield_existing` on a one-term observer goes through `ecs_each_id` and
+    includes disabled entities; a second term (even a `.filter()` one) makes it a query, which skips them
+    (`EcsLifecycle.ADisabledEntityReplicatedBeforeTheServerStartsIsTracked`).
+  - A role's observers and cached queries are created under its observer scope entity (`ecs_set_scope`,
+    `observerScope`) and deleted with it at stop. Keep the query's entity id only (`MakeQuery`, walked with
+    `ForEachMatch`), never a `flecs::query` member: its destructor would touch a query the scope already freed.
+    Name query entities `...Query`, so a lookup by a component's name cannot find them.
+  - Never keep a map or set of what a component or tag on the entity already holds (`serverOf`, `controlled`,
+    `clientByEntity` and `predictedDespawns` were): read the component, put library-only data in a private
+    `detail::` component, and walk them with a cached query. A copy outside the world must be updated on every
+    deletion path, and one is always missed.
+  - Flecs orders a phase's systems by their whole 64-bit id (`flecs_entity_compare`). Code that rebuilds that
+    order (the rollback's `SimulateSystems`) sorts on the full id: a recycled id's generation is in the high bits.
   - Flecs deletes children with their parent. Before the client deletes a remote entity, the remote children it
     still keeps are taken from under it (`DetachChildren`); every deletion path of a remote entity needs it.
     Flecs' `Parent` component keeps a `ChildOf` pair, so `(ChildOf, *)` observers see both; read a parent with
     `ecs_get_parent`.
   - Look a Flecs API up in its docs (Context7, `/sandermertens/flecs`, version 4.2) before relying on when it runs,
     what it defers or what it allocates; do not guess.
+- A `Lane` field cached when the lanes are built (`info`, `element`, `serialize`, ...) is set in every branch that
+  makes a lane of that source, and each reflection kind that reaches it is tested: a primitive `flecs::String` and an
+  opaque `std::string` both make `BlobReflect` lanes, and only one was covered.
 - Replication hot paths (anything run per entity per tick, per input, per owner update) do not heap-allocate in
   steady state: recycle storage (`KeepRewind` reuses the slot that left the window), keep per-tick data in one
   container entry rather than parallel maps, and prefer `std::unique_ptr` to `std::shared_ptr` when nothing shares.
@@ -339,10 +357,10 @@ IPv6 is always compiled in (there is no `RAKNET_SUPPORT_IPV6` macro; `defines.h`
 - Client entity identity: a value can name an entity before its spawn arrives (a placeholder is made for it), and a
   rollback can replay ticks before a predicted entity existed. Code that binds a local entity to a server one
   (adoption) must handle a live placeholder, and replays must not simulate entities before their first confirmed
-  tick (they are disabled until it). Never keep a pointer, reference or iterator into client bookkeeping across calls that run
+  tick (they are disabled until it). Never keep a pointer, reference or iterator into client or server bookkeeping across calls that run
   game observers (`set`, `add`, `remove`, `ecs_delete`, including a placeholder's deletion, which removes
   pairs that target it): they may spawn predictions and grow it. Finish with an entry before the call,
-  index rather than iterate, or take the batch out of the list first (`DeletePreSpawned`). Tests prove
+  index rather than iterate (`side.unnamed`, which a range-for walked on the server), or take the batch out of the list first (`DeletePreSpawned`). Tests prove
   it with a game observer that spawns 64 predictions, run under ASan.
 - Values that cross the public API or the wire as doubles are checked with `std::isfinite`, never `x == x` (removed
   under `/fp:fast`); infinities count as malformed.

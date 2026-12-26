@@ -81,3 +81,62 @@ TEST(EcsLifecycle, RemovingTheRoleStopsReplicationAtOnce)
 	EXPECT_FALSE(entity.has<ecs::NetworkId>()); // stopped by the removal, not by the next frame
 	RakPeerInterface::DestroyInstance(peer);
 }
+
+TEST(EcsLifecycle, EntitiesReplicatedBeforeTheServerStartsAreTracked)
+{
+	RakPeerInterface *peer = RakPeerInterface::GetInstance();
+	flecs::world world;
+	world.import <Protocol>();
+	flecs::entity entity = world.entity().add<ecs::Replicated>().set(Health{1});
+	world.set(ecs::Server{peer});
+	EXPECT_NE(0u, ecs::GetNetworkId(world, entity).value);
+	world.progress();
+	EXPECT_TRUE(entity.has<ecs::NetworkId>());
+	world.remove<ecs::Server>();
+	RakPeerInterface::DestroyInstance(peer);
+}
+
+static int32_t CountObservers(flecs::world &world)
+{
+	return world.query_builder().with(flecs::Observer).build().count();
+}
+
+TEST(EcsLifecycle, StoppingTheServerDeletesItsObservers)
+{
+	RakPeerInterface *peer = RakPeerInterface::GetInstance();
+	flecs::world world;
+	world.import <Protocol>();
+	const int32_t before = CountObservers(world);
+	world.set(ecs::Server{peer});
+	ASSERT_GT(CountObservers(world), before);
+	world.remove<ecs::Server>();
+	EXPECT_EQ(before, CountObservers(world));
+	RakPeerInterface::DestroyInstance(peer);
+}
+
+TEST(EcsLifecycle, StoppingTheClientDeletesItsObservers)
+{
+	RakPeerInterface *peer = RakPeerInterface::GetInstance();
+	flecs::world world;
+	world.import <Protocol>();
+	const int32_t before = CountObservers(world);
+	world.set(ecs::Client{peer});
+	ASSERT_GT(CountObservers(world), before);
+	world.remove<ecs::Client>();
+	EXPECT_EQ(before, CountObservers(world));
+	RakPeerInterface::DestroyInstance(peer);
+}
+
+// As tracked as an enabled one: the start takes every entity that has Replicated.
+TEST(EcsLifecycle, ADisabledEntityReplicatedBeforeTheServerStartsIsTracked)
+{
+	RakPeerInterface *peer = RakPeerInterface::GetInstance();
+	flecs::world world;
+	world.import <Protocol>();
+	flecs::entity entity = world.entity().add<ecs::Replicated>().set(Health{1});
+	entity.disable();
+	world.set(ecs::Server{peer});
+	EXPECT_NE(0u, ecs::GetNetworkId(world, entity).value);
+	world.remove<ecs::Server>();
+	RakPeerInterface::DestroyInstance(peer);
+}

@@ -83,6 +83,7 @@ void SetStatus(flecs::world &world, ClientSide &client, ClientStatus::State next
 	auto &status = world.ensure<ClientStatus>();
 	status.state = next;
 	status.server = client.server;
+	world.modified<ClientStatus>();
 }
 
 // Deletes what this client spawned in its prediction (adopted ones are remote entities, deleted
@@ -141,8 +142,7 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.originClock = SlewedClock{};
 	client.lastClockMs = 0;
 	client.frameTicks = 0;
-	client.serverOf.clear();
-	client.controlled.clear();
+	world.remove_all<Placeholder>();
 	client.buffered.clear();
 	client.acks.clear();
 	client.outgoing.clear();
@@ -151,7 +151,7 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.preSpawned.clear();
 	client.preSpawnRepeats.clear();
 	client.despawnRequests.clear();
-	client.predictedDespawns.clear();
+	world.remove_all<PredictedDespawnTick>();
 	client.despawnsContradicted.clear();
 	client.frames.clear();
 	client.framesBlended = false;
@@ -165,7 +165,7 @@ void ResetSession(flecs::world &world, ClientSide &client)
 	client.leadCorrection = 0;
 	client.jitterTicks = 0;
 	client.simulationStarted = false;
-	world.ensure<Timeline>() = Timeline{};
+	world.set(Timeline{});
 }
 
 // -------------------------------------------------------------------------------------------
@@ -182,6 +182,7 @@ void SampleTick(flecs::world &world, ClientSide &client, uint32_t tick)
 	if (TickNewer(tick, replicationTick.value))
 	{
 		replicationTick.value = tick;
+		world.modified<ReplicationTick>();
 	}
 	if (client.timelineSamples && !TickNewer(tick, client.lastSampleTick))
 	{
@@ -300,7 +301,7 @@ double EstimatedServerTick(const ClientSide &client)
 	return client.tickMs > 0 ? client.anchorTick + (NowMs() - client.anchorMs) / client.tickMs : static_cast<double>(client.lastSampleTick);
 }
 
-void UpdateTimeline(flecs::world &world, State &state)
+static void UpdateTimelineValues(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
 	auto &timeline = world.ensure<Timeline>();
@@ -612,9 +613,9 @@ bool UseValue(flecs::world &world, State &state, uint64_t networkId, RemoteEntit
 			}
 			// A value for the tick of a despawn this client predicted, or a later one: the server
 			// still had the entity (one that is predicted is told by its rollback check).
-			if (ok && mode == ApplyMode::Mutation && !client.predictedDespawns.empty())
+			if (ok && mode == ApplyMode::Mutation)
 			{
-				if (auto despawned = client.predictedDespawns.find(local); despawned != client.predictedDespawns.end() && !TickNewer(despawned->second, tick))
+				if (const auto *despawned = flecs::entity(w, local).try_get<PredictedDespawnTick>(); despawned && !TickNewer(despawned->tick, tick))
 				{
 					client.despawnsContradicted.push_back(local);
 				}
@@ -784,7 +785,6 @@ bool Adopt(flecs::world &world, State &state, uint64_t networkId, uint32_t gener
 			{
 				RepointReferences(world, state, placeholder, adopted, changed);
 			}
-			client.serverOf.erase(placeholder);
 			ecs_delete(w, placeholder);
 		}
 		client.remote[networkId].local = adopted;
@@ -877,9 +877,9 @@ static void CollectKept(flecs::world_t *w, const ClientSide &client, flecs::enti
 	{
 		for (int32_t i = 0; i < it.count; ++i)
 		{
-			if (auto server = client.serverOf.find(it.entities[i]); server != client.serverOf.end())
+			if (const NetworkId server = ServerIdOf(client, it.entities[i]); server.value)
 			{
-				kept.emplace_back(it.entities[i], server->second);
+				kept.emplace_back(it.entities[i], server.Index());
 			}
 			else if (depth < MaxHierarchyDepth)
 			{
@@ -926,7 +926,6 @@ flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkI
 	// A placeholder made for an entity that had the index before, and never came: not this one.
 	if (remote.local && remote.generation != generation && ecs_is_alive(world.c_ptr(), remote.local))
 	{
-		client.serverOf.erase(remote.local);
 		ecs_delete(world.c_ptr(), remote.local);
 		remote.local = 0;
 	}
@@ -936,7 +935,7 @@ flecs::entity_t Spawn(flecs::world &world, ClientSide &client, uint64_t networkI
 	}
 	remote.generation = generation;
 	const flecs::entity_t local = remote.local;
-	client.serverOf[local] = networkId;
+	flecs::entity(world, local).remove<Placeholder>();
 	flecs::entity(world, local).set<Remote>({NetworkId::Of(static_cast<uint32_t>(networkId), generation).value});
 	// The children that waited for it.
 	auto waiting = client.orphans.equal_range(networkId);
@@ -970,8 +969,6 @@ void Despawn(flecs::world &world, ClientSide &client, uint64_t networkId, uint32
 		return;
 	}
 	RemoteEntity &remote = found->second;
-	client.serverOf.erase(remote.local);
-	client.controlled.erase(networkId);
 	if (remote.hasParent)
 	{
 		ForgetOrphan(client, remote.parent, networkId);
@@ -1072,14 +1069,6 @@ bool ApplyAuthority(flecs::world &world, State &state, BitStream &in, uint32_t t
 					rule.interpolate.withdraw(entity);
 				}
 			}
-		}
-		if (owned)
-		{
-			client.controlled.insert(networkId);
-		}
-		else
-		{
-			client.controlled.erase(networkId);
 		}
 		if (owned && !wasControlled)
 		{
@@ -1663,6 +1652,7 @@ void KeepPacket(flecs::world &world, const Packet &packet)
 	kept.data.assign(packet.data, packet.data + packet.length);
 	kept.disconnectCause = packet.disconnectCause;
 	world.ensure<ReceivedPackets>().packets.push_back(std::move(kept));
+	world.modified<ReceivedPackets>();
 }
 
 // -------------------------------------------------------------------------------------------
@@ -1673,12 +1663,21 @@ void KeepPacket(flecs::world &world, const Packet &packet)
 std::vector<std::pair<uint64_t, flecs::entity_t>> PredictedEntities(flecs::world &world, ClientSide &client)
 {
 	std::vector<std::pair<uint64_t, flecs::entity_t>> entities;
-	ForEachWith(world.c_ptr(), world.id<Predicted>(), [&](flecs::entity_t entity)
-	            {
-		auto server = client.serverOf.find(entity);
-		if (server != client.serverOf.end() && flecs::entity(world, entity).has<Remote>()){
-			entities.emplace_back(server->second, entity);
-} });
+	ForEachMatch(world.c_ptr(), client.predictedQuery, [&](const ecs_iter_t &it, int32_t row)
+	             {
+		const auto *remote = static_cast<const Remote *>(ecs_field_w_size(&it, sizeof(Remote), 1));
+		entities.emplace_back(NetworkId{remote[row].networkId}.Index(), it.entities[row]); });
+	return entities;
+}
+
+// The server ids of the remote entities this client controls (Controlled).
+std::vector<uint64_t> ControlledEntities(flecs::world_t *w, const ClientSide &client)
+{
+	std::vector<uint64_t> entities;
+	ForEachMatch(w, client.controlledQuery, [&](const ecs_iter_t &it, int32_t row)
+	             {
+		const auto *remote = static_cast<const Remote *>(ecs_field_w_size(&it, sizeof(Remote), 1));
+		entities.push_back(NetworkId{remote[row].networkId}.Index()); });
 	return entities;
 }
 
@@ -1970,7 +1969,7 @@ void RecordInputs(flecs::world &world, State &state, uint32_t tick)
 	const WriteContext context{world.c_ptr(), tick};
 	// Where the others are presented now (InputStatus::viewTick).
 	const double viewTick = world.get<Timeline>().interpolationTick;
-	for (uint64_t serverEntity : client.controlled)
+	for (uint64_t serverEntity : ControlledEntities(world.c_ptr(), client))
 	{
 		auto found = client.remote.find(serverEntity);
 		if (found == client.remote.end() || !ecs_is_alive(world.c_ptr(), found->second.local))
@@ -1995,7 +1994,7 @@ void RestoreInputs(flecs::world &world, State &state, uint32_t tick)
 {
 	auto &client = *state.client;
 	ReadContext context = State::MakeReadContext(world.c_ptr(), &client, tick);
-	for (uint64_t serverEntity : client.controlled)
+	for (uint64_t serverEntity : ControlledEntities(world.c_ptr(), client))
 	{
 		auto found = client.remote.find(serverEntity);
 		if (found == client.remote.end() || !ecs_is_alive(world.c_ptr(), found->second.local))
@@ -2021,7 +2020,7 @@ static void RestoreNewestInputs(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
 	flecs::world_t *w = world.c_ptr();
-	const std::vector<uint64_t> controlled(client.controlled.begin(), client.controlled.end()); // observers run below
+	const std::vector<uint64_t> controlled = ControlledEntities(w, client); // observers run below
 	for (uint64_t serverEntity : controlled)
 	{
 		auto found = client.remote.find(serverEntity);
@@ -2046,18 +2045,22 @@ static void RestoreNewestInputs(flecs::world &world, State &state)
 	}
 }
 
-// The game's SimulatePhase systems, in declaration order.
-std::vector<flecs::entity_t> SimulateSystems(flecs::world &world)
+// The order Flecs' pipeline runs the systems of a phase in: by their whole id.
+static int PipelineOrder(flecs::entity_t a, const void *, flecs::entity_t b, const void *)
+{
+	return (a > b) - (a < b);
+}
+
+// The game's SimulatePhase systems, in the order world.progress() runs them.
+std::vector<flecs::entity_t> SimulateSystems(flecs::world &world, const State &state)
 {
 	std::vector<flecs::entity_t> systems;
-	const flecs::entity_t delayInputs = world.lookup("mafianet::ecs::DelayInputs").id(); // the library's own: not the game's
-	ForEachWith(world.c_ptr(), world.id<SimulatePhase>(), [&](flecs::entity_t entity)
-	            {
-		if (entity != delayInputs && ecs_has_id(world.c_ptr(), entity, EcsSystem) && !ecs_has_id(world.c_ptr(), entity, EcsDisabled)){
-			systems.push_back(entity);
+	const flecs::entity_t delayInputs = state.delaySystem; // the library's own: not the game's
+	ForEachMatch(world.c_ptr(), state.client->simulateQuery, [&](const ecs_iter_t &it, int32_t row)
+	             {
+		if (it.entities[row] != delayInputs){
+			systems.push_back(it.entities[row]);
 } });
-	std::sort(systems.begin(), systems.end(), [](flecs::entity_t a, flecs::entity_t b)
-	          { return static_cast<uint32_t>(a) < static_cast<uint32_t>(b); });
 	return systems;
 }
 
@@ -2165,36 +2168,42 @@ static void UndoDespawn(flecs::world &world, flecs::entity_t entity)
 
 // Predicted despawns the server has not done in time are undone; those of entities gone (the
 // server's despawn came) are forgotten.
+// The entities whose predicted despawn is kept (PredictedDespawnTick), with that tick.
+static std::vector<std::pair<flecs::entity_t, uint32_t>> PredictedDespawns(flecs::world &world, const ClientSide &client)
+{
+	std::vector<std::pair<flecs::entity_t, uint32_t>> despawns;
+	ForEachMatch(world.c_ptr(), client.despawnTickQuery, [&](const ecs_iter_t &it, int32_t row)
+	             {
+		const auto *kept = static_cast<const PredictedDespawnTick *>(ecs_field_w_size(&it, sizeof(PredictedDespawnTick), 0));
+		despawns.emplace_back(it.entities[row], kept[row].tick); });
+	return despawns;
+}
+
 void ExpirePredictedDespawns(flecs::world &world, ClientSide &client)
 {
+	flecs::world_t *w = world.c_ptr();
 	std::vector<flecs::entity_t> undo;
+	// Each undone despawn lets its tick go at once: neither a repeat in the list nor the query
+	// below sees it again.
 	for (flecs::entity_t entity : client.despawnsContradicted)
 	{
-		if (client.predictedDespawns.erase(entity))
+		if (ecs_is_alive(w, entity) && flecs::entity(w, entity).has<PredictedDespawnTick>())
 		{
+			flecs::entity(w, entity).remove<PredictedDespawnTick>();
 			undo.push_back(entity);
 		}
 	}
 	client.despawnsContradicted.clear();
-	flecs::world_t *w = world.c_ptr();
 	const uint32_t latest = world.get<Timeline>().latestServerTick;
-	for (auto it = client.predictedDespawns.begin(); it != client.predictedDespawns.end();)
+	for (const auto &[entity, tick] : PredictedDespawns(world, client))
 	{
-		if (!ecs_is_alive(w, it->first))
+		if (TickNewer(latest, tick + client.config.predictionTimeoutTicks))
 		{
-			it = client.predictedDespawns.erase(it);
-		}
-		else if (TickNewer(latest, it->second + client.config.predictionTimeoutTicks))
-		{
-			undo.push_back(it->first);
-			it = client.predictedDespawns.erase(it);
-		}
-		else
-		{
-			++it;
+			flecs::entity(w, entity).remove<PredictedDespawnTick>();
+			undo.push_back(entity);
 		}
 	}
-	for (flecs::entity_t entity : undo) // runs game observers: after the map is done with
+	for (flecs::entity_t entity : undo) // runs game observers: once the ticks are let go
 	{
 		UndoDespawn(world, entity);
 	}
@@ -2222,8 +2231,7 @@ void Rollback(flecs::world &world, State &state)
 		}
 		const RemoteEntity &remote = found->second;
 		// A value for a tick at or after a despawn this client predicted: the server still had it.
-		if (auto despawned = client.predictedDespawns.find(remote.local);
-		    despawned != client.predictedDespawns.end() && !TickNewer(despawned->second, check.tick))
+		if (const auto *despawned = flecs::entity(w, remote.local).try_get<PredictedDespawnTick>(); despawned && !TickNewer(despawned->tick, check.tick))
 		{
 			contradicted.push_back(remote.local);
 			if (!mismatch || TickNewer(from, check.tick))
@@ -2265,25 +2273,24 @@ void Rollback(flecs::world &world, State &state)
 	}
 	const auto entities = PredictedEntities(world, client);
 	const uint32_t current = timeline.simulationTick;
-	const std::vector<flecs::entity_t> systems = SimulateSystems(world);
+	const std::vector<flecs::entity_t> systems = SimulateSystems(world, state);
 	const bool replay = !systems.empty() && TickNewer(current, from) && current - from <= client.config.maxRollbackTicks;
 	const uint32_t restoreTick = replay ? from : timeline.latestServerTick;
 	// Despawns predicted after the restored tick are undone when the ticks are replayed (the replay
 	// despawns again what it still despawns), and those the server contradicted in any case.
 	std::vector<flecs::entity_t> undo;
-	for (auto it = client.predictedDespawns.begin(); it != client.predictedDespawns.end();)
+	for (const auto &[entity, tick] : PredictedDespawns(world, client))
 	{
-		if ((replay && TickNewer(it->second, from)) || std::find(contradicted.begin(), contradicted.end(), it->first) != contradicted.end())
+		if ((replay && TickNewer(tick, from)) || std::find(contradicted.begin(), contradicted.end(), entity) != contradicted.end())
 		{
-			undo.push_back(it->first);
-			it = client.predictedDespawns.erase(it);
-		}
-		else
-		{
-			++it;
+			undo.push_back(entity);
 		}
 	}
-	for (flecs::entity_t entity : undo) // game observers run: after the map is done with
+	for (flecs::entity_t entity : undo)
+	{
+		flecs::entity(w, entity).remove<PredictedDespawnTick>();
+	}
+	for (flecs::entity_t entity : undo) // game observers run: once the ticks are let go
 	{
 		UndoDespawn(world, entity);
 	}
@@ -2384,7 +2391,7 @@ void Rollback(flecs::world &world, State &state)
 		std::vector<LiveInput> liveInputs;
 		{
 			const WriteContext live{w, current};
-			for (uint64_t serverEntity : client.controlled)
+			for (uint64_t serverEntity : ControlledEntities(world.c_ptr(), client))
 			{
 				if (auto controlled = client.remote.find(serverEntity); controlled != client.remote.end() && ecs_is_alive(w, controlled->second.local))
 				{
@@ -2446,6 +2453,7 @@ void Rollback(flecs::world &world, State &state)
 		after.simulationTick = current;
 		after.rollingBack = false;
 		++after.rollbacks;
+		world.modified<Timeline>(); // once the replay is over: its ticks are not changes of the frame
 		for (const LiveInput &live : liveInputs) // the replay left the last replayed tick's
 		{
 			auto controlled = client.remote.find(live.serverEntity); // again: applying runs game observers
@@ -2919,7 +2927,7 @@ void SendOwnerWrites(flecs::world &world, State &state)
 	std::vector<uint64_t> sent;
 	BitStream payload;
 	const WriteContext context{w, world.get<Timeline>().simulationTick};
-	for (uint64_t serverEntity : client.controlled)
+	for (uint64_t serverEntity : ControlledEntities(world.c_ptr(), client))
 	{
 		auto found = client.remote.find(serverEntity);
 		if (found == client.remote.end() || !ecs_is_alive(w, found->second.local))
@@ -3013,7 +3021,7 @@ void SendInputs(flecs::world &world, State &state)
 	const uint32_t newest = world.get<Timeline>().simulationTick + (state.delaying ? client.config.inputDelayTicks : 0);
 	const uint32_t count = std::max<uint32_t>(1, std::min<uint32_t>(client.config.inputRedundancy, static_cast<uint32_t>(MaxInputsPerMessage)));
 	BitStream value;
-	for (uint64_t serverEntity : client.controlled)
+	for (uint64_t serverEntity : ControlledEntities(world.c_ptr(), client))
 	{
 		auto found = client.remote.find(serverEntity);
 		if (found == client.remote.end())
@@ -3081,6 +3089,9 @@ void SendInputs(flecs::world &world, State &state)
 void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 {
 	std::weak_ptr<State> weak = state;
+	// Every observer is a child of one entity: ClientStop deletes them with it.
+	state->client->observerScope = world.entity().id();
+	const flecs::entity_t previousScope = ecs_set_scope(world.c_ptr(), state->client->observerScope);
 	for (uint32_t ruleIndex = 0; ruleIndex < state->rules.size(); ++ruleIndex)
 	{
 		const Rule &rule = state->rules[ruleIndex];
@@ -3089,8 +3100,8 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			continue;
 		}
 		const flecs::entity_t event = rule.value.empty ? flecs::OnAdd : flecs::OnSet;
-		auto observer = world.observer().with(rule.value.id).event(event).each([weak, ruleIndex](flecs::iter &it, size_t row)
-		                                                                       {
+		world.observer().with(rule.value.id).event(event).each([weak, ruleIndex](flecs::iter &it, size_t row)
+		                                                       {
 			auto locked = weak.lock();
 			if (!locked || locked->role != Role::Client){
 				return;
@@ -3100,11 +3111,11 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 			if (client.applyingEntity == entity && client.applyingComponent == locked->rules[ruleIndex].value.id){
 				return;
 }
-			auto server = client.serverOf.find(it.entity(row).id());
-			if (server == client.serverOf.end()){
+			const NetworkId server = ServerIdOf(client, entity);
+			if (!server.value){
 				return;
 }
-			auto remote = client.remote.find(server->second);
+			auto remote = client.remote.find(server.Index());
 			if (remote == client.remote.end() || !remote->second.controlled){
 				return;
 }
@@ -3112,18 +3123,17 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 				remote->second.ownerChange.assign(locked->rules.size(), 0);
 }
 			remote->second.ownerChange[ruleIndex] = client.ownerClock + 1; });
-		state->client->observers.push_back(observer.id());
 	}
 	// What the game spawns in its prediction, keyed by the tick being simulated: a replay that
 	// spawns it again (its key already known) spawns nothing.
-	auto preSpawn = world.observer<const PreSpawned>().event(flecs::OnSet).each([weak](flecs::entity entity, const PreSpawned &preSpawned)
-	                                                                            {
+	world.observer<const PreSpawned>().event(flecs::OnSet).each([weak](flecs::entity entity, const PreSpawned &preSpawned)
+	                                                            {
 		auto locked = weak.lock();
 		if (!locked || locked->role != Role::Client){
 			return;
 }
 		auto &client = *locked->client;
-		if (client.serverOf.count(entity.id())){
+		if (ServerIdOf(client, entity.id()).value){
 			return; // already the server's
 }
 		flecs::world w = entity.world();
@@ -3151,11 +3161,10 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		entry.tick = tick;
 		entry.salt = preSpawned.salt;
 		client.preSpawned.push_back(std::move(entry)); });
-	state->client->observers.push_back(preSpawn.id());
 	// PredictedDespawn brings Disabled along: the observer must see disabled entities. It only
 	// records (the tag is taken at the end of the frame, or of each replayed tick's commands).
-	auto despawn = world.observer().with<PredictedDespawn>().event(flecs::OnAdd).query_flags(EcsQueryMatchDisabled).each([weak](flecs::iter &it, size_t row)
-	                                                                                                                     {
+	world.observer().with<PredictedDespawn>().event(flecs::OnAdd).query_flags(EcsQueryMatchDisabled).each([weak](flecs::iter &it, size_t row)
+	                                                                                                      {
 		auto locked = weak.lock();
 		if (!locked || locked->role != Role::Client){
 			return;
@@ -3163,7 +3172,18 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 		flecs::world w = it.world();
 		const auto *timeline = w.try_get<Timeline>();
 		locked->client->despawnRequests.emplace_back(it.entity(row).id(), timeline ? timeline->simulationTick : 0u); });
-	state->client->observers.push_back(despawn.id());
+	// Read every frame (disabled entities too: unborn ones during a replay, predicted despawns).
+	// The systems a rollback replays: SimulatePhase's, as the pipeline matches and orders them.
+	state->client->simulateQuery = MakeQuery(world.query_builder<>("SimulateQuery")
+	                                             .with(flecs::System)
+	                                             .with<SimulatePhase>()
+	                                             .without(flecs::Disabled)
+	                                             .up(flecs::ChildOf)
+	                                             .order_by(0, &PipelineOrder));
+	state->client->controlledQuery = MakeQuery(world.query_builder<>("ControlledQuery").with<Controlled>().with<const Remote>().query_flags(EcsQueryMatchDisabled));
+	state->client->despawnTickQuery = MakeQuery(world.query_builder<>("DespawnTickQuery").with<const PredictedDespawnTick>().query_flags(EcsQueryMatchDisabled));
+	state->client->predictedQuery = MakeQuery(world.query_builder<>("PredictedQuery").with<Predicted>().with<const Remote>().query_flags(EcsQueryMatchDisabled));
+	ecs_set_scope(world.c_ptr(), previousScope);
 }
 } // namespace ecs_client_detail
 
@@ -3175,8 +3195,8 @@ using namespace ecs_client_detail;
 
 void ClientStart(flecs::world &world, const std::shared_ptr<State> &state)
 {
-	world.ensure<ReplicationTick>().value = 0;
-	world.ensure<Timeline>() = Timeline{};
+	world.set(ReplicationTick{0});
+	world.set(Timeline{});
 	state->client->ownerWriterMask = 0;
 	for (uint32_t i = 0; i < state->rules.size(); ++i)
 	{
@@ -3193,12 +3213,9 @@ void ClientStop(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
 	ResetSession(world, client);
-	for (flecs::entity_t observer : client.observers)
+	if (client.observerScope && ecs_is_alive(world.c_ptr(), client.observerScope))
 	{
-		if (ecs_is_alive(world.c_ptr(), observer))
-		{
-			ecs_delete(world.c_ptr(), observer);
-		}
+		ecs_delete(world.c_ptr(), client.observerScope); // and every observer in it
 	}
 	client.server = PeerGuid{};
 	SetStatus(world, client, ClientStatus::State::Disconnected);
@@ -3270,7 +3287,7 @@ void ClientAfterReceive(flecs::world &world, State &state)
 	{
 		return;
 	}
-	UpdateTimeline(world, state);
+	UpdateTimelineValues(world, state); // ClientSend reports the frame's Timeline, once
 	Rollback(world, state);
 	ExpirePreSpawned(world, *state.client);
 	ExpirePredictedDespawns(world, *state.client);
@@ -3569,7 +3586,7 @@ void ClientDelayInputs(flecs::world &world, State &state)
 	const uint32_t tick = timeline.simulationTick, ahead = tick + client.config.inputDelayTicks;
 	const uint32_t capacity = InputCapacity(client);
 	const WriteContext context{w, ahead};
-	const std::vector<uint64_t> controlled(client.controlled.begin(), client.controlled.end()); // observers run below
+	const std::vector<uint64_t> controlled = ControlledEntities(w, client); // observers run below
 	for (uint64_t serverEntity : controlled)
 	{
 		auto found = client.remote.find(serverEntity);
@@ -3635,14 +3652,14 @@ void ClientTakeDespawns(flecs::world &world, State &state)
 		{
 			continue; // gone, or undone since
 		}
-		bool known = authorized && client.serverOf.count(entity);
+		bool known = authorized && ServerIdOf(client, entity).value;
 		for (const ClientSide::PreSpawn &entry : client.preSpawned)
 		{
 			known = known || (authorized && !entry.adopted && entry.entity == entity);
 		}
 		if (known)
 		{
-			client.predictedDespawns[entity] = tick; // kept until the server says
+			flecs::entity(w, entity).set(PredictedDespawnTick{tick}); // kept until the server says
 		}
 		else
 		{
@@ -3710,6 +3727,7 @@ void ClientSend(flecs::world &world, State &state)
 	}
 	client.outgoing.clear();
 	world.ensure<Timeline>().simulationTick = tick + 1;
+	world.modified<Timeline>();
 	world.set(client.stats);
 	SnapshotFrame(world, state);
 }

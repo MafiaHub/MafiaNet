@@ -33,6 +33,25 @@ struct Vec2
 	float x = 0, y = 0;
 };
 
+// A collection element with a C array member: decoded member by member, not as lanes.
+struct Segment
+{
+	int32_t ids[3] = {};
+	float weight = 0;
+};
+
+struct Route
+{
+	std::vector<Segment> segments;
+};
+
+// A primitive string member (flecs::String, a char *): a blob lane of its own. The component has
+// no hooks of its own: the test frees what each world holds.
+struct Caption
+{
+	char *text = nullptr;
+};
+
 // One member of every kind reflection describes.
 struct Everything
 {
@@ -88,6 +107,10 @@ struct Protocol
 		ecs::ReflectVector<int32_t>(world);
 		world.component<Vec2>().member<float>("x").member<float>("y");
 		ecs::ReflectVector<Vec2>(world);
+		world.component<Segment>().member<int32_t>("ids", 3).member<float>("weight");
+		ecs::ReflectVector<Segment>(world);
+		world.component<Route>().member<std::vector<Segment>>("segments").add<ecs::Replicate>();
+		world.component<Caption>().member(flecs::String, "text").add<ecs::Replicate>();
 		world.component<Everything>()
 		    .member<bool>("flag")
 		    .member<char>("letter")
@@ -186,6 +209,46 @@ TEST_F(EcsCodec, ReflectionCarriesEveryKind)
 	                     { return Mirror(client, entity).get<Everything>().numbers.size() == 1; }));
 	EXPECT_EQ(5, Mirror(client, entity).get<Everything>().numbers[0]);
 	EXPECT_TRUE(Mirror(client, entity).get<Everything>().text.empty());
+}
+
+TEST_F(EcsCodec, AnArrayMemberOfACollectionElementRoundTrips)
+{
+	Route sent;
+	sent.segments = {{{1, 2, 3}, 0.5f}, {{4, 5, 6}, 1.5f}};
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(sent);
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return Spawned(client, entity) && Mirror(client, entity).has<Route>(); }));
+	const Route got = Mirror(client, entity).get<Route>();
+	ASSERT_EQ(2u, got.segments.size());
+	for (std::size_t i = 0; i < 2; ++i)
+	{
+		for (int k = 0; k < 3; ++k)
+		{
+			EXPECT_EQ(sent.segments[i].ids[k], got.segments[i].ids[k]);
+		}
+		EXPECT_FLOAT_EQ(sent.segments[i].weight, got.segments[i].weight);
+	}
+}
+
+TEST_F(EcsCodec, APrimitiveStringMemberRoundTrips)
+{
+	flecs::entity entity = server.entity().add<ecs::Replicated>().set(Caption{ecs_os_strdup("caption")});
+	flecs::world &client = AddClient();
+	const bool spawned = RunUntil([&]
+	                              { return Spawned(client, entity) && Mirror(client, entity).has<Caption>(); });
+	const char *got = spawned ? Mirror(client, entity).get<Caption>().text : nullptr;
+	EXPECT_TRUE(spawned);
+	EXPECT_STREQ("caption", got ? got : "(none)");
+	for (flecs::entity holder : {entity, spawned ? Mirror(client, entity) : flecs::entity()})
+	{
+		if (holder.is_valid() && holder.has<Caption>())
+		{
+			Caption &caption = holder.ensure<Caption>();
+			ecs_os_free(caption.text);
+			caption.text = nullptr;
+		}
+	}
 }
 
 TEST_F(EcsCodec, CodecTraitsOverrideReflection)

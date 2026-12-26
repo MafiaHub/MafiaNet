@@ -161,6 +161,29 @@ TEST_F(EcsTime, InputsArriveOnTheEntityForTheTickTheyWereStampedWith)
 	EXPECT_EQ(fresh, matching);
 }
 
+// A controlled entity the client disabled (a despawn it predicted does) is still controlled: its
+// inputs keep going.
+TEST_F(EcsTime, ADisabledControlledEntityKeepsSendingItsInputs)
+{
+	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
+	flecs::world &client = AddClient({}, &AddDriver);
+	ASSERT_TRUE(RunUntil([&]
+	                     { return client.get<ecs::Timeline>().synced && Spawned(client, avatar); }));
+	avatar.add<ecs::OwnedBy>(ClientEntity(0));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return avatar.has<ecs::InputStatus>(); }));
+	Frames(100);
+	Mirror(client, avatar).disable();
+	Frames(20);
+	int fresh = 0;
+	for (int i = 0; i < 50; ++i)
+	{
+		Frame();
+		fresh += avatar.get<ecs::InputStatus>().fresh ? 1 : 0;
+	}
+	EXPECT_GE(fresh, 48);
+}
+
 TEST_F(EcsTime, InputsForAnEntityTheClientDoesNotOwnAreIgnored)
 {
 	flecs::entity avatar = server.entity().add<ecs::Replicated>().set(Position{});
@@ -515,6 +538,35 @@ TEST_F(EcsPrediction, MispredictionRollsBackAndReplaysSimulatePhase)
 	const uint32_t settled = client.get<ecs::Timeline>().rollbacks;
 	Frames(60);
 	EXPECT_EQ(settled, client.get<ecs::Timeline>().rollbacks);
+}
+
+TEST_F(EcsPrediction, AReplayRunsTheSimulationInThePipelinesOrder)
+{
+	std::string forward, replayed;
+	ecs::ClientConfig config;
+	config.predictControlled = true;
+	flecs::world &client = AddClient(config, [&](flecs::world &world)
+	                                 {
+		AddDriver(world);
+		AddSimulation(world);
+		// A freed id, which the next system recycles: the pipeline orders systems by their whole
+		// id, generation included.
+		world.entity().destruct();
+		auto record = [&world, &forward, &replayed](char name)
+		{
+			return [&world, &forward, &replayed, name](flecs::iter &)
+			{ (world.get<ecs::Timeline>().rollingBack ? replayed : forward) += name; };
+		};
+		const flecs::entity first = world.system("First").kind<ecs::SimulatePhase>().run(record('a'));
+		const flecs::entity second = world.system("Second").kind<ecs::SimulatePhase>().run(record('b'));
+		ASSERT_NE(static_cast<uint32_t>(first.id()) < static_cast<uint32_t>(second.id()), first.id() < second.id()); });
+	Control(client);
+	bump = true;
+	Frames(60);
+	ASSERT_GT(client.get<ecs::Timeline>().rollbacks, 0u);
+	ASSERT_GE(forward.size(), 2u);
+	ASSERT_GE(replayed.size(), 2u);
+	EXPECT_EQ(forward.substr(0, 2), replayed.substr(0, 2));
 }
 
 TEST_F(EcsPrediction, WithoutAMispredictionThePredictionIsPresented)
