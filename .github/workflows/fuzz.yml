@@ -31,21 +31,22 @@ jobs:
         preset: [fuzz, fuzz-debug]
     name: fuzz (${{ matrix.preset }})
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config ninja-build clang
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libsodium-dev pkg-config ninja-build clang
 
       - name: Build harnesses
+        env:
+          PRESET: ${{ matrix.preset }}
         run: |
-          cmake --preset ${{ matrix.preset }} -G Ninja
-          cmake --build --preset ${{ matrix.preset }}
+          cmake --preset "$PRESET" -G Ninja
+          cmake --build --preset "$PRESET"
 
       - name: Restore corpus
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz-corpus
           key: fuzz-corpus-${{ matrix.preset }}-${{ github.run_id }}
@@ -53,33 +54,20 @@ jobs:
 
       - name: Fuzz
         env:
-          ASAN_OPTIONS: detect_leaks=0
-          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          PRESET: ${{ matrix.preset }}
           SECONDS_PER_HARNESS: ${{ inputs.seconds || '900' }}
-        run: |
-          mkdir -p fuzz-artifacts
-          status=0
-          for harness in build/${{ matrix.preset }}/Tests/Fuzz/*_fuzz; do
-            name=$(basename "$harness" _fuzz)
-            mkdir -p fuzz-corpus/"$name"
-            cp -n Tests/Fuzz/corpus/"$name"/* fuzz-corpus/"$name"/ || true
-            echo "::group::$name"
-            "$harness" fuzz-corpus/"$name" -max_total_time="$SECONDS_PER_HARNESS" \
-              -print_final_stats=1 -artifact_prefix=fuzz-artifacts/"$name"- || status=1
-            echo "::endgroup::"
-          done
-          exit $status
+        run: ci/fuzz.sh "build/$PRESET" "$SECONDS_PER_HARNESS" fuzz-corpus
 
       - name: Save corpus
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz-corpus
           key: fuzz-corpus-${{ matrix.preset }}-${{ github.run_id }}
 
       - name: Upload crash reproducers
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crashes-${{ matrix.preset }}
           path: fuzz-artifacts/
@@ -97,27 +85,28 @@ jobs:
         preset: [release, asan, tsan]
     name: soak (${{ matrix.preset }})
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config ninja-build clang
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libsodium-dev pkg-config ninja-build clang
 
       - name: Reduce ASLR entropy for TSan
         if: matrix.preset == 'tsan'
         run: sudo sysctl vm.mmap_rnd_bits=28
 
       - name: Build the soak suite
+        env:
+          PRESET: ${{ matrix.preset }}
         run: |
-          cmake --preset ${{ matrix.preset }} -G Ninja \
+          cmake --preset "$PRESET" -G Ninja \
             -DMAFIANET_BUILD_TESTS=ON \
             -DMAFIANET_BUILD_SOAK_TESTS=ON \
             -DMAFIANET_WARNINGS_AS_ERRORS=ON \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++
-          cmake --build build/${{ matrix.preset }} --target SoakTests
+          cmake --build "build/$PRESET" --target SoakTests
 
       # More, shorter waves than the default run: the memory check compares
       # wave 1 with the last, and a slow leak needs waves to show. The per-test
@@ -128,8 +117,9 @@ jobs:
       - name: Run the soak suite
         env:
           MAFIANET_SOAK_WAVES: "12"
+          PRESET: ${{ matrix.preset }}
         run: |
-          case "${{ matrix.preset }}" in
+          case "$PRESET" in
             release)
               ctest --test-dir build/release -L soak --output-on-failure --timeout 3600 --output-log build/release/soak.log ;;
             asan)
@@ -142,7 +132,7 @@ jobs:
 
       - name: Upload the soak log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: soak-${{ matrix.preset }}
           path: build/${{ matrix.preset }}/soak.log

@@ -352,6 +352,9 @@ function(mafianet_configure_target target_name)
             rnnoise
     )
 
+    # The public headers use C++17: PUBLIC, so installed targets require it of consumers too.
+    target_compile_features(${target_name} PUBLIC cxx_std_17)
+
     target_compile_definitions(${target_name}
         PRIVATE
             $<$<CONFIG:Debug>:_DEBUG>
@@ -375,10 +378,25 @@ function(mafianet_configure_target target_name)
     mafianet_enable_warnings(${target_name})
 endfunction()
 
+# Outside Windows the static and the shared library compile the same objects (the export
+# macros of export.h and Flecs' only differ on Windows), so with both built the sources are
+# compiled once, position-independent, into an object library both are made from.
+set(MAFIANET_LIBRARY_SOURCES ${MAFIANET_ALL_SOURCES})
+if(MAFIANET_BUILD_STATIC AND MAFIANET_BUILD_SHARED AND NOT WIN32)
+    add_library(MafiaNetObjects OBJECT
+        ${MAFIANET_ALL_SOURCES}
+        ${MAFIANET_ALL_HEADERS}
+    )
+    mafianet_configure_target(MafiaNetObjects)
+    target_link_libraries(MafiaNetObjects PRIVATE ${MAFIANET_FLECS_STATIC_TARGET})
+    set_target_properties(MafiaNetObjects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    set(MAFIANET_LIBRARY_SOURCES $<TARGET_OBJECTS:MafiaNetObjects>)
+endif()
+
 # Static library
 if(MAFIANET_BUILD_STATIC)
     add_library(MafiaNetStatic STATIC
-        ${MAFIANET_ALL_SOURCES}
+        ${MAFIANET_LIBRARY_SOURCES}
         ${MAFIANET_ALL_HEADERS}
     )
     add_library(MafiaNet::MafiaNetStatic ALIAS MafiaNetStatic)
@@ -396,7 +414,7 @@ endif()
 # Shared library
 if(MAFIANET_BUILD_SHARED)
     add_library(MafiaNet SHARED
-        ${MAFIANET_ALL_SOURCES}
+        ${MAFIANET_LIBRARY_SOURCES}
         ${MAFIANET_ALL_HEADERS}
     )
     add_library(MafiaNet::MafiaNet ALIAS MafiaNet)

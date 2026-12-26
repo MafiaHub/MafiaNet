@@ -15,9 +15,8 @@ message(STATUS "Fetching MafiaNet dependencies...")
 # -----------------------------------------------------------------------------
 FetchContent_Declare(
     jansson
-    GIT_REPOSITORY https://github.com/akheron/jansson.git
-    GIT_TAG        v2.15.1
-    GIT_SHALLOW    TRUE
+    URL      https://github.com/akheron/jansson/releases/download/v2.15.1/jansson-2.15.1.tar.gz
+    URL_HASH SHA256=0c7114dc0b2d22a670724a1f95922029d7077c19dbf79a584cb8084d2f267f2f
 )
 
 # jansson configuration
@@ -32,9 +31,8 @@ set(JANSSON_INSTALL OFF CACHE BOOL "" FORCE)
 # -----------------------------------------------------------------------------
 FetchContent_Declare(
     miniupnpc
-    GIT_REPOSITORY https://github.com/miniupnp/miniupnp.git
-    GIT_TAG        miniupnpc_2_3_3
-    GIT_SHALLOW    TRUE
+    URL      https://github.com/miniupnp/miniupnp/archive/refs/tags/miniupnpc_2_3_3.tar.gz
+    URL_HASH SHA256=8cf2c833b3e76fc4893ff29c2a376e3394962449e5970e373c0a91421724d222
     SOURCE_SUBDIR  miniupnpc
 )
 

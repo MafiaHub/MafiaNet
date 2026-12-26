@@ -14,7 +14,8 @@
 # Copyright (c) 2026, MafiaHub
 # Licensed under MIT-style license
 
-set(MAFIANET_FLECS_VERSION "v4.2.0")
+set(MAFIANET_FLECS_VERSION "4.2.0")
+set(MAFIANET_FLECS_SHA256 "4107b0a36aa25f80ddcd6f939451ccfe1bacafcccdd2695840a4a8c413d05b40")
 
 if(TARGET flecs::flecs_static OR TARGET flecs::flecs)
     message(STATUS "MafiaNet: using the Flecs targets defined by the parent project")
@@ -35,9 +36,8 @@ else()
     message(STATUS "Fetching Flecs ${MAFIANET_FLECS_VERSION}...")
     FetchContent_Declare(
         flecs
-        GIT_REPOSITORY https://github.com/SanderMertens/flecs.git
-        GIT_TAG        ${MAFIANET_FLECS_VERSION}
-        GIT_SHALLOW    TRUE
+        URL      https://github.com/SanderMertens/flecs/archive/refs/tags/v${MAFIANET_FLECS_VERSION}.tar.gz
+        URL_HASH SHA256=${MAFIANET_FLECS_SHA256}
     )
     set(FLECS_STATIC ${MAFIANET_BUILD_STATIC} CACHE BOOL "" FORCE)
     set(FLECS_SHARED ${MAFIANET_BUILD_SHARED} CACHE BOOL "" FORCE)
