@@ -352,6 +352,9 @@ function(mafianet_configure_target target_name)
             rnnoise
     )
 
+    # The public headers use C++17: PUBLIC, so installed targets require it of consumers too.
+    target_compile_features(${target_name} PUBLIC cxx_std_17)
+
     target_compile_definitions(${target_name}
         PRIVATE
             $<$<CONFIG:Debug>:_DEBUG>

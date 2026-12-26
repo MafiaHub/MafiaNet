@@ -12,8 +12,9 @@ project(MafiaNetConsumer LANGUAGES CXX)
 
 option(MAFIANET_CONSUMER_STATIC "Link MafiaNet::MafiaNetStatic instead of MafiaNet::MafiaNet" OFF)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Below what MafiaNet's headers need, on purpose: the package's targets require
+# C++17 (target_compile_features), which raises it.
+set(CMAKE_CXX_STANDARD 14)
 
 find_package(MafiaNet REQUIRED)
 
