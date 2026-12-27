@@ -3,6 +3,7 @@
 
 #include "mafianet/dispatcher.h"
 #include "mafianet/session_admission.h"
+#include "mafianet/session_events.h"
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -115,7 +116,7 @@ private:
 	friend class detail::ClientState;
 	template <class Event>
 	using Handler = std::function<void(const typename Event::Argument &)>;
-	using Handlers = std::tuple<Handler<ConnectionStatus>, Handler<ConnectionAccepted>, Handler<ConnectionFailed>, Handler<ServerDisconnected>>;
+	using Handlers = std::tuple<Handler<ConnectionStatus>, Handler<ConnectionAccepted>, Handler<ConnectionFailed>, Handler<ServerDisconnected>, Handler<UnhandledMessage>, Handler<ConnectionQualityChanged>>;
 	Handlers &handlers();
 	uint32_t send_encoded(const BitStream &bits, Reliability reliability, Priority priority, char channel);
 	std::shared_ptr<detail::ClientState> state_;

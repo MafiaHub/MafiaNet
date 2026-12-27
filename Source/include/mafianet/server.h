@@ -2,6 +2,8 @@
 #pragma once
 
 #include "mafianet/dispatcher.h"
+#include "mafianet/peer_events.h"
+#include "mafianet/session_events.h"
 #include "mafianet/session_admission.h"
 #include <cstddef>
 #include <cstdint>
@@ -16,17 +18,6 @@ namespace detail
 class ServerState;
 struct PendingSession;
 } // namespace detail
-
-/// Identifies one local incarnation of a remote connection. Safe to retain across polls.
-struct ConnectionKey
-{
-	PeerGuid guid;
-	uint64_t generation;
-
-	friend bool operator==(ConnectionKey a, ConnectionKey b) { return a.guid == b.guid && a.generation == b.generation; }
-
-	friend bool operator!=(ConnectionKey a, ConnectionKey b) { return !(a == b); }
-};
 
 class RAK_DLL_EXPORT ConnectionRequest
 {
@@ -159,6 +150,28 @@ struct PlayerLeft
 	uint32_t code = 0;
 };
 
+/// A connection crossed InboundRateLimit::flood_per_second and its messages are dropped until its one-second
+/// window ends (FloodAction::Drop). Once per window. A flood that closes the connection is reported by
+/// PlayerLeft and ClientDisconnected instead, with LeaveReason::InboundFlood.
+struct InboundFlood
+{
+	using Argument = InboundFlood;
+	ConnectionKey connection;
+};
+
+/// This server refused a remote before there was a session to report: a ban, a wrong password, no free slot...
+/// Limited to RefusalReporter::kPerWindow a second and one a second per address and reason, since a remote can
+/// send as many as it wants. The address may be forged when the reason is Banned or IncompatibleProtocol; for
+/// the others the remote has shown it receives at it.
+struct ConnectionRefused
+{
+	using Argument = ConnectionRefused;
+	SystemAddress address;
+	RefusalReason reason;
+	/// Refusals not reported since the last ConnectionRefused.
+	uint32_t suppressed = 0;
+};
+
 /// Bounds the work one Server::poll() call does, so a tick ends even while packets keep arriving.
 /// Zero means unbounded for either field; a default-constructed budget behaves like the unbudgeted poll().
 /// Packets over the budget are not dropped: they wait, in arrival order per connection, for a later poll.
@@ -232,7 +245,7 @@ private:
 	friend class detail::ServerState;
 	template <class Event>
 	using Handler = std::function<void(const typename Event::Argument &)>;
-	using Handlers = std::tuple<Handler<ConnectionRequested>, Handler<ConnectionAbandoned>, Handler<ClientConnected>, Handler<ClientDisconnected>, Handler<PlayerJoined>, Handler<PlayerLeft>>;
+	using Handlers = std::tuple<Handler<ConnectionRequested>, Handler<ConnectionAbandoned>, Handler<ClientConnected>, Handler<ClientDisconnected>, Handler<PlayerJoined>, Handler<PlayerLeft>, Handler<UnhandledMessage>, Handler<InboundFlood>, Handler<ConnectionRefused>, Handler<ConnectionQualityChanged>>;
 	Handlers &handlers();
 	std::shared_ptr<detail::ServerState> state_;
 };

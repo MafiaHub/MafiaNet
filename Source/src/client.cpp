@@ -27,6 +27,8 @@ public:
 	uint32_t code = 0;
 	std::string detail;
 	bool polling = false;
+	bool sampling = false; // the peer collects PEER_EVENT_QUALITY_CHANGED
+	std::vector<PeerEvent> peerEvents; // reused
 	Client::Handlers handlers;
 
 	template <class Event>
@@ -36,6 +38,50 @@ public:
 		if (handler)
 		{
 			handler(event);
+		}
+	}
+
+	// A packet dispatch() did not handle: cold, and only the application's own ids.
+	void report_unhandled(const Packet &packet, DispatchResult result, ConnectionKey connection)
+	{
+		if (!std::get<Client::Handler<UnhandledMessage>>(handlers))
+		{
+			return;
+		}
+		MessageID id = packet.length ? packet.data[0] : 0;
+		if (id == ID_TIMESTAMP && packet.length > sizeof(MessageID) + sizeof(Time))
+		{
+			id = packet.data[sizeof(MessageID) + sizeof(Time)];
+		}
+		if (id >= ID_USER_PACKET_ENUM || (result == DispatchResult::Malformed && packet.length))
+		{
+			emit<UnhandledMessage>({connection, id, result, packet.length});
+		}
+	}
+
+	// Has the transport measure the connection only while somebody listens.
+	void sync_peer_events()
+	{
+		const bool wanted = static_cast<bool>(std::get<Client::Handler<ConnectionQualityChanged>>(handlers));
+		if (wanted != sampling)
+		{
+			sampling = wanted;
+			peer->SetPeerEvents(wanted ? PEER_EVENT_QUALITY_CHANGED : PEER_EVENT_NONE);
+		}
+	}
+
+	void emit_peer_events()
+	{
+		if (!sampling || !peer->TakePeerEvents(peerEvents))
+		{
+			return;
+		}
+		for (const PeerEvent &event : peerEvents)
+		{
+			if (phase == Phase::Connected && event.connection.guid == ToPeerGuid(server))
+			{
+				emit<ConnectionQualityChanged>({{event.connection.guid, 0}, event.quality});
+			}
 		}
 	}
 
@@ -219,13 +265,20 @@ void Client::poll()
 		~Reset() { flag = false; }
 	} reset{state->polling};
 
+	state->sync_peer_events();
+
 	while (auto packet = state->peer.receive())
 	{
 		if (packet->length && state->handle(*packet))
 		{
 			continue;
 		}
-		state->messages.dispatch(packet);
+		const DispatchResult result = state->messages.try_dispatch(*packet);
+		if (result != DispatchResult::Handled)
+		{
+			state->report_unhandled(*packet, result, {ToPeerGuid(packet->guid), 0});
+		}
 	}
+	state->emit_peer_events();
 }
 } // namespace MafiaNet

@@ -154,6 +154,70 @@ public:
 			handler(event);
 		}
 	}
+
+	// A packet dispatch() did not handle: cold, and only the application's own ids.
+	void report_unhandled(const Packet &packet, DispatchResult result, ConnectionKey connection)
+	{
+		if (!std::get<Server::Handler<UnhandledMessage>>(handlers))
+		{
+			return;
+		}
+		MessageID id = packet.length ? packet.data[0] : 0;
+		if (id == ID_TIMESTAMP && packet.length > sizeof(MessageID) + sizeof(Time))
+		{
+			id = packet.data[sizeof(MessageID) + sizeof(Time)];
+		}
+		if (id >= ID_USER_PACKET_ENUM || (result == DispatchResult::Malformed && packet.length))
+		{
+			emit<UnhandledMessage>({connection, id, result, packet.length});
+		}
+	}
+
+	// Has the transport collect what a callback is registered for, and nothing else.
+	void sync_peer_events()
+	{
+		const uint32_t kinds = (std::get<Server::Handler<InboundFlood>>(handlers) ? PEER_EVENT_INBOUND_FLOOD : 0u) |
+		                       (std::get<Server::Handler<ConnectionRefused>>(handlers) ? PEER_EVENT_CONNECTION_REFUSED : 0u) |
+		                       (std::get<Server::Handler<ConnectionQualityChanged>>(handlers) ? PEER_EVENT_QUALITY_CHANGED : 0u);
+		if (kinds != peerEventKinds)
+		{
+			peerEventKinds = kinds;
+			transport().SetPeerEvents(kinds);
+		}
+	}
+
+	void emit_peer_events()
+	{
+		if (!peerEventKinds || !transport().TakePeerEvents(peerEvents))
+		{
+			return;
+		}
+		for (const PeerEvent &event : peerEvents)
+		{
+			if (event.kind == PEER_EVENT_CONNECTION_REFUSED)
+			{
+				emit<ConnectionRefused>({event.address, event.refusal, event.suppressed});
+				continue;
+			}
+			// Only of connections the application was told of and that have not left.
+			const auto it = clients.find(event.connection.guid);
+			if (it == clients.end() || it->second.generation != event.connection.generation)
+			{
+				continue;
+			}
+			if (event.kind == PEER_EVENT_INBOUND_FLOOD)
+			{
+				emit<InboundFlood>({event.connection});
+			}
+			else
+			{
+				emit<ConnectionQualityChanged>({event.connection, event.quality});
+			}
+		}
+	}
+
+	uint32_t peerEventKinds = PEER_EVENT_NONE; // what sync_peer_events() last set
+	std::vector<PeerEvent> peerEvents; // reused
 };
 } // namespace detail
 
@@ -350,6 +414,8 @@ void Server::poll(PollBudget budget)
 		~Reset() { flag = false; }
 	} reset{state->polling};
 
+	state->sync_peer_events();
+
 	constexpr uint64_t kUnbounded = ~uint64_t{0};
 	const uint64_t limit = budget.maxPackets ? budget.maxPackets : kUnbounded;
 	const uint64_t perConnection = budget.maxPacketsPerConnection ? budget.maxPacketsPerConnection : kUnbounded;
@@ -435,7 +501,11 @@ void Server::poll(PollBudget budget)
 			}
 			}
 		}
-		state->messages.dispatch(packet);
+		const DispatchResult result = state->messages.try_dispatch(*packet);
+		if (result != DispatchResult::Handled)
+		{
+			state->report_unhandled(*packet, result, key);
+		}
 	};
 	auto park = [&](PeerGuid guid, PacketPtr packet)
 	{
@@ -529,6 +599,7 @@ void Server::poll(PollBudget budget)
 		}
 	}
 	flush_joins();
+	state->emit_peer_events();
 	state->lastPoll = {static_cast<uint32_t>(handled), state->parkedCount + state->transport().GetReceiveBufferSize()};
 }
 } // namespace MafiaNet
