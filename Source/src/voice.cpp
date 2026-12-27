@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <cstring>
 #include "mafianet/get_time.h"
+#include "steady_time.h"
 
 #ifdef _DEBUG
 #include <stdio.h>
@@ -377,6 +378,13 @@ RakNetGUID RakVoice::ReadRelayOriginBytes(const unsigned char *data, unsigned le
 	return origin;
 }
 
+// Steady: a batch waits in the order of its time (relayBatchesWaiting), which GetTimeMS() breaks when the system clock is
+// set back.
+static MafiaNet::TimeMS RelayBatchClock()
+{
+	return (MafiaNet::TimeMS)(MafiaNet::GetSteadyTimeUS() / 1000);
+}
+
 void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int count)
 {
 	// Forward the payload untouched. The origin GUID is already in the header, written by
@@ -439,7 +447,7 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 		std::vector<OutgoingBatch> ready;
 		{
 			std::lock_guard<std::mutex> lock(relayBatchMutex);
-			const MafiaNet::TimeMS now = MafiaNet::GetTimeMS();
+			const MafiaNet::TimeMS now = RelayBatchClock();
 			for (int i = 0; i < count; i++)
 			{
 				if (recipients[i] == UNASSIGNED_RAKNET_GUID)
@@ -469,6 +477,7 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 					batch.bytes.push_back((unsigned char) ID_RAKVOICE_RELAY_DATA);
 					batch.bytes.push_back(RAKVOICE_RELAY_BATCH_VERSION);
 					batch.firstFrameAt = now;
+					relayBatchesWaiting.push_back(WaitingBatch{recipients[i].g, now});
 				}
 				const size_t at = batch.bytes.size();
 				batch.bytes.resize(at + sizeof(uint16_t) + frameLength);
@@ -603,7 +612,7 @@ void RakVoice::SendRelayBatches(std::vector<OutgoingBatch> &batches)
 	batches.clear();
 }
 
-void RakVoice::FlushRelayBatches(bool all)
+void RakVoice::FlushRelayBatches(void)
 {
 	if (!relayBatchingUsed)
 	{
@@ -615,31 +624,49 @@ void RakVoice::FlushRelayBatches(bool all)
 		std::lock_guard<std::mutex> lock(relayBatchMutex);
 		if (relayBatches.empty())
 		{
+			relayBatchesWaiting.clear();
 			return;
 		}
-		const MafiaNet::TimeMS now = MafiaNet::GetTimeMS();
+		const MafiaNet::TimeMS now = RelayBatchClock();
 		const MafiaNet::TimeMS delay = relayBatchDelayMs;
-		for (auto entry = relayBatches.begin(); entry != relayBatches.end();)
+		// TimeMS wraps: compared as differences.
+		while (!relayBatchesWaiting.empty() && (MafiaNet::TimeMS)(now - relayBatchesWaiting.front().firstFrameAt) >= delay)
 		{
-			RelayBatch &batch = entry->second;
-			// TimeMS wraps: compared as differences.
-			if (batch.frames > 0 && (all || delay == 0 || (MafiaNet::TimeMS)(now - batch.firstFrameAt) >= delay))
+			const WaitingBatch waiting = relayBatchesWaiting.front();
+			relayBatchesWaiting.pop_front();
+			++relayBatchesExamined;
+			auto entry = relayBatches.find(waiting.listener);
+			// Gone early, and maybe followed by a batch that has its own place in the queue.
+			if (entry != relayBatches.end() && entry->second.frames > 0 && entry->second.firstFrameAt == waiting.firstFrameAt)
 			{
-				TakeRelayBatch(entry->first, batch, ready);
+				TakeRelayBatch(entry->first, entry->second, ready);
 			}
-			// A listener sent nothing for a second leaves the table: it stays as small as who is hearing someone,
-			// also when its connection closed before a last frame was queued for it.
-			if (batch.frames == 0 && (MafiaNet::TimeMS)(now - batch.lastUsedAt) > 1000)
-			{
-				entry = relayBatches.erase(entry);
-			}
-			else
-			{
-				++entry;
-			}
+		}
+		if ((MafiaNet::TimeMS)(now - relayListenersSweptAt) >= 1000)
+		{
+			ForgetIdleRelayListeners(now);
 		}
 	}
 	SendRelayBatches(ready);
+}
+
+// Under relayBatchMutex, once a second: a listener sent nothing for a second leaves the table, so it stays as small as
+// who is hearing someone, also when its connection closed before a last frame was queued for it.
+void RakVoice::ForgetIdleRelayListeners(MafiaNet::TimeMS now)
+{
+	relayListenersSweptAt = now;
+	for (auto entry = relayBatches.begin(); entry != relayBatches.end();)
+	{
+		++relayBatchesExamined;
+		if (entry->second.frames == 0 && (MafiaNet::TimeMS)(now - entry->second.lastUsedAt) > 1000)
+		{
+			entry = relayBatches.erase(entry);
+		}
+		else
+		{
+			++entry;
+		}
+	}
 }
 
 bool RakVoice::TakeRelayBudget(RakNetGUID talker, unsigned bytes, MafiaNet::TimeMS now)
@@ -930,6 +957,7 @@ void RakVoice::DropRelayBatches(void)
 {
 	std::lock_guard<std::mutex> lock(relayBatchMutex);
 	relayBatches.clear();
+	relayBatchesWaiting.clear();
 }
 
 void RakVoice::Update(void)
@@ -947,7 +975,7 @@ void RakVoice::UpdateNetworkThread(void)
 		RunCodec();
 	}
 	// Also once no longer a relay host: what was batched before still goes.
-	FlushRelayBatches(false);
+	FlushRelayBatches();
 }
 
 void RakVoice::SetNetworkThreadCodec(bool enable)

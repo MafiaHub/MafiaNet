@@ -26,6 +26,7 @@
 #include "mafianet/simple_mutex.h"
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -605,6 +606,13 @@ protected:
 		MafiaNet::TimeMS lastUsedAt = 0;
 	};
 
+	// When a listener's batch got its first frame. Stale once that batch went early (full) or was dropped.
+	struct WaitingBatch
+	{
+		uint64_t listener;
+		MafiaNet::TimeMS firstFrameAt;
+	};
+
 	// A batch taken out under relayBatchMutex, sent once it is released.
 	struct OutgoingBatch
 	{
@@ -615,7 +623,8 @@ protected:
 
 	static void TakeRelayBatch(uint64_t listener, RelayBatch &batch, std::vector<OutgoingBatch> &out);
 	void SendRelayBatches(std::vector<OutgoingBatch> &batches);
-	void FlushRelayBatches(bool all);
+	void FlushRelayBatches(void);
+	void ForgetIdleRelayListeners(MafiaNet::TimeMS now);
 	void DropRelayBatches(void);
 	void OnRelayFrameBytes(const unsigned char *data, unsigned length);
 	static RakNetGUID ReadRelayOriginBytes(const unsigned char *data, unsigned length);
@@ -627,6 +636,12 @@ protected:
 	std::mutex relayOrderMutex;
 	std::mutex relayBatchMutex;
 	std::unordered_map<uint64_t, RelayBatch> relayBatches;
+	// Every batch that waits, oldest first: they all wait the same delay, so an update of the network thread looks at
+	// those that are due and at one more, not at every listener. Under relayBatchMutex, as the two below.
+	std::deque<WaitingBatch> relayBatchesWaiting;
+	MafiaNet::TimeMS relayListenersSweptAt = 0;
+	// Batches looked at by the network thread's updates: their cost, which must follow what is due.
+	uint64_t relayBatchesExamined = 0;
 	std::atomic<uint64_t> relayBatchesSent;
 	std::atomic<uint64_t> relayBatchedFrames;
 };

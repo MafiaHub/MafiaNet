@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <vector>
 #include "SimulatedNetwork.h"
 #include "mafianet/internal_packet.h"
@@ -113,10 +114,27 @@ public:
 	unsigned datagrams = 0;
 };
 
+// The relay's bookkeeping, which has no public view.
+class InspectedVoice final : public RakVoice
+{
+public:
+	uint64_t Examined()
+	{
+		std::lock_guard<std::mutex> lock(relayBatchMutex);
+		return relayBatchesExamined;
+	}
+
+	size_t Listeners()
+	{
+		std::lock_guard<std::mutex> lock(relayBatchMutex);
+		return relayBatches.size();
+	}
+};
+
 struct Rig
 {
 	SimulatedNetwork net;
-	RakVoice voice;
+	InspectedVoice voice;
 	RakPeer *server = nullptr;
 	std::vector<RakPeer *> talkers, listeners;
 	std::vector<RakNetGUID> to;
@@ -349,6 +367,68 @@ TEST(RakVoiceRelayBatching, ADetachDropsWhatWaits)
 	rig.net.Step(1100);
 	EXPECT_EQ(Read(rig.net.Inbox(rig.listeners[0])).Frames(), 0u);
 	EXPECT_EQ(rig.voice.GetRelayBatchesSent(), 0u);
+}
+
+// The network thread updates thousands of times a second, for every datagram: an update with no batch due must not
+// go over the listeners.
+TEST(RakVoiceRelayBatching, AnUpdateWithNothingDueExaminesNoListener)
+{
+	Rig rig;
+	ASSERT_TRUE(rig.Start(1, 8, 500));
+	rig.Talk(rig.talkers[0], 1);
+	rig.net.Step(50);
+	ASSERT_EQ(rig.voice.Listeners(), 8u);
+	const uint64_t before = rig.voice.Examined();
+	rig.net.Step(200);
+	EXPECT_EQ(rig.voice.Examined(), before);
+	rig.net.Step(400);
+	for (auto *listener : rig.listeners)
+	{
+		EXPECT_EQ(Read(rig.net.Inbox(listener)).Frames(), 1u);
+	}
+	EXPECT_EQ(rig.voice.Examined(), before + 8);
+}
+
+TEST(RakVoiceRelayBatching, ABatchStartedAfterAFullOneWaitsItsOwnDelay)
+{
+	Rig rig;
+	ASSERT_TRUE(rig.Start(1, 1, 200));
+	for (unsigned short sequence = 1; sequence <= 5; ++sequence)
+	{
+		rig.Talk(rig.talkers[0], sequence);
+	}
+	rig.net.Step(150);
+	// Nine fit: the first batch goes full, and the tenth frame starts one that is due 200 ms from here.
+	for (unsigned short sequence = 6; sequence <= 10; ++sequence)
+	{
+		rig.Talk(rig.talkers[0], sequence);
+	}
+	rig.net.Step(120);
+	EXPECT_EQ(Read(rig.net.Inbox(rig.listeners[0])).Frames(), 9u);
+	rig.net.Step(120);
+	EXPECT_EQ(Read(rig.net.Inbox(rig.listeners[0])).Frames(), 10u);
+}
+
+TEST(RakVoiceRelayBatching, AShorterDelayAppliesToWhatWaits)
+{
+	Rig rig;
+	ASSERT_TRUE(rig.Start(1, 1, 1000));
+	rig.Talk(rig.talkers[0], 1);
+	rig.net.Step(50);
+	rig.voice.SetRelayBatching(100);
+	rig.net.Step(100);
+	EXPECT_EQ(Read(rig.net.Inbox(rig.listeners[0])).Frames(), 1u);
+}
+
+TEST(RakVoiceRelayBatching, AListenerWhoHearsNobodyLeavesTheTable)
+{
+	Rig rig;
+	ASSERT_TRUE(rig.Start(1, 3, 10));
+	rig.Talk(rig.talkers[0], 1);
+	rig.net.Step(500);
+	EXPECT_EQ(rig.voice.Listeners(), 3u);
+	rig.net.Step(2000);
+	EXPECT_EQ(rig.voice.Listeners(), 0u);
 }
 
 TEST(RakVoiceRelayBatching, AClientCannotSendABatchThroughTheRelay)
