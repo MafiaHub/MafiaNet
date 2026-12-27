@@ -71,7 +71,9 @@ jobs:
   #   failure does not hold the release back, which is published without it;
   # - windows: libsodium from vcpkg's static-md triplets, linked statically into
   #   MafiaNet.dll (no libsodium DLL to ship) with the default /MD runtime;
-  # - macos: Blacksmith provides Apple Silicon; Intel builds on a GitHub runner.
+  # - macos: both on Apple Silicon. Intel is cross-compiled: GitHub's Intel runners can be unavailable for hours,
+  #   which held a release back. Homebrew has no Intel libsodium any more, so that one is built from the archive
+  #   libsodium publishes, for the path Homebrew installs it to (keep its version at Homebrew's).
   package:
     name: package (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
@@ -100,8 +102,10 @@ jobs:
             cmake: -A Win32 -DVCPKG_TARGET_TRIPLET=x86-windows-static-md -Dsodium_USE_STATIC_LIBS=ON
             triplet: x86-windows-static-md
           - platform: macos-x86_64
-            os: macos-15-intel
-            cmake: -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+            os: blacksmith-6vcpu-macos-latest
+            cmake: >-
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64
+              -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=x86_64
           - platform: macos-arm64
             os: blacksmith-6vcpu-macos-latest
             cmake: -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
@@ -113,15 +117,30 @@ jobs:
         env:
           CONTAINER: ${{ matrix.container }}
           TRIPLET: ${{ matrix.triplet }}
+          PLATFORM: ${{ matrix.platform }}
+          SODIUM_VERSION: 1.0.22
+          SODIUM_SHA256: adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
         run: |
           if [ -n "$CONTAINER" ]; then
             apt-get update -qq
             apt-get install -y -qq build-essential cmake git ca-certificates libsodium-dev pkg-config
+          elif [ "$PLATFORM" = "macos-x86_64" ]; then
+            cd "$RUNNER_TEMP"
+            curl -fsSL --retry 3 -o libsodium.tar.gz "https://github.com/jedisct1/libsodium/releases/download/$SODIUM_VERSION-RELEASE/libsodium-$SODIUM_VERSION.tar.gz"
+            echo "$SODIUM_SHA256  libsodium.tar.gz" | shasum -a 256 -c -
+            tar -xzf libsodium.tar.gz
+            cd "libsodium-$SODIUM_VERSION"
+            flags="-arch x86_64 -mmacosx-version-min=10.15"
+            prefix=/usr/local/opt/libsodium
+            ./configure --host=x86_64-apple-darwin --prefix="$prefix" --disable-static CFLAGS="-O2 $flags" LDFLAGS="$flags"
+            make -j4
+            make install DESTDIR="$RUNNER_TEMP/sodium"
+            echo "DEPS_CMAKE=-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/sodium$prefix" >> "$GITHUB_ENV"
           elif [ "$RUNNER_OS" = "macOS" ]; then
             brew install libsodium
           else
             vcpkg install "libsodium:$TRIPLET"
-            echo "VCPKG_CMAKE=-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/scripts/buildsystems/vcpkg.cmake" >> "$GITHUB_ENV"
+            echo "DEPS_CMAKE=-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/scripts/buildsystems/vcpkg.cmake" >> "$GITHUB_ENV"
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,7 +153,7 @@ jobs:
           CMAKE_ARGS: ${{ matrix.cmake }}
         run: |
           # The argument list is split into words (quotes included) on purpose.
-          eval "cmake -B build -DCMAKE_BUILD_TYPE=Release $CMAKE_ARGS ${VCPKG_CMAKE:-}"
+          eval "cmake -B build -DCMAKE_BUILD_TYPE=Release $CMAKE_ARGS ${DEPS_CMAKE:-}"
           cmake --build build --config Release --parallel 4
 
       - name: Package
@@ -145,6 +164,15 @@ jobs:
           name="MafiaNet-$version-$PLATFORM"
           cmake --install build --config Release --prefix "stage/$name"
           cp LICENSE.md README.md "stage/$name/"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            for lib in "stage/$name"/lib/*.a "stage/$name"/lib/*.dylib; do
+              archs=$(lipo -archs "$lib")
+              if [ "$archs" != "${PLATFORM#macos-}" ]; then
+                echo "::error::$lib is built for $archs"
+                exit 1
+              fi
+            done
+          fi
           case "$PLATFORM" in *-tsan) install -D -m 644 ci/tsan.supp "stage/$name/share/MafiaNet/tsan.supp" ;; esac
           if [ "$RUNNER_OS" = "Windows" ]; then
             file="$name.zip"
