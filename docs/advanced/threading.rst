@@ -13,8 +13,10 @@ going over all its connections for each datagram:
 
 * It defaults to 1000 (1 ms), and to 0, no minimum, on Windows, where the default timer resolution can turn a wait of
   1 ms into one of 15 ms. The most is 10000.
-* On a busy peer a datagram or a send waits up to that much longer, ``Priority::Immediate`` included. After a quiet
-  moment longer than the interval it is handled at once.
+* On a busy peer a received datagram or a ``Priority::Immediate`` send waits up to that much longer, plus what the
+  system's timer overruns. After a quiet moment longer than the interval it is handled at once.
+* Sends of other priorities do not wake the thread. They go with its next update, up to 10 ms later on an idle peer,
+  whatever the interval.
 * A peer updated through ``RunUpdateCycle()`` is not affected.
 
 Thread pools: ThreadPoolExecutor
