@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <cstring>
 #include "mafianet/get_time.h"
+#include "steady_time.h"
 
 #ifdef _DEBUG
 #include <stdio.h>
@@ -377,6 +378,13 @@ RakNetGUID RakVoice::ReadRelayOriginBytes(const unsigned char *data, unsigned le
 	return origin;
 }
 
+// Steady: a batch waits in the order of its time (relayBatchesWaiting), which GetTimeMS() breaks when the system clock is
+// set back.
+static MafiaNet::TimeMS RelayBatchClock()
+{
+	return (MafiaNet::TimeMS)(MafiaNet::GetSteadyTimeUS() / 1000);
+}
+
 void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int count)
 {
 	// Forward the payload untouched. The origin GUID is already in the header, written by
@@ -439,7 +447,7 @@ void RakVoice::RelayFrame(Packet *packet, const RakNetGUID *recipients, int coun
 		std::vector<OutgoingBatch> ready;
 		{
 			std::lock_guard<std::mutex> lock(relayBatchMutex);
-			const MafiaNet::TimeMS now = MafiaNet::GetTimeMS();
+			const MafiaNet::TimeMS now = RelayBatchClock();
 			for (int i = 0; i < count; i++)
 			{
 				if (recipients[i] == UNASSIGNED_RAKNET_GUID)
@@ -619,7 +627,7 @@ void RakVoice::FlushRelayBatches(void)
 			relayBatchesWaiting.clear();
 			return;
 		}
-		const MafiaNet::TimeMS now = MafiaNet::GetTimeMS();
+		const MafiaNet::TimeMS now = RelayBatchClock();
 		const MafiaNet::TimeMS delay = relayBatchDelayMs;
 		// TimeMS wraps: compared as differences.
 		while (!relayBatchesWaiting.empty() && (MafiaNet::TimeMS)(now - relayBatchesWaiting.front().firstFrameAt) >= delay)
