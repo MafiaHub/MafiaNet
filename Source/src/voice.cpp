@@ -137,6 +137,9 @@ size_t RakVoice::CountRelayBudgets(void) const
 
 RakVoice::~RakVoice()
 {
+	// What they refer to may be gone already.
+	SetChannelHandler(nullptr);
+	SetSpeakingHandler(nullptr);
 	Deinit();
 }
 
@@ -958,6 +961,27 @@ void RakVoice::SetSpeakerFrameHandler(std::function<void(RakNetGUID origin, cons
 	speakerFrameHandler = std::move(handler);
 }
 
+void RakVoice::SetChannelHandler(std::function<void(RakNetGUID peer, bool open)> handler)
+{
+	std::lock_guard<std::recursive_mutex> lock(codecMutex);
+	channelHandler = std::move(handler);
+}
+
+void RakVoice::SetSpeakingHandler(std::function<void(RakNetGUID speaker, bool speaking)> handler)
+{
+	std::lock_guard<std::recursive_mutex> lock(codecMutex);
+	speakingHandler = std::move(handler);
+	for (VoiceChannel *channel : voiceChannels)
+	{
+		channel->speaking = false; // the new handler was told of nobody
+	}
+}
+
+bool RakVoice::IsEncoderChannel(RakNetGUID guid) const
+{
+	return relayMode && rakPeerInterface != nullptr && guid == rakPeerInterface->GetMyGUID();
+}
+
 void RakVoice::RunCodec(void)
 {
 	std::lock_guard<std::recursive_mutex> lock(codecMutex);
@@ -1023,6 +1047,11 @@ void RakVoice::RunCodec(void)
 	for (i = 0; i < voiceChannels.size(); i++)
 	{
 		SettleHeldFrames(voiceChannels[i], currentTime);
+		if (voiceChannels[i]->speaking && currentTime - voiceChannels[i]->lastDecode > RAKVOICE_SPEAKING_HOLD_MS)
+		{
+			voiceChannels[i]->speaking = false;
+			speakingHandler(voiceChannels[i]->guid, false);
+		}
 	}
 
 	for (i = 0; i < voiceChannels.size(); i++)
@@ -1471,6 +1500,7 @@ void RakVoice::OpenChannel(Packet *packet)
 	channel->lastDecode = MafiaNet::GetTimeMS();
 	channel->incomingMessageNumber = 0;
 	channel->incomingSeeded = false;
+	channel->speaking = false;
 	channel->lastEmit = 0;
 	for (unsigned slot = 0; slot < RAKVOICE_REORDER_WINDOW; slot++)
 	{
@@ -1482,6 +1512,10 @@ void RakVoice::OpenChannel(Packet *packet)
 	// FreeChannelMemory above removed any channel with this guid.
 	RakAssert(objectExists == false);
 	voiceChannels.insert(voiceChannels.begin() + insertAt, channel);
+	if (channelHandler && !IsEncoderChannel(packet->guid))
+	{
+		channelHandler(packet->guid, true);
+	}
 }
 
 void RakVoice::SetVAD(bool enable)
@@ -1624,11 +1658,22 @@ void RakVoice::FreeChannelMemory(unsigned index, bool removeIndex)
 
 	std::free(channel->incomingBuffer);
 	std::free(channel->outgoingBuffer);
+	const RakNetGUID guid = channel->guid;
+	const bool speaking = channel->speaking;
 	delete channel;
 
 	if (removeIndex)
 	{
 		voiceChannels.erase(voiceChannels.begin() + index);
+	}
+	// Once the channel is gone, so the handlers find the list as it is.
+	if (speaking)
+	{
+		speakingHandler(guid, false);
+	}
+	if (channelHandler && !IsEncoderChannel(guid))
+	{
+		channelHandler(guid, false);
 	}
 }
 
@@ -1668,6 +1713,12 @@ void RakVoice::DecodeIntoChannel(VoiceChannel *channel, unsigned short packetMes
 	if (payloadLength == 0 || payloadLength > RAKVOICE_MAX_FRAME_PAYLOAD)
 	{
 		return;
+	}
+
+	if (speakingHandler && !channel->speaking)
+	{
+		channel->speaking = true;
+		speakingHandler(channel->guid, true);
 	}
 
 	// The first frame heard defines where the stream is. Seeding from zero instead would read
