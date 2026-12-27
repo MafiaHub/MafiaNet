@@ -1027,6 +1027,70 @@ per tick with plain floats, 7.3 KB with the quantization traits, 3.2 KB with del
 ``Extrapolate`` (547 kbit/s at 30 Hz), 1.5 KB with rate bands, 1.2 KB compressed (the first wire
 format took 24.7 KB with plain floats).
 
+Events for what replication decides
+-----------------------------------
+
+Replication emits an event when it decides something on its own. Observe them like messages: the server's are on
+the ``ConnectedClient`` entity, the client's on the ``ecs::Client`` singleton.
+
+.. code-block:: cpp
+
+   serverWorld.observer<const ecs::ConnectedClient>().event<ecs::EnteredView>().each(
+       [](flecs::iter &it, size_t row, const ecs::ConnectedClient &) {
+           sendDetails(it.entity(row), it.param<ecs::EnteredView>()->entity);
+       });
+   clientWorld.observer<const ecs::Client>().event<ecs::Mispredicted>().each(
+       [](flecs::iter &it, size_t, const ecs::Client &) {
+           const auto &event = *it.param<ecs::Mispredicted>();
+           ++mispredictions[event.component];
+       });
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 12 64
+
+   * - Event
+     - Side
+     - When
+   * - ``EnteredView``, ``LeftView``
+     - server
+     - The client was sent the spawn or the despawn of ``entity``. With ``RetainOnClients``, pausing it is leaving
+       and resuming it is entering. ``LeftView`` may name a deleted entity. A client that disconnects gets none.
+   * - ``OwnerWriteRefused``
+     - server
+     - An owner's value was not applied: ``UnknownEntity``, ``NotOwner``, ``StaleAuthority``, ``NotOwnerWritten``,
+       ``Validation`` or ``OwnershipLost``. The first three are normal for a moment after a deletion, a change of
+       owner or a ``CorrectOwner``: values were on their way.
+   * - ``MessageFlood``
+     - server
+     - The client crossed ``messageRateLimit.flood_per_second`` with ``FloodAction::Drop``, once per window.
+   * - ``RecordRejected``
+     - both
+     - A record did not decode or is not one this side takes: ``record`` says which kind, ``type`` the component,
+       message or input when it is known.
+   * - ``ProtocolMismatch``
+     - both
+     - The two sides registered different protocols; the connection closes. Has both hashes.
+   * - ``Mispredicted``
+     - client
+     - The server's value of a predicted component for ``tick`` differed from the prediction. One per component and
+       correction. ``replayed`` is false when the entity was placed instead of simulated again; ``component`` is 0
+       when the client predicted a despawn the server did not make.
+
+They are emitted when ``ReceivePhase`` or ``SendPhase`` has finished its work, so an observer may change the world,
+delete the client or stop replication. An event type nobody observes is not recorded at all.
+``OwnerWriteRefused``, ``RecordRejected`` and ``MessageFlood`` together are capped at ``MaxReportsPerFrame`` (64) a
+frame per client, since a client decides how many it causes; ``ReplicationStats`` counts all of them.
+
+To find what differs after a ``ProtocolMismatch``, write ``ecs::DescribeProtocol(world)`` to a file on each side and
+diff them. It has one line per component, message and input:
+
+.. code-block:: text
+
+   protocol 5f0c62d1a94be733 wire=6
+   component game.Health audience=all writer=server values=[int] layout=8c1f0a77d2e94b05
+   message game.Chat to=server channel=ordered values=[reflected] layout=01b7e35c9fd24a68
+
 Sample
 ------
 

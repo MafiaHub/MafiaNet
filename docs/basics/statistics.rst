@@ -84,6 +84,9 @@ Connection Quality
    // Connection start time
    MafiaNet::Time connectionTime = stats.connectionStartTime;
 
+To be told when a connection gets worse instead of polling these, register ``ConnectionQualityChanged`` on a
+``MafiaNet::Server`` or ``MafiaNet::Client`` (:doc:`../guide/player-server`).
+
 Statistics Fields Reference
 ---------------------------
 

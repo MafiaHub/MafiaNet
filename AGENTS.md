@@ -133,6 +133,19 @@ network thread, from one value the public setter stores (when the connection is 
 `RakPeer::SetReceiveBacklogLimit`). A setter that writes to the connections from the caller's thread can
 leave one made meanwhile with the old value.
 
+**Hooks cost nothing unobserved:** a callback or event for something the library decides (`peer_events.h`,
+`session_events.h`, `ecs_events.h`, the `RakVoice` handlers) follows the same pattern:
+- Where it happens, one test of a flag that is off until somebody registers or observes it, on a branch that is
+  already rare. No lock, clock read, allocation or scan before that test, and nothing per message, entity or
+  datagram on the path where nothing goes wrong. Compare the benchmarks with master before and after.
+- Record there, call later: from `poll()`, or at the end of `Receive()` / `Send()` (`EmitEvents`), never while
+  library containers are iterated or from an executor's thread. The game's code may stop the role or delete the
+  client: check again after each call.
+- What a remote peer can cause is bounded in what is kept and in how often it is reported, with a counter for the
+  rest and a test that reaches the bound.
+- An ECS event is a type in `EventValue` (`ecs_internal.h`), registered in the module; which are observed is read
+  again only when an observer comes or goes (`WatchObservers`).
+
 **Send queue tombstones:** a queued packet whose data is freed unsent (`data = 0`: an unreliable timeout,
 a path shrink) must leave `outgoingPacketBuffer` and `messageInSendBuffer` / `bytesInSendBuffer` in the same
 `Update`, through `RemoveOutgoingTombstones()`. Never leave that to the send loop: it does not run while

@@ -498,6 +498,13 @@ void EmitMessage(flecs::world &world, const MessageType &type, const void *messa
 	ecs_emit(world.c_ptr(), &desc);
 }
 
+// The bits of the event types an observer of \a event is for.
+template <class... T>
+static uint32_t EventBitsOf(flecs::world &world, flecs::entity_t event, const std::variant<T...> *)
+{
+	return ((event == world.id<T>() || event == EcsWildcard ? EventBit<T> : 0u) | ...);
+}
+
 void RefreshWatched(flecs::world &world, State &state)
 {
 	if (!state.watchStale)
@@ -507,20 +514,12 @@ void RefreshWatched(flecs::world &world, State &state)
 	state.watchStale = false;
 	state.watched = 0;
 	flecs::world_t *w = world.c_ptr();
-	const auto idOf = [&](auto bit, flecs::entity_t event)
-	{
-		using T = typename decltype(bit)::type;
-		return event == world.id<T>() || event == EcsWildcard ? EventBit<T> : 0u;
-	};
 	for (flecs::entity_t entity : CollectWith(w, EcsObserver))
 	{
 		const ecs_observer_t *observer = ecs_observer_get(w, entity);
 		for (int32_t i = 0; observer && i < observer->event_count; ++i)
 		{
-			const flecs::entity_t event = observer->events[i];
-			state.watched |= idOf(EventTag<EnteredView>{}, event) | idOf(EventTag<LeftView>{}, event) | idOf(EventTag<OwnerWriteRefused>{}, event) |
-			                 idOf(EventTag<RecordRejected>{}, event) | idOf(EventTag<ProtocolMismatch>{}, event) | idOf(EventTag<MessageFlood>{}, event) |
-			                 idOf(EventTag<Mispredicted>{}, event);
+			state.watched |= EventBitsOf(world, observer->events[i], static_cast<const EventValue *>(nullptr));
 		}
 	}
 }

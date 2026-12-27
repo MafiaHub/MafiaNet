@@ -44,7 +44,8 @@ Client Setup
 Handling Events
 ---------------
 
-Common network events to handle:
+Common network events to handle (``MafiaNet::Server`` and ``MafiaNet::Client`` turn them into callbacks, and
+have more for what the transport refuses, drops or measures: :doc:`player-server`):
 
 .. code-block:: cpp
 

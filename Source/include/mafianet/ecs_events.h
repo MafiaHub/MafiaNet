@@ -17,7 +17,7 @@
 /// They are recorded while replication works and emitted once its Receive() or Send() is done, on the thread that
 /// called it, so an observer may do anything to the world. An event type without an observer costs a test of a flag
 /// where it would be recorded, on paths that are rare already; nothing is recorded, allocated or emitted. What a
-/// remote peer can cause (OwnerWriteRefused, RecordRejected) and Mispredicted are recorded at most
+/// remote peer can cause (OwnerWriteRefused, RecordRejected, MessageFlood) and Mispredicted are recorded at most
 /// MaxReportsPerFrame times a frame (per client on a server): ReplicationStats counts them all.
 
 #pragma once
@@ -33,8 +33,8 @@ namespace MafiaNet
 {
 namespace ecs
 {
-/// How many OwnerWriteRefused and RecordRejected one client can cause a frame, and how many Mispredicted and
-/// RecordRejected a client world emits a frame.
+/// How many OwnerWriteRefused, RecordRejected and MessageFlood together one client can cause a frame, and how many
+/// Mispredicted, and RecordRejected, a client world emits a frame.
 constexpr uint32_t MaxReportsPerFrame = 64;
 
 /// Server, on the client: the pass just done sent it the spawn of \a entity, or resumed it (RetainOnClients).

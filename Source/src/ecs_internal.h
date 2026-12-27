@@ -764,12 +764,6 @@ struct EventIndex<T, std::variant<First, Rest...>>
 template <class T>
 constexpr uint32_t EventBit = 1u << EventIndex<T, EventValue>::value;
 
-template <class T>
-struct EventTag
-{
-	using type = T;
-};
-
 // One recorded, for the entity it is emitted on.
 struct RecordedEvent
 {
