@@ -11,6 +11,8 @@
 #include "EcsFixture.h"
 #include "../../Source/src/ecs_internal.h"
 
+#include "mafianet/message_identifiers.h"
+
 #include <algorithm>
 #include <string>
 #include <thread>
