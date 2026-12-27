@@ -142,7 +142,10 @@ leave one made meanwhile with the old value.
   library containers are iterated or from an executor's thread. The game's code may stop the role or delete the
   client: check again after each call.
 - What a remote peer can cause is bounded in what is kept and in how often it is reported, with a counter for the
-  rest and a test that reaches the bound.
+  rest and a test that reaches the bound. The exception is a callback that reports a change of state (the `RakVoice`
+  channel and speaking handlers): it reports every change and keeps nothing, since one left out leaves the game showing
+  the wrong state. What bounds it is how often the state itself can change (relay mode: 32 speakers, a slot taken over
+  after 200 ms idle, speech over after 300 ms; a relay host opens no channel).
 - An ECS event is a type in `EventValue` (`ecs_internal.h`), registered in the module; which are observed is read
   again only when an observer comes or goes (`WatchObservers`).
 
