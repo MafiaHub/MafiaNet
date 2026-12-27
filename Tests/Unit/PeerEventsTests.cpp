@@ -6,6 +6,7 @@
 #include "mafianet/client.h"
 #include "mafianet/message_identifiers.h"
 #include "mafianet/server.h"
+#include "mafianet/version.h"
 #include "SimulatedNetwork.h"
 #include <gtest/gtest.h>
 #include <string>
@@ -442,4 +443,74 @@ TEST_F(SessionEvents, ACallbackThatIsRemovedStopsTheCollection)
 	std::vector<PeerEvent> events;
 	EXPECT_FALSE(Host(*server)->TakePeerEvents(events));
 	EXPECT_EQ(refused, 0);
+}
+
+TEST(PeerEvents, WaitingEventsAreBounded)
+{
+	SimulatedNetwork net;
+	auto *server = net.AddPeer(2, 2);
+	server->SetPeerEvents(PEER_EVENT_CONNECTION_REFUSED);
+	BitStream request;
+	request.Write(MessageID(ID_OPEN_CONNECTION_REQUEST_1));
+	request.WriteAlignedBytes(RakPeer::GetOfflineMessageDataIdForTesting(), RakPeer::kOfflineMessageDataIdBytes);
+	request.Write(static_cast<unsigned char>(RAKNET_PROTOCOL_VERSION + 1));
+	request.PadWithZeroToByteLength(64);
+	unsigned refused = 0;
+	for (; refused < MAX_QUEUED_PEER_EVENTS + 2 * RefusalReporter::kPerWindow; ++refused)
+	{
+		net.InjectDatagram(Address(static_cast<unsigned short>(1000 + refused)), server, request.GetData(), static_cast<int>(request.GetNumberOfBytesUsed()));
+		if (refused % RefusalReporter::kPerWindow == RefusalReporter::kPerWindow - 1)
+		{
+			net.Step(1100);
+		}
+	}
+	std::vector<PeerEvent> events;
+	ASSERT_TRUE(server->TakePeerEvents(events));
+	EXPECT_EQ(events.size(), MAX_QUEUED_PEER_EVENTS);
+	EXPECT_EQ(events[0].refusal, RefusalReason::IncompatibleProtocol);
+	EXPECT_EQ(events[0].address, Address(1000));
+	EXPECT_EQ(events[0].connection.guid, UNASSIGNED_PEER_GUID);
+}
+
+// Two polls apart, a flood and the leave come together: the application hears of the leave only.
+TEST_F(SessionEvents, NothingIsReportedOfAConnectionThatLeft)
+{
+	InboundRateLimit limit;
+	limit.flood_per_second = 10;
+	ASSERT_TRUE(server->transport().SetInboundRateLimit(limit));
+	int floods = 0, left = 0;
+	server->on<InboundFlood>([&](const InboundFlood &)
+	                         { ++floods; });
+	server->on<ClientDisconnected>([&](const ClientDisconnected &)
+	                               { ++left; });
+	ConnectClient();
+	SendRaw(client->transport(), Host(*server), kKnownId, 1, 40);
+	net.Step(100);
+	ClientPeer()->CloseConnection(net.AddressOf(Host(*server)), true);
+	net.Step(500);
+	server->poll();
+	EXPECT_EQ(left, 1);
+	EXPECT_EQ(floods, 0);
+}
+
+TEST(PeerEvents, AConnectionInAReusedSlotStartsWithAGoodQuality)
+{
+	SimulatedNetwork net;
+	auto *server = net.AddPeer(1, 1); // one slot
+	server->SetPeerEvents(PEER_EVENT_QUALITY_CHANGED);
+	auto *slow = net.AddPeer(1);
+	SimulatedNetwork::LinkRule rule;
+	rule.delayMs = 250;
+	net.SetLinkBothWays(server, slow, rule);
+	ASSERT_TRUE(net.Connect(slow, server, 30000));
+	net.Step(5000);
+	std::vector<PeerEvent> events;
+	ASSERT_TRUE(server->TakePeerEvents(events));
+	EXPECT_EQ(events[0].quality.quality, ConnectionQuality::Poor);
+	slow->CloseConnection(net.AddressOf(server), true);
+	net.Step(2000);
+	auto *fine = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(fine, server, 30000));
+	net.Step(12000);
+	EXPECT_FALSE(server->TakePeerEvents(events)) << "nothing got better: it never was bad";
 }

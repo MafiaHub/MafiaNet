@@ -658,9 +658,17 @@ TEST_F(EcsEvents, OnlyObservedEventsAreRecorded)
 	observer.destruct();
 	Frames(2);
 	EXPECT_EQ(0u, state->watched);
-	Thing();
+	std::vector<ecs::detail::RecordedEvent>().swap(state->events);
+	auto &client = state->server->clients.begin()->second;
+	std::vector<std::pair<flecs::entity_t, bool>>().swap(client.viewChanges);
+	flecs::entity unseen = Thing();
+	Frames(5);
+	unseen.destruct();
+	SendOwnerWrite(0, 1, 0, Steer{1}); // refused
 	Frames(5);
 	EXPECT_EQ(1u, entered.size());
+	EXPECT_EQ(0u, state->events.capacity()) << "nothing was recorded";
+	EXPECT_EQ(0u, client.viewChanges.capacity());
 	// An observer on the client's entity itself counts too.
 	int onEntity = 0;
 	ClientEntity(0).observe<ecs::EnteredView>([&](ecs::EnteredView &)
@@ -668,6 +676,45 @@ TEST_F(EcsEvents, OnlyObservedEventsAreRecorded)
 	Thing();
 	Frames(5);
 	EXPECT_EQ(1, onEntity);
+}
+
+TEST_F(EcsEvents, AnObserverMayDeleteTheClientOtherEventsAreFor)
+{
+	int refused = 0;
+	server.observer<const ecs::ConnectedClient>().event<ecs::OwnerWriteRefused>().each([&](flecs::iter &it, size_t row, const ecs::ConnectedClient &)
+	                                                                                   {
+		++refused;
+		it.entity(row).destruct(); });
+	Connect();
+	SendOwnerWrite(0, 1, 0, Steer{1});
+	SendOwnerWrite(0, 1, 0, Steer{1});
+	Frames(5);
+	EXPECT_EQ(1, refused);
+}
+
+TEST_F(EcsEvents, WhatARoleRecordedGoesWithIt)
+{
+	std::vector<Seen<ecs::RecordRejected>> rejected;
+	StartServer();
+	flecs::world &client = AddClient();
+	ASSERT_TRUE(RunUntil([&]
+	                     { return AllAuthorized(); }));
+	Collect<ecs::RecordRejected, ecs::Client>(client, rejected);
+	client.observer<const Health>().event(flecs::OnSet).each([](flecs::iter &it, size_t, const Health &)
+	                                                         { it.world().remove<ecs::Client>(); });
+	Frames(2);
+	// Both in one Receive(): a record to reject, then a spawn whose observer stops the client.
+	BitStream record;
+	ecs::detail::BeginRecord(record, ecs::detail::Kind::Tokens);
+	SendRecord(serverPeer, clients[0].peer, record);
+	Thing();
+	server.progress();
+	net.Step(50);
+	client.progress();
+	ASSERT_FALSE(client.has<ecs::Client>());
+	client.set(ecs::Client{clients[0].peer});
+	Frames(10);
+	EXPECT_TRUE(rejected.empty());
 }
 
 // -------------------------------------------------------------------------------------------

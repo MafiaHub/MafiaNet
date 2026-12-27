@@ -765,6 +765,7 @@ TEST(EncryptedHandshake, ConnectedRecentlyRefusalComesBeforeTheKeyExchange)
 	SimulatedNetwork net;
 	RakPeer *server = net.AddPeer(8, 8);
 	server->SetLimitIPConnectionFrequency(true);
+	server->SetPeerEvents(PEER_EVENT_CONNECTION_REFUSED);
 	const SystemAddress serverAddress = net.AddressOf(server);
 	size_t recentlyConnected = 0;
 	net.SetTap([&](const SystemAddress &from, const SystemAddress &, const char *data, int length)
@@ -798,6 +799,19 @@ TEST(EncryptedHandshake, ConnectedRecentlyRefusalComesBeforeTheKeyExchange)
 	inject(later, 0xA3);
 	net.Step(5);
 	EXPECT_NE(IS_NOT_CONNECTED, server->GetConnectionState(later));
+
+	// The GUID of a connection, from somewhere else.
+	net.Step(200);
+	const SystemAddress elsewhere("10.0.0.91", 6000);
+	inject(elsewhere, 0xA1);
+	net.Step(5);
+	std::vector<PeerEvent> events;
+	ASSERT_TRUE(server->TakePeerEvents(events));
+	ASSERT_EQ(2u, events.size());
+	EXPECT_EQ(RefusalReason::RecentlyConnected, events[0].refusal);
+	EXPECT_EQ(samePc, events[0].address);
+	EXPECT_EQ(RefusalReason::AlreadyConnected, events[1].refusal);
+	EXPECT_EQ(elsewhere, events[1].address);
 	EXPECT_EQ(2u, server->GetServerKeyExchangeCountForTesting());
 	EXPECT_EQ(1u, recentlyConnected);
 }
