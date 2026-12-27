@@ -3,6 +3,49 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Version 1.3.1
+-------------
+
+Callbacks and events for what the library decides without telling the game. Wire-compatible with 1.3.0 and 1.2.x: the
+protocol (13) and ECS wire (6) versions are unchanged. **Not ABI-compatible with 1.3.0**: ``RakPeerInterface`` has two
+new pure virtual functions and classes changed size, so rebuild every application against these headers. A class of
+your own that implements ``RakPeerInterface`` must add ``SetPeerEvents`` and ``TakePeerEvents``.
+
+**Behaviour change**
+
+* ``Dispatcher`` no longer calls a typed handler with a message too short for its type: it was given one that was only
+  partly read. ``dispatch()`` returns ``false`` for it, and the new ``try_dispatch()`` tells ``Unhandled`` from
+  ``Malformed``.
+
+**Session layer** (:doc:`guide/player-server`)
+
+* ``Server`` and ``Client``: ``UnhandledMessage`` (no handler for the message, or too short for its type) and
+  ``ConnectionQualityChanged`` (good, fair or poor, and MTU step-downs).
+* ``Server``: ``InboundFlood`` for floods that are dropped rather than disconnected, and ``ConnectionRefused`` with the
+  reason a remote was turned away before it had a session.
+* A raw peer collects the last three with ``SetPeerEvents()`` and ``TakePeerEvents()``.
+
+**ECS replication** (:doc:`guide/replication`)
+
+* New events. On a server: ``EnteredView``, ``LeftView``, ``OwnerWriteRefused`` and ``MessageFlood``. On a client:
+  ``Mispredicted``. On both: ``RecordRejected`` and ``ProtocolMismatch``.
+* ``ecs::DescribeProtocol()`` writes the registered protocol as text, to compare the two sides after a mismatch.
+
+**Voice** (:doc:`plugins/rakvoice`)
+
+* ``RakVoice::SetChannelHandler()`` and ``SetSpeakingHandler()`` report channels that open or close, and remote
+  speakers who start or stop.
+
+Nothing is collected for a callback or event nobody registered: the server tick and poll benchmarks show no measurable
+difference with 1.3.0.
+
+**Fixes**
+
+* A truncated ``RakNetGUID``, ``SystemAddress`` or ``uint24_t`` read by ``ReadArchive`` stopped a Debug build with an
+  assert, which a peer could cause. It now marks the archive as failed.
+* A relay-mode ``RakVoice`` client kept a speaker's decoder for payloads it had refused.
+* ``rtt_minimum.h`` compiles after a ``windows.h`` included without ``NOMINMAX``.
+
 Version 1.3.0
 -------------
 
