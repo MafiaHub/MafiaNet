@@ -45,7 +45,7 @@ public:
 	{
 		Expire(now);
 		newest = latest;
-		current = current ? std::min(*current, latest) : latest;
+		current = current ? (std::min)(*current, latest) : latest;
 		return latest >= ackDelay && latest - ackDelay >= *Get() ? latest - ackDelay : latest;
 	}
 
@@ -67,7 +67,7 @@ public:
 	/// The minimum; empty before the first round trip.
 	std::optional<TimeType> Get() const
 	{
-		return previous && current ? std::min(*previous, *current) : (current ? current : previous);
+		return previous && current ? (std::min)(*previous, *current) : (current ? current : previous);
 	}
 
 	/// The path changed: the minimum starts again from the newest round trip (RFC 9002 5.2).
