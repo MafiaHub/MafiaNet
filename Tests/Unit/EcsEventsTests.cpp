@@ -196,7 +196,7 @@ TEST_F(EcsEvents, ARetainedEntityLeavesWhenPausedAndEntersWhenResumed)
 	EXPECT_EQ((ServerView{{'+', id}}), view);
 	thing.remove<ecs::VisibleTo>(ClientEntity(0));
 	Frames(10);
-	thing.modified<Health>();
+	thing.add<ecs::VisibleTo>(server.entity()); // its visibility is looked at again: still not for the client
 	Frames(10);
 	EXPECT_EQ((ServerView{{'+', id}, {'-', id}}), view);
 	thing.add<ecs::VisibleTo>(ClientEntity(0));
