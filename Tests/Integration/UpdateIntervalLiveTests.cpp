@@ -55,18 +55,25 @@ protected:
 
 	void TearDown() override { server->DetachPlugin(&counter); }
 
-	// The server's updates over \a duration, with a datagram about every 100 us when \a flood is set.
+	// The server's updates over \a duration, with a datagram about every 100 us when \a flood is set. Paced by the
+	// clock: a sleep that short lasts 15.6 ms with Windows' default timer resolution, which is no flood.
 	Measured Run(std::chrono::milliseconds duration, bool flood)
 	{
 		const auto start = Clock::now();
 		const unsigned before = counter.updates;
-		while (Clock::now() - start < duration)
+		if (!flood)
 		{
-			if (flood)
+			std::this_thread::sleep_for(duration);
+		}
+		for (auto next = start; Clock::now() - start < duration;)
+		{
+			if (Clock::now() < next)
 			{
-				sender->Ping("127.0.0.1", port, false); // sent at once, by this thread
+				std::this_thread::yield();
+				continue;
 			}
-			std::this_thread::sleep_for(std::chrono::microseconds(100));
+			sender->Ping("127.0.0.1", port, false); // sent at once, by this thread
+			next = Clock::now() + std::chrono::microseconds(100);
 		}
 		const unsigned updates = counter.updates - before;
 		return {updates, std::chrono::duration<double, std::milli>(Clock::now() - start).count()};
@@ -103,9 +110,12 @@ TEST_F(UpdateIntervalLive, TheIntervalCanBeChangedWhileRunning)
 
 TEST_F(UpdateIntervalLive, AnIntervalNeverExceedsTheLongestWait)
 {
+	server->SetMinimumUpdateInterval(0);
+	const Measured none = Run(std::chrono::milliseconds(500), false);
 	server->SetMinimumUpdateInterval(1'000'000);
 	EXPECT_EQ(server->GetMinimumUpdateInterval(), 10000u);
-	// The idle wait counts from the same start: every 10 ms, not 10 ms of interval and then 10 ms of waiting.
+	// The idle wait counts from the same start: an idle peer updates as often as with no interval, not after 10 ms of
+	// interval and then 10 ms of waiting. Compared on this machine, whose timers may turn 10 ms into 15.6 ms.
 	const Measured idle = Run(std::chrono::milliseconds(500), false);
-	EXPECT_GT(idle.updates, idle.ms / 10 * 0.7);
+	EXPECT_GT(idle.updates, none.updates * 0.7);
 }
