@@ -1073,6 +1073,9 @@ struct ClientRecord
 	// The connection is being closed for a message flood (FloodAction::Disconnect): its records are
 	// ignored until the peer reports the close.
 	bool closingForMessageFlood = false;
+	// It registered another protocol and is being closed: its records are ignored, and DropMismatched() drops it once
+	// ProtocolMismatch is emitted on its entity.
+	bool mismatched = false;
 	// The connection closed and its closure waits for the shared peer's poller: a new connection of
 	// the GUID may already be up (ServerConnectionClosing).
 	bool closed = false;
@@ -1087,6 +1090,7 @@ struct ServerSide
 {
 	ServerConfig config;
 	TokenTable tokens{true};
+	std::vector<PeerGuid> mismatched; // the clients DropMismatched() drops at the end of this Receive()
 	std::unordered_map<flecs::entity_t, EntityRecord> entities;
 	std::vector<std::pair<flecs::entity_t, uint32_t>> despawned; // since the last pass, with their network ids
 	// Network ids: by id, the entity; freed ids wait out a quarantine (release tick, id).
@@ -1645,7 +1649,7 @@ struct ActiveCall
 void RefreshWatched(flecs::world &world, State &state);
 // Emits what was recorded. Runs game observers: the last thing of a Receive() or Send().
 void EmitEvents(flecs::world &world, State &state);
-void EmitEvent(flecs::world &world, const RecordedEvent &event, Role role);
+void DropMismatched(flecs::world &world, State &state);
 RecordKind RecordKindOf(Kind kind);
 std::shared_ptr<State> StateOf(flecs::world &world);
 std::shared_ptr<State> FindState(const flecs::world &world);

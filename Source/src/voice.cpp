@@ -977,11 +977,6 @@ void RakVoice::SetSpeakingHandler(std::function<void(RakNetGUID speaker, bool sp
 	}
 }
 
-bool RakVoice::IsEncoderChannel(RakNetGUID guid) const
-{
-	return relayMode && rakPeerInterface != nullptr && guid == rakPeerInterface->GetMyGUID();
-}
-
 void RakVoice::RunCodec(void)
 {
 	std::lock_guard<std::recursive_mutex> lock(codecMutex);
@@ -1427,6 +1422,8 @@ void RakVoice::OpenChannel(Packet *packet)
 	// decode, so it needs no encoder and no denoiser. Always false off the relay path, which
 	// keeps the non-relay lifecycle unchanged.
 	const bool decodeOnly = relayMode && rakPeerInterface != nullptr && packet->guid != rakPeerInterface->GetMyGUID();
+	// Kept with the channel: relay mode may be off, or the plugin detached, by the time it closes.
+	channel->encoderOnly = relayMode && rakPeerInterface != nullptr && !decodeOnly;
 
 	// Create Opus encoder
 	int error = OPUS_OK;
@@ -1512,7 +1509,7 @@ void RakVoice::OpenChannel(Packet *packet)
 	// FreeChannelMemory above removed any channel with this guid.
 	RakAssert(objectExists == false);
 	voiceChannels.insert(voiceChannels.begin() + insertAt, channel);
-	if (channelHandler && !IsEncoderChannel(packet->guid))
+	if (channelHandler && !channel->encoderOnly)
 	{
 		channelHandler(packet->guid, true);
 	}
@@ -1659,7 +1656,7 @@ void RakVoice::FreeChannelMemory(unsigned index, bool removeIndex)
 	std::free(channel->incomingBuffer);
 	std::free(channel->outgoingBuffer);
 	const RakNetGUID guid = channel->guid;
-	const bool speaking = channel->speaking;
+	const bool speaking = channel->speaking, encoderOnly = channel->encoderOnly;
 	delete channel;
 
 	if (removeIndex)
@@ -1671,7 +1668,7 @@ void RakVoice::FreeChannelMemory(unsigned index, bool removeIndex)
 	{
 		speakingHandler(guid, false);
 	}
-	if (channelHandler && !IsEncoderChannel(guid))
+	if (channelHandler && !encoderOnly)
 	{
 		channelHandler(guid, false);
 	}
@@ -1707,13 +1704,13 @@ void RakVoice::DecodeIntoChannel(VoiceChannel *channel, unsigned short packetMes
 {
 	const MafiaNet::TimeMS now = MafiaNet::GetTimeMS();
 
-	// Liveness stamp for the relay-mode reap in Update(). Unused on the non-relay path.
-	channel->lastDecode = now;
-
 	if (payloadLength == 0 || payloadLength > RAKVOICE_MAX_FRAME_PAYLOAD)
 	{
 		return;
 	}
+
+	// Only now: what is refused above is neither speech nor a reason to keep a relay speaker's decoder.
+	channel->lastDecode = now;
 
 	if (speakingHandler && !channel->speaking)
 	{

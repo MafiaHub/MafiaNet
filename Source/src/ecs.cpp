@@ -524,7 +524,7 @@ void RefreshWatched(flecs::world &world, State &state)
 	}
 }
 
-void EmitEvent(flecs::world &world, const RecordedEvent &event, Role role)
+static void EmitEvent(flecs::world &world, const RecordedEvent &event, Role role)
 {
 	const flecs::id_t component = role == Role::Server ? world.id<ConnectedClient>() : world.id<Client>();
 	if (!ecs_is_alive(world.c_ptr(), event.on) || !ecs_has_id(world.c_ptr(), event.on, component))
@@ -1367,6 +1367,7 @@ void Receive(flecs::world &world)
 		detail::ClientAfterReceive(world, *state);
 	}
 	detail::EmitEvents(world, *state);
+	detail::DropMismatched(world, *state);
 }
 
 void Send(flecs::world &world)

@@ -514,6 +514,119 @@ TEST_F(EcsEvents, AProtocolMismatchIsReportedOnBothSidesWithBothHashes)
 	EXPECT_FALSE(ClientEntity(0).is_valid()) << "still dropped";
 }
 
+// The observer may change the world, so it runs once every packet of the frame is handled, and its client is there.
+TEST_F(EcsEvents, AMismatchIsReportedOnceTheFramesPacketsAreHandled)
+{
+	std::vector<std::string> order;
+	flecs::entity_t mismatched = 0;
+	server.observer<const ecs::ConnectedClient>().event<ecs::ProtocolMismatch>().each([&](flecs::iter &it, size_t row, const ecs::ConnectedClient &)
+	                                                                                  {
+		mismatched = it.entity(row).id();
+		order.push_back("mismatch"); });
+	server.observer<const ecs::ConnectedClient>().event<Chat>().each([&](flecs::iter &, size_t, const ecs::ConnectedClient &)
+	                                                                 { order.push_back("chat"); });
+	flecs::world &client = Connect();
+	auto *peer = net.AddPeer(1);
+	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(peer, serverPeer));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return server.count<ecs::ConnectedClient>() == 2 && peer->GetConnectionState(serverPeer->GetMyGUID()) == IS_CONNECTED; }));
+	BitStream hello;
+	ecs::detail::BeginRecord(hello, ecs::detail::Kind::Hello);
+	hello.Write(ecs::ProtocolHash(server) + 1);
+	SendRecord(peer, serverPeer, hello);
+	SendRecord(peer, serverPeer, hello); // the second one is of a client already refused
+	net.Step(50);
+	ASSERT_TRUE(ecs::SendToServer(client, Chat{1}));
+	client.progress();
+	net.Step(50);
+	ASSERT_TRUE(order.empty());
+	server.progress(); // all of them in one frame
+	EXPECT_EQ((std::vector<std::string>{"chat", "mismatch"}), order);
+	EXPECT_NE(0u, mismatched);
+	EXPECT_FALSE(server.is_alive(mismatched)) << "dropped in the same frame";
+	EXPECT_EQ(1, server.count<ecs::ConnectedClient>());
+}
+
+// The packets of one frame, handed over directly: what follows the mismatch depends on the network's timing.
+class EcsMismatchFrame : public EcsEvents
+{
+protected:
+	int seen = 0;
+	RakPeer *peer = nullptr;
+
+	void ConnectMismatched()
+	{
+		server.observer<const ecs::ConnectedClient>().event<ecs::ProtocolMismatch>().each([this](flecs::iter &, size_t, const ecs::ConnectedClient &)
+		                                                                                  { ++seen; });
+		StartServer();
+		peer = net.AddPeer(1);
+		ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(peer, serverPeer));
+		ASSERT_TRUE(RunUntil([&]
+		                     { return server.count<ecs::ConnectedClient>() == 1 && peer->GetConnectionState(serverPeer->GetMyGUID()) == IS_CONNECTED; }));
+		BitStream hello;
+		ecs::detail::BeginRecord(hello, ecs::detail::Kind::Hello);
+		hello.Write(ecs::ProtocolHash(server) + 1);
+		Handle(hello);
+	}
+
+	void Handle(BitStream &data)
+	{
+		Packet packet{};
+		packet.data = data.GetData();
+		packet.length = data.GetNumberOfBytesUsed();
+		packet.bitSize = data.GetNumberOfBitsUsed();
+		packet.guid = peer->GetMyGUID();
+		packet.systemAddress = net.AddressOf(peer);
+		ecs::detail::HandlePacket(server, packet);
+	}
+
+	void Handle(MessageID id)
+	{
+		BitStream data;
+		data.Write(id);
+		Handle(data);
+	}
+};
+
+TEST_F(EcsMismatchFrame, AClosureInTheSameFrameDoesNotLoseTheReport)
+{
+	ConnectMismatched();
+	Handle(MessageID(ID_CONNECTION_LOST));
+	EXPECT_EQ(0, seen);
+	server.progress();
+	EXPECT_EQ(1, seen);
+	EXPECT_EQ(0, server.count<ecs::ConnectedClient>());
+}
+
+TEST_F(EcsMismatchFrame, ANewConnectionOfTheGuidInTheSameFrameIsKept)
+{
+	ConnectMismatched();
+	Handle(MessageID(ID_NEW_INCOMING_CONNECTION));
+	server.progress();
+	EXPECT_EQ(1, server.count<ecs::ConnectedClient>());
+}
+
+// The observer may stop the server: there is nobody left to drop.
+TEST_F(EcsEvents, AMismatchObserverMayStopTheServer)
+{
+	int seen = 0;
+	server.observer<const ecs::ConnectedClient>().event<ecs::ProtocolMismatch>().each([&](flecs::iter &it, size_t, const ecs::ConnectedClient &)
+	                                                                                  {
+		++seen;
+		it.world().set(ecs::Server{nullptr, {}}); });
+	StartServer();
+	auto *peer = net.AddPeer(1);
+	ASSERT_EQ(CONNECTION_ATTEMPT_STARTED, net.StartConnect(peer, serverPeer));
+	ASSERT_TRUE(RunUntil([&]
+	                     { return server.count<ecs::ConnectedClient>() == 1 && peer->GetConnectionState(serverPeer->GetMyGUID()) == IS_CONNECTED; }));
+	BitStream hello;
+	ecs::detail::BeginRecord(hello, ecs::detail::Kind::Hello);
+	hello.Write(ecs::ProtocolHash(server) + 1);
+	SendRecord(peer, serverPeer, hello);
+	Frames(5);
+	EXPECT_EQ(1, seen);
+}
+
 TEST_F(EcsEvents, AMessageFloodThatIsDroppedIsReportedOncePerWindow)
 {
 	std::vector<Seen<ecs::MessageFlood>> floods;

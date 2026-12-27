@@ -192,6 +192,53 @@ TEST(Dispatcher, TruncatedBodyDoesNotReachTheHandler)
 	EXPECT_EQ(id, d.id_of<PlayerMove>());
 }
 
+namespace dispatcher_tests_detail
+{
+template <class T>
+struct Holder
+{
+	T value{};
+
+	template <class Ar>
+	void serialize(Ar &ar) { ar & value; }
+};
+
+// Every body shorter than a T is malformed, and none asserts.
+template <class T>
+void ExpectTruncatedIsMalformed(const T &value)
+{
+	Dispatcher d;
+	int calls = 0;
+	d.on<Holder<T>>([&](const Holder<T> &, const Sender &)
+	                { ++calls; });
+	BitStream whole;
+	d.encode(whole, Holder<T>{value});
+	for (unsigned int length = sizeof(MessageID); length < whole.GetNumberOfBytesUsed(); ++length)
+	{
+		Packet packet = MakePacket(whole, UNASSIGNED_RAKNET_GUID);
+		packet.length = length;
+		EXPECT_EQ(d.try_dispatch(packet), DispatchResult::Malformed) << length;
+	}
+	EXPECT_EQ(calls, 0);
+	EXPECT_EQ(d.try_dispatch(MakePacket(whole, UNASSIGNED_RAKNET_GUID)), DispatchResult::Handled);
+}
+} // namespace dispatcher_tests_detail
+
+TEST(Dispatcher, ATruncatedGuidIsMalformed)
+{
+	dispatcher_tests_detail::ExpectTruncatedIsMalformed(RakNetGUID(0x1122334455667788ull));
+}
+
+TEST(Dispatcher, ATruncatedAddressIsMalformed)
+{
+	dispatcher_tests_detail::ExpectTruncatedIsMalformed(SystemAddress("127.0.0.1", 60000));
+}
+
+TEST(Dispatcher, ATruncatedUint24IsMalformed)
+{
+	dispatcher_tests_detail::ExpectTruncatedIsMalformed(uint24_t(0x123456));
+}
+
 TEST(Dispatcher, TryDispatchTellsUnhandledFromMalformed)
 {
 	Dispatcher d;

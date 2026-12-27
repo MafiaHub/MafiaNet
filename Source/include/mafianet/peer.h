@@ -1437,6 +1437,9 @@ protected:
 	std::atomic<bool> peerEventsQueued{false}; // peerEvents is not empty: TakePeerEvents() locks only then
 	std::mutex peerEventsMutex;
 	std::vector<PeerEvent> peerEvents;
+	// Under peerEventsMutex: events lost to a full queue since the last queued one, and the refusals among them
+	// with those they stood for, since the last queued refusal.
+	uint32_t peerEventsLost = 0, refusalsLost = 0;
 	RefusalReporter refusalReporter; // Network thread only
 
 	static int AveragePing(const RemoteSystemStruct &remoteSystem);

@@ -67,10 +67,11 @@ struct HasSerialize<T, Ar,
 
 /// Field types ReadArchive reads with BitStream::Read and its result, so that
 /// malformed input marks the archive failed instead of asserting: arithmetic
-/// types, enums and std::string.
+/// types, enums, std::string, RakNetGUID, SystemAddress and uint24_t.
 template <class T>
 struct IsCheckedArchiveField
-    : std::bool_constant<std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_same_v<T, std::string>>
+    : std::bool_constant<std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_same_v<T, std::string> ||
+                         std::is_same_v<T, RakNetGUID> || std::is_same_v<T, SystemAddress> || std::is_same_v<T, uint24_t>>
 {
 };
 
@@ -147,9 +148,9 @@ public:
 		return *this;
 	}
 
-	/// False once an arithmetic, enum or string field could not be read
-	/// (truncated input). A type read through its own operator>> is not
-	/// checked; decode it from a length-bounded stream if it comes from a peer.
+	/// False once a field could not be read (truncated input), for the types
+	/// of IsCheckedArchiveField. Any other type without a serialize(), read
+	/// through operator>>, is not checked; decode it from a length-bounded stream if it comes from a peer.
 	bool Good() const { return !failed; }
 
 	/// Access the underlying stream (e.g. to read a header before the body).

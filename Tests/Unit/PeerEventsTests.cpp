@@ -255,6 +255,29 @@ TEST_F(SessionEvents, ClientReportsMessagesNoHandlerTookAndNotTheLibrarysOwn)
 	EXPECT_EQ(unhandled[0].connection.generation, 0u);
 }
 
+// A type registered for one of the library's ids, and too long for it: not an application message.
+TEST_F(SessionEvents, AMalformedMessageOfTheLibraryIsNotReported)
+{
+	int unhandled = 0, handled = 0;
+	ConnectClient();
+	const auto count = [&](const UnhandledMessage &)
+	{ ++unhandled; };
+	server->on<UnhandledMessage>(count);
+	client->on<UnhandledMessage>(count);
+	const auto take = [&](const Pair &, const Sender &)
+	{ ++handled; };
+	server->messages().on<Pair>(ID_SND_RECEIPT_ACKED, take);
+	client->messages().on<Pair>(ID_SND_RECEIPT_ACKED, take);
+	server->messages().on(kKnownId, [](const Sender &) {});
+	client->messages().on(kKnownId, [](const Sender &) {});
+	const char bytes[] = {static_cast<char>(kKnownId)};
+	client->transport().Send(bytes, 1, Priority::High, Reliability::ReliableWithAckReceipt, 0, net.AddressOf(Host(*server)), false);
+	server->transport().Send(bytes, 1, Priority::High, Reliability::ReliableWithAckReceipt, 0, net.AddressOf(ClientPeer()), false);
+	Run(200);
+	EXPECT_EQ(unhandled, 0);
+	EXPECT_EQ(handled, 0);
+}
+
 // -------------------------------------------------------------------------------------------
 // Floods
 // -------------------------------------------------------------------------------------------
@@ -470,6 +493,35 @@ TEST(PeerEvents, WaitingEventsAreBounded)
 	EXPECT_EQ(events[0].refusal, RefusalReason::IncompatibleProtocol);
 	EXPECT_EQ(events[0].address, Address(1000));
 	EXPECT_EQ(events[0].connection.guid, UNASSIGNED_PEER_GUID);
+	EXPECT_EQ(events.back().lost, 0u);
+	// The next one tells how many did not fit, and counts them as refusals not reported.
+	for (unsigned i = 0; i < 2; ++i)
+	{
+		net.InjectDatagram(Address(static_cast<unsigned short>(1000 + refused + i)), server, request.GetData(), static_cast<int>(request.GetNumberOfBytesUsed()));
+	}
+	net.Step(100);
+	ASSERT_TRUE(server->TakePeerEvents(events));
+	ASSERT_EQ(events.size(), 2u);
+	EXPECT_EQ(events[0].lost, 2 * RefusalReporter::kPerWindow);
+	EXPECT_EQ(events[0].suppressed, 2 * RefusalReporter::kPerWindow);
+	EXPECT_EQ(events[1].lost, 0u);
+	EXPECT_EQ(events[1].suppressed, 0u);
+}
+
+// A Client on a peer that collected something else before must not take it for a change of quality.
+TEST(PeerEvents, AKindNoLongerCollectedLeavesTheQueue)
+{
+	SimulatedNetwork net;
+	auto *server = net.AddPeer(2, 2);
+	server->SetIncomingPassword("secret", 6);
+	server->SetPeerEvents(PEER_EVENT_CONNECTION_REFUSED | PEER_EVENT_QUALITY_CHANGED);
+	auto *peer = net.AddPeer(1);
+	ASSERT_EQ(net.StartConnect(peer, server), CONNECTION_ATTEMPT_STARTED);
+	ASSERT_TRUE(net.RunUntilReceived(peer, ID_INVALID_PASSWORD, 5000));
+	server->SetPeerEvents(PEER_EVENT_QUALITY_CHANGED);
+	std::vector<PeerEvent> events;
+	EXPECT_FALSE(server->TakePeerEvents(events));
+	EXPECT_TRUE(events.empty());
 }
 
 // Two polls apart, a flood and the leave come together: the application hears of the leave only.

@@ -18,7 +18,8 @@
 /// called it, so an observer may do anything to the world. An event type without an observer costs a test of a flag
 /// where it would be recorded, on paths that are rare already; nothing is recorded, allocated or emitted. What a
 /// remote peer can cause (OwnerWriteRefused, RecordRejected, MessageFlood) and Mispredicted are recorded at most
-/// MaxReportsPerFrame times a frame (per client on a server): ReplicationStats counts them all.
+/// MaxReportsPerFrame times a frame (per client on a server). ReplicationStats counts all of the first three; the
+/// Mispredicted over the limit are not counted.
 
 #pragma once
 

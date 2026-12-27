@@ -81,8 +81,11 @@ Channel and Speaker Events
 In relay mode a channel opens when a speaker is given a decoder and closes when it is taken back. A speaker is
 someone whose frames arrive: with VAD off at the sender, silence is sent too and they never stop speaking.
 
-Both handlers run on the thread that runs the codec, the network thread with ``SetNetworkThreadCodec(true)``,
-while RakVoice holds its lock. Return quickly, do not open or close channels from them, and do not set a handler.
+Both handlers run while RakVoice holds its lock, on the thread that runs the codec (the network thread with
+``SetNetworkThreadCodec(true)``) or on the one that called ``CloseVoiceChannel()``, ``Deinit()`` or
+``SetLoopbackMode()``: be ready for both. Return quickly, do not throw, do not open or close channels from them, and
+do not set a handler. Every change is reported, so that what you show stays right, and a peer decides how often it
+opens and closes its channel: keep the state rather than log each.
 Without a speaking handler, nothing is tracked.
 
 Configuration

@@ -44,6 +44,7 @@
 #include <atomic>
 #include <chrono>
 #include <random>
+#include <utility>
 #include <vector>
 #include "mafianet/message_identifiers.h"
 #include "mafianet/mmsg_batch.h"
@@ -4179,10 +4180,16 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 void RakPeer::SetPeerEvents(uint32_t kinds)
 {
 	peerEventKinds.store(kinds, std::memory_order_relaxed);
+	// Under the lock QueuePeerEvent() asks for the kind again with: it either queued before and is seen here, or
+	// sees the new kinds.
+	std::lock_guard<std::mutex> lock(peerEventsMutex);
+	peerEvents.erase(std::remove_if(peerEvents.begin(), peerEvents.end(), [kinds](const PeerEvent &event)
+	                                { return (kinds & event.kind) == 0; }),
+	                 peerEvents.end());
+	peerEventsQueued.store(!peerEvents.empty(), std::memory_order_relaxed);
 	if (kinds == PEER_EVENT_NONE)
 	{
-		std::vector<PeerEvent> dropped;
-		TakePeerEvents(dropped);
+		peerEventsLost = refusalsLost = 0;
 	}
 }
 
@@ -4205,11 +4212,23 @@ bool RakPeer::TakePeerEvents(std::vector<PeerEvent> &out)
 void RakPeer::QueuePeerEvent(PeerEvent event)
 {
 	std::lock_guard<std::mutex> lock(peerEventsMutex);
-	// The kind is asked again under the lock TakePeerEvents() empties the queue with, so turning it off leaves
-	// nothing behind.
-	if (!WantsPeerEvent(event.kind) || peerEvents.size() >= MAX_QUEUED_PEER_EVENTS)
+	// The kind is asked again under the lock SetPeerEvents() drops the unwanted ones with, so turning it off
+	// leaves nothing behind.
+	if (!WantsPeerEvent(event.kind))
 	{
 		return;
+	}
+	const bool refusal = event.kind == PEER_EVENT_CONNECTION_REFUSED;
+	if (peerEvents.size() >= MAX_QUEUED_PEER_EVENTS)
+	{
+		++peerEventsLost;
+		refusalsLost += refusal ? event.suppressed + 1 : 0;
+		return;
+	}
+	event.lost = std::exchange(peerEventsLost, 0);
+	if (refusal)
+	{
+		event.suppressed += std::exchange(refusalsLost, 0);
 	}
 	peerEvents.push_back(std::move(event));
 	peerEventsQueued.store(true, std::memory_order_relaxed);

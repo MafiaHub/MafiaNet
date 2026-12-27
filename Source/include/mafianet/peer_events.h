@@ -95,6 +95,8 @@ struct PeerEvent
 	RefusalReason refusal = RefusalReason::Banned;
 	/// Refusals not reported before this one, over the limit of RefusalReporter.
 	uint32_t suppressed = 0;
+	/// Events of any kind lost just before this one: MAX_QUEUED_PEER_EVENTS were waiting.
+	uint32_t lost = 0;
 	ConnectionQualityReport quality;
 };
 

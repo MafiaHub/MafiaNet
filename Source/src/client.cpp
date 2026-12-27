@@ -53,7 +53,7 @@ public:
 		{
 			id = packet.data[sizeof(MessageID) + sizeof(Time)];
 		}
-		if (id >= ID_USER_PACKET_ENUM || (result == DispatchResult::Malformed && packet.length))
+		if (id >= ID_USER_PACKET_ENUM)
 		{
 			emit<UnhandledMessage>({connection, id, result, packet.length});
 		}

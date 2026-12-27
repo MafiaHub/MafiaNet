@@ -169,6 +169,42 @@ TEST(RakVoiceHandlers, TheDestructorCallsNoHandler)
 	EXPECT_EQ(1u, pair.bSpeaking.size());
 }
 
+// A payload no decoder takes is not speech.
+TEST(RakVoiceHandlers, RejectedPayloadsDoNotKeepASpeakerSpeaking)
+{
+	VoicePair pair;
+	ASSERT_TRUE(pair.Start());
+	ASSERT_TRUE(pair.Open());
+	pair.Speak(10);
+	ASSERT_EQ(1u, pair.bSpeaking.size());
+	std::vector<char> bytes(3 + RAKVOICE_MAX_FRAME_PAYLOAD + 1, 0);
+	bytes[0] = static_cast<char>(ID_RAKVOICE_DATA);
+	for (int i = 0; i < 10; ++i)
+	{
+		ASSERT_NE(0u, pair.a->Send(bytes.data(), static_cast<int>(bytes.size()), Priority::High, Reliability::ReliableOrdered, 0, pair.b->GetMyGUID(), false));
+		pair.net.Step(100);
+	}
+	EXPECT_EQ((Changes{{pair.a->GetMyGUID(), true}, {pair.a->GetMyGUID(), false}}), pair.bSpeaking);
+}
+
+// The encoder's channel stays one when the mode or the peer is gone before the channel is.
+TEST(RakVoiceHandlers, TheEncoderChannelIsNotReportedOnceRelayModeIsOff)
+{
+	SimulatedNetwork net;
+	RakVoice voice;
+	Changes channels;
+	voice.SetChannelHandler([&](RakNetGUID peer, bool open)
+	                        { channels.emplace_back(peer, open); });
+	auto *peer = net.AddPeer(1);
+	peer->AttachPlugin(&voice);
+	voice.SetRelayMode(true);
+	voice.Init(kRate, kFrameBytes);
+	voice.SetRelayMode(false);
+	voice.Deinit();
+	EXPECT_TRUE(channels.empty());
+	peer->DetachPlugin(&voice);
+}
+
 // The channel a relay-mode client keeps for its own encoder is not one with a peer.
 TEST(RakVoiceHandlers, RelayModeReportsRemoteSpeakersOnly)
 {

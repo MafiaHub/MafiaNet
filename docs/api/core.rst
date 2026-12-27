@@ -334,7 +334,8 @@ non-owning view of the packet's identity fields — ``guid()``, ``peer_guid()``,
 packet), leaving the caller free to fall back to a ``switch``; it transparently
 skips an ``ID_TIMESTAMP`` + ``Time`` prefix either way. It also returns
 ``false`` for a message shorter than its type: the handler never sees a ``T``
-that was only partly read. ``try_dispatch()`` tells the cases apart
+that was only partly read. Fields read through an ``operator>>`` of your own
+are not checked: give the type a ``serialize()`` instead. ``try_dispatch()`` tells the cases apart
 (``DispatchResult::Handled``, ``Unhandled``, ``Malformed``). ``encode(bitStream,
 message)`` is the symmetric write path: identifier byte followed by the
 archived body, ready to ``Send()`` (or use the typed ``Peer::send`` /

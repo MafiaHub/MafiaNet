@@ -460,13 +460,19 @@ void InstallObservers(flecs::world &world, const std::shared_ptr<State> &state)
 // Connections
 // -------------------------------------------------------------------------------------------
 
+void Drop(flecs::world &world, State &state, PeerGuid guid);
+
 void Accept(flecs::world &world, State &state, const Packet &packet)
 {
 	auto &server = *state.server;
 	const PeerGuid guid = ToPeerGuid(packet.guid);
-	if (server.clients.count(guid))
+	if (auto existing = server.clients.find(guid); existing != server.clients.end())
 	{
-		return;
+		if (!existing->second.mismatched)
+		{
+			return;
+		}
+		Drop(world, state, guid); // back in the frame it was refused in: its event has no entity to go to any more
 	}
 	flecs::entity entity = world.entity();
 	ClientRecord record;
@@ -967,6 +973,10 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		return;
 	}
 	ClientRecord &client = found->second;
+	if (client.mismatched)
+	{
+		return;
+	}
 	if (client.closingForMessageFlood)
 	{
 		// What the client had sent before the peer stopped delivering it.
@@ -1013,12 +1023,12 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		{
 			// The reply is queued before the close, so the client learns why.
 			state.peer->CloseConnection(ToGuid(client.guid), true, static_cast<unsigned char>(server.config.updateChannel));
-			const PeerGuid guid = client.guid;
 			if (state.Watches<ProtocolMismatch>())
 			{
-				EmitEvent(world, {client.entity, ProtocolMismatch{state.hash, hash}}, Role::Server); // while it has an entity
+				state.events.push_back({client.entity, ProtocolMismatch{state.hash, hash}});
 			}
-			Drop(world, state, guid);
+			client.mismatched = true;
+			server.mismatched.push_back(client.guid);
 		}
 		return;
 	}
@@ -3311,6 +3321,21 @@ flecs::entity_t ServerClientEntity(const State &state, PeerGuid guid)
 	return found == state.server->clients.end() ? 0 : found->second.entity;
 }
 
+void DropMismatched(flecs::world &world, State &state)
+{
+	// The observers of the events and of each deletion may have stopped the server.
+	while (state.Running() && state.server && !state.server->mismatched.empty())
+	{
+		const PeerGuid guid = state.server->mismatched.back();
+		state.server->mismatched.pop_back();
+		auto found = state.server->clients.find(guid);
+		if (found != state.server->clients.end() && found->second.mismatched) // else a new connection of the GUID
+		{
+			Drop(world, state, guid);
+		}
+	}
+}
+
 void ServerHandlePacket(flecs::world &world, State &state, const Packet &packet)
 {
 	auto &server = *state.server;
@@ -3328,8 +3353,15 @@ void ServerHandlePacket(flecs::world &world, State &state, const Packet &packet)
 		break; // also surfaced
 	case ID_DISCONNECTION_NOTIFICATION:
 	case ID_CONNECTION_LOST:
-		Drop(world, state, ToPeerGuid(packet.guid));
+	{
+		const PeerGuid guid = ToPeerGuid(packet.guid);
+		auto found = server.clients.find(guid);
+		if (found == server.clients.end() || !found->second.mismatched) // else its event is still to be emitted
+		{
+			Drop(world, state, guid);
+		}
 		break; // also surfaced, so the game sees why
+	}
 	case ID_ECS_REPLICATION:
 	{
 		BitStream in(packet.data, packet.length, false);

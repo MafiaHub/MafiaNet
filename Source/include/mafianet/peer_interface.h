@@ -829,7 +829,7 @@ public:
 
 	/// Which PeerEvents to collect: PeerEventKind values combined, PEER_EVENT_NONE (the default) for none. Any
 	/// thread. The network thread queues them until TakePeerEvents(), at most MAX_QUEUED_PEER_EVENTS: more are
-	/// lost. Turning every kind off empties the queue. A MafiaNet::Server or Client sets it from the callbacks
+	/// lost, and counted by the next one (PeerEvent::lost). Events waiting of a kind no longer collected are dropped. A MafiaNet::Server or Client sets it from the callbacks
 	/// registered on it: register those instead of calling this on a peer it owns.
 	virtual void SetPeerEvents(uint32_t kinds) = 0;
 	/// Moves the events collected since the last call into \a out (cleared first), oldest first. Any thread.

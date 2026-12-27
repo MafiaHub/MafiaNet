@@ -216,7 +216,7 @@ address because of them.
 The callbacks run inside ``poll()``. The last three come after the packets it handled, and never for a
 connection whose ``ClientDisconnected`` has run. A raw peer has the same events without a ``Server``:
 ``SetPeerEvents(PEER_EVENT_CONNECTION_REFUSED | ...)`` chooses them and ``TakePeerEvents()`` takes them, from
-any thread.
+any thread. At most ``MAX_QUEUED_PEER_EVENTS`` (1024) wait; ``PeerEvent::lost`` counts those that did not fit.
 
 Messages and replication
 ------------------------
