@@ -66,6 +66,28 @@ Receiving Audio
        rakVoice.ReceiveFrame(outputBuffer);
    }
 
+Channel and Speaker Events
+--------------------------
+
+.. code-block:: cpp
+
+   rakVoice.SetChannelHandler([](MafiaNet::RakNetGUID peer, bool open) {
+       // The channel with this peer opened, or closed (by either side, or with the connection)
+   });
+   rakVoice.SetSpeakingHandler([](MafiaNet::RakNetGUID speaker, bool speaking) {
+       // Their first frame, then RAKVOICE_SPEAKING_HOLD_MS (300 ms) without one: a talking icon
+   });
+
+In relay mode a channel opens when a speaker is given a decoder and closes when it is taken back. A speaker is
+someone whose frames arrive: with VAD off at the sender, silence is sent too and they never stop speaking.
+
+Both handlers run while RakVoice holds its lock, on the thread that runs the codec (the network thread with
+``SetNetworkThreadCodec(true)``) or on the one that called ``CloseVoiceChannel()``, ``Deinit()`` or
+``SetLoopbackMode()``: be ready for both. Return quickly, do not throw, do not open or close channels from them, and
+do not set a handler. Every change is reported, so that what you show stays right, and a peer decides how often it
+opens and closes its channel: keep the state rather than log each.
+Without a speaking handler, nothing is tracked.
+
 Configuration
 -------------
 

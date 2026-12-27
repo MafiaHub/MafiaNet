@@ -44,6 +44,7 @@
 #include <atomic>
 #include <chrono>
 #include <random>
+#include <utility>
 #include <vector>
 #include "mafianet/message_identifiers.h"
 #include "mafianet/mmsg_batch.h"
@@ -2925,23 +2926,23 @@ bool RakPeer::Ping(const char *host, unsigned short remotePort, bool onlyReplyOn
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 int RakPeer::GetAveragePing(const AddressOrGUID systemIdentifier)
 {
-	int sum, quantity;
 	RemoteSystemStruct *remoteSystem = GetRemoteSystem(systemIdentifier, false, false);
+	return remoteSystem == 0 ? -1 : AveragePing(*remoteSystem);
+}
 
-	if (remoteSystem == 0)
-	{
-		return -1;
-	}
-
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+int RakPeer::AveragePing(const RemoteSystemStruct &remoteSystem)
+{
+	int sum, quantity;
 	for (sum = 0, quantity = 0; quantity < PING_TIMES_ARRAY_SIZE; quantity++)
 	{
-		if (remoteSystem->pingAndClockDifferential[quantity].pingTime == 65535)
+		if (remoteSystem.pingAndClockDifferential[quantity].pingTime == 65535)
 		{
 			break;
 		}
 		else
 		{
-			sum += remoteSystem->pingAndClockDifferential[quantity].pingTime;
+			sum += remoteSystem.pingAndClockDifferential[quantity].pingTime;
 		}
 	}
 
@@ -4176,6 +4177,116 @@ RakNetStatistics *RakPeer::GetStatistics(const SystemAddress systemAddress, RakN
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::SetPeerEvents(uint32_t kinds)
+{
+	peerEventKinds.store(kinds, std::memory_order_relaxed);
+	// Under the lock QueuePeerEvent() asks for the kind again with: it either queued before and is seen here, or
+	// sees the new kinds.
+	std::lock_guard<std::mutex> lock(peerEventsMutex);
+	peerEvents.erase(std::remove_if(peerEvents.begin(), peerEvents.end(), [kinds](const PeerEvent &event)
+	                                { return (kinds & event.kind) == 0; }),
+	                 peerEvents.end());
+	peerEventsQueued.store(!peerEvents.empty(), std::memory_order_relaxed);
+	if (kinds == PEER_EVENT_NONE)
+	{
+		peerEventsLost = refusalsLost = 0;
+	}
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::TakePeerEvents(std::vector<PeerEvent> &out)
+{
+	out.clear();
+	if (!peerEventsQueued.load(std::memory_order_relaxed))
+	{
+		return false;
+	}
+	// Swapped, so the two vectors trade their storage and neither allocates once warm.
+	std::lock_guard<std::mutex> lock(peerEventsMutex);
+	out.swap(peerEvents);
+	peerEventsQueued.store(false, std::memory_order_relaxed);
+	return !out.empty();
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::QueuePeerEvent(PeerEvent event)
+{
+	std::lock_guard<std::mutex> lock(peerEventsMutex);
+	// The kind is asked again under the lock SetPeerEvents() drops the unwanted ones with, so turning it off
+	// leaves nothing behind.
+	if (!WantsPeerEvent(event.kind))
+	{
+		return;
+	}
+	const bool refusal = event.kind == PEER_EVENT_CONNECTION_REFUSED;
+	if (peerEvents.size() >= MAX_QUEUED_PEER_EVENTS)
+	{
+		++peerEventsLost;
+		refusalsLost += refusal ? event.suppressed + 1 : 0;
+		return;
+	}
+	event.lost = std::exchange(peerEventsLost, 0);
+	if (refusal)
+	{
+		event.suppressed += std::exchange(refusalsLost, 0);
+	}
+	peerEvents.push_back(std::move(event));
+	peerEventsQueued.store(true, std::memory_order_relaxed);
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::ReportRefusal(const SystemAddress &address, RefusalReason reason)
+{
+	if (!WantsPeerEvent(PEER_EVENT_CONNECTION_REFUSED))
+	{
+		return;
+	}
+	PeerEvent event;
+	if (!refusalReporter.OnRefusal(address, reason, MafiaNet::GetTimeUS(), event.suppressed))
+	{
+		return;
+	}
+	event.kind = PEER_EVENT_CONNECTION_REFUSED;
+	event.connection.guid = UNASSIGNED_PEER_GUID;
+	event.address = address;
+	event.refusal = reason;
+	QueuePeerEvent(std::move(event));
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::SampleQuality(RemoteSystemStruct *remoteSystem, MafiaNet::TimeMS now)
+{
+	if (remoteSystem->connectMode != RemoteSystemStruct::CONNECTED || now < remoteSystem->nextQualitySample)
+	{
+		return;
+	}
+	remoteSystem->nextQualitySample = now + 1000;
+	RakNetStatistics statistics;
+	remoteSystem->reliabilityLayer.GetStatistics(&statistics);
+	double queued = 0;
+	for (double bytes : statistics.bytesInSendBuffer)
+	{
+		queued += bytes;
+	}
+	ConnectionQualitySample sample;
+	sample.pingMs = AveragePing(*remoteSystem);
+	sample.resent = statistics.packetlossLastSecond;
+	sample.congested = statistics.isLimitedByCongestionControl && queued > 16384;
+	sample.mtu = remoteSystem->MTUSize;
+	const auto report = remoteSystem->quality.OnSample(sample);
+	if (!report)
+	{
+		return;
+	}
+	PeerEvent event;
+	event.kind = PEER_EVENT_QUALITY_CHANGED;
+	event.connection = {ToPeerGuid(remoteSystem->guid), remoteSystem->generation};
+	event.address = remoteSystem->systemAddress;
+	event.quality = *report;
+	QueuePeerEvent(std::move(event));
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool RakPeer::GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out)
 {
 	// The slots are read only in ReadPublishedDatagramStatistics, under a SlotReader: not their pointer here either.
@@ -4759,6 +4870,7 @@ void RakPeer::ParseConnectionRequestPacket(RakPeer::RemoteSystemStruct *remoteSy
 	if (incomingPasswordLength != passwordLength ||
 	    memcmp(password, incomingPassword, incomingPasswordLength) != 0)
 	{
+		ReportRefusal(systemAddress, RefusalReason::InvalidPassword);
 		// This one we only send once since we don't care if it arrives.
 		MafiaNet::BitStream bitStream;
 		bitStream.Write((MessageID) ID_INVALID_PASSWORD);
@@ -5141,6 +5253,14 @@ bool RakPeer::AdmitInboundMessage(RemoteSystemStruct *remoteSystem, const unsign
 	}
 	if (inboundRateLimitInUse.flood_action != FloodAction::Disconnect)
 	{
+		if (WantsPeerEvent(PEER_EVENT_INBOUND_FLOOD))
+		{
+			PeerEvent event;
+			event.kind = PEER_EVENT_INBOUND_FLOOD;
+			event.connection = {ToPeerGuid(remoteSystem->guid), remoteSystem->generation};
+			event.address = remoteSystem->systemAddress;
+			QueuePeerEvent(std::move(event));
+		}
 		return false;
 	}
 
@@ -5376,6 +5496,8 @@ RakPeer::RemoteSystemStruct *RakPeer::AssignSystemAddressToRemoteSystemList(cons
 			remoteSystem->departingPlayerId = {};
 			remoteSystem->inboundRateLimiter.Reset();
 			remoteSystem->closingForInboundFlood = false;
+			remoteSystem->quality = {};
+			remoteSystem->nextQualitySample = 0;
 			if (++lastConnectionGeneration == 0)
 			{
 				++lastConnectionGeneration;
@@ -6562,6 +6684,7 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 			rakPeer->pluginListNTS[i]->OnDirectSocketReceive(data, length * 8, systemAddress);
 		}
 
+		rakPeer->ReportRefusal(systemAddress, RefusalReason::Banned);
 		MafiaNet::BitStream bs;
 		bs.Write((MessageID) ID_CONNECTION_BANNED);
 		bs.WriteAlignedBytes((const unsigned char *) OFFLINE_MESSAGE_DATA_ID, sizeof(OFFLINE_MESSAGE_DATA_ID));
@@ -7146,6 +7269,7 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 			char remoteProtocol = data[1 + sizeof(OFFLINE_MESSAGE_DATA_ID)];
 			if (remoteProtocol != RAKNET_PROTOCOL_VERSION)
 			{
+				rakPeer->ReportRefusal(systemAddress, RefusalReason::IncompatibleProtocol);
 				MafiaNet::BitStream bs;
 				bs.Write((MessageID) ID_INCOMPATIBLE_PROTOCOL_VERSION);
 				bs.Write((unsigned char) RAKNET_PROTOCOL_VERSION);
@@ -7235,6 +7359,7 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 			// We are plaintext and the client requires encryption: ID_OUR_SYSTEM_REQUIRES_SECURITY.
 			if (clientInfo.mode != rakPeer->encryptionMode)
 			{
+				rakPeer->ReportRefusal(systemAddress, RefusalReason::EncryptionMismatch);
 				bsOut.Write(rakPeer->encryptionMode == EncryptionMode::Required ? (MessageID) ID_REMOTE_SYSTEM_REQUIRES_ENCRYPTION : (MessageID) ID_OUR_SYSTEM_REQUIRES_SECURITY);
 				bsOut.WriteAlignedBytes((const unsigned char *) OFFLINE_MESSAGE_DATA_ID, sizeof(OFFLINE_MESSAGE_DATA_ID));
 				bsOut.Write(rakPeer->myGuid);
@@ -7337,6 +7462,7 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 			}
 			else if (outcome != 0)
 			{
+				rakPeer->ReportRefusal(systemAddress, RefusalReason::AlreadyConnected);
 				bsOut.Write((MessageID) ID_ALREADY_CONNECTED);
 				bsOut.WriteAlignedBytes((const unsigned char *) OFFLINE_MESSAGE_DATA_ID, sizeof(OFFLINE_MESSAGE_DATA_ID));
 				bsOut.Write(rakPeer->myGuid);
@@ -7372,6 +7498,7 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 					}
 					rakPeer->requestedConnectionQueueMutex.Unlock();
 				}
+				rakPeer->ReportRefusal(systemAddress, RefusalReason::ServerFull);
 				bsOut.Write((MessageID) ID_NO_FREE_INCOMING_CONNECTIONS);
 				bsOut.WriteAlignedBytes((const unsigned char *) OFFLINE_MESSAGE_DATA_ID, sizeof(OFFLINE_MESSAGE_DATA_ID));
 				bsOut.Write(rakPeer->myGuid);
@@ -7497,6 +7624,7 @@ bool ProcessOfflineNetworkPacket(SystemAddress systemAddress, const char *data, 
 
 			if (thisIPConnectedRecently == true)
 			{
+				rakPeer->ReportRefusal(systemAddress, RefusalReason::RecentlyConnected);
 				bsOut.Write((MessageID) ID_IP_RECENTLY_CONNECTED);
 				bsOut.WriteAlignedBytes((const unsigned char *) OFFLINE_MESSAGE_DATA_ID, sizeof(OFFLINE_MESSAGE_DATA_ID));
 				bsOut.Write(rakPeer->myGuid);
@@ -8190,6 +8318,8 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 	// share its buffers.
 	RNS2SendBatch cycleSendBatch;
 
+	const bool sampleQuality = WantsPeerEvent(PEER_EVENT_QUALITY_CHANGED);
+
 	// remoteSystemList in network thread
 	for (activeSystemListIndex = 0; activeSystemListIndex < activeSystemListSize; ++activeSystemListIndex)
 	//for ( remoteSystemIndex = 0; remoteSystemIndex < remoteSystemListSize; ++remoteSystemIndex )
@@ -8248,6 +8378,11 @@ bool RakPeer::RunUpdateCycle(BitStream &updateBitStream)
 		{
 			remoteSystem->MTUSize = reliabilityMtu;
 			PublishConnectedSystems();
+		}
+
+		if (sampleQuality)
+		{
+			SampleQuality(remoteSystem, (MafiaNet::TimeMS) timeMS);
 		}
 
 		// Check for failure conditions

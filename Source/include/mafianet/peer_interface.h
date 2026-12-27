@@ -26,6 +26,7 @@
 #include "mafianet/session_crypto.h"
 #include "mafianet/session_admission.h"
 #include "mafianet/inbound_rate_limit.h"
+#include "mafianet/peer_events.h"
 #include "mafianet/export.h"
 #include <optional>
 #include <utility>
@@ -825,6 +826,15 @@ public:
 	/// The datagrams sent to \a systemAddress (DatagramStatistics). False if it is not connected. Declared last, so
 	/// the virtual functions before it keep their places: a binary built against 1.1 calls the same functions.
 	virtual bool GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out) = 0;
+
+	/// Which PeerEvents to collect: PeerEventKind values combined, PEER_EVENT_NONE (the default) for none. Any
+	/// thread. The network thread queues them until TakePeerEvents(), at most MAX_QUEUED_PEER_EVENTS: more are
+	/// lost, and counted by the next one (PeerEvent::lost). Events waiting of a kind no longer collected are dropped. A MafiaNet::Server or Client sets it from the callbacks
+	/// registered on it: register those instead of calling this on a peer it owns.
+	virtual void SetPeerEvents(uint32_t kinds) = 0;
+	/// Moves the events collected since the last call into \a out (cleared first), oldest first. Any thread.
+	/// \return whether there were any. Without any, it reads one atomic and takes no lock.
+	virtual bool TakePeerEvents(std::vector<PeerEvent> &out) = 0;
 };
 
 } // namespace MafiaNet

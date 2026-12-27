@@ -24,6 +24,11 @@ bad=$(grep -rnE '^\s*#include "[a-z0-9_]+\.h"' Source/include/mafianet | while I
 done)
 [ -z "$bad" ] || fail 'Bare includes of library headers (use "mafianet/<name>.h")' "$bad"
 
+# windows.h defines min and max as macros unless NOMINMAX is set, which a game may not do:
+# public headers write (std::min)(a, b) and (std::numeric_limits<T>::max)().
+bad=$(git grep -nE '::(min|max)[[:space:]]*\(' -- Source/include/mafianet)
+[ -z "$bad" ] || fail "Unprotected min/max in a public header (write (std::min)(a, b))" "$bad"
+
 # IPv6 is always compiled in; defines.h turns a leftover RAKNET_SUPPORT_IPV6=0 into an #error.
 bad=$(git grep -n RAKNET_SUPPORT_IPV6 -- Source Tests Samples DependentExtensions ':!Source/include/mafianet/defines.h')
 [ -z "$bad" ] || fail "RAKNET_SUPPORT_IPV6 was removed (IPv6 is always compiled in)" "$bad"

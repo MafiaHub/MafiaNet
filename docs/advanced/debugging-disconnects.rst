@@ -36,6 +36,16 @@ Diagnostics:
   ``ID_SESSION_CONFIG_REJECTED`` going back.
 * The stall is bounded by ``SetTimeoutTime()``, so lowering it during debugging shortens the cycle.
 
+Refused Before It Connected
+---------------------------
+
+A server says nothing by itself about a remote it turns away at the door: a ban, a wrong password, no free
+slot, another protocol version, an encryption mismatch. ``server->on<ConnectionRefused>(...)`` reports each with
+its reason, and ``server->on<ConnectionQualityChanged>(...)`` warns of a connection that degrades before it times
+out (:doc:`../guide/player-server`). For replication, a client that connects and is dropped at once usually
+registered another protocol: observe ``ecs::ProtocolMismatch`` and diff ``ecs::DescribeProtocol()`` of both sides
+(:doc:`../guide/replication`).
+
 Diagnostic Tools
 ----------------
 

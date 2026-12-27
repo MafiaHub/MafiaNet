@@ -10,6 +10,8 @@
 #include "mafianet/peer_interface.h"
 
 #include <cmath>
+#include <cstdio>
+#include <type_traits>
 #include <algorithm>
 
 namespace MafiaNet
@@ -336,6 +338,100 @@ bool BuildProtocol(flecs::world &world, State &state, std::string &error)
 	return true;
 }
 
+namespace ecs_detail
+{
+std::string LaneText(const Lane &lane)
+{
+	char text[96];
+	switch (lane.source)
+	{
+	case LaneSource::RangedInt:
+		std::snprintf(text, sizeof(text), "int:%u(from %.17g)", static_cast<unsigned>(lane.bits), lane.min);
+		return text;
+	case LaneSource::QuantF32:
+	case LaneSource::QuantF64:
+		std::snprintf(text, sizeof(text), "float:%u(from %.17g by %.17g)", static_cast<unsigned>(lane.bits), lane.min, lane.precision);
+		return text;
+	case LaneSource::ScaledF32:
+	case LaneSource::ScaledF64:
+		std::snprintf(text, sizeof(text), "float(by %.17g)", lane.precision);
+		return text;
+	case LaneSource::QuatIndex:
+	case LaneSource::QuatPart:
+		std::snprintf(text, sizeof(text), "quat:%u", static_cast<unsigned>(lane.bits));
+		return text;
+	case LaneSource::BlobCodec:
+		return "codec";
+	case LaneSource::BlobVector:
+		return "vector";
+	case LaneSource::TokenString:
+		return "token";
+	default:
+		break;
+	}
+	switch (lane.kind)
+	{
+	case LaneKind::Fixed:
+		std::snprintf(text, sizeof(text), "u%u", static_cast<unsigned>(lane.bits));
+		return text;
+	case LaneKind::Signed:
+		return "int";
+	case LaneKind::Float32:
+		return "f32";
+	case LaneKind::Float64:
+		return "f64";
+	case LaneKind::Entity:
+		return "entity";
+	default:
+		return "reflected";
+	}
+}
+
+// What HashValueType() hashes. The layout's hash comes too: it also covers what the lanes do not show.
+std::string ValueTypeText(const ValueType &type)
+{
+	std::string text;
+	if (!type.codecId.empty())
+	{
+		text += " codec=" + type.codecId + "/" + std::to_string(type.codecVersion);
+	}
+	text += " values=[";
+	for (std::size_t i = 0; i < type.lanes.size(); ++i)
+	{
+		text += (i ? " " : "") + LaneText(type.lanes[i]);
+	}
+	char layout[32];
+	std::snprintf(layout, sizeof(layout), "] layout=%016llx\n", static_cast<unsigned long long>(type.layout));
+	return text + layout;
+}
+} // namespace ecs_detail
+
+std::string ProtocolText(const State &state)
+{
+	char header[64];
+	std::snprintf(header, sizeof(header), "protocol %016llx wire=%u\n", static_cast<unsigned long long>(state.hash), static_cast<unsigned>(WireVersion));
+	std::string text = header;
+	for (const Rule &rule : state.rules)
+	{
+		text += "component " + rule.value.name + " audience=" + (rule.options.audience == Audience::Owner ? "owner" : "all") +
+		        " writer=" + (rule.options.writer == Writer::Owner ? "owner" : "server") + (rule.options.once ? " once" : "") + (rule.extrapolate ? " extrapolate" : "") +
+		        ValueTypeText(rule.value);
+	}
+	for (const MessageType &message : state.messages)
+	{
+		const Channel channel = message.options.channel;
+		text += "message " + message.value.name + " to=" + (message.options.direction == Direction::ClientToServer ? "server" : "client") +
+		        " channel=" + (channel == Channel::Ordered ? "ordered" : channel == Channel::Unordered ? "unordered"
+		                                                                                               : "unreliable") +
+		        ValueTypeText(message.value);
+	}
+	for (const InputType &input : state.inputs)
+	{
+		text += "input " + input.value.name + ValueTypeText(input.value);
+	}
+	return text;
+}
+
 // Blends keep values of the game's types: dropped before the world takes those types down.
 static void ReleasePresentedValues(ecs_world_t *world, void *)
 {
@@ -360,6 +456,7 @@ std::shared_ptr<State> StateOf(flecs::world &world)
 		runtime.state = std::make_shared<State>();
 		runtime.state->presentSystem = world.lookup("mafianet::ecs::PresentPredicted");
 		runtime.state->delaySystem = world.lookup("mafianet::ecs::DelayInputs");
+		runtime.state->clientSingleton = world.id<Client>();
 		world.atfini(&ReleasePresentedValues);
 	}
 	return runtime.state;
@@ -399,6 +496,102 @@ void EmitMessage(flecs::world &world, const MessageType &type, const void *messa
 	desc.entity = entity;
 	desc.param = const_cast<void *>(message);
 	ecs_emit(world.c_ptr(), &desc);
+}
+
+// The bits of the event types an observer of \a event is for.
+template <class... T>
+static uint32_t EventBitsOf(flecs::world &world, flecs::entity_t event, const std::variant<T...> *)
+{
+	return ((event == world.id<T>() || event == EcsWildcard ? EventBit<T> : 0u) | ...);
+}
+
+void RefreshWatched(flecs::world &world, State &state)
+{
+	if (!state.watchStale)
+	{
+		return;
+	}
+	state.watchStale = false;
+	state.watched = 0;
+	flecs::world_t *w = world.c_ptr();
+	for (flecs::entity_t entity : CollectWith(w, EcsObserver))
+	{
+		const ecs_observer_t *observer = ecs_observer_get(w, entity);
+		for (int32_t i = 0; observer && i < observer->event_count; ++i)
+		{
+			state.watched |= EventBitsOf(world, observer->events[i], static_cast<const EventValue *>(nullptr));
+		}
+	}
+}
+
+static void EmitEvent(flecs::world &world, const RecordedEvent &event, Role role)
+{
+	const flecs::id_t component = role == Role::Server ? world.id<ConnectedClient>() : world.id<Client>();
+	if (!ecs_is_alive(world.c_ptr(), event.on) || !ecs_has_id(world.c_ptr(), event.on, component))
+	{
+		return; // the client left
+	}
+	std::visit([&](const auto &value)
+	           {
+		using T = std::decay_t<decltype(value)>;
+		flecs::id_t ids[] = {component};
+		ecs_type_t emitted{ids, 1};
+		ecs_event_desc_t desc{};
+		desc.event = world.id<T>();
+		desc.ids = &emitted;
+		desc.entity = event.on;
+		if constexpr (!std::is_empty_v<T>){
+			desc.const_param = &value;
+		}
+		ecs_emit(world.c_ptr(), &desc); }, event.value);
+}
+
+void EmitEvents(flecs::world &world, State &state)
+{
+	if (state.events.empty())
+	{
+		return;
+	}
+	// Taken out: the observers may cause more, which wait for the next time.
+	std::vector<RecordedEvent> batch;
+	batch.swap(state.events);
+	for (const RecordedEvent &event : batch)
+	{
+		if (!state.Running())
+		{
+			return;
+		}
+		EmitEvent(world, event, state.role);
+	}
+	if (state.events.empty()) // the storage is used again
+	{
+		batch.clear();
+		batch.swap(state.events);
+	}
+}
+
+RecordKind RecordKindOf(Kind kind)
+{
+	switch (kind)
+	{
+	case Kind::Update:
+		return RecordKind::Update;
+	case Kind::Mutation:
+		return RecordKind::Mutation;
+	case Kind::Ack:
+	case Kind::OwnerAck:
+		return RecordKind::Acknowledgement;
+	case Kind::Message:
+		return RecordKind::Message;
+	case Kind::OwnerUpdate:
+		return RecordKind::OwnerUpdate;
+	case Kind::Input:
+		return RecordKind::Input;
+	case Kind::Tokens:
+		return RecordKind::Tokens;
+	default:
+		return RecordKind::Unknown;
+	}
 }
 
 bool QueueServerMessage(flecs::world &world, flecs::entity_t type, const void *message, ToClients target)
@@ -542,6 +735,7 @@ void StopRole(flecs::world &world, State &state)
 	state.peer = nullptr;
 	--state.active;
 	state.stopRequested = false;
+	state.events.clear();
 }
 
 namespace ecs_detail
@@ -1003,6 +1197,15 @@ Replication::Replication(flecs::world &world)
 	world.component<Despawning>("Despawning");
 	world.component<Presentation>("Presentation");
 
+	// Events.
+	world.component<EnteredView>("EnteredView");
+	world.component<LeftView>("LeftView");
+	world.component<OwnerWriteRefused>("OwnerWriteRefused");
+	world.component<RecordRejected>("RecordRejected");
+	world.component<ProtocolMismatch>("ProtocolMismatch");
+	world.component<MessageFlood>("MessageFlood");
+	world.component<Mispredicted>("Mispredicted");
+
 	// std::string members replicate from reflection.
 	const flecs::entity_t string = world.component<std::string>().id();
 	if (!ecs_has(world.c_ptr(), string, EcsOpaque))
@@ -1050,6 +1253,17 @@ Replication::Replication(flecs::world &world)
 	world.observer("StopClient").with<Client>().event(flecs::OnRemove).each([stop](flecs::iter &it, size_t)
 	                                                                        { stop(it, detail::Role::Client); });
 
+	// Which events (ecs_events.h) are observed is read again only after an observer came or went.
+	world.observer("WatchObservers").with(flecs::Observer).event(flecs::OnAdd).event(flecs::OnRemove).each([](flecs::iter &it, size_t)
+	                                                                                                       {
+		const flecs::world world = it.world().get_world();
+		if (ecs_is_fini(world.c_ptr())){
+			return;
+		}
+		if (auto state = detail::FindState(world)){
+			state->watchStale = true;
+		} });
+
 	world.system("Receive").kind<ReceivePhase>().immediate().run([](flecs::iter &it)
 	                                                             {
 		flecs::world real = it.world().get_world();
@@ -1091,6 +1305,8 @@ void Receive(flecs::world &world)
 		return;
 	}
 	const detail::ActiveCall active(world, state);
+	detail::RefreshWatched(world, *state);
+	++state->reportFrame;
 	if (state->role == detail::Role::Client)
 	{
 		detail::ClientRestoreFrame(world, *state); // before anything reads what was shown
@@ -1150,6 +1366,8 @@ void Receive(flecs::world &world)
 	{
 		detail::ClientAfterReceive(world, *state);
 	}
+	detail::EmitEvents(world, *state);
+	detail::DropMismatched(world, *state);
 }
 
 void Send(flecs::world &world)
@@ -1174,6 +1392,7 @@ void Send(flecs::world &world)
 	{
 		return;
 	}
+	detail::RefreshWatched(world, *state);
 	if (state->role == detail::Role::Server)
 	{
 		detail::ServerSend(world, *state);
@@ -1182,6 +1401,7 @@ void Send(flecs::world &world)
 	{
 		detail::ClientSend(world, *state);
 	}
+	detail::EmitEvents(world, *state);
 }
 
 void PresentFrame(flecs::world &world, float fraction)
@@ -1204,6 +1424,19 @@ uint64_t ProtocolHash(flecs::world &world)
 	detail::State scratch;
 	std::string error;
 	return detail::BuildProtocol(world, scratch, error) ? scratch.hash : 0;
+}
+
+std::string DescribeProtocol(flecs::world &world)
+{
+	auto state = detail::FindState(world);
+	if (state && state->role != detail::Role::None)
+	{
+		return detail::ProtocolText(*state);
+	}
+	world.import <Replication>();
+	detail::State scratch;
+	std::string error;
+	return detail::BuildProtocol(world, scratch, error) ? detail::ProtocolText(scratch) : error + "\n";
 }
 
 flecs::entity_t FindRemote(flecs::world &world, NetworkId id)

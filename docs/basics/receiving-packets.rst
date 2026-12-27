@@ -59,6 +59,9 @@ any ``ID_TIMESTAMP`` prefix:
    for (auto pkt : peer.incoming())
        d.dispatch(pkt);   // returns false if no handler — fall back to a switch
 
+A message too short for its type does not reach the handler either;
+``d.try_dispatch(*pkt)`` says which of the two it was.
+
 See :doc:`../api/core` for the dispatcher's message-ID contract and the
 ``Sender`` accessors. The sections below document the classic, manual path,
 which remains fully supported.

@@ -95,6 +95,10 @@ constexpr MafiaNet::TimeMS RAKVOICE_RELAY_EVICT_IDLE_MS = 200;
 // than the speaker timeout the client layer applies on top, so the two do not fight.
 constexpr MafiaNet::TimeMS RAKVOICE_RELAY_CHANNEL_TIMEOUT_MS = 30000;
 
+// How long after the last frame heard from a speaker SetSpeakingHandler() is told they stopped.
+// Past the gaps jitter and a few lost frames leave in speech.
+constexpr MafiaNet::TimeMS RAKVOICE_SPEAKING_HOLD_MS = 300;
+
 // --- Receive ordering (DecodeIntoChannel) -------------------------------------------------
 //
 // Voice frames travel unreliable, so they arrive out of order or not at all. Decoding each on
@@ -180,7 +184,8 @@ struct VoiceChannel
 	unsigned short incomingMessageNumber;
 
 	MafiaNet::TimeMS lastSend;
-	// When we last decoded a frame into this channel. Drives the relay-mode reap in Update().
+	// When a frame of acceptable size last came for this channel. Drives the relay-mode reap in Update(), and the
+	// end of speech for SetSpeakingHandler().
 	MafiaNet::TimeMS lastDecode;
 
 	// Receive ordering. incomingMessageNumber is the next frame expected; it is seeded from the
@@ -196,6 +201,10 @@ struct VoiceChannel
 	};
 
 	bool incomingSeeded;
+	// SetSpeakingHandler() was told they speak. Kept up only while there is one.
+	bool speaking;
+	// The channel a relay-mode client keeps for its own encoder: not one with a peer, for SetChannelHandler().
+	bool encoderOnly;
 	// When a frame was last handed to the output, decoded or concealed.
 	MafiaNet::TimeMS lastEmit;
 	HeldFrame held[RAKVOICE_REORDER_WINDOW];
@@ -451,6 +460,22 @@ public:
 	/// Pass nullptr to buffer frames again.
 	void SetSpeakerFrameHandler(std::function<void(RakNetGUID origin, const short *samples, unsigned sampleCount)> handler);
 
+	/// \brief Tells \a handler when a voice channel with a peer opens (\a open true) or closes: asked for by
+	/// either side, closed, lost with the connection, or reopened (a close, then an open). In relay mode, when a
+	/// decoder is given to a speaker or taken back. The loopback channel's peer is UNASSIGNED_RAKNET_GUID.
+	/// Called where the channel opens or closes, under the codec lock: on the thread that runs the codec, or on the
+	/// one that called a method which opens or closes channels (CloseVoiceChannel(), Deinit(), SetLoopbackMode()).
+	/// The rules of SetSpeakerFrameHandler() apply, it must not open or close channels, and it must not throw.
+	/// Every change is reported, and a peer decides how often it opens and closes its own: keep the state, do not
+	/// log each. Not called by the destructor. nullptr removes it.
+	void SetChannelHandler(std::function<void(RakNetGUID peer, bool open)> handler);
+
+	/// \brief Tells \a handler when a remote speaker starts (\a speaking true: their first frame) and stops
+	/// (no frame for RAKVOICE_SPEAKING_HOLD_MS, or their channel closed), to light a talking icon. Speech is what
+	/// the sender sends: with SetVAD(true) there, silence sends nothing. Called on the same threads
+	/// and under the same rules as SetChannelHandler()'s. nullptr removes it.
+	void SetSpeakingHandler(std::function<void(RakNetGUID speaker, bool speaking)> handler);
+
 	// --------------------------------------------------------------------------------------------
 	// Message handling functions
 	// --------------------------------------------------------------------------------------------
@@ -542,6 +567,9 @@ protected:
 	// Read on the network thread by UpdateNetworkThread and OnReceiveNetworkThread.
 	std::atomic<bool> networkThreadCodec;
 	std::function<void(RakNetGUID origin, const short *samples, unsigned sampleCount)> speakerFrameHandler;
+	/// Whether \a guid's channel is the one relay mode keeps for this peer's own encoder.
+	std::function<void(RakNetGUID peer, bool open)> channelHandler;
+	std::function<void(RakNetGUID speaker, bool speaking)> speakingHandler;
 	// Guards the channels, their codecs and buffers, and speakerFrameHandler. Recursive because
 	// the public entry points call one another (Deinit -> CloseAllChannels -> FreeChannelMemory).
 	mutable std::recursive_mutex codecMutex;

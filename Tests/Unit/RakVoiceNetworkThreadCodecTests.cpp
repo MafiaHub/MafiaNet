@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cmath>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "SimulatedNetwork.h"
@@ -280,4 +281,24 @@ TEST(RakVoiceNetworkThreadCodec, SettersAndGettersMayRaceAcrossThreads)
 	voice.Deinit();
 	EXPECT_GE(writesDuringReads, 1000u);
 	EXPECT_GT(observed + loopbackSeen, 0u);
+}
+
+TEST(RakVoiceNetworkThreadCodec, RelaySpeakersAreReportedFromTheNetworkThread)
+{
+	CodecRig rig;
+	std::vector<std::pair<RakNetGUID, bool>> channels, speaking;
+	rig.listenerVoice.SetChannelHandler([&](RakNetGUID peer, bool open)
+	                                    { channels.emplace_back(peer, open); });
+	rig.listenerVoice.SetSpeakingHandler([&](RakNetGUID speaker, bool speaks)
+	                                     { speaking.emplace_back(speaker, speaks); });
+	ASSERT_TRUE(rig.Start(true, true));
+	rig.Stall();
+	rig.Speak(20);
+	const RakNetGUID talker = rig.talker->GetMyGUID();
+	const std::vector<std::pair<RakNetGUID, bool>> started{{talker, true}}, stopped{{talker, true}, {talker, false}};
+	EXPECT_EQ(started, channels);
+	EXPECT_EQ(started, speaking);
+	rig.net.Step(1000);
+	EXPECT_EQ(started, channels) << "the decoder stays a while";
+	EXPECT_EQ(stopped, speaking);
 }

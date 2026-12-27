@@ -769,6 +769,8 @@ public:
 	/// \internal
 	bool SendOutOfBand(const char *host, unsigned short remotePort, const char *data, BitSize_t dataLength, unsigned connectionSocketIndex = 0);
 	bool GetDatagramStatistics(const SystemAddress systemAddress, DatagramStatistics *out);
+	void SetPeerEvents(uint32_t kinds);
+	bool TakePeerEvents(std::vector<PeerEvent> &out);
 
 	// static Packet *AllocPacket(unsigned dataSize);
 
@@ -927,6 +929,10 @@ public:
 		// application messages are dropped, and the local close notification carries the flood reason and
 		// DisconnectCause::InboundFlood. Network thread only; cleared when the slot is assigned.
 		bool closingForInboundFlood = false;
+		// Network thread only, with PEER_EVENT_QUALITY_CHANGED: the connection's level, and GetTimeMS() of its next
+		// sample. Reset when the slot is assigned.
+		ConnectionQualityTracker quality;
+		MafiaNet::TimeMS nextQualitySample = 0;
 		// Network thread only. GetTimeMS() when the slot started closing (IsClosing()), so ReclaimClosingSlot()
 		// can take the connection that has been closing longest.
 		MafiaNet::TimeMS closingSince = 0;
@@ -1425,6 +1431,24 @@ protected:
 	std::atomic<uint32_t> inboundRateLimitVersion{0};
 	InboundRateLimit inboundRateLimitInUse; // Network thread only
 	uint32_t inboundRateLimitInUseVersion = 0; // Network thread only
+	// SetPeerEvents(): what the network thread collects. Read there with one relaxed load where an event would
+	// happen; the queue and its mutex are touched only by an event somebody asked for.
+	std::atomic<uint32_t> peerEventKinds{PEER_EVENT_NONE};
+	std::atomic<bool> peerEventsQueued{false}; // peerEvents is not empty: TakePeerEvents() locks only then
+	std::mutex peerEventsMutex;
+	std::vector<PeerEvent> peerEvents;
+	// Under peerEventsMutex: events lost to a full queue since the last queued one, and the refusals among them
+	// with those they stood for, since the last queued refusal.
+	uint32_t peerEventsLost = 0, refusalsLost = 0;
+	RefusalReporter refusalReporter; // Network thread only
+
+	static int AveragePing(const RemoteSystemStruct &remoteSystem);
+
+	bool WantsPeerEvent(PeerEventKind kind) const { return (peerEventKinds.load(std::memory_order_relaxed) & kind) != 0; }
+
+	void QueuePeerEvent(PeerEvent event);
+	void ReportRefusal(const SystemAddress &address, RefusalReason reason);
+	void SampleQuality(RemoteSystemStruct *remoteSystem, MafiaNet::TimeMS now);
 	// Key exchanges run in the ID_OPEN_CONNECTION_REQUEST_2 handler (network thread). See GetServerKeyExchangeCountForTesting.
 	uint64_t serverKeyExchangeCount = 0;
 

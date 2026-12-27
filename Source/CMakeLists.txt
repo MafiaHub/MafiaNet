@@ -142,6 +142,7 @@ set(MAFIANET_HEADERS
     include/mafianet/ecs.h
     include/mafianet/ecs_codec.h
     include/mafianet/ecs_components.h
+    include/mafianet/ecs_events.h
     include/mafianet/ecs_traits.h
     include/mafianet/email_sender.h
     include/mafianet/empty_header.h
@@ -165,6 +166,8 @@ set(MAFIANET_HEADERS
     include/mafianet/http_connection.h
     include/mafianet/http_connection2.h
     include/mafianet/inbound_rate_limit.h
+    include/mafianet/peer_events.h
+    include/mafianet/session_events.h
     include/mafianet/incremental_read_interface.h
     include/mafianet/internal_packet.h
     include/mafianet/itoa.h

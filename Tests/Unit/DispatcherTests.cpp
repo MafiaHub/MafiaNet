@@ -169,3 +169,86 @@ TEST(Dispatcher, ExplicitIdRegistrationBypassesOrderCoupling)
 	Packet packet = MakePacket(bs, UNASSIGNED_RAKNET_GUID);
 	ASSERT_TRUE(b.dispatch(packet) && fired && got == sent) << "Explicit-id round-trip failed";
 }
+
+// --- A body shorter than its type never reaches the handler: a peer decides what it sends ---
+TEST(Dispatcher, TruncatedBodyDoesNotReachTheHandler)
+{
+	Dispatcher d;
+	int calls = 0;
+	const MessageID id = d.on<PlayerMove>([&](const PlayerMove &, const Sender &)
+	                                      { ++calls; });
+	BitStream whole;
+	d.encode(whole, PlayerMove{1.f, 2.f, 3});
+	for (unsigned int length = sizeof(MessageID); length < whole.GetNumberOfBytesUsed(); ++length)
+	{
+		Packet packet = MakePacket(whole, UNASSIGNED_RAKNET_GUID);
+		packet.length = length;
+		EXPECT_FALSE(d.dispatch(packet)) << length;
+		EXPECT_EQ(d.try_dispatch(packet), DispatchResult::Malformed) << length;
+	}
+	EXPECT_EQ(calls, 0);
+	EXPECT_EQ(d.try_dispatch(MakePacket(whole, UNASSIGNED_RAKNET_GUID)), DispatchResult::Handled);
+	EXPECT_EQ(calls, 1);
+	EXPECT_EQ(id, d.id_of<PlayerMove>());
+}
+
+namespace dispatcher_tests_detail
+{
+template <class T>
+struct Holder
+{
+	T value{};
+
+	template <class Ar>
+	void serialize(Ar &ar) { ar & value; }
+};
+
+// Every body shorter than a T is malformed, and none asserts.
+template <class T>
+void ExpectTruncatedIsMalformed(const T &value)
+{
+	Dispatcher d;
+	int calls = 0;
+	d.on<Holder<T>>([&](const Holder<T> &, const Sender &)
+	                { ++calls; });
+	BitStream whole;
+	d.encode(whole, Holder<T>{value});
+	for (unsigned int length = sizeof(MessageID); length < whole.GetNumberOfBytesUsed(); ++length)
+	{
+		Packet packet = MakePacket(whole, UNASSIGNED_RAKNET_GUID);
+		packet.length = length;
+		EXPECT_EQ(d.try_dispatch(packet), DispatchResult::Malformed) << length;
+	}
+	EXPECT_EQ(calls, 0);
+	EXPECT_EQ(d.try_dispatch(MakePacket(whole, UNASSIGNED_RAKNET_GUID)), DispatchResult::Handled);
+}
+} // namespace dispatcher_tests_detail
+
+TEST(Dispatcher, ATruncatedGuidIsMalformed)
+{
+	dispatcher_tests_detail::ExpectTruncatedIsMalformed(RakNetGUID(0x1122334455667788ull));
+}
+
+TEST(Dispatcher, ATruncatedAddressIsMalformed)
+{
+	dispatcher_tests_detail::ExpectTruncatedIsMalformed(SystemAddress("127.0.0.1", 60000));
+}
+
+TEST(Dispatcher, ATruncatedUint24IsMalformed)
+{
+	dispatcher_tests_detail::ExpectTruncatedIsMalformed(uint24_t(0x123456));
+}
+
+TEST(Dispatcher, TryDispatchTellsUnhandledFromMalformed)
+{
+	Dispatcher d;
+	d.register_message<ChatMessage>(ID_USER_PACKET_ENUM); // outgoing only: no handler
+	BitStream unhandled;
+	unhandled.Write((MessageID) ID_USER_PACKET_ENUM);
+	EXPECT_EQ(d.try_dispatch(MakePacket(unhandled, UNASSIGNED_RAKNET_GUID)), DispatchResult::Unhandled);
+	BitStream empty;
+	EXPECT_EQ(d.try_dispatch(MakePacket(empty, UNASSIGNED_RAKNET_GUID)), DispatchResult::Unhandled);
+	BitStream timestamp;
+	timestamp.Write((MessageID) ID_TIMESTAMP);
+	EXPECT_EQ(d.try_dispatch(MakePacket(timestamp, UNASSIGNED_RAKNET_GUID)), DispatchResult::Malformed);
+}

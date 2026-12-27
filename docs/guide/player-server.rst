@@ -161,6 +161,63 @@ Each limit is off at zero. ``RakNetStatistics::rateLimitedMessages`` and
 ``CloseConnectionForFlood(target, reason)`` closes a connection the way ``FloodAction::Disconnect``
 does, for a limiter of your own that runs above the peer.
 
+Callbacks for what the server drops and refuses
+-----------------------------------------------
+
+These callbacks report what the transport or the dispatcher decided without asking the game. They are
+optional: without a callback nothing is collected, and the network thread does no extra work.
+
+.. code-block:: cpp
+
+   server->on<UnhandledMessage>([](const UnhandledMessage &event) {
+       // event.result: Unhandled (no handler for event.id) or Malformed (too short for its type)
+       ++unhandled[event.id];
+   });
+   server->on<InboundFlood>([](const InboundFlood &event) {
+       warn(event.connection);   // its messages are dropped until its one-second window ends
+   });
+   server->on<ConnectionRefused>([](const ConnectionRefused &event) {
+       log("%s refused: %d (%u more not shown)", MafiaNet::to_string(event.address).c_str(),
+           static_cast<int>(event.reason), event.suppressed);
+   });
+   server->on<ConnectionQualityChanged>([](const ConnectionQualityChanged &event) {
+       setWarningIcon(event.connection, event.report.quality);
+   });
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Callback
+     - When
+   * - ``UnhandledMessage``
+     - An application message (``ID_USER_PACKET_ENUM`` and above) reached no handler of ``messages()``:
+       none is registered for its id, or it is too short for the registered type. Also on ``Client``.
+   * - ``InboundFlood``
+     - A connection crossed ``flood_per_second`` with ``FloodAction::Drop``, once per one-second window.
+       With ``FloodAction::Disconnect``, ``LeaveReason::InboundFlood`` is the report.
+   * - ``ConnectionRefused``
+     - A remote was refused before it had a session: ``Banned``, ``ServerFull``, ``InvalidPassword``,
+       ``IncompatibleProtocol``, ``EncryptionMismatch``, ``AlreadyConnected`` or ``RecentlyConnected``.
+       At most 32 a second, and one a second per address and reason; ``suppressed`` counts the others.
+       What your own ``ConnectionRequested`` callback rejects is not reported: it already knows.
+   * - ``ConnectionQualityChanged``
+     - A connection went from one of ``Good``, ``Fair`` and ``Poor`` to another, or its MTU stepped down.
+       Also on ``Client``.
+
+Quality is sampled once a second per connection, only while there is a callback. ``Fair`` starts at 150 ms
+of ping, 3% of the bytes resent, or more than 16 KiB held back by congestion control; ``Poor`` at 300 ms or
+10%. A connection gets worse after two samples in a row and better after five, so a level does not flicker.
+
+A remote decides how often ``UnhandledMessage`` and ``ConnectionRefused`` happen, and may forge the address of
+a ``ConnectionRefused`` with ``Banned`` or ``IncompatibleProtocol``. Count them or log a few; do not ban an
+address because of them.
+
+The callbacks run inside ``poll()``. The last three come after the packets it handled, and never for a
+connection whose ``ClientDisconnected`` has run. A raw peer has the same events without a ``Server``:
+``SetPeerEvents(PEER_EVENT_CONNECTION_REFUSED | ...)`` chooses them and ``TakePeerEvents()`` takes them, from
+any thread. At most ``MAX_QUEUED_PEER_EVENTS`` (1024) wait; ``PeerEvent::lost`` counts those that did not fit.
+
 Messages and replication
 ------------------------
 

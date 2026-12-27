@@ -92,6 +92,14 @@ private:
 	const Packet *packet_;
 };
 
+/// What Dispatcher::try_dispatch() did with a packet.
+enum class DispatchResult
+{
+	Handled, ///< Its handler ran.
+	Unhandled, ///< No handler is registered for its identifier (or it is empty).
+	Malformed ///< Too short for its timestamp prefix or for the message type registered: the handler did not run.
+};
+
 /// \brief Routes received packets to typed or per-identifier handlers (issue #20).
 ///
 /// Register handlers once, then feed every received packet to dispatch(). A
@@ -130,15 +138,21 @@ public:
 	MessageID on(MessageID id, TypedHandler<T> handler)
 	{
 		typeIds_[std::type_index(typeid(T))] = id;
-		handlers_[id] = [handler = std::move(handler)](const Packet &packet, unsigned int bodyOffset)
+		handlers_[id] = [handler = std::move(handler)](const Packet &packet, unsigned int bodyOffset) -> bool
 		{
 			// A read-only BitStream over the message body (everything after the
 			// identifier byte, and after any ID_TIMESTAMP + Time prefix). copyData
 			// is false: the stream borrows the packet buffer for this call only.
 			BitStream body(packet.data + bodyOffset, packet.length - bodyOffset, false);
 			T message;
-			ReadArchive(body) & message;
+			ReadArchive archive(body);
+			archive & message;
+			if (!archive.Good())
+			{
+				return false; // a peer sent it: never half a message to the game
+			}
 			handler(message, Sender(packet));
+			return true;
 		};
 		return id;
 	}
@@ -156,15 +170,17 @@ public:
 	/// ID_DISCONNECTION_NOTIFICATION, ...) or for messages you decode by hand.
 	void on(MessageID id, SystemHandler handler)
 	{
-		handlers_[id] = [handler = std::move(handler)](const Packet &packet, unsigned int)
+		handlers_[id] = [handler = std::move(handler)](const Packet &packet, unsigned int) -> bool
 		{
 			handler(Sender(packet));
+			return true;
 		};
 	}
 
 	/// \brief Route one received packet to its handler, if any is registered.
 	/// \return true if a handler ran; false for an empty packet or an
-	/// unregistered identifier (leaving the caller free to fall back to a switch).
+	/// unregistered identifier (leaving the caller free to fall back to a switch),
+	/// and for a message too short for its type (see try_dispatch()).
 	bool dispatch(const PacketPtr &packet) const
 	{
 		if (!packet)
@@ -174,12 +190,12 @@ public:
 		return dispatch(*packet);
 	}
 
-	/// \brief Route a raw Packet (for callers still on the legacy Receive() API).
-	bool dispatch(const Packet &packet) const
+	/// \brief Like dispatch(), and says why no handler ran.
+	DispatchResult try_dispatch(const Packet &packet) const
 	{
 		if (packet.length == 0)
 		{
-			return false;
+			return DispatchResult::Unhandled;
 		}
 
 		// Locate the identifier byte and the body that follows it, skipping an
@@ -190,7 +206,7 @@ public:
 			const unsigned int prefix = sizeof(MessageID) + sizeof(Time);
 			if (packet.length <= prefix)
 			{
-				return false; // truncated timestamp packet: nothing to dispatch
+				return DispatchResult::Malformed; // truncated timestamp packet: nothing to dispatch
 			}
 			idOffset = prefix;
 		}
@@ -199,11 +215,16 @@ public:
 		const auto it = handlers_.find(id);
 		if (it == handlers_.end() || !it->second)
 		{
-			return false;
+			return DispatchResult::Unhandled;
 		}
 
-		it->second(packet, idOffset + sizeof(MessageID));
-		return true;
+		return it->second(packet, idOffset + sizeof(MessageID)) ? DispatchResult::Handled : DispatchResult::Malformed;
+	}
+
+	/// \brief Route a raw Packet (for callers still on the legacy Receive() API).
+	bool dispatch(const Packet &packet) const
+	{
+		return try_dispatch(packet) == DispatchResult::Handled;
 	}
 
 	/// \brief The identifier registered for \a T.
@@ -249,8 +270,8 @@ private:
 	}
 
 	// Erased handler: given the packet and the byte offset of its body, decode
-	// and invoke. One entry per registered identifier.
-	using ErasedHandler = std::function<void(const Packet &, unsigned int)>;
+	// and invoke; false, without invoking, when the body is too short. One entry per registered identifier.
+	using ErasedHandler = std::function<bool(const Packet &, unsigned int)>;
 
 	std::unordered_map<MessageID, ErasedHandler> handlers_;
 	std::unordered_map<std::type_index, MessageID> typeIds_;

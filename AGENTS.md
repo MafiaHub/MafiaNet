@@ -64,7 +64,7 @@ Available generators (run `cmake --help` for full list):
 | `MAFIANET_BUILD_TESTS` | OFF | Build test suite |
 | `MAFIANET_BUILD_EXTRAS` | OFF | Build `MafiaNetExtras` (EmailSender, HTTPConnection*, Telnet/RakNet transports, ConsoleServer, command parsers, PacketConsoleLogger); forced ON by `MAFIANET_BUILD_SAMPLES` |
 | `MAFIANET_DISABLED_FEATURES` | (empty) | Semicolon list of plugins to compile out (`_RAKNET_SUPPORT_<Name>=0`); names validated against `MAFIANET_OPTIONAL_FEATURES` in `Source/CMakeLists.txt` |
-| `MAFIANET_MINIMAL` | OFF | Compile out every optional plugin (core transport, RPC and ECS replication); built by the `linux (minimal)` CI job |
+| `MAFIANET_MINIMAL` | OFF | Compile out every optional plugin (core transport, RPC and ECS replication); built by the `linux (minimal)` CI job. Libraries only: the tests use the plugins, so with `MAFIANET_BUILD_TESTS=ON` it does not compile |
 | `MAFIANET_SANITIZER` | (empty) | `address+undefined` or `thread`; applied to every target. Prefer the `asan` / `tsan` presets |
 | `MAFIANET_USE_COMPILER_CACHE` | ON | Use sccache/ccache as compiler launcher when found on `PATH` |
 | `MAFIANET_PRECOMPILE_HEADERS` | ON without a compiler launcher | Precompiled headers for `UnitTests` / `IntegrationTests`; off under sccache/ccache (CI), so CI still catches a test file that does not include what it uses. A file defining a macro before its first include gets `SKIP_PRECOMPILE_HEADERS` (`Tests/CMakeLists.txt`) |
@@ -133,6 +133,26 @@ network thread, from one value the public setter stores (when the connection is 
 `RakPeer::SetReceiveBacklogLimit`). A setter that writes to the connections from the caller's thread can
 leave one made meanwhile with the old value.
 
+**Hooks cost nothing unobserved:** a callback or event for something the library decides (`peer_events.h`,
+`session_events.h`, `ecs_events.h`, the `RakVoice` handlers) follows the same pattern:
+- Where it happens, one test of a flag that is off until somebody registers or observes it, on a branch that is
+  already rare. No lock, clock read, allocation or scan before that test, and nothing per message, entity or
+  datagram on the path where nothing goes wrong. Compare the benchmarks with master (see below).
+- Record there, call later: from `poll()`, or at the end of `Receive()` / `Send()` (`EmitEvents`), never while
+  library containers are iterated or from an executor's thread. The game's code may stop the role or delete the
+  client: check again after each call.
+- What a remote peer can cause is bounded in what is kept and in how often it is reported, with a counter for the
+  rest and a test that reaches the bound. The exception is a callback that reports a change of state (the `RakVoice`
+  channel and speaking handlers): it reports every change and keeps nothing, since one left out leaves the game showing
+  the wrong state. What bounds it is how often the state itself can change (relay mode: 32 speakers, a slot taken over
+  after 200 ms idle, speech over after 300 ms; a relay host opens no channel).
+- An ECS event is a type in `EventValue` (`ecs_internal.h`), registered in the module; which are observed is read
+  again only when an observer comes or goes (`WatchObservers`).
+
+**Comparing benchmarks with master:** build both in Release, alternate the two binaries (master, branch, branch,
+master, ...) with nothing else running, and compare medians. A difference of a few percent needs at least 10 runs of
+each: the best of 5 once showed +5.5% on `Ecs_ServerTick` where 12 alternating runs showed 0.0%.
+
 **Send queue tombstones:** a queued packet whose data is freed unsent (`data = 0`: an unreliable timeout,
 a path shrink) must leave `outgoingPacketBuffer` and `messageInSendBuffer` / `bytesInSendBuffer` in the same
 `Update`, through `RemoveOutgoingTombstones()`. Never leave that to the send loop: it does not run while
@@ -154,6 +174,10 @@ their historical spelling. Inside `Source/include/mafianet/`, include sibling he
 as `"mafianet/<name>.h"`, never as a bare `"<name>.h"`: several library headers share a name
 with a C header (`string.h`, `time.h`, `assert.h`) and a bare quoted include would shadow
 it. `ci/lint.sh` checks both (run it locally; CI's `lint` job does). Do not add PascalCase or shim headers.
+
+In a public header write `(std::min)(a, b)` and `(std::numeric_limits<T>::max)()`, with the parentheses: a game may
+include `windows.h` without `NOMINMAX`, and its `min` / `max` macros break the plain form. MafiaNet's own Windows
+build may not show it (`windows_includes.h` defines `NOMINMAX`); `ci/lint.sh` checks it.
 
 **HARD RULE: no anonymous namespaces.** Never write `namespace { ... }`, in any file under
 `Source`, `Tests`, `Samples`, `Benchmarks` or `DependentExtensions`. They hide what code belongs
