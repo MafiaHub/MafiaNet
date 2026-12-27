@@ -33,10 +33,11 @@ MafiaNet started as a fork of RakNet and SLikeNet. Most of it has since been rew
 **Linux, macOS and Windows**.
 
 > [!NOTE]
-> MafiaNet 1.0 is the first stable release. From 1.0 on, versions follow [Semantic Versioning](https://semver.org/):
-> breaking changes to the API, the ABI or the wire protocol come only with a new major version, and the
-> [changelog](docs/changelog.rst) lists them with migration notes. Upgrading from 0.x is a coordinated rollout:
-> see the [1.0.0 release notes](https://github.com/MafiaHub/MafiaNet/releases/tag/v1.0.0).
+> MafiaNet has been stable since 1.0, but a 1.x release can still change the wire protocol or the ABI, as
+> 1.2.0 did with both. The [changelog](docs/changelog.rst) says so for each release. Rebuild your
+> application when you upgrade, and update servers and clients together when the protocol changes. 1.3.x and 1.2.x
+> can talk to each other (protocol 13). Upgrading from 0.x: see the
+> [1.0.0 release notes](https://github.com/MafiaHub/MafiaNet/releases/tag/v1.0.0).
 
 ## Features
 
@@ -44,7 +45,8 @@ MafiaNet started as a fork of RakNet and SLikeNet. Most of it has since been rew
 - Reliable, unreliable and sequenced delivery on ordered channels, with large messages split and reassembled
 - Encryption on by default: X25519 key exchange and ChaCha20-Poly1305 on every datagram (libsodium), with an optional pinned server identity
 - First-class IPv6: one dual-stack socket by default, Happy Eyeballs when connecting
-- Congestion control, in-session path-MTU black-hole detection, and batched `recvmmsg`/`sendmmsg` on Linux
+- Congestion control, in-session path-MTU black-hole detection, acknowledgements carried on data datagrams, and batched `recvmmsg`/`sendmmsg` on Linux
+- A limit on the undelivered data a connection can make a peer hold (64 MiB by default, `SetReceiveBacklogLimit`)
 
 **Sessions**
 - `Server` and `Client`: typed events, player IDs and a roster, connect outcomes with reason codes
@@ -56,7 +58,7 @@ MafiaNet started as a fork of RakNet and SLikeNet. Most of it has since been rew
 - The protocol is a Flecs module that both peers import. Replication rules are traits on components (`Replicate`, `Predict`, `Interpolate`, `Input`, `Message`, `Validate`, ...)
 - Values are encoded through Flecs reflection: quantization, smallest-three quaternions, per-member deltas against acknowledged baselines, and string tokens
 - Connections are entities. Ownership and visibility are relationships (`OwnedBy`, `VisibleTo`, `HiddenFrom`, `RelevantWith`)
-- Interest management on a spatial grid, with dimensions, categories and dependencies. Distance rate bands, proximity tiers and per-client byte budgets control bandwidth
+- Interest management on a spatial grid, with dimensions, categories and dependencies. Distance rate bands, proximity tiers, per-client byte budgets and an optional adaptive rate for congested clients control bandwidth
 - Owner-written components with server validation, tick-stamped inputs, prediction with rollback and smoothed corrections, predicted spawns and despawns, and interpolation with extrapolation and blending
 - Lag compensation: the server rewinds components to the tick a client saw them at (`ecs::Rewind`)
 - Hierarchies: `ChildOf` parents replicate, and children are visible with their parent
@@ -66,7 +68,7 @@ MafiaNet started as a fork of RakNet and SLikeNet. Most of it has since been rew
 - Simulation authority can be delegated to nearby clients, with capacity limits, pins and vetoes
 
 **Plugins and extras**
-- NAT punchthrough and NAT type detection, UPnP, a UDP proxy, `Router2`
+- NAT punchthrough and NAT type detection, a UDP proxy, `Router2`. The `NATCompleteClient` sample adds UPnP with miniupnpc
 - `FullyConnectedMesh2` for peer-to-peer meshes with host migration
 - `RakVoice`: voice chat on Opus with RNNoise noise suppression
 - `FileListTransfer` and `DirectoryDeltaTransfer`, `ReadyEvent`, `MessageFilter`, `PacketLogger`, a network simulator, statistics
@@ -77,7 +79,7 @@ MafiaNet started as a fork of RakNet and SLikeNet. Most of it has since been rew
 
 - CMake 3.21+ and a C++17 compiler (GCC, Clang, AppleClang or Visual Studio 2019+)
 - [libsodium](https://libsodium.org) 1.0.18+ (`apt install libsodium-dev`, `brew install libsodium`, `vcpkg install libsodium`)
-- An internet connection on the first configure. Flecs, Opus, RNNoise, miniupnpc and jansson are fetched with FetchContent
+- An internet connection on the first configure. Flecs (unless your project provides it), Opus and RNNoise are fetched with FetchContent, as are miniupnpc and jansson for the samples and GoogleTest for the tests
 
 ### Add it to your project
 
@@ -96,7 +98,7 @@ Windows from the [releases page](https://github.com/MafiaHub/MafiaNet/releases),
 `CMAKE_PREFIX_PATH` (libsodium is still found on your machine):
 
 ```cmake
-find_package(MafiaNet 1.2 REQUIRED)            # 1.2 or newer 1.x
+find_package(MafiaNet 1.3 REQUIRED)            # 1.3 or newer 1.x
 target_link_libraries(game PRIVATE MafiaNet::MafiaNet)
 ```
 
@@ -122,7 +124,7 @@ On Windows, `cmake -G "Visual Studio 17 2022" -A x64 -B build` generates a solut
 | `MAFIANET_BUILD_SHARED` / `MAFIANET_BUILD_STATIC` | ON | Shared and static libraries |
 | `MAFIANET_BUILD_SAMPLES` | OFF | Sample applications |
 | `MAFIANET_BUILD_TESTS` | OFF | GoogleTest unit and integration suites |
-| `MAFIANET_BUILD_EXTRAS` | OFF | `MafiaNetExtras`: HTTP, email, telnet, console server, command parsers |
+| `MAFIANET_BUILD_EXTRAS` | OFF | `MafiaNetExtras`: HTTP, email, telnet, console server, command parsers. Always on with the samples |
 | `MAFIANET_DISABLED_FEATURES` | (empty) | Plugins to compile out, for example `FullyConnectedMesh2;Router2` |
 | `MAFIANET_MINIMAL` | OFF | Compile out every optional plugin, keeping transport, RPC and ECS replication |
 
@@ -215,7 +217,7 @@ authority, inputs, prediction, predicted spawns, interpolation, lag compensation
 
 ## Examples
 
-Build them with `-DMAFIANET_BUILD_SAMPLES=ON`. Binaries are written to `build/Samples/`.
+Build them with `-DMAFIANET_BUILD_SAMPLES=ON`. Each binary is written to `build/Samples/<name>/`.
 
 | Sample | Shows |
 |--------|-------|
@@ -224,7 +226,8 @@ Build them with `-DMAFIANET_BUILD_SAMPLES=ON`. Binaries are written to `build/Sa
 | [`PlayerLogin`](Samples/PlayerLogin) | A client and a server with a login step before the player joins |
 | [`Encryption`](Samples/Encryption) / [`IdentityKeyGen`](Samples/IdentityKeyGen) | Encrypted connections and a pinned server identity |
 | [`NATCompleteServer`](Samples/NATCompleteServer) / [`NATCompleteClient`](Samples/NATCompleteClient) | NAT traversal |
-| [`FullyConnectedMesh`](Samples/FullyConnectedMesh) | A peer-to-peer mesh with host migration |
+| [`FullyConnectedMesh`](Samples/FullyConnectedMesh) | A peer-to-peer mesh |
+| [`FCMHost`](Samples/FCMHost) | Host election and migration in a mesh |
 | [`RakVoice`](Samples/RakVoice) | Voice chat |
 | [`ChatExample`](Samples/ChatExample) / [`Ping`](Samples/Ping) | The raw peer API |
 
@@ -238,7 +241,7 @@ The documentation is published at **[mafianet.mafiahub.dev](https://mafianet.maf
 - Advanced topics: [encryption wire format](https://mafianet.mafiahub.dev/advanced/encryption-wire-format.html), [IPv6](https://mafianet.mafiahub.dev/advanced/ipv6-support.html), [congestion control](https://mafianet.mafiahub.dev/advanced/congestion-control.html), [debugging disconnects](https://mafianet.mafiahub.dev/advanced/debugging-disconnects.html)
 - [Changelog](https://mafianet.mafiahub.dev/changelog.html), with each release's breaking changes and migration notes
 
-To build the documentation locally, install Doxygen, run `pip install -r docs/requirements.txt`, and then run `cd docs && ./build.sh serve`.
+To build the documentation locally, install Doxygen, run `pip install -r docs/requirements.txt`, and then run `cd docs && ./build.sh`. The pages are written to `docs/_build/html/`. `./build.sh serve` rebuilds them as you edit, and also needs `pip install sphinx-autobuild`.
 
 ## Repository layout
 
@@ -251,6 +254,7 @@ Tests/                     GoogleTest suites: Unit/ (includes a simulated networ
 Benchmarks/                google/benchmark microbenchmarks
 docs/                      Sphinx and Doxygen documentation
 cmake/                     Dependency fetching and build helpers
+ci/                        Format and lint checks, sanitizer suppressions, package consumer tests
 ```
 
 ## Contributing
@@ -264,7 +268,7 @@ ctest --preset integration               # real sockets on loopback
 ```
 
 Every change to `Source/` needs tests. CI builds with zero warnings and runs clang-format 18.1.8
-(`ci/format.sh`), sanitizers and fuzz-corpus replays. [AGENTS.md](AGENTS.md) and the
+(`ci/format.sh`), the repository rules (`ci/lint.sh`), sanitizers and fuzz-corpus replays. [AGENTS.md](AGENTS.md) and the
 [contributing guide](docs/contributing.rst) describe the conventions.
 
 ## Background
