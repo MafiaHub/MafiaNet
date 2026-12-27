@@ -25,6 +25,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace MafiaNet
@@ -742,6 +743,46 @@ struct OutgoingMessage
 // Server
 // -------------------------------------------------------------------------------------------
 
+// The events of ecs_events.h. One is recorded only while an observer in the world asks for it.
+using EventValue = std::variant<EnteredView, LeftView, OwnerWriteRefused, RecordRejected, ProtocolMismatch, MessageFlood, Mispredicted>;
+
+template <class T, class Variant>
+struct EventIndex;
+
+template <class T, class... Rest>
+struct EventIndex<T, std::variant<T, Rest...>>
+{
+	static constexpr uint32_t value = 0;
+};
+
+template <class T, class First, class... Rest>
+struct EventIndex<T, std::variant<First, Rest...>>
+{
+	static constexpr uint32_t value = 1 + EventIndex<T, std::variant<Rest...>>::value;
+};
+
+template <class T>
+constexpr uint32_t EventBit = 1u << EventIndex<T, EventValue>::value;
+
+template <class T>
+struct EventTag
+{
+	using type = T;
+};
+
+// One recorded, for the entity it is emitted on.
+struct RecordedEvent
+{
+	flecs::entity_t on = 0;
+	EventValue value;
+};
+
+// How many of the events a remote peer can cause were recorded this frame (MaxReportsPerFrame).
+struct ReportCount
+{
+	uint32_t frame = 0, count = 0;
+};
+
 struct ClientRecord;
 
 // What the server tracks for one replicated entity.
@@ -1015,6 +1056,9 @@ struct ClientRecord
 	std::array<std::vector<flecs::entity_t>, WheelSlots> wheel;
 	// Entities whose values changed this pass, queued for this client's pass.
 	std::vector<flecs::entity_t> offered;
+	ReportCount reports;
+	// EnteredView (true) and LeftView of this pass, while observed: recorded after the (parallel) passes.
+	std::vector<std::pair<flecs::entity_t, bool>> viewChanges;
 	// Entities this pass made known or unknown to the client: their records' knownBy lists are
 	// updated after the (parallel) client passes.
 	std::vector<flecs::entity_t> knownAdded, knownRemoved;
@@ -1396,6 +1440,7 @@ struct ClientSide
 	// Of those, the ones not predicted that the server sent a value of for the despawn's tick or
 	// later (it still had them): undone after the packets are handled.
 	std::vector<flecs::entity_t> despawnsContradicted;
+	ReportCount reports, mispredictions;
 };
 
 // -------------------------------------------------------------------------------------------
@@ -1451,6 +1496,13 @@ private:
 
 struct State
 {
+	// EventBits of the event types the world has an observer for, read again once the module's
+	// WatchObservers observer saw one come or go (watchStale). Written between passes only: the
+	// clients' passes read it on the executor's threads.
+	uint32_t watched = 0;
+	bool watchStale = true;
+	uint32_t reportFrame = 0; // counts Receive() calls (ReportCount)
+	std::vector<RecordedEvent> events; // recorded, emitted by EmitEvents()
 	std::vector<Rule> rules;
 	std::vector<MessageType> messages;
 	std::vector<InputType> inputs;
@@ -1466,6 +1518,7 @@ struct State
 	std::unique_ptr<SharedPeerTap> tap; // sharedPeer: attached to peer while the role runs
 	bool presenting = false; // the PresentPredicted system is enabled
 	bool delaying = false; // the DelayInputs system is enabled (ClientConfig::inputDelayTicks)
+	flecs::entity_t clientSingleton = 0; // the entity ecs::Client is on
 	// The module's own systems, found once when the state is made.
 	flecs::entity_t presentSystem = 0;
 	flecs::entity_t delaySystem = 0;
@@ -1484,6 +1537,28 @@ struct State
 	bool stopRequested = false;
 
 	bool Running() const { return role != Role::None && !stopRequested; }
+
+	template <class T>
+	bool Watches() const { return (watched & EventBit<T>) != 0; }
+
+	// Records an event the other peer caused, unless nobody observes it or it caused too many.
+	template <class T>
+	void Report(flecs::entity_t on, ReportCount &reports, const T &event)
+	{
+		if (!Watches<T>())
+		{
+			return;
+		}
+		if (reports.frame != reportFrame)
+		{
+			reports = {reportFrame, 0};
+		}
+		if (reports.count < MaxReportsPerFrame)
+		{
+			++reports.count;
+			events.push_back({on, event});
+		}
+	}
 
 	static ReadContext MakeReadContext(flecs::world_t *world, ClientSide *client, uint32_t tick, ServerSide *server = nullptr)
 	{
@@ -1546,6 +1621,8 @@ struct Runtime
 // Builds the protocol from the traits registered in \a world: false (with a reason) when a type
 // cannot be carried.
 bool BuildProtocol(flecs::world &world, State &state, std::string &error);
+// DescribeProtocol() of a protocol that was built.
+std::string ProtocolText(const State &state);
 // Stops the role now, or once the replication calls under way returned.
 void StopRole(flecs::world &world, State &state);
 
@@ -1570,6 +1647,12 @@ struct ActiveCall
 	std::shared_ptr<State> state;
 };
 
+// Reads which events the world observes, when its observers changed.
+void RefreshWatched(flecs::world &world, State &state);
+// Emits what was recorded. Runs game observers: the last thing of a Receive() or Send().
+void EmitEvents(flecs::world &world, State &state);
+void EmitEvent(flecs::world &world, const RecordedEvent &event, Role role);
+RecordKind RecordKindOf(Kind kind);
 std::shared_ptr<State> StateOf(flecs::world &world);
 std::shared_ptr<State> FindState(const flecs::world &world);
 void SendBits(State &state, const BitStream &bits, Reliability reliability, char channel, PeerGuid to);

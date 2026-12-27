@@ -65,6 +65,7 @@
 
 #include "mafianet/ecs_codec.h"
 #include "mafianet/ecs_components.h"
+#include "mafianet/ecs_events.h"
 #include "mafianet/ecs_traits.h"
 #include "mafianet/export.h"
 

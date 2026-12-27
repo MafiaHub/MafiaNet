@@ -624,6 +624,18 @@ void Drop(flecs::world &world, State &state, PeerGuid guid)
 // Records from clients
 // -------------------------------------------------------------------------------------------
 
+static void Reject(State &state, ClientRecord &client, RecordKind kind, flecs::entity_t type = 0, bool beforeAuthorization = false)
+{
+	++client.stats.rejected;
+	state.Report(client.entity, client.reports, RecordRejected{kind, beforeAuthorization, type});
+}
+
+static void RefuseWrite(State &state, ClientRecord &client, flecs::entity_t entity, flecs::entity_t component, WriteRefusal reason)
+{
+	++client.stats.ownerWritesRefused;
+	state.Report(client.entity, client.reports, OwnerWriteRefused{entity, component, reason});
+}
+
 void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, BitStream &in)
 {
 	auto &server = *state.server;
@@ -634,7 +646,7 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 	if (!in.Read(sequence) || !in.Read(stamped) || (stamped && (!in.Read(stamp.tick) || !ReadBitsU(in, fraction, OriginFractionBits))) || !ReadVarUInt(in, count) ||
 	    count > MaxListLength)
 	{
-		++client.stats.rejected;
+		Reject(state, client, RecordKind::OwnerUpdate);
 		return;
 	}
 	stamp.fraction = static_cast<uint8_t>(fraction);
@@ -668,7 +680,7 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 		uint32_t epoch = 0;
 		if (!ReadNetworkId(in, id) || !in.Read(epoch) || !ReadVarUInt(in, values) || values > state.rules.size())
 		{
-			++client.stats.rejected;
+			Reject(state, client, RecordKind::OwnerUpdate);
 			return;
 		}
 		const flecs::entity_t target = FindReplicated(server, id);
@@ -689,6 +701,15 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 		server.applyingOwnerEntity = accepted ? target : 0;
 		// A value that does not parse ends the update; the values set before it are still dated.
 		bool wrote = false, malformed = false;
+		flecs::entity_t malformedType = 0;
+		// Why values are refused while accepted is false: before any is applied, then once game code ran.
+		WriteRefusal refusal = WriteRefusal::OwnershipLost;
+		if (!authorized)
+		{
+			const bool exists = target && record != server.entities.end() && ecs_is_alive(world.c_ptr(), target);
+			refusal = !exists ? WriteRefusal::UnknownEntity : record->second.owner != client.entity ? WriteRefusal::NotOwner
+			                                                                                        : WriteRefusal::StaleAuthority;
+		}
 		for (uint64_t v = 0; v < values; ++v)
 		{
 			uint64_t ruleIndex;
@@ -702,7 +723,7 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			{
 				if (!superseded)
 				{
-					++client.stats.ownerWritesRefused;
+					RefuseWrite(state, client, target, rule.value.id, accepted ? WriteRefusal::NotOwnerWritten : refusal);
 				}
 				continue;
 			}
@@ -711,18 +732,19 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 			if ((!rule.value.empty && !ReadValue(rule.value, value.Get(), payload, context)) || payload.GetNumberOfUnreadBits() != 0)
 			{
 				malformed = true;
+				malformedType = rule.value.id;
 				break;
 			}
 			if (rule.validate.accept && !rule.validate.accept(flecs::entity(world, entity), value.Get(), flecs::entity(world, client.entity)))
 			{
-				++client.stats.ownerWritesRefused;
+				RefuseWrite(state, client, entity, rule.value.id, WriteRefusal::Validation);
 				accepted = stillOwned();
 				continue;
 			}
 			// The validation is the game's code too.
 			if (!(accepted = stillOwned()))
 			{
-				++client.stats.ownerWritesRefused;
+				RefuseWrite(state, client, entity, rule.value.id, refusal);
 				continue;
 			}
 			SetComponent(world.c_ptr(), entity, rule.value, value.Get());
@@ -786,7 +808,7 @@ void HandleOwnerUpdate(flecs::world &world, State &state, ClientRecord &client, 
 		}
 		if (malformed)
 		{
-			++client.stats.rejected;
+			Reject(state, client, RecordKind::OwnerUpdate, malformedType);
 			if (adjusted)
 			{
 				++client.stats.originAdjusted;
@@ -809,7 +831,7 @@ void HandleInput(flecs::world &world, State &state, ClientRecord &client, BitStr
 	if (!ReadVarUInt(in, index) || index >= state.inputs.size() || !ReadNetworkId(in, id) || !in.Read(newest) || !ReadVarUInt(in, count) ||
 	    count > MaxInputsPerMessage)
 	{
-		++client.stats.rejected;
+		Reject(state, client, RecordKind::Input);
 		return;
 	}
 	// Inputs for an entity the client does not own (any more) are ignored.
@@ -879,7 +901,7 @@ void HandleInput(flecs::world &world, State &state, ClientRecord &client, BitStr
 	const BitSize_t start = in.GetReadOffset();
 	if (!readEntries(nullptr))
 	{
-		++client.stats.rejected;
+		Reject(state, client, RecordKind::Input, type.id);
 		return;
 	}
 	in.SetReadOffset(start);
@@ -929,6 +951,10 @@ bool AdmitMessage(flecs::world &world, State &state, ClientRecord &client)
 		client.closingForMessageFlood = true;
 		state.peer->CloseConnectionForFlood(client.rakGuid, limit->flood_reason);
 	}
+	else
+	{
+		state.Report(client.entity, client.reports, MessageFlood{});
+	}
 	return false;
 }
 
@@ -952,7 +978,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 	}
 	if (kind != Kind::Hello && !client.authorized)
 	{
-		++client.stats.rejected;
+		Reject(state, client, RecordKindOf(kind), 0, true);
 		return;
 	}
 	client.lastHeardMs = GetTimeMS();
@@ -987,7 +1013,12 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		{
 			// The reply is queued before the close, so the client learns why.
 			state.peer->CloseConnection(ToGuid(client.guid), true, static_cast<unsigned char>(server.config.updateChannel));
-			Drop(world, state, client.guid);
+			const PeerGuid guid = client.guid;
+			if (state.Watches<ProtocolMismatch>())
+			{
+				EmitEvent(world, {client.entity, ProtocolMismatch{state.hash, hash}}, Role::Server); // while it has an entity
+			}
+			Drop(world, state, guid);
 		}
 		return;
 	}
@@ -996,7 +1027,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		uint64_t count;
 		if (!ReadVarUInt(in, count) || count > MaxListLength)
 		{
-			++client.stats.rejected;
+			Reject(state, client, RecordKind::Acknowledgement);
 			return;
 		}
 		for (uint64_t i = 0; i < count; ++i)
@@ -1004,7 +1035,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 			uint64_t index = 0;
 			if (!ReadBitsU(in, index, 16))
 			{
-				++client.stats.rejected;
+				Reject(state, client, RecordKind::Acknowledgement);
 				return;
 			}
 			// Applied by the client's own pass (in parallel with the others'): in a crowd an ack
@@ -1023,7 +1054,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		uint64_t index;
 		if (!ReadVarUInt(in, index) || index >= state.messages.size())
 		{
-			++client.stats.rejected;
+			Reject(state, client, RecordKind::Message);
 			return;
 		}
 		const MessageType &type = state.messages[index];
@@ -1031,7 +1062,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		Scratch message(type.value);
 		if (type.options.direction != Direction::ClientToServer || !ReadValue(type.value, message.Get(), in, context))
 		{
-			++client.stats.rejected;
+			Reject(state, client, RecordKind::Message, type.value.id);
 			return;
 		}
 		if (ecs_is_alive(world.c_ptr(), client.entity))
@@ -1047,7 +1078,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		HandleInput(world, state, client, in);
 		return;
 	default:
-		++client.stats.rejected;
+		Reject(state, client, RecordKind::Unknown);
 		return;
 	}
 }
@@ -2262,10 +2293,16 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 	{
 		client.pendingSpawns.erase(entity);
 		client.snapshotPending.erase(entity);
-		if (!client.known.erase(entity))
+		const auto known = client.known.find(entity);
+		if (known == client.known.end())
 		{
 			return;
 		}
+		if (state.Watches<LeftView>() && !known->second.paused) // it left when it was paused
+		{
+			client.viewChanges.emplace_back(entity, false);
+		}
+		client.known.erase(known);
 		client.knownRemoved.push_back(entity);
 		despawnIds.push_back(netId);
 	};
@@ -2314,6 +2351,10 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 			// still despawns).
 			if (served && known != client.known.end() && ecs_has_id(w, entity, retain) && !hiddenInLine(entity, record->second))
 			{
+				if (state.Watches<LeftView>() && !known->second.paused)
+				{
+					client.viewChanges.emplace_back(entity, false);
+				}
 				known->second.paused = true;
 			}
 			else
@@ -2328,6 +2369,10 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		else if (known->second.paused)
 		{
 			known->second.paused = false;
+			if (state.Watches<EnteredView>())
+			{
+				client.viewChanges.emplace_back(entity, true);
+			}
 			Queue(client, entity, known->second, tick); // catch up from what the client holds
 			resumed.push_back(entity); // and get what was held back meanwhile
 		}
@@ -2406,6 +2451,10 @@ void ServeClient(flecs::world &world, State &state, ClientRecord &client, const 
 		fresh.netId = record.netId;
 		client.known.emplace(entity, fresh);
 		client.knownAdded.push_back(entity);
+		if (state.Watches<EnteredView>())
+		{
+			client.viewChanges.emplace_back(entity, true);
+		}
 		authorityCheck.push_back(entity);
 		++client.stats.spawns;
 	}
@@ -3354,7 +3403,7 @@ void ServerAfterReceive(flecs::world &world, State &state)
 				}
 				else
 				{
-					++client.stats.rejected;
+					Reject(state, client, RecordKind::Input, state.inputs[it->first.second].value.id);
 				}
 			}
 			else if (buffer.seen)
@@ -3772,6 +3821,11 @@ void ServerSend(flecs::world &world, State &state)
 		}
 		client->knownRemoved.clear();
 		client->knownAdded.clear();
+		for (const auto &[entity, entered] : client->viewChanges)
+		{
+			state.events.push_back({client->entity, entered ? EventValue(EnteredView{entity}) : EventValue(LeftView{entity})});
+		}
+		client->viewChanges.clear();
 	}
 	for (auto &[guid, client] : server.clients)
 	{

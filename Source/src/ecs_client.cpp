@@ -1397,6 +1397,12 @@ bool ApplyMutation(flecs::world &world, State &state, BitStream &in, uint32_t ti
 	return true;
 }
 
+static void Reject(State &state, RecordKind kind, flecs::entity_t type = 0)
+{
+	++state.client->stats.rejected;
+	state.Report(state.clientSingleton, state.client->reports, RecordRejected{kind, false, type});
+}
+
 // The header after the kind: tick, the update it needs (0: none), the message index.
 bool ReadMutationHeader(BitStream &in, uint32_t &tick, uint32_t &required, uint32_t &index)
 {
@@ -1429,7 +1435,7 @@ void DrainBuffered(flecs::world &world, State &state)
 		ok = ok && ApplyMutation(world, state, in, tick, index);
 		if (!ok)
 		{
-			++client.stats.rejected;
+			Reject(state, RecordKind::Mutation);
 		}
 		it = client.buffered.erase(it);
 	}
@@ -1462,13 +1468,17 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 			return;
 		}
 		client.deltaWindow = std::min<uint32_t>(window, 1024);
+		if (!accepted && state.Watches<ProtocolMismatch>())
+		{
+			state.events.push_back({state.clientSingleton, ProtocolMismatch{serverHash, state.hash}});
+		}
 		SetStatus(world, client, accepted ? ClientStatus::State::Authorized : ClientStatus::State::Rejected);
 		return;
 	}
 	case Kind::Update:
 		if (!ApplyUpdate(world, state, in))
 		{
-			++client.stats.rejected;
+			Reject(state, RecordKind::Update);
 			return;
 		}
 		DrainBuffered(world, state);
@@ -1479,7 +1489,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		uint32_t tick = 0, required = 0, index = 0;
 		if (!ReadMutationHeader(in, tick, required, index))
 		{
-			++client.stats.rejected;
+			Reject(state, RecordKind::Mutation);
 			return;
 		}
 		if (required && (!client.receivedUpdate || TickNewer(required, client.lastUpdateTick)))
@@ -1503,7 +1513,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		}
 		if (!ApplyMutation(world, state, in, tick, index))
 		{
-			++client.stats.rejected;
+			Reject(state, RecordKind::Mutation);
 		}
 		return;
 	}
@@ -1512,7 +1522,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		uint64_t index;
 		if (!ReadVarUInt(in, index) || index >= state.messages.size())
 		{
-			++client.stats.rejected;
+			Reject(state, RecordKind::Message);
 			return;
 		}
 		const MessageType &type = state.messages[index];
@@ -1520,7 +1530,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		Scratch message(type.value);
 		if (type.options.direction != Direction::ServerToClient || !ReadValue(type.value, message.Get(), in, context))
 		{
-			++client.stats.rejected;
+			Reject(state, RecordKind::Message, type.value.id);
 			return;
 		}
 		const flecs::entity_t singleton = world.id<Client>();
@@ -1535,7 +1545,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		uint64_t count;
 		if (!ReadVarUInt(in, count) || count > MaxListLength)
 		{
-			++client.stats.rejected;
+			Reject(state, RecordKind::Acknowledgement);
 			return;
 		}
 		for (uint64_t i = 0; i < count; ++i)
@@ -1543,7 +1553,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 			uint32_t sequence = 0;
 			if (!in.Read(sequence))
 			{
-				++client.stats.rejected;
+				Reject(state, RecordKind::Acknowledgement);
 				return;
 			}
 			auto pending = client.ownerPending.find(sequence);
@@ -1580,7 +1590,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		uint64_t count;
 		if (!in.Read(tick) || !ReadVarBits(in, count) || count > MaxListLength)
 		{
-			++client.stats.rejected;
+			Reject(state, RecordKind::Tokens);
 			return;
 		}
 		for (uint64_t i = 0; i < count; ++i)
@@ -1589,13 +1599,13 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 			std::string text;
 			if (!ReadVarBits(in, id) || !ReadVarUInt(in, size) || size > MaxStringLength || size * 8 > in.GetNumberOfUnreadBits())
 			{
-				++client.stats.rejected;
+				Reject(state, RecordKind::Tokens);
 				return;
 			}
 			text.resize(static_cast<std::size_t>(size));
 			if ((size && !in.Read(&text[0], static_cast<unsigned int>(size))) || !client.tokens.Define(id, std::move(text)))
 			{
-				++client.stats.rejected;
+				Reject(state, RecordKind::Tokens);
 				return;
 			}
 		}
@@ -1639,7 +1649,7 @@ void HandleRecord(flecs::world &world, State &state, const Packet &packet, BitSt
 		return;
 	}
 	default:
-		++client.stats.rejected;
+		Reject(state, RecordKind::Unknown);
 		return;
 	}
 }
@@ -2209,6 +2219,26 @@ void ExpirePredictedDespawns(flecs::world &world, ClientSide &client)
 	}
 }
 
+// Records that \a entity's \a component (0: its despawn) differed at \a tick, once per rollback (its reports are
+// the ones from \a first on), with the oldest tick.
+static void ReportMisprediction(State &state, std::size_t first, flecs::entity_t entity, flecs::entity_t component, uint32_t tick)
+{
+	if (!state.Watches<Mispredicted>())
+	{
+		return;
+	}
+	for (std::size_t i = first; i < state.events.size(); ++i)
+	{
+		auto &reported = std::get<Mispredicted>(state.events[i].value);
+		if (reported.entity == entity && reported.component == component)
+		{
+			reported.tick = TickNewer(reported.tick, tick) ? tick : reported.tick;
+			return;
+		}
+	}
+	state.Report(state.clientSingleton, state.client->mispredictions, Mispredicted{entity, component, tick, false});
+}
+
 void Rollback(flecs::world &world, State &state)
 {
 	auto &client = *state.client;
@@ -2222,6 +2252,8 @@ void Rollback(flecs::world &world, State &state)
 	bool mismatch = false;
 	uint32_t from = 0;
 	std::vector<flecs::entity_t> contradicted; // predicted despawns the server's values contradict
+	const bool report = state.Watches<Mispredicted>(); // every difference is looked for, not the first of an entity
+	const std::size_t firstReport = state.events.size();
 	for (const RollbackCheck &check : client.rollbackChecks)
 	{
 		auto found = client.remote.find(check.networkId);
@@ -2234,6 +2266,7 @@ void Rollback(flecs::world &world, State &state)
 		if (const auto *despawned = flecs::entity(w, remote.local).try_get<PredictedDespawnTick>(); despawned && !TickNewer(despawned->tick, check.tick))
 		{
 			contradicted.push_back(remote.local);
+			ReportMisprediction(state, firstReport, remote.local, 0, check.tick);
 			if (!mismatch || TickNewer(from, check.tick))
 			{
 				from = check.tick;
@@ -2262,7 +2295,11 @@ void Rollback(flecs::world &world, State &state)
 					from = check.tick;
 				}
 				mismatch = true;
-				break;
+				if (!report)
+				{
+					break;
+				}
+				ReportMisprediction(state, firstReport, remote.local, state.rules[i].value.id, check.tick);
 			}
 		}
 	}
@@ -2275,6 +2312,10 @@ void Rollback(flecs::world &world, State &state)
 	const uint32_t current = timeline.simulationTick;
 	const std::vector<flecs::entity_t> systems = SimulateSystems(world, state);
 	const bool replay = !systems.empty() && TickNewer(current, from) && current - from <= client.config.maxRollbackTicks;
+	for (std::size_t i = firstReport; i < state.events.size(); ++i)
+	{
+		std::get<Mispredicted>(state.events[i].value).replayed = replay;
+	}
 	const uint32_t restoreTick = replay ? from : timeline.latestServerTick;
 	// Despawns predicted after the restored tick are undone when the ticks are replayed (the replay
 	// despawns again what it still despawns), and those the server contradicted in any case.
@@ -3263,7 +3304,7 @@ void ClientHandlePacket(flecs::world &world, State &state, const Packet &packet)
 			BitStream plain;
 			if (!DecompressBits(in, plain))
 			{
-				++client.stats.rejected;
+				Reject(state, RecordKind::Compressed);
 				return;
 			}
 			HandleRecord(world, state, packet, plain, static_cast<Kind>(kind & ~CompressedKind));
