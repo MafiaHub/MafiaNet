@@ -11,7 +11,6 @@
 
 #include "mafianet/types.h"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -186,7 +185,7 @@ public:
 				run = 0;
 				candidate = now;
 			}
-			candidate = worse ? std::min(candidate, now) : std::max(candidate, now);
+			candidate = (now < candidate) == worse ? now : candidate; // no std::min: a public header, and windows.h
 			if (++run >= (worse ? kWorseSamples : kBetterSamples))
 			{
 				level = candidate;
