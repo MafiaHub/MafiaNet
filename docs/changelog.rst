@@ -3,6 +3,34 @@ Changelog
 
 All notable changes to MafiaNet are documented here.
 
+Version 1.3.2
+-------------
+
+Less work for the network thread of a busy server. Wire-compatible with 1.3.x and 1.2.x: the protocol (13) and ECS wire
+(6) versions are unchanged. **Not ABI-compatible with 1.3.1**: ``RakPeerInterface`` has two new pure virtual functions and
+classes changed size, so rebuild every application against these headers. A class of your own that implements
+``RakPeerInterface`` must add ``SetMinimumUpdateInterval`` and ``GetMinimumUpdateInterval``.
+
+**Behaviour change**
+
+* The network thread starts an update at most once per millisecond by default, except on Windows. On a busy peer a
+  received datagram or a ``Priority::Immediate`` send waits up to that much longer. ``SetMinimumUpdateInterval(0)``
+  restores the previous behaviour.
+
+**RakPeer** (:doc:`advanced/threading`)
+
+* ``RakPeerInterface::SetMinimumUpdateInterval(microseconds)`` / ``GetMinimumUpdateInterval()``: the shortest time from the
+  start of one update of the network thread to the start of the next, 10000 at most. Every datagram received woke the
+  thread, and every update goes over every connection. In a loopback test with 250 busy clients, 1 ms took the server
+  from about 6,700 updates a second to 700, its network thread from 47% to 36% of a core, and the median round trip from
+  0.13 to 2.1 ms. Defaults to 0 on Windows, where the default timer resolution can turn a wait of 1 ms into one of 15 ms.
+
+**Voice** (:doc:`plugins/rakvoice`)
+
+* With relay batching on, an update of the network thread looks at the batches that are due instead of at every listener:
+  that scan was about 10% of the network thread on a server with 600 players. How long a batch waits is unchanged, and is
+  now measured with a clock that setting the system time does not move.
+
 Version 1.3.1
 -------------
 
