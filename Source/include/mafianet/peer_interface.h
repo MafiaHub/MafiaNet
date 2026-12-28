@@ -696,6 +696,20 @@ public:
 	/// \return What was passed to SetReceiveBacklogLimit(). Defaults to 64 MiB.
 	virtual uint64_t GetReceiveBacklogLimit(void) const = 0;
 
+	/// Sets the shortest time from the start of one update of the network thread to the start of the next. Every
+	/// datagram received wakes that thread, and an update goes over every connection: without a minimum, a busy
+	/// server makes thousands of updates a second that find nothing to do. What arrives or is sent meanwhile is
+	/// handled together by the next update. A datagram received and a Priority::Immediate send, which wake the
+	/// thread, wait at most this long for it, plus what the system's timer overruns, and not at all after a quiet
+	/// moment. Other sends do not wake it: they go with the next update, as without a minimum, up to
+	/// ReliabilityLayer::kMaxUpdateWaitMs later on an idle peer. No effect on a peer updated through RunUpdateCycle(). May be called at any time.
+	/// \param[in] microseconds 0 for no minimum. At most 10000 (ReliabilityLayer::kMaxUpdateWaitMs); more is taken
+	/// as that. Defaults to 1000, and to 0 on Windows, whose timers may turn a 1 ms wait into 15 ms.
+	virtual void SetMinimumUpdateInterval(unsigned microseconds) = 0;
+
+	/// \return The interval in use, in microseconds. See SetMinimumUpdateInterval().
+	virtual unsigned GetMinimumUpdateInterval(void) const = 0;
+
 	/// Send a message to host, with the IP socket option TTL set to 3
 	/// This message will not reach the host, but will open the router.
 	/// Used for NAT-Punchthrough

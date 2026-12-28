@@ -3,6 +3,22 @@ Threading
 
 What MafiaNet does on which thread, and what an application may call from where.
 
+How often the network thread updates
+------------------------------------
+
+Every datagram received, and every ``Priority::Immediate`` send, wakes the peer's network thread, and each of its
+updates goes over every connection. ``RakPeerInterface::SetMinimumUpdateInterval(microseconds)`` sets the shortest
+time from the start of one update to the start of the next, so a busy server handles what arrives together instead of
+going over all its connections for each datagram:
+
+* It defaults to 1000 (1 ms), and to 0, no minimum, on Windows, where the default timer resolution can turn a wait of
+  1 ms into one of 15 ms. The most is 10000.
+* On a busy peer a received datagram or a ``Priority::Immediate`` send waits up to that much longer, plus what the
+  system's timer overruns. After a quiet moment longer than the interval it is handled at once.
+* Sends of other priorities do not wake the thread. They go with its next update, up to 10 ms later on an idle peer,
+  whatever the interval.
+* A peer updated through ``RunUpdateCycle()`` is not affected.
+
 Thread pools: ThreadPoolExecutor
 --------------------------------
 

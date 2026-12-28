@@ -354,6 +354,11 @@ RakPeer::RakPeer()
 	incomingPasswordLength = 0;
 	splitMessageProgressInterval = 0;
 	receiveBacklogLimit = ReliabilityLayer::DEFAULT_RECEIVE_BACKLOG_LIMIT;
+#if defined(_WIN32)
+	minimumUpdateInterval = 0; // the default timer resolution turns a wait of 1 ms into one of up to 15.6 ms
+#else
+	minimumUpdateInterval = 1000;
+#endif
 	//unreliableTimeout=0;
 	unreliableTimeout = 1000;
 	maxOutgoingBPS = 0;
@@ -3685,6 +3690,18 @@ void RakPeer::SetReceiveBacklogLimit(uint64_t bytes)
 uint64_t RakPeer::GetReceiveBacklogLimit(void) const
 {
 	return receiveBacklogLimit;
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::SetMinimumUpdateInterval(unsigned microseconds)
+{
+	minimumUpdateInterval = (std::min)(microseconds, ReliabilityLayer::kMaxUpdateWaitMs * 1000);
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+unsigned RakPeer::GetMinimumUpdateInterval(void) const
+{
+	return minimumUpdateInterval;
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -9005,10 +9022,21 @@ RAK_THREAD_DECLARATION(MafiaNet::UpdateNetworkLoop)
 			rakPeer->userUpdateThreadPtr(rakPeer, rakPeer->userUpdateThreadData);
 		}
 
+		const auto started = std::chrono::steady_clock::now();
 		rakPeer->RunUpdateCycle(updateBitStream);
 
+		// SetMinimumUpdateInterval(): slept before the event is waited on, so what signals it meanwhile is handled by
+		// one update. From the start of the update, so a thread that has no time to spare never sleeps.
+		int waitMs = ReliabilityLayer::kMaxUpdateWaitMs;
+		const auto rest = std::chrono::microseconds(rakPeer->minimumUpdateInterval) - (std::chrono::steady_clock::now() - started);
+		if (rest > rest.zero() && !rakPeer->endThreads)
+		{
+			std::this_thread::sleep_for(rest);
+			waitMs -= static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(rest).count());
+		}
+
 		// Pending sends go out this often, unless quitAndDataEvents is set
-		rakPeer->quitAndDataEvents.WaitOnEvent(ReliabilityLayer::kMaxUpdateWaitMs);
+		rakPeer->quitAndDataEvents.WaitOnEvent(waitMs);
 	}
 
 	rakPeer->isMainLoopThreadActive = false;

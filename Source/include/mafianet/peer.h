@@ -620,6 +620,8 @@ public:
 
 	void SetReceiveBacklogLimit(uint64_t bytes);
 	uint64_t GetReceiveBacklogLimit(void) const;
+	void SetMinimumUpdateInterval(unsigned microseconds);
+	unsigned GetMinimumUpdateInterval(void) const;
 
 	/// \brief Send a message to a host, with the IP socket option TTL set to 3.
 	/// \details This message will not reach the host, but will open the router.
@@ -1411,6 +1413,8 @@ protected:
 	SystemAddress firstExternalID;
 	int splitMessageProgressInterval;
 	std::atomic<uint64_t> receiveBacklogLimit;
+	/// Microseconds, see SetMinimumUpdateInterval(). Read by the network thread after each update.
+	std::atomic<unsigned> minimumUpdateInterval;
 	MafiaNet::TimeMS unreliableTimeout;
 
 	bool (*incomingDatagramEventHandler)(RNS2RecvStruct *);
