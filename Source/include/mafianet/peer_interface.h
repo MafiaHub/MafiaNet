@@ -338,6 +338,22 @@ public:
 	/// Return the total number of connections we are allowed
 	virtual unsigned int GetMaximumNumberOfPeers(void) const = 0;
 
+	/// \brief Raises the number of connections Startup() allowed, while the peer runs.
+	/// \details Connections stay up and keep their system index. The memory of the added connections is allocated by
+	/// this call, on the calling thread, and is freed by Shutdown(). The limit cannot be lowered: start the peer again
+	/// for that, which also returns to the number given to Startup().
+	///
+	/// This is the room for connections of every kind. To admit more players, also raise
+	/// SetMaximumIncomingConnections() (after this call, so it never promises a slot that does not exist yet), and
+	/// SetMaximumPendingSessions() if more may wait: \a total is the sum of both, as for Startup().
+	///
+	/// Any thread may call it, also while another one calls Shutdown().
+	/// \param[in] total The new total, not the number to add. 65535 at most.
+	/// \return True when at least \a total connections are allowed now and \a total is not below the current number.
+	/// False, with nothing changed, when \a total is lower than the current number or above 65535, when the peer is not
+	/// active, or when there is not enough memory.
+	virtual bool RaiseMaximumNumberOfPeers(unsigned int total) = 0;
+
 	// -------------------------------------------------------------------------------------------- Connection Management Functions--------------------------------------------------------------------------------------------
 	/// Close the connection to another host (if we initiated the connection it will disconnect, if they did it will kick them out).
 	/// \param[in] target Which system to close the connection to.
