@@ -103,6 +103,25 @@ TEST(RaiseMaximumPeersLive, EveryoneJoinsAsTheLimitRisesUnderLoad)
 	EXPECT_EQ(server->GetMaximumNumberOfPeers(), kClients);
 }
 
+// Fails only under ThreadSanitizer. Nobody is connected: the simulator's own fields are not guarded.
+TEST(RaiseMaximumPeersLive, TheNetworkSimulatorIsSetWhileAnotherThreadRaises)
+{
+	Peer peer;
+	ASSERT_NE(TestHelpers::StartOnLoopback(peer.get(), 1, 1), 0);
+	std::thread raiser([&]
+	                   {
+		for (unsigned int total = 2; total <= 500; ++total)
+		{
+			peer->RaiseMaximumNumberOfPeers(total);
+		} });
+	for (int i = 0; i < 500; ++i)
+	{
+		peer->ApplyNetworkSimulator(0, static_cast<unsigned short>(i % 2), 0);
+	}
+	raiser.join();
+	EXPECT_EQ(peer->GetMaximumNumberOfPeers(), 500u);
+}
+
 // The raise is large, so that it is still adding slots when Shutdown() comes to free them.
 TEST(RaiseMaximumPeersLive, ShutdownWhileAnotherThreadRaises)
 {

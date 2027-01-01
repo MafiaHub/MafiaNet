@@ -35,6 +35,30 @@ public:
 
 	void OnRakPeerShutdown() override { action(); }
 };
+
+// Reaches what RakPeer keeps to itself. Never instantiated.
+class PeerInspector : public RakPeer
+{
+public:
+	static constexpr MafiaNet::Time kDifferential = 1234;
+
+	// What Receive() subtracts from a timestamp of the only connection, while the address table names nobody.
+	static MafiaNet::Time DifferentialWithoutTheTable(RakPeer *peer, const SystemAddress &remote)
+	{
+		for (auto &sample : (peer->*&PeerInspector::remoteSystemList)[0].pingAndClockDifferential)
+		{
+			sample.pingTime = 1;
+			sample.clockDifferential = kDifferential;
+		}
+		auto &table = peer->*&PeerInspector::remoteSystemLookup;
+		std::vector<RemoteSystemIndex *> empty(peer->*&PeerInspector::remoteSystemLookupSize);
+		RemoteSystemIndex **const real = table;
+		table = empty.data();
+		const MafiaNet::Time differential = (peer->*&PeerInspector::GetBestClockDifferential)(remote);
+		table = real;
+		return differential;
+	}
+};
 } // namespace raise_maximum_peers_tests_detail
 
 using namespace raise_maximum_peers_tests_detail;
@@ -126,6 +150,20 @@ TEST(RaiseMaximumPeers, ManySmallRaisesKeepEveryConnectionFound)
 		}
 		return heardFrom.size() == kClients; }, 2000))
 	    << "heard from " << heardFrom.size();
+}
+
+// Receive() shifts timestamps on the application's thread, while the network thread may be replacing the table.
+TEST(RaiseMaximumPeers, ATimestampIsShiftedWithoutTheAddressTable)
+{
+	SimulatedNetwork net;
+	RakPeer *server = net.AddPeer(1, 1);
+	RakPeer *client = net.AddPeer(1);
+	ASSERT_TRUE(net.Connect(client, server));
+	SystemAddress remote = server->GetSystemAddressFromIndex(0);
+	const MafiaNet::Time expected = PeerInspector::kDifferential;
+	EXPECT_EQ(PeerInspector::DifferentialWithoutTheTable(server, remote), expected);
+	remote.systemIndex = static_cast<SystemIndex>(-1); // as in an address the application wrote itself
+	EXPECT_EQ(PeerInspector::DifferentialWithoutTheTable(server, remote), expected);
 }
 
 TEST(RaiseMaximumPeers, AClientMakesMoreOutgoingConnections)

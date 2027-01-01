@@ -3990,6 +3990,8 @@ void RakPeer::ReleaseSockets(std::vector<RakNetSocket2 *> &sockets)
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::ApplyNetworkSimulator(float packetloss, unsigned short minExtraPing, unsigned short extraPingVariance)
 {
+	// Slots being added take the values below: all of them get the new ones, or are in the loop.
+	const std::lock_guard<std::mutex> lock(remoteSystemSlotsMutex);
 	if (remoteSystemList)
 	{
 		unsigned short i;
@@ -5625,14 +5627,14 @@ void RakPeer::ShiftIncomingTimestamp(unsigned char *data, const SystemAddress &s
 // Thanks to Chris Taylor (cat02e@fsu.edu) for the improved timestamping algorithm
 MafiaNet::Time RakPeer::GetBestClockDifferential(const SystemAddress systemAddress) const
 {
-	RemoteSystemStruct *remoteSystem = GetRemoteSystemFromSystemAddress(systemAddress, true, true);
-
-	if (remoteSystem == 0)
+	// Receive() gets here on the application's thread: not through the address table, which the network thread replaces.
+	const int index = GetIndexFromSystemAddress(systemAddress, false);
+	if (index == -1)
 	{
 		return 0;
 	}
 
-	return GetClockDifferentialInt(remoteSystem);
+	return GetClockDifferentialInt(&remoteSystemList[index]);
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
