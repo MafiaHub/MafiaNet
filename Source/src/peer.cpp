@@ -43,6 +43,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <new>
 #include <random>
 #include <utility>
 #include <vector>
@@ -324,8 +325,6 @@ RakPeer::RakPeer()
 	trackFrequencyTable = false;
 	maximumNumberOfPeers = 0;
 	//remoteSystemListSize=0;
-	remoteSystemList = 0;
-	activeSystemList = 0;
 	activeSystemListSize = 0;
 	remoteSystemLookup = 0;
 	bytesSentPerSecond = bytesReceivedPerSecond = 0;
@@ -507,7 +506,7 @@ StartupResult RakPeer::Startup(unsigned int maxConnections, SocketDescriptor *so
 
 	RakAssert(maxConnections > 0);
 
-	if (maxConnections <= 0)
+	if (maxConnections <= 0 || maxConnections > RemoteSystemPointers::kMaximum)
 	{
 		return INVALID_MAX_CONNECTIONS;
 	}
@@ -629,61 +628,17 @@ StartupResult RakPeer::Startup(unsigned int maxConnections, SocketDescriptor *so
 			playerRoster->SetIncoming(maxConnections, capacity.reserved);
 		}
 
-		maximumNumberOfPeers = maxConnections;
-		// 04/19/2006 - Don't overallocate because I'm no longer allowing connected pings.
-		// The disconnects are not consistently processed and the process was sloppy and complicated.
-		// Allocate 10% extra to handle new connections from players trying to connect when the server is full
-		//remoteSystemListSize = maxConnections;// * 11 / 10 + 1;
-
-		// remoteSystemList in Single thread
-		//remoteSystemList = new RemoteSystemStruct[ remoteSystemListSize ];
-		remoteSystemList = new RemoteSystemStruct[maximumNumberOfPeers];
-
-		remoteSystemLookupSize = (unsigned int) maximumNumberOfPeers * REMOTE_SYSTEM_LOOKUP_HASH_MULTIPLE;
-		remoteSystemLookup = new RemoteSystemIndex *[remoteSystemLookupSize];
-
-		activeSystemList = new RemoteSystemStruct *[maximumNumberOfPeers];
+		{
+			const std::lock_guard<std::mutex> lock(remoteSystemSlotsMutex);
+			AddRemoteSystemSlots(maxConnections);
+		}
+		remoteSystemLookupSize = maxConnections * REMOTE_SYSTEM_LOOKUP_HASH_MULTIPLE;
+		remoteSystemLookup = new RemoteSystemIndex *[remoteSystemLookupSize]();
 		slotsReadable.store(true);
 
-		for (i = 0; i < maximumNumberOfPeers; i++)
-		//for ( i = 0; i < remoteSystemListSize; i++ )
-		{
-			// remoteSystemList in Single thread
-			remoteSystemList[i].isActive = false;
-			remoteSystemList[i].systemAddress = UNASSIGNED_SYSTEM_ADDRESS;
-			remoteSystemList[i].raceFirstAddress = UNASSIGNED_SYSTEM_ADDRESS;
-			remoteSystemList[i].guid = UNASSIGNED_RAKNET_GUID;
-			remoteSystemList[i].myExternalSystemAddress = UNASSIGNED_SYSTEM_ADDRESS;
-			remoteSystemList[i].connectMode = RemoteSystemStruct::NO_ACTION;
-			remoteSystemList[i].MTUSize = defaultMTUSize;
-			remoteSystemList[i].remoteSystemIndex = (SystemIndex) i;
-			// One-time zero-init: the array is new[] allocated with no member init, so prime the
-			// reason-payload fields here before ClearDisconnectReason() can ever free them.
-			remoteSystemList[i].disconnectReasonData = 0;
-			remoteSystemList[i].disconnectReasonLength = 0;
-			remoteSystemList[i].remoteSessionConfigData = 0;
-			remoteSystemList[i].remoteSessionConfigLength = 0;
-			remoteSystemList[i].withheldConnectionPacketData = 0;
-			remoteSystemList[i].withheldConnectionPacketLength = 0;
-			remoteSystemList[i].heldApplicationBytes = 0;
-			remoteSystemList[i].sessionConfigAwaitingLocalDecision = false;
-			remoteSystemList[i].sessionConfigIsConnectingSide = false;
-			remoteSystemList[i].connectionReportedToApplication = false;
-			remoteSystemList[i].absorbedOurConnectAttempt = false;
-			remoteSystemList[i].sessionConfigStartTime = 0;
-			remoteSystemList[i].reliabilityLayer.ApplyNetworkSimulator(_packetloss, _minExtraPing, _extraPingVariance);
-
-			// All entries in activeSystemList have valid pointers all the time.
-			activeSystemList[i] = &remoteSystemList[i];
-		}
 		// Empty, not absent: a started peer with no connection reads as such, not as one shutting down. Before the
 		// network thread starts, so this thread is still the only one writing the lists.
 		PublishConnectedSystems();
-
-		for (i = 0; i < remoteSystemLookupSize; i++)
-		{
-			remoteSystemLookup[i] = 0;
-		}
 	}
 
 	// For histogram statistics
@@ -1237,6 +1192,13 @@ void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel
 	shutdownHeldBySlotReader.store(false);
 	playerRoster->Reset();
 
+	{
+		// endThreads is set: once the lock was held here, no raise adds a slot until the next Startup(). Count again,
+		// one may have since the top of this function.
+		const std::lock_guard<std::mutex> lock(remoteSystemSlotsMutex);
+		systemListSize = maximumNumberOfPeers;
+	}
+
 	//	char c=0;
 	//	unsigned int socketIndex;
 	// remoteSystemList in Single thread
@@ -1295,11 +1257,8 @@ void RakPeer::Shutdown(unsigned int blockDuration, unsigned char orderingChannel
 	ClearRequestedConnectionList();
 
 	// Clear out the reliability layer list in case we want to reallocate it in a successive call to Init.
-	RemoteSystemStruct *temp = remoteSystemList;
-	remoteSystemList = 0;
-	delete[] temp;
-	delete[] activeSystemList;
-	activeSystemList = 0;
+	remoteSystemList.Clear();
+	activeSystemList.Clear();
 
 	ClearRemoteSystemLookup();
 
@@ -1335,7 +1294,7 @@ bool RakPeer::GetConnectionList(SystemAddress *remoteSystems, unsigned short *nu
 		return false;
 	}
 
-	if (remoteSystemList == 0 || endThreads == true)
+	if (!remoteSystemList || endThreads == true)
 	{
 		if (numberOfSystems)
 		{
@@ -1409,7 +1368,7 @@ uint32_t RakPeer::IncrementNextSendReceipt(void)
 // through SendImmediate directly and must still reach that peer.
 bool RakPeer::IsExchangingSessionData(const AddressOrGUID systemIdentifier)
 {
-	if (remoteSystemList == 0)
+	if (!remoteSystemList)
 	{
 		return false;
 	}
@@ -1443,7 +1402,7 @@ uint32_t RakPeer::Send(const char *data, const int length, MafiaNet::Priority pr
 		return 0;
 	}
 
-	if (remoteSystemList == 0 || endThreads == true)
+	if (!remoteSystemList || endThreads == true)
 	{
 		return 0;
 	}
@@ -1729,7 +1688,7 @@ uint32_t RakPeer::Send(const MafiaNet::BitStream *bitStream, MafiaNet::Priority 
 		return 0;
 	}
 
-	if (remoteSystemList == 0 || endThreads == true)
+	if (!remoteSystemList || endThreads == true)
 	{
 		return 0;
 	}
@@ -1808,7 +1767,7 @@ uint32_t RakPeer::SendList(const char **data, const int *lengths, const int numP
 		return 0;
 	}
 
-	if (remoteSystemList == 0 || endThreads == true)
+	if (!remoteSystemList || endThreads == true)
 	{
 		return 0;
 	}
@@ -2106,6 +2065,70 @@ void RakPeer::FreeUndeliveredPacket(Packet *packet)
 unsigned int RakPeer::GetMaximumNumberOfPeers(void) const
 {
 	return maximumNumberOfPeers;
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool RakPeer::RaiseMaximumNumberOfPeers(unsigned int total)
+{
+	const std::lock_guard<std::mutex> lock(remoteSystemSlotsMutex);
+	// Shutdown() sets endThreads, then takes the lock before it frees the slots.
+	if (!IsActive() || total < maximumNumberOfPeers || total > RemoteSystemPointers::kMaximum)
+	{
+		return false;
+	}
+	if (total == maximumNumberOfPeers)
+	{
+		return true;
+	}
+	try
+	{
+		AddRemoteSystemSlots(total);
+	}
+	catch (const std::bad_alloc &)
+	{
+		return false;
+	}
+	return true;
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::AddRemoteSystemSlots(unsigned int total)
+{
+	const unsigned int first = maximumNumberOfPeers;
+	activeSystemList.Reserve(total);
+	remoteSystemList.Add(first, total);
+	for (unsigned int i = first; i < total; i++)
+	{
+		RemoteSystemStruct &slot = remoteSystemList[i];
+		slot.isActive = false;
+		slot.systemAddress = UNASSIGNED_SYSTEM_ADDRESS;
+		slot.raceFirstAddress = UNASSIGNED_SYSTEM_ADDRESS;
+		slot.guid = UNASSIGNED_RAKNET_GUID;
+		slot.myExternalSystemAddress = UNASSIGNED_SYSTEM_ADDRESS;
+		slot.connectMode = RemoteSystemStruct::NO_ACTION;
+		slot.MTUSize = defaultMTUSize;
+		slot.remoteSystemIndex = (SystemIndex) i;
+		// One-time zero-init: the slots are new[] allocated with no member init, so prime the
+		// reason-payload fields here before ClearDisconnectReason() can ever free them.
+		slot.disconnectReasonData = 0;
+		slot.disconnectReasonLength = 0;
+		slot.remoteSessionConfigData = 0;
+		slot.remoteSessionConfigLength = 0;
+		slot.withheldConnectionPacketData = 0;
+		slot.withheldConnectionPacketLength = 0;
+		slot.heldApplicationBytes = 0;
+		slot.sessionConfigAwaitingLocalDecision = false;
+		slot.sessionConfigIsConnectingSide = false;
+		slot.connectionReportedToApplication = false;
+		slot.absorbedOurConnectAttempt = false;
+		slot.sessionConfigStartTime = 0;
+		slot.reliabilityLayer.ApplyNetworkSimulator(_packetloss, _minExtraPing, _extraPingVariance);
+
+		// All entries in activeSystemList have valid pointers all the time.
+		activeSystemList[i] = &slot;
+	}
+	// Last: whoever reads the new number finds the slots above ready.
+	maximumNumberOfPeers = total;
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2688,7 +2711,7 @@ InboundRateLimit RakPeer::GetInboundRateLimit() const
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::CloseConnectionForFlood(const AddressOrGUID target, const std::string &reason)
 {
-	if (target.IsUndefined() || remoteSystemList == 0 || endThreads == true)
+	if (target.IsUndefined() || !remoteSystemList || endThreads == true)
 	{
 		return;
 	}
@@ -3150,7 +3173,7 @@ const char *RakPeer::GetRemoteSessionConfig(const AddressOrGUID systemIdentifier
 		index = GetIndexFromGuid(systemIdentifier.rakNetGuid);
 	}
 
-	if (index == -1 || remoteSystemList == 0 || remoteSystemList[index].isActive == false)
+	if (index == -1 || !remoteSystemList || remoteSystemList[index].isActive == false)
 	{
 		return 0;
 	}
@@ -3967,6 +3990,8 @@ void RakPeer::ReleaseSockets(std::vector<RakNetSocket2 *> &sockets)
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 void RakPeer::ApplyNetworkSimulator(float packetloss, unsigned short minExtraPing, unsigned short extraPingVariance)
 {
+	// Slots being added take the values below: all of them get the new ones, or are in the loop.
+	const std::lock_guard<std::mutex> lock(remoteSystemSlotsMutex);
 	if (remoteSystemList)
 	{
 		unsigned short i;
@@ -4356,7 +4381,7 @@ void RakPeer::GetStatisticsList(std::vector<SystemAddress> &addresses, std::vect
 	guids.clear();
 	statistics.clear();
 
-	if (!reader || remoteSystemList == 0 || endThreads == true)
+	if (!reader || !remoteSystemList || endThreads == true)
 	{
 		return;
 	}
@@ -4807,7 +4832,7 @@ RakPeer::RemoteSystemStruct *RakPeer::GetRemoteSystemFromSystemAddress(const Sys
 			if (onlyActive == false || remoteSystemList[index].isActive == true)
 			{
 				RakAssert(remoteSystemList[index].systemAddress == systemAddress);
-				return remoteSystemList + index;
+				return &remoteSystemList[index];
 			}
 		}
 	}
@@ -4822,7 +4847,7 @@ RakPeer::RemoteSystemStruct *RakPeer::GetRemoteSystemFromSystemAddress(const Sys
 			{
 				if (remoteSystemList[i].isActive)
 				{
-					return remoteSystemList + i;
+					return &remoteSystemList[i];
 				}
 				else if (deadConnectionIndex == -1)
 				{
@@ -4833,7 +4858,7 @@ RakPeer::RemoteSystemStruct *RakPeer::GetRemoteSystemFromSystemAddress(const Sys
 
 		if (deadConnectionIndex != -1 && onlyActive == false)
 		{
-			return remoteSystemList + deadConnectionIndex;
+			return &remoteSystemList[deadConnectionIndex];
 		}
 	}
 
@@ -4853,7 +4878,7 @@ RakPeer::RemoteSystemStruct *RakPeer::GetRemoteSystemFromGUID(const RakNetGUID g
 	{
 		if (remoteSystemList[i].guid == guid && (onlyActive == false || remoteSystemList[i].isActive))
 		{
-			return remoteSystemList + i;
+			return &remoteSystemList[i];
 		}
 	}
 	return 0;
@@ -5383,7 +5408,7 @@ void RakPeer::SendSessionConfigRejection(RemoteSystemStruct *remoteSystem, const
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 unsigned int RakPeer::GetNumberOfRemoteInitiatedConnections(void) const
 {
-	if (remoteSystemList == 0 || endThreads == true)
+	if (!remoteSystemList || endThreads == true)
 	{
 		return 0;
 	}
@@ -5469,7 +5494,7 @@ RakPeer::RemoteSystemStruct *RakPeer::AssignSystemAddressToRemoteSystemList(cons
 		{
 			// printf("--- Address %s has become active\n", MafiaNet::to_string(systemAddress).c_str());
 
-			remoteSystem = remoteSystemList + assignedIndex;
+			remoteSystem = &remoteSystemList[assignedIndex];
 
 			// incomingMTU comes off the wire -- ID_OPEN_CONNECTION_REQUEST_2 on the accepting side,
 			// ID_OPEN_CONNECTION_REPLY_2 on the connecting one -- so it is whatever the remote peer
@@ -5602,20 +5627,20 @@ void RakPeer::ShiftIncomingTimestamp(unsigned char *data, const SystemAddress &s
 // Thanks to Chris Taylor (cat02e@fsu.edu) for the improved timestamping algorithm
 MafiaNet::Time RakPeer::GetBestClockDifferential(const SystemAddress systemAddress) const
 {
-	RemoteSystemStruct *remoteSystem = GetRemoteSystemFromSystemAddress(systemAddress, true, true);
-
-	if (remoteSystem == 0)
+	// Receive() gets here on the application's thread: not through the address table, which the network thread replaces.
+	const int index = GetIndexFromSystemAddress(systemAddress, false);
+	if (index == -1)
 	{
 		return 0;
 	}
 
-	return GetClockDifferentialInt(remoteSystem);
+	return GetClockDifferentialInt(&remoteSystemList[index]);
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 unsigned int RakPeer::RemoteSystemLookupHashIndex(const SystemAddress &sa) const
 {
-	return SystemAddress::ToInteger(sa) % ((unsigned int) maximumNumberOfPeers * REMOTE_SYSTEM_LOOKUP_HASH_MULTIPLE);
+	return SystemAddress::ToInteger(sa) % remoteSystemLookupSize;
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -5631,6 +5656,8 @@ void RakPeer::ReferenceRemoteSystem(const SystemAddress &sa, unsigned int remote
 	// 		}
 	// 	}
 	// #endif
+
+	GrowRemoteSystemLookup();
 
 	SystemAddress oldAddress = remoteSystemList[remoteSystemListIndex].systemAddress;
 	if (oldAddress != UNASSIGNED_SYSTEM_ADDRESS)
@@ -5748,7 +5775,7 @@ RakPeer::RemoteSystemStruct *RakPeer::GetRemoteSystem(const SystemAddress &sa) c
 	{
 		return 0;
 	}
-	return remoteSystemList + remoteSystemIndex;
+	return &remoteSystemList[remoteSystemIndex];
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -5771,6 +5798,37 @@ void RakPeer::ClearRemoteSystemLookup(void)
 	delete[] remoteSystemLookup;
 	remoteSystemLookup = 0;
 	remoteSystemLookupSize = 0;
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+void RakPeer::GrowRemoteSystemLookup(void)
+{
+	const unsigned int size = maximumNumberOfPeers * REMOTE_SYSTEM_LOOKUP_HASH_MULTIPLE;
+	if (size <= remoteSystemLookupSize)
+	{
+		return;
+	}
+	RemoteSystemIndex **grown = new (std::nothrow) RemoteSystemIndex *[size]();
+	if (grown == nullptr)
+	{
+		return; // the smaller table still finds every connection, through longer chains
+	}
+	RemoteSystemIndex **old = remoteSystemLookup;
+	const unsigned int oldSize = remoteSystemLookupSize;
+	remoteSystemLookup = grown;
+	remoteSystemLookupSize = size;
+	for (unsigned int bucket = 0; bucket < oldSize; bucket++)
+	{
+		for (RemoteSystemIndex *entry = old[bucket]; entry != nullptr;)
+		{
+			RemoteSystemIndex *next = entry->next;
+			RemoteSystemIndex *&head = grown[RemoteSystemLookupHashIndex(remoteSystemList[entry->index].systemAddress)];
+			entry->next = head;
+			head = entry;
+			entry = next;
+		}
+	}
+	delete[] old;
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -5894,7 +5952,7 @@ void RakPeer::PublishConnectedSystems()
 
 void RakPeer::AddToActiveSystemList(unsigned int remoteSystemListIndex)
 {
-	activeSystemList[activeSystemListSize++] = remoteSystemList + remoteSystemListIndex;
+	activeSystemList[activeSystemListSize++] = &remoteSystemList[remoteSystemListIndex];
 }
 
 // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -6009,7 +6067,7 @@ bool RakPeer::AllowIncomingConnections(void) const
 bool RakPeer::AllowIncomingConnection(const SystemAddress &address) const
 {
 	// Connections still closing do not count: ReclaimClosingSlot() frees one for the newcomer.
-	if (remoteSystemList == nullptr || endThreads || CountOpenSystems() >= maximumNumberOfPeers)
+	if (!remoteSystemList || endThreads || CountOpenSystems() >= maximumNumberOfPeers)
 	{
 		return false;
 	}
@@ -6163,7 +6221,7 @@ void RakPeer::CloseConnectionInternal(const AddressOrGUID &systemIdentifier, boo
 		return;
 	}
 
-	if (remoteSystemList == 0 || endThreads == true)
+	if (!remoteSystemList || endThreads == true)
 	{
 		return;
 	}
@@ -6182,7 +6240,7 @@ void RakPeer::CloseConnectionInternal2(const AddressOrGUID &systemIdentifier, bo
 		return;
 	}
 
-	if (remoteSystemList == 0 || endThreads == true)
+	if (!remoteSystemList || endThreads == true)
 	{
 		return;
 	}
@@ -6423,12 +6481,13 @@ bool RakPeer::SendImmediate(char *data, BitSize_t numberOfBitsToSend, MafiaNet::
 	}
 	else
 	{
-		broadcastList.resize(maximumNumberOfPeers);
+		const unsigned int slotCount = maximumNumberOfPeers; // once: it may be raised meanwhile
+		broadcastList.resize(slotCount);
 		sendList = broadcastList.data();
 
 		// remoteSystemList in network thread
 		unsigned int idx;
-		for (idx = 0; idx < maximumNumberOfPeers; idx++)
+		for (idx = 0; idx < slotCount; idx++)
 		{
 			if (remoteSystemIndex != (unsigned int) -1 && idx == remoteSystemIndex)
 			{

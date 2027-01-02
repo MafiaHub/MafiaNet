@@ -119,9 +119,9 @@ public:
 	// The active slot of the remote with this guid.
 	static Snapshot SlotFor(const RakPeer *peer, const RakNetGUID &remote)
 	{
-		const RemoteSystemStruct *slots = peer->*&SlotInspector::remoteSystemList;
+		const auto &slots = peer->*&SlotInspector::remoteSystemList;
 		const unsigned int slotCount = peer->*&SlotInspector::maximumNumberOfPeers;
-		if (slots == nullptr)
+		if (!slots)
 		{
 			return Snapshot();
 		}
@@ -138,9 +138,9 @@ public:
 	// The tests using this have exactly one remote, so the first active slot is it.
 	static Snapshot FirstActiveSlot(const RakPeer *peer)
 	{
-		const RemoteSystemStruct *slots = peer->*&SlotInspector::remoteSystemList;
+		const auto &slots = peer->*&SlotInspector::remoteSystemList;
 		const unsigned int slotCount = peer->*&SlotInspector::maximumNumberOfPeers;
-		if (slots == nullptr)
+		if (!slots)
 		{
 			return Snapshot();
 		}

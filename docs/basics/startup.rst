@@ -59,7 +59,7 @@ Starting RakPeerInterface
 ``Startup()`` will:
 
 1. Generate ``RakNetGUID``, a unique identifier for this instance
-2. Allocate an array of reliable connection slots (defined by ``maxConnections``)
+2. Allocate the reliable connection slots (``maxConnections`` of them; :ref:`more can be added later <raising-the-limit>`)
 3. Create one or more sockets (described by ``socketDescriptors``)
 
 Before calling ``Startup()``, only raw UDP functions are available: ``Ping()``, ``AdvertiseSystem()``, and ``SendOutOfBand()``.
@@ -70,7 +70,24 @@ Parameters
 maxConnections
 ~~~~~~~~~~~~~~
 
-MafiaNet preallocates memory for connections. Specify the maximum supported number of connections (both incoming and outgoing). If you want other systems to connect to you, also call ``SetMaximumIncomingConnections()`` with a value ≤ maxConnections.
+MafiaNet preallocates memory for connections. Specify the maximum supported number of connections (both incoming and outgoing). If you want other systems to connect to you, also call ``SetMaximumIncomingConnections()`` with a value ≤ maxConnections. The most is 65,535; ``Startup()`` returns ``INVALID_MAX_CONNECTIONS`` above that.
+
+.. _raising-the-limit:
+
+The number can be raised while the peer runs, without disconnecting anybody:
+
+.. code-block:: cpp
+
+   // From 100 players and 32 waiting to 200 players and 32 waiting.
+   if (server->RaiseMaximumNumberOfPeers(200 + 32))     // the new total, not the number to add
+       server->SetMaximumIncomingConnections(200);      // after, so it never promises a slot that does not exist
+
+``RaiseMaximumNumberOfPeers()`` allocates the added slots itself, on the calling thread, and returns ``false`` with
+nothing changed when there is not enough memory. Connections keep their system index. Any thread may call it. The
+number cannot be lowered: only ``Shutdown()`` frees slots, and the next ``Startup()`` sets its own number again. To
+admit fewer players on a running server, lower ``SetMaximumIncomingConnections()``, which disconnects nobody.
+
+The sockets need no change: every connection shares them, and their buffers do not depend on the number of connections.
 
 socketDescriptors
 ~~~~~~~~~~~~~~~~~

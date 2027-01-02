@@ -127,7 +127,7 @@ To accept incoming connections:
 
 .. code-block:: cpp
 
-   // Must be ≤ maxConnections from Startup()
+   // Must be ≤ maxConnections from Startup(), or what RaiseMaximumNumberOfPeers() raised it to
    peer->SetMaximumIncomingConnections(100);
 
 Optionally set a password:

@@ -87,7 +87,8 @@ Using RakPeerInterface directly
 startup, configure ``SetMaximumPendingSessions(pending, perAddress)`` and
 ``SetMaximumIncomingConnections(connected, reserved)``, then pass the sum of
 connected and pending capacities to ``Startup()``. The physical slot limit is
-65,535. A full pending pool or transport returns ``ID_NO_FREE_INCOMING_CONNECTIONS``
+65,535. To grow a running server, call ``RaiseMaximumNumberOfPeers()`` with the new
+sum and, if it returns ``true``, raise the two limits. A full pending pool or transport returns ``ID_NO_FREE_INCOMING_CONNECTIONS``
 before delivering an application request. Connections that are still closing,
 such as a kicked player whose disconnection notification has not been
 acknowledged yet, do not count. A newcomer the limits admit takes the slot of

@@ -329,6 +329,10 @@ public:
 	/// \brief Return the total number of connections we are allowed.
 	/// \return Total number of connections allowed.
 	unsigned int GetMaximumNumberOfPeers(void) const;
+	/// \brief Raises the number of connections Startup() allowed, while the peer runs. Any thread.
+	/// \param[in] total The new total, not the number to add. 65535 at most.
+	/// \return False, with nothing changed, when \a total is lower than the current number or above 65535, when the peer is not active, or when there is not enough memory.
+	bool RaiseMaximumNumberOfPeers(unsigned int total);
 
 	// -------------------------------------------------------------------------------------------- Connection Management Functions--------------------------------------------------------------------------------------------
 	/// \brief Close the connection to another host (if we initiated the connection it will disconnect, if they did it will kick them out).
@@ -1010,8 +1014,12 @@ protected:
 	bool manualUpdate;
 
 	bool occasionalPing; /// Do we occasionally ping the other systems?*/
-	///Store the maximum number of peers allowed to connect
-	unsigned int maximumNumberOfPeers;
+	/// Store the maximum number of peers allowed to connect, which is also how many connection slots there are.
+	/// RaiseMaximumNumberOfPeers() stores it last, once the added slots are ready: a thread that reads it may use
+	/// every slot below it, and no slot moves or goes before Shutdown().
+	std::atomic<unsigned int> maximumNumberOfPeers;
+	/// Held to add slots, so that two raises, or a raise and a Shutdown(), do not overlap.
+	std::mutex remoteSystemSlotsMutex;
 	//05/02/06 Just using maximumNumberOfPeers instead
 	///Store the maximum number of peers able to connect, including reserved connection slots for pings, etc.
 	//unsigned short remoteSystemListSize;
@@ -1025,15 +1033,80 @@ protected:
 	char incomingPassword[256];
 	unsigned char incomingPasswordLength;
 
-	/// This is an array of pointers to RemoteSystemStruct
-	/// This allows us to preallocate the list when starting, so we don't have to allocate or delete at runtime.
-	/// Another benefit is that is lets us add and remove active players simply by setting systemAddress
-	/// and moving elements in the list by copying pointers variables without affecting running threads, even if they are in the reliability layer
-	RemoteSystemStruct *remoteSystemList;
-	/// activeSystemList holds a list of pointers and is preallocated to be the same size as remoteSystemList. It is updated only by the network thread, but read by both threads
-	/// When the isActive member of RemoteSystemStruct is set to true or false, that system is added to this list of pointers
-	/// Threadsafe because RemoteSystemStruct is preallocated, and the list is only added to, not removed from
-	RemoteSystemStruct **activeSystemList;
+	/// Pointers to connection slots, held in pages so that adding some leaves those other threads are reading where
+	/// they are. Only maximumNumberOfPeers says how many may be read.
+	class RemoteSystemPointers
+	{
+	public:
+		static constexpr unsigned int kMaximum = 65535; // a SystemIndex is 16 bits, and this one is "unassigned"
+
+		/// Makes room for \a count pointers. Throws std::bad_alloc, and what was there stays usable.
+		void Reserve(unsigned int count)
+		{
+			for (unsigned int page = 0; page * kPageSize < count; page++)
+			{
+				if (pages[page] == nullptr)
+				{
+					pages[page].reset(new RemoteSystemStruct *[kPageSize]);
+				}
+			}
+		}
+
+		RemoteSystemStruct *&operator[](unsigned int index) const { return pages[index / kPageSize][index % kPageSize]; }
+
+		bool IsEmpty() const { return pages[0] == nullptr; }
+
+		void Clear()
+		{
+			for (auto &page : pages)
+			{
+				page.reset();
+			}
+		}
+
+	private:
+		static constexpr unsigned int kPageSize = 256;
+		std::unique_ptr<RemoteSystemStruct *[]> pages[kMaximum / kPageSize + 1];
+	};
+
+	/// The connection slots. They are allocated by Startup() and RaiseMaximumNumberOfPeers(), never by a remote that
+	/// connects, and stay where they are until Shutdown().
+	class RemoteSystemSlots
+	{
+	public:
+		/// Adds the slots from \a first up to \a total. Throws std::bad_alloc with no slot added.
+		void Add(unsigned int first, unsigned int total)
+		{
+			pointers.Reserve(total);
+			blocks.push_back(std::unique_ptr<RemoteSystemStruct[]>(new RemoteSystemStruct[total - first]));
+			for (unsigned int index = first; index < total; index++)
+			{
+				pointers[index] = &blocks.back()[index - first];
+			}
+		}
+
+		RemoteSystemStruct &operator[](unsigned int index) const { return *pointers[index]; }
+
+		explicit operator bool() const { return !pointers.IsEmpty(); }
+
+		void Clear()
+		{
+			pointers.Clear();
+			blocks.clear();
+		}
+
+	private:
+		RemoteSystemPointers pointers;
+		std::vector<std::unique_ptr<RemoteSystemStruct[]>> blocks; // one for each Add()
+	};
+
+	RemoteSystemSlots remoteSystemList;
+	/// Adds slots up to \a total and allows them to be used. Throws std::bad_alloc with nothing changed. Call it with
+	/// remoteSystemSlotsMutex held.
+	void AddRemoteSystemSlots(unsigned int total);
+	/// activeSystemList holds the slots in use, in no particular order, and has room for all of them. Only the network
+	/// thread changes it, below activeSystemListSize.
+	RemoteSystemPointers activeSystemList;
 	unsigned int activeSystemListSize;
 
 	struct ConnectedSystem
@@ -1134,6 +1207,8 @@ protected:
 	RemoteSystemStruct *GetRemoteSystem(const SystemAddress &sa) const;
 	unsigned int GetRemoteSystemIndex(const SystemAddress &sa) const;
 	void ClearRemoteSystemLookup(void);
+	// Gives the table the bucket count maximumNumberOfPeers calls for, once that was raised. Network thread.
+	void GrowRemoteSystemLookup(void);
 	// Bucket count of remoteSystemLookup; each bucket is a singly linked chain of new'd RemoteSystemIndex.
 	unsigned int remoteSystemLookupSize;
 	// RemoteSystemIndex entries allocated and not yet freed. GetLiveRemoteSystemIndexEntriesForTesting().
